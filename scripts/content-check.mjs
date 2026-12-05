@@ -138,8 +138,10 @@ for (const width of widths) {
     }
     await page.close();
   }
-  for (const c of Object.values(contexts)) await c.close();
+  // A page left with a modal <dialog> can stall close(); don't let that hang the run.
+  const settle = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 5000))]);
+  for (const c of Object.values(contexts)) await settle(c.close());
 }
-await browser.close();
+await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]);
 console.log(failures ? `${failures} failure(s)` : 'axe: 0 violations; no sideways scroll; no clipped text');
 process.exit(failures ? 1 : 0);

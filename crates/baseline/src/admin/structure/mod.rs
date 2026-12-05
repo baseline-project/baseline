@@ -332,7 +332,31 @@ impl Errors {
             } else {
                 id
             };
-            out.add(id, message.clone());
+            // Name the field in the summary, as its label on the form reads.
+            let label = match id {
+                "label" => "Label",
+                "name" | "machine_name" => "Machine name",
+                "help" => "Help text",
+                "description" => "Description",
+                "min" => "Minimum",
+                "max" => "Maximum",
+                "min_length" => "Fewest characters",
+                "max_length" => "Most characters",
+                "decimals" => "Decimal places",
+                "cardinality" => "How many values",
+                "default" => "Default value",
+                "options" => "Choices",
+                "icon" => "Icon",
+                "url_pattern" => "Address pattern",
+                "from_path" => "From",
+                "to_path" => "To",
+                _ => "",
+            };
+            if label.is_empty() {
+                out.add(id, message.clone());
+            } else {
+                out.add(id, format!("{label}: {message}"));
+            }
         }
         if !out.any() && self.any() {
             out.add("", self.summary.clone());

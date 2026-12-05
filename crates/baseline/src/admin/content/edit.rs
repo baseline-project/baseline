@@ -586,7 +586,11 @@ pub fn summary<'a>(
     }
     for v in views.filter(|v| !v.error.is_empty()) {
         let label = v.label.trim_end_matches(" (required)");
-        out.add(&v.id, format!("{label}: {}", v.error));
+        if v.error.starts_with(label) {
+            out.add(&v.id, v.error.clone());
+        } else {
+            out.add(&v.id, format!("{label}: {}", v.error));
+        }
     }
     for (anchor, label, error) in sections {
         if !error.is_empty() {

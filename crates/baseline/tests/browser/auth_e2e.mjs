@@ -144,7 +144,7 @@ try {
   const secret = (await p.locator('.secret').textContent()).trim();
   await p.fill('#code', '000000');
   await clickText(p, 'button', 'Confirm');
-  expect(await p.locator('.au-err').count() === 1, 'a wrong code is refused with a message');
+  expect(await p.locator('.err-sum').count() === 1, 'a wrong code is refused with a message');
   await p.fill('#code', totp(secret));
   await clickText(p, 'button', 'Confirm');
   const codes = await p.locator('.codes li').allTextContents();
@@ -181,7 +181,7 @@ try {
   expect(!(await n.locator('summary', { hasText: 'Use a password instead' }).isVisible()), 'without script the password form is open, with no button above it');
   await n.fill('#password', 'wrong password!!');
   await clickText(n, 'button', 'Sign in');
-  expect((await n.locator('.au-err').first().textContent()).includes('do not match'), 'wrong password is refused');
+  expect((await n.locator('.err-sum').first().textContent()).includes('do not match'), 'wrong password is refused');
   await n.fill('#password', PASSWORD);
   await clickText(n, 'button', 'Sign in');
   expect(at(n, '/sign-in/second-step'), 'password goes to the second step');
