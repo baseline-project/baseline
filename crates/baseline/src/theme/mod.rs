@@ -1,20 +1,20 @@
 //! Public themes: how a page looks to visitors.
 //!
-//! A theme is a page template plus one stylesheet, both compiled in:
+//! The default theme is raw HTML: semantic markup with no stylesheet and no script. The class
+//! names stay as hooks for a site's own CSS.
 //!
 //! | Part | Default theme |
 //! |---|---|
 //! | Page template (the frame around every page) | `templates/theme/default/page.html` |
-//! | Stylesheet, served at `/_theme/<name>.<hash>.css` | `src/theme/default/theme.css` |
 //! | Section markup (`.text`, `.steps`, `.image`, …) | `content::render::render_section` |
 //!
-//! To make another theme, copy `templates/theme/default/` and `src/theme/default/`, add an
-//! entry to [`THEMES`] and a template struct like [`DefaultPage`]. The template gets
+//! To make another theme, copy `templates/theme/default/`, add an entry to [`THEMES`] and a
+//! template struct like [`DefaultPage`]. The template gets
 //! [`PageParts`] (the page's own content, already rendered) and a [`FrameView`] (menus, text and
 //! listings from the page frame, S13).
 //!
 //! **Rendered pages.** Every stored page records `theme:<fingerprint>`, a hash of the theme's
-//! template, its stylesheet and the build's git sha. At start-up [`forget_stale_pages`] drops
+//! template and the build's git sha. At start-up [`forget_stale_pages`] drops
 //! the pages built with another; they are rebuilt on their next request.
 //!
 //! **No script.** Public pages load no JavaScript: navigation is plain links, the section menu
@@ -27,13 +27,10 @@ pub mod ops;
 use crate::content::error::{Problem, Result};
 use crate::content::html::escape;
 use crate::content::render::Purge;
-use crate::manifest::{Kind, Route, Routes};
+use crate::manifest::Routes;
 use crate::menus::{Nav, NavLink};
 use crate::timing;
-use axum::extract::Path;
-use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::http::StatusCode;
 use sqlx::PgConnection;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -54,13 +51,11 @@ pub fn listing_page() -> u32 {
 /// A compiled-in theme.
 pub struct Theme {
     pub name: &'static str,
-    pub css: &'static str,
     template_source: &'static str,
 }
 
 pub const THEMES: &[Theme] = &[Theme {
     name: "default",
-    css: include_str!("default/theme.css"),
     template_source: include_str!("../../templates/theme/default/page.html"),
 }];
 
@@ -70,33 +65,17 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-struct Built {
-    css_path: String,
-    fingerprint: String,
-}
-
-static DEFAULT: LazyLock<Built> = LazyLock::new(|| {
-    let t = &THEMES[0];
-    let css_hash = format!("{:012x}", fnv1a(t.css.as_bytes()) & 0xffff_ffff_ffff);
+static FINGERPRINT: LazyLock<String> = LazyLock::new(|| {
     // The build too: section markup lives in Rust (`content::render`), so a new build may
     // draw pages differently even with the same template.
-    let mut both = t.css.as_bytes().to_vec();
-    both.extend_from_slice(t.template_source.as_bytes());
+    let mut both = THEMES[0].template_source.as_bytes().to_vec();
     both.extend_from_slice(env!("BASELINE_GIT_SHA").as_bytes());
-    Built {
-        css_path: format!("/_theme/{}.{css_hash}.css", t.name),
-        fingerprint: format!("{:016x}", fnv1a(&both)),
-    }
+    format!("{:016x}", fnv1a(&both))
 });
-
-/// The stylesheet's address (content-hashed, cached for a year).
-pub fn css_href() -> &'static str {
-    &DEFAULT.css_path
-}
 
 /// The dependency key every page built with the current theme carries.
 pub fn fingerprint_key() -> String {
-    format!("theme:{}", DEFAULT.fingerprint)
+    format!("theme:{}", *FINGERPRINT)
 }
 
 /// Drops stored pages built with another version of the theme. Run once at start-up.
@@ -112,46 +91,12 @@ pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The stylesheet and the site-building JSON APIs (taxonomies, menus, listings, page frames).
+/// The site-building JSON APIs (taxonomies, menus, listings, page frames).
 pub fn site_building_routes(r: Routes) -> Routes {
     let r = crate::taxonomy::api::routes(r);
     let r = crate::menus::api::routes(r);
     let r = crate::listings::api::routes(r);
-    let r = api::routes(r);
-    routes(r)
-}
-
-pub fn routes(r: Routes) -> Routes {
-    r.add(
-        Route {
-            path: "/_theme/{file}",
-            params: &[("file", "default.css")],
-            kind: Kind::Asset,
-            ..Route::GET
-        },
-        get(stylesheet),
-    )
-}
-
-/// `/_theme/default.<hash>.css` is cached for a year; `/_theme/default.css` answers too,
-/// uncached.
-async fn stylesheet(Path(file): Path<String>) -> Response {
-    let hashed = css_href().trim_start_matches("/_theme/");
-    let cache = if file == hashed {
-        "public, max-age=31536000, immutable"
-    } else if file == "default.css" {
-        "no-cache"
-    } else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    (
-        [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, cache),
-        ],
-        THEMES[0].css,
-    )
-        .into_response()
+    api::routes(r)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -194,7 +139,6 @@ pub struct DefaultPage<'a> {
     pub title: &'a str,
     pub description: &'a str,
     pub canonical: String,
-    pub css: &'a str,
     pub body: &'a str,
     pub home: bool,
     pub frame: &'a FrameView,
@@ -273,7 +217,6 @@ pub fn draw(parts: &PageParts<'_>, frame: &FrameView) -> Result<String> {
                 parts.path
             ),
         },
-        css: css_href(),
         body: parts.body,
         home: parts.path == "/",
         frame,
@@ -444,15 +387,5 @@ mod tests {
             "The first paragraph is long enough & real."
         );
         assert_eq!(description("", "<p>Short</p>", "Title"), "Title");
-    }
-
-    #[test]
-    fn css_is_hashed_and_small() {
-        assert!(css_href().starts_with("/_theme/default."));
-        assert!(css_href().ends_with(".css"));
-        assert!(
-            THEMES[0].css.len() < 8 * 1024,
-            "the default theme's CSS should stay tiny"
-        );
     }
 }

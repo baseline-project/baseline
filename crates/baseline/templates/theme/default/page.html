@@ -1,4 +1,4 @@
-{#- The default public theme: the frame around every page. See crate::theme. No script. -#}
+{#- The default public theme: the frame around every page. Raw HTML: no stylesheet, no script. See crate::theme. -#}
 <!doctype html>
 <html lang="{{ lang }}">
 <head>
@@ -7,7 +7,6 @@
 <title>{% if home %}{{ site_name }}{% else %}{{ title }} | {{ site_name }}{% endif %}</title>
 <meta name="description" content="{{ description }}">
 <link rel="canonical" href="{{ canonical }}">
-<link rel="stylesheet" href="{{ css }}">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%230f2350%27/%3E%3C/svg%3E">
 </head>
 <body>
