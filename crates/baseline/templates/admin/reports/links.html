@@ -1,0 +1,33 @@
+{#- R03 Broken links. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Broken links{% endblock %}
+{% block main %}
+{% call ui::header_open("Broken links", "chart-column") %}
+{%- if can_check %}<form method="post" action="/admin/reports/broken-links/check">{% call ui::btn("Check links now", icon = "refresh-cw", variant = "outline") %}</form>{% endif %}
+{% call ui::header_close() %}
+{%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
+<div class="rl-intro">
+  <p class="rl-bot">{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}<span>The Link checker checks every link nightly at 2:00. {{ last_run }}</span></p>
+  {%- if show_fixed %}<a href="/admin/reports/broken-links">Still broken {{ open_count }}</a>{% else %}<a href="/admin/reports/broken-links?show=fixed">Fixed this month {{ fixed_month }}</a>{% endif %}
+</div>
+{%- if rows.is_empty() %}
+<p class="hm-none">{% if show_fixed %}No links were fixed this month.{% else %}No broken links. Every link worked at the last check.{% endif %}</p>
+{%- else %}
+<table class="tbl rl-tbl">
+  <caption class="sr-only">{% if show_fixed %}Links fixed this month{% else %}Broken links, newest first{% endif %}</caption>
+  <thead><tr><th scope="col">Link</th><th scope="col">Where it is</th><th scope="col">What happened</th><th scope="col">{% if show_fixed %}Fixed{% else %}First seen{% endif %}</th><th scope="col" class="cell-act"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>
+    {%- for r in rows %}
+    <tr>
+      <td class="cell-main"><span class="row-title">{{ r.title }}</span><span class="row-sub mono rl-url">{{ r.url }}</span></td>
+      <td class="cell-block"><a href="{{ r.page_href }}">{{ r.page }}</a>{% if !r.section.is_empty() %}, {{ r.section }}{% endif %}</td>
+      <td>{% if r.fixed %}{% call ui::status("passed", label = "Fixed") %}{% else %}{% call ui::status("failed", label = r.what) %}{% endif %}</td>
+      <td class="cell-muted"><span class="hide-d">{% if show_fixed %}Fixed {% else %}First seen {% endif %}</span>{{ r.first_seen }}</td>
+      <td class="cell-act">{% call ui::actions(r.actions.as_slice(), row = r.title) %}</td>
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endblock %}

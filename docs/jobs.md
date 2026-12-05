@@ -43,3 +43,43 @@ CPU-heavy work belongs in `tokio::task::spawn_blocking` inside the handler.
 | Tests | `jobs::drain(&db, &handlers)` runs every due job now. |
 
 Failed jobs: `SELECT kind, payload, last_error, failed_at FROM job WHERE failed_at IS NOT NULL`.
+
+## Scheduled work (`crate::checks`)
+
+`checks::spawn` looks every 15 seconds for what is due and enqueues it (one server per run, by
+advisory lock; times are UTC). Add a task to `checks::TASKS`.
+
+| Task | When | Job |
+|---|---|---|
+| Search sync | every minute | `search.sync` |
+| Notifications | every 20 seconds | `notifications.sweep` |
+| Traffic roll-up (R01, R05, visits) | every 5 minutes | `traffic.rollup` |
+| Link checker (R03) | 2:00 | `links.check_all` |
+| PDF check (R08) | 2:30 | `pdf.check_all` |
+| Browser accessibility scan (R04, R09) | 3:00 | `axe.scan_all`, 15 pages a job |
+| Privacy and retention (T11) | 4:00 | `retention.enforce` |
+
+### Browser accessibility scans (axe-core in headless Chrome)
+
+`checks::axe` writes each published page's stored HTML to a temporary file with a `<base href>`
+pointing at this server, inlines axe-core and a runner for WCAG 2.2 A/AA, and runs headless
+Chrome with `--dump-dom`; the violations become problems (rule `axe-<id>`) beside the Rust
+checker's, so R04 groups them and R09 counts them. Changed pages first, at most
+`BASELINE_AXE_MAX_PAGES` (300) a night.
+
+| Variable | Default |
+|---|---|
+| `BASELINE_CHROME_PATH` | Chrome in `/Applications` on a Mac, else `/usr/bin/chromium`, `chromium-browser` or `google-chrome` |
+| `BASELINE_AXE_PATH` | `tools/node_modules/axe-core/axe.min.js`, or `$AXE_CORE_MODULE/axe.min.js` |
+| `BASELINE_AXE_SCAN` | `on`; `off` turns it off |
+
+Without Chrome or axe-core the job does nothing, says why on the activity log (once a week), and
+Site status shows "Not set up" with the reason. The container image has neither.
+
+### The PDF check (R08)
+
+`checks::pdf` reads PDFs with `lopdf`: readable text (fonts that draw text; images only is a
+scan), tags (`/MarkInfo /Marked` and a structure tree), `/Alt` on every `/Figure`, a title
+(info or XMP), `/Lang`, and a `/TU` name on every form field. It cannot judge reading order,
+what alt text says, contrast or table headers, and an invisible OCR layer counts as text;
+encrypted files are reported as damaged.

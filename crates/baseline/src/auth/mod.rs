@@ -98,6 +98,8 @@ pub mod permissions {
     pub const MEDIA_EDIT: &str = "media.edit";
     /// Delete files.
     pub const MEDIA_DELETE: &str = "media.delete";
+    /// See the reports: site status, activity, broken links, not found, accessibility (R01–R09).
+    pub const REPORTS_VIEW: &str = "reports.view";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -132,6 +134,11 @@ pub mod permissions {
         ("Settings", AGENTS_CONNECT, "Connect agents"),
         ("Settings", SETTINGS_CHANGE, "Change site settings"),
         ("Settings", AGENTS_REVIEW, "Review what agents ask to do"),
+        (
+            "Reports",
+            REPORTS_VIEW,
+            "See site status, activity and the reports",
+        ),
         (
             "Structure",
             STRUCTURE_CHANGE,

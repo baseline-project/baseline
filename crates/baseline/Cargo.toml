@@ -39,6 +39,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1-rustls-tls"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "avif"] }
 hmac = "0.12"
+lopdf = { version = "0.48.0", default-features = false }
 
 [features]
 # TODO(auth): trusts the x-baseline-principal header. Development only; see content::actor.

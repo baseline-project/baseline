@@ -599,9 +599,12 @@ fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
     if let Ok(v) = HeaderValue::from_str(etag) {
         h.insert(header::ETAG, v);
     }
+    // Settings › Speed and cache, once saved; until then, revalidate every time.
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=0, must-revalidate"),
+        crate::admin::settings::runtime::page_cache_control().unwrap_or(HeaderValue::from_static(
+            "public, max-age=0, must-revalidate",
+        )),
     );
     res
 }

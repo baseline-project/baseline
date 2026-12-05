@@ -161,6 +161,20 @@ The counters are a task-local the middleware sets per request: two
 task (`tokio::spawn`) isn't counted; concurrent queries are summed, so `db`
 can exceed `app`.
 
+### Live traffic (Reports › Site status)
+
+The gates measure a seeded site; R01 shows live traffic (`crates/baseline/src/checks/traffic.rs`):
+
+- **Server time per route.** A middleware adds each request's time to an in-memory histogram
+  for its route template (a read lock, a map lookup, three atomic adds; no database write per
+  request). Once a minute each server writes its counts to `traffic_hour` (44 log-spaced
+  buckets, 50µs to a minute) and starts again; every five minutes `traffic_24h` is rolled up.
+- **Visitors' TTFB.** Public pages get a 300-byte inline script that, after `load`, posts
+  Navigation Timing's `responseStart - startTime` and the path to `POST /beacon` with
+  `credentials: "omit"`. The endpoint sets and reads no cookies, keeps no address, always
+  answers 204, and counts the beacon in the same kind of histogram per path, so R01 shows
+  p50 and p95 against the 50ms rule, and the slowest pages.
+
 `GET /healthz` answers `ok` (liveness). `GET /healthz.json` answers version,
 git sha and a database round trip (readiness):
 `{"status":"ok","version":"0.1.0","git_sha":"…","db":"ok"}`. The sha is baked

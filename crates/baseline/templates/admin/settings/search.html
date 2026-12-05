@@ -1,0 +1,60 @@
+{#- T05 Settings › Search. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- macro err(errors, key) %}{% match errors.get(key) %}{% when Some with (e) %}<p class="fld-error" id="{{ key }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ e }}</p>{% when None %}{% endmatch %}{% endmacro %}
+{% block page %}
+<form class="st-form" method="post" action="/admin/settings/search">
+  <section class="st-sec" aria-labelledby="st-idx">
+    <h3 class="st-h" id="st-idx">What is indexed</h3>
+    <fieldset class="st-checks"><legend class="sr-only">Content types in search</legend>
+      {%- for t in types %}
+      {% call ui::check("type-" ~ t.name, t.label, "types", value = t.name, checked = t.on) %}
+      {%- endfor %}
+      {% call ui::check("type-files", "Files and documents", "files", checked = false, help = "Not yet: PDFs are not read for words.", disabled = true) %}
+    </fieldset>
+    <div class="st-save">{% call ui::btn("Save") %}</div>
+  </section>
+</form>
+
+<section class="st-sec" aria-labelledby="st-syn">
+  <h3 class="st-h" id="st-syn">Synonyms</h3>
+  <p class="help">Searching for one word also finds the other.</p>
+  {%- if !synonyms.is_empty() %}
+  <ul class="st-rows">
+    {%- for (id, term, also) in synonyms %}
+    <li class="st-row"><span class="st-row-text"><span><strong>{{ term }}</strong> = {{ also }}</span></span><form method="post" action="/admin/settings/search/synonyms/{{ id }}/remove"><button class="linkbtn" type="submit">Remove<span class="sr-only"> {{ term }} = {{ also }}</span></button></form></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  <form class="st-pair" method="post" action="/admin/settings/search/synonyms" novalidate>
+    <div class="fld"><label class="sr-only" for="term">Word people type</label><input class="inp" id="term" name="term" value="{{ term }}" placeholder="Word people type"{% if errors.contains_key("term") %} aria-invalid="true" aria-describedby="term-error"{% endif %}>{% call err(errors, "term") %}</div>
+    <span class="st-eq" aria-hidden="true">=</span>
+    <div class="fld"><label class="sr-only" for="also">What it should also find</label><input class="inp" id="also" name="also" value="{{ also }}" placeholder="What it should also find"{% if errors.contains_key("also") %} aria-invalid="true" aria-describedby="also-error"{% endif %}>{% call err(errors, "also") %}</div>
+    {% call ui::sbtn("Add", icon = "plus") %}
+  </form>
+</section>
+
+<section class="st-sec" aria-labelledby="st-pin">
+  <h3 class="st-h" id="st-pin">Pinned results</h3>
+  <p class="help">A pinned page comes first when someone searches for that term.</p>
+  {%- if !pins.is_empty() %}
+  <ul class="st-rows">
+    {%- for (id, term, title) in pins %}
+    <li class="st-row"><span class="st-row-text"><span><strong>{{ term }}</strong> {{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}<span class="sr-only"> pins </span> {{ title }}</span></span><form method="post" action="/admin/settings/search/pins/{{ id }}/remove"><button class="linkbtn" type="submit">Remove<span class="sr-only"> the pin for {{ term }}</span></button></form></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  <form class="st-pair" method="post" action="/admin/settings/search/pins" novalidate>
+    <div class="fld"><label class="sr-only" for="pin_term">Search term</label><input class="inp" id="pin_term" name="term" value="{{ pin_term }}" placeholder="Search term"{% if errors.contains_key("pin_term") %} aria-invalid="true" aria-describedby="pin_term-error"{% endif %}>{% call err(errors, "pin_term") %}</div>
+    <span class="st-eq" aria-hidden="true">{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</span>
+    <div class="fld"><label class="sr-only" for="pin_page">Page address or title</label><input class="inp" id="pin_page" name="page" value="{{ pin_page }}" placeholder="Page address or title"{% if errors.contains_key("pin_page") %} aria-invalid="true" aria-describedby="pin_page-error"{% endif %}>{% call err(errors, "pin_page") %}</div>
+    {% call ui::sbtn("Pin a result", icon = "plus") %}
+  </form>
+</section>
+
+<section class="st-sec" aria-labelledby="st-index">
+  <h3 class="st-h" id="st-index">Index</h3>
+  <p class="help">Rebuild after changing what is indexed. Search keeps working while it runs.</p>
+  <form class="st-inline" method="post" action="/admin/settings/search/rebuild">{% call ui::btn("Rebuild index", icon = "refresh-cw", variant = "outline") %}<span class="help">{{ index_line }}</span></form>
+</section>
+{% endblock %}

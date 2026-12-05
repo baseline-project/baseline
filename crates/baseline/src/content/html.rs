@@ -53,6 +53,10 @@ pub fn check(input: &str) -> Result<Checked, String> {
                 continue;
             }
             let (name, attrs, self_closing) = split_tag(tag)?;
+            // Settings › Text formats can turn groups of these off.
+            if let Some(why) = crate::admin::settings::runtime::format_refused(name) {
+                return Err(why.into());
+            }
             let parent = stack.last().copied();
             check_placement(name, parent, &stack)?;
             match name {

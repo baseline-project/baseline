@@ -1,0 +1,1110 @@
+//! The list reports: activity (R02), broken links (R03), not found (R05), inaccessible PDFs
+//! (R08) and pages with accessibility issues (R09).
+use super::{csv, shell};
+use crate::AppState;
+use crate::admin::content::fmt;
+use crate::admin::gate::{self, SignedIn};
+use crate::auth::permissions;
+use crate::checks::{activity, links as checker, pdf};
+use crate::jobs::{self, Job};
+use askama::Template;
+use axum::{
+    Form,
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use baseline_ui::{ActionItem, Chip, Choice, PageLink, Shell};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use uuid::Uuid;
+
+const PER_PAGE: i64 = 25;
+
+fn pager(page: i64, total: i64, href: impl Fn(i64) -> String) -> (Vec<PageLink>, String, String) {
+    let last = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
+    let lo = (page - 2).max(1);
+    let hi = (lo + 4).min(last);
+    let first = (page - 1) * PER_PAGE + 1;
+    (
+        (lo..=hi)
+            .map(|n| PageLink {
+                number: n as u32,
+                href: href(n),
+                current: n == page,
+                wide_only: (n - page).abs() > 1,
+            })
+            .collect(),
+        if page < last {
+            href(page + 1)
+        } else {
+            String::new()
+        },
+        if total == 0 {
+            String::new()
+        } else {
+            format!(
+                "{}–{} of {}",
+                fmt::num(first),
+                fmt::num((first + PER_PAGE - 1).min(total)),
+                fmt::num(total)
+            )
+        },
+    )
+}
+
+fn untitled(t: &str) -> String {
+    if t.trim().is_empty() {
+        "Untitled".into()
+    } else {
+        t.to_string()
+    }
+}
+
+// ---- R02 Activity log --------------------------------------------------------------------
+
+#[derive(Deserialize, Default)]
+pub struct ActivityQ {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    level: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    when: String,
+    #[serde(default)]
+    page: Option<i64>,
+}
+
+pub struct LogRow {
+    pub when: String,
+    pub kind: &'static str,
+    pub word: &'static str,
+    pub source: String,
+    pub message: String,
+}
+
+#[derive(Template)]
+#[template(path = "admin/reports/activity.html")]
+struct ActivityPage {
+    shell: Shell,
+    q: String,
+    levels: Vec<Choice>,
+    sources: Vec<Choice>,
+    whens: Vec<Choice>,
+    rows: Vec<LogRow>,
+    pages: Vec<PageLink>,
+    next_href: String,
+    range: String,
+    summary: String,
+    active: usize,
+}
+
+pub async fn activity(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(f): Query<ActivityQ>,
+) -> Response {
+    let shell = match shell(&s, &me, "Activity log").await {
+        Ok(sh) => sh,
+        Err(r) => return r,
+    };
+    let q: String = f.q.trim().chars().take(100).collect();
+    let level = activity::Level::parse(&f.level).map(|l| l.as_str());
+    let source = activity::SOURCES.iter().find(|x| **x == f.source).copied();
+    let days: Option<i32> = match f.when.as_str() {
+        "today" => Some(1),
+        "7" => Some(7),
+        "30" => Some(30),
+        _ => None,
+    };
+    let page = f.page.unwrap_or(1).clamp(1, 1000);
+    let like = format!(
+        "%{}%",
+        q.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    let filter = "($1 = '' OR message ILIKE $2 ESCAPE '\\')
+                  AND ($3::text IS NULL OR level = $3)
+                  AND ($4::text IS NULL OR source = $4)
+                  AND ($5::int IS NULL OR at > CASE WHEN $5 = 1 THEN date_trunc('day', now())
+                                                    ELSE now() - make_interval(days => $5) END)";
+    let rows_sql = format!(
+        "SELECT at, level, source, message FROM activity_log WHERE {filter}
+          ORDER BY at DESC, id DESC LIMIT $6 OFFSET $7"
+    );
+    let count_sql =
+        format!("SELECT count(*) FROM (SELECT 1 FROM activity_log WHERE {filter} LIMIT 10000) x");
+    let got = tokio::try_join!(
+        crate::timing::db(
+            sqlx::query_as::<_, (DateTime<Utc>, String, String, String)>(&rows_sql)
+                .bind(&q)
+                .bind(&like)
+                .bind(level)
+                .bind(source)
+                .bind(days)
+                .bind(PER_PAGE)
+                .bind((page - 1) * PER_PAGE)
+                .fetch_all(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_scalar::<_, i64>(&count_sql)
+                .bind(&q)
+                .bind(&like)
+                .bind(level)
+                .bind(source)
+                .bind(days)
+                .fetch_one(&s.db)
+        ),
+    );
+    let (rows, total) = match got {
+        Ok(v) => v,
+        Err(e) => return gate::internal(e),
+    };
+    let now = Utc::now();
+    let base = |p: i64| {
+        let mut u = format!("/admin/reports/activity-log?page={p}");
+        for (k, v) in [
+            ("q", q.as_str()),
+            ("level", f.level.as_str()),
+            ("source", f.source.as_str()),
+            ("when", f.when.as_str()),
+        ] {
+            if !v.is_empty() {
+                u.push_str(&format!("&{k}={}", gate::enc(v)));
+            }
+        }
+        u
+    };
+    let (pages, next_href, range) = pager(page, total, base);
+    let mut summary = Vec::new();
+    if let Some(l) = level.and_then(activity::Level::parse) {
+        summary.push(l.status().1.to_string());
+    }
+    if let Some(src) = source {
+        summary.push(src.to_string());
+    }
+    if let Some(d) = days {
+        summary.push(if d == 1 {
+            "Today".into()
+        } else {
+            format!("Last {d} days")
+        });
+    }
+    let active = summary.len();
+    gate::render(&ActivityPage {
+        shell,
+        levels: std::iter::once(Choice::new("", "All levels", "", level.is_none()))
+            .chain(
+                [
+                    activity::Level::Failed,
+                    activity::Level::Warning,
+                    activity::Level::Info,
+                ]
+                .iter()
+                .map(|l| Choice::new(l.as_str(), l.status().1, "", level == Some(l.as_str()))),
+            )
+            .collect(),
+        sources: std::iter::once(Choice::new("", "All sources", "", source.is_none()))
+            .chain(
+                activity::SOURCES
+                    .iter()
+                    .map(|x| Choice::new(x, x, "", source == Some(*x))),
+            )
+            .collect(),
+        whens: [
+            ("", "Any time"),
+            ("today", "Today"),
+            ("7", "Last 7 days"),
+            ("30", "Last 30 days"),
+        ]
+        .iter()
+        .map(|(v, l)| Choice::new(v, l, "", f.when == *v))
+        .collect(),
+        rows: rows
+            .into_iter()
+            .map(|(at, level, source, message)| {
+                let (kind, word) = activity::Level::parse(&level)
+                    .unwrap_or(activity::Level::Info)
+                    .status();
+                LogRow {
+                    when: if at.date_naive() == now.date_naive() {
+                        format!("Today {}", fmt::clock(at))
+                    } else if now.date_naive().pred_opt() == Some(at.date_naive()) {
+                        format!("Yesterday {}", fmt::clock(at))
+                    } else {
+                        format!("{}, {}", fmt::day(at, now), fmt::clock(at))
+                    },
+                    kind,
+                    word,
+                    source,
+                    message,
+                }
+            })
+            .collect(),
+        summary: if summary.is_empty() {
+            "Nothing filtered".into()
+        } else {
+            summary.join(", ")
+        },
+        active,
+        q,
+        pages,
+        next_href,
+        range,
+    })
+}
+
+// ---- R03 Broken links ----------------------------------------------------------------------
+
+pub struct LinkRow {
+    pub title: String,
+    pub url: String,
+    pub page: String,
+    pub page_href: String,
+    pub section: String,
+    pub what: &'static str,
+    pub first_seen: String,
+    pub actions: Vec<ActionItem>,
+    pub fixed: bool,
+}
+
+#[derive(Template)]
+#[template(path = "admin/reports/links.html")]
+struct LinksPage {
+    shell: Shell,
+    rows: Vec<LinkRow>,
+    fixed_month: i64,
+    show_fixed: bool,
+    open_count: i64,
+    can_check: bool,
+    notice: String,
+    last_run: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct LinksQ {
+    #[serde(default)]
+    show: String,
+    #[serde(default)]
+    done: String,
+}
+
+type LinkDbRow = (
+    Uuid,
+    Uuid,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
+);
+
+pub async fn links(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(f): Query<LinksQ>,
+) -> Response {
+    let shell = match shell(&s, &me, "Broken links").await {
+        Ok(sh) => sh,
+        Err(r) => return r,
+    };
+    let show_fixed = f.show == "fixed";
+    let got = tokio::try_join!(
+        crate::timing::db(
+            sqlx::query_as::<_, LinkDbRow>(
+                "SELECT l.id, l.item_id, l.problem, l.url, l.link_text, l.section_id, l.section_label, i.title,
+                        l.first_seen, l.fixed_at
+                   FROM link_problem l JOIN content_item i ON i.id = l.item_id
+                  WHERE CASE WHEN $1 THEN l.fixed_at > date_trunc('month', now())
+                             ELSE l.fixed_at IS NULL AND l.ignored_at IS NULL END
+                  ORDER BY l.first_seen DESC, l.id LIMIT 200",
+            )
+            .bind(show_fixed)
+            .fetch_all(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_as::<_, (i64, i64, Option<DateTime<Utc>>)>(
+                "SELECT count(*) FILTER (WHERE fixed_at > date_trunc('month', now())),
+                        count(*) FILTER (WHERE fixed_at IS NULL AND ignored_at IS NULL),
+                        (SELECT NULLIF(last_run_at, '-infinity') FROM ops_schedule WHERE task = 'links.check')
+                   FROM link_problem",
+            )
+            .fetch_one(&s.db)
+        ),
+    );
+    let (rows, (fixed_month, open_count, last_run)) = match got {
+        Ok(v) => v,
+        Err(e) => return gate::internal(e),
+    };
+    let now = Utc::now();
+    let can_edit = me.can(permissions::CONTENT_EDIT);
+    gate::render(&LinksPage {
+        shell,
+        rows: rows
+            .into_iter()
+            .map(
+                |(id, item, problem, url, text, section_id, section_label, page, first, fixed)| {
+                    let fix = if section_id.is_empty() {
+                        format!("/admin/content/{item}/edit")
+                    } else {
+                        format!(
+                            "/admin/content/{item}/edit?section={section_id}#section-{section_id}"
+                        )
+                    };
+                    let mut actions = vec![ActionItem::link("Fix in place", "pencil", &fix)];
+                    if can_edit && fixed.is_none() {
+                        actions.push(ActionItem::post(
+                            "Ignore",
+                            "eye-off",
+                            &format!("/admin/reports/broken-links/{id}/ignore"),
+                        ));
+                    }
+                    LinkRow {
+                        title: if text.is_empty() { url.clone() } else { text },
+                        url,
+                        page: untitled(&page),
+                        page_href: format!("/admin/content/{item}/edit"),
+                        section: section_label,
+                        what: checker::problem_words(&problem),
+                        first_seen: fmt::day(fixed.unwrap_or(first), now),
+                        actions,
+                        fixed: fixed.is_some(),
+                    }
+                },
+            )
+            .collect(),
+        fixed_month,
+        show_fixed,
+        open_count,
+        can_check: can_edit,
+        notice: match f.done.as_str() {
+            "check" => {
+                "The link checker is running. Reload in a minute to see what it found.".into()
+            }
+            "ignore" => "That link will not be reported again.".into(),
+            _ => String::new(),
+        },
+        last_run: match last_run {
+            Some(at) => format!("Last checked {}.", fmt::when(at, now).to_lowercase()),
+            None => String::new(),
+        },
+    })
+}
+
+pub async fn check_links(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &s) {
+        return r;
+    }
+    if let Err(r) = gate::require(&s, &me, permissions::CONTENT_EDIT, "Broken links").await {
+        return r;
+    }
+    if let Err(e) = jobs::enqueue(
+        &s.db,
+        Job::new(checker::JOB_ALL, serde_json::json!({})).dedupe(checker::JOB_ALL),
+    )
+    .await
+    {
+        return gate::internal(e);
+    }
+    gate::see_other("/admin/reports/broken-links?done=check")
+}
+
+pub async fn ignore_link(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &s) {
+        return r;
+    }
+    if let Err(r) = gate::require(&s, &me, permissions::CONTENT_EDIT, "Broken links").await {
+        return r;
+    }
+    let n = match crate::timing::db(
+        sqlx::query(
+            "UPDATE link_problem SET ignored_at = now(), ignored_by = $2
+              WHERE id = $1 AND ignored_at IS NULL",
+        )
+        .bind(id)
+        .bind(me.id)
+        .execute(&s.db),
+    )
+    .await
+    {
+        Ok(r) => r.rows_affected(),
+        Err(e) => return gate::internal(e),
+    };
+    if n == 0 {
+        return gate::not_found();
+    }
+    gate::see_other("/admin/reports/broken-links?done=ignore")
+}
+
+// ---- R05 Not found ---------------------------------------------------------------------------
+
+pub struct MissRow {
+    pub path: String,
+    pub hits: String,
+    pub bar: i64,
+    pub from: String,
+    pub href: String,
+    pub open: bool,
+}
+
+#[derive(Template)]
+#[template(path = "admin/reports/not_found.html")]
+struct NotFoundPage {
+    shell: Shell,
+    rows: Vec<MissRow>,
+    /// The inline "Make a redirect" form: (from, to, error).
+    form: Option<(String, String, String)>,
+    notice: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct NotFoundQ {
+    #[serde(default)]
+    redirect: String,
+    #[serde(default)]
+    done: String,
+}
+
+async fn not_found_page(
+    s: &AppState,
+    me: &crate::auth::CurrentPrincipal,
+    form: Option<(String, String, String)>,
+    notice: String,
+    status: StatusCode,
+) -> Response {
+    let shell = match shell(s, me, "Not found").await {
+        Ok(sh) => sh,
+        Err(r) => return r,
+    };
+    let rows: Vec<(String, i64, Option<String>)> = match crate::timing::db(
+        sqlx::query_as(
+            "SELECT n.path, n.hits, NULLIF(n.referrer, '') FROM not_found_30d n
+              WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)
+              ORDER BY n.hits DESC, n.path LIMIT 50",
+        )
+        .fetch_all(&s.db),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return gate::internal(e),
+    };
+    let top = rows.first().map_or(1, |r| r.1.max(1));
+    let open_path = form.as_ref().map(|f| f.0.clone()).unwrap_or_default();
+    let page = NotFoundPage {
+        shell,
+        rows: rows
+            .into_iter()
+            .map(|(path, hits, from)| MissRow {
+                href: format!(
+                    "/admin/reports/not-found?redirect={}#make",
+                    gate::enc(&path)
+                ),
+                open: path == open_path,
+                bar: ((hits * 100) / top).clamp(2, 100),
+                hits: fmt::num(hits),
+                from: from.unwrap_or_else(|| "Typed or bookmarked".into()),
+                path,
+            })
+            .collect(),
+        form,
+        notice,
+    };
+    gate::render_status(status, &page)
+}
+
+pub async fn not_found(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(f): Query<NotFoundQ>,
+) -> Response {
+    let form = (!f.redirect.is_empty()).then(|| (f.redirect.clone(), String::new(), String::new()));
+    let notice = match f.done.as_str() {
+        "" => String::new(),
+        from => format!("Visitors to {from} now go to the new address."),
+    };
+    not_found_page(&s, &me, form, notice, StatusCode::OK).await
+}
+
+#[derive(Deserialize)]
+pub struct RedirectForm {
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    to: String,
+}
+
+pub async fn make_redirect(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+    Form(f): Form<RedirectForm>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &s) {
+        return r;
+    }
+    let error = if f.to.trim().is_empty() {
+        "Enter the address visitors should go to instead, like /services/parking.".to_string()
+    } else {
+        let actor = crate::content::Actor::from_principal(&me);
+        match crate::content::redirects::create(
+            &s.db,
+            &actor,
+            crate::content::redirects::CreateInput {
+                from_path: f.from.clone(),
+                to_path: f.to.trim().to_string(),
+                status_code: 301,
+            },
+        )
+        .await
+        {
+            Ok(r) => {
+                crate::checks::activity::log(
+                    &s.db,
+                    activity::Level::Info,
+                    "Publishing",
+                    &format!(
+                        "Redirect made from {} to {} (Not found report).",
+                        r.from_path, r.to_path
+                    ),
+                )
+                .await;
+                return gate::see_other(&format!(
+                    "/admin/reports/not-found?done={}",
+                    gate::enc(&r.from_path)
+                ));
+            }
+            Err(p) if p.status == StatusCode::FORBIDDEN => {
+                return gate::forbidden(&s, &me, "Redirects").await;
+            }
+            Err(p) => p
+                .errors
+                .first()
+                .map(|e| e.message.clone())
+                .or(p.detail.clone())
+                .unwrap_or(p.title),
+        }
+    };
+    not_found_page(
+        &s,
+        &me,
+        Some((f.from, f.to, error)),
+        String::new(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await
+}
+
+// ---- R08 Inaccessible PDFs ------------------------------------------------------------------
+
+pub struct PdfRow {
+    pub file: String,
+    pub file_href: String,
+    pub sub: String,
+    pub what: String,
+    pub result: &'static str,
+    pub severe: bool,
+    pub used_on: String,
+    pub used_href: String,
+    pub visits: String,
+    pub actions: Vec<ActionItem>,
+}
+
+#[derive(Template)]
+#[template(path = "admin/reports/pdfs.html")]
+struct PdfsPage {
+    shell: Shell,
+    chips: Vec<Chip>,
+    rows: Vec<PdfRow>,
+    failing: i64,
+    total: i64,
+    busy_pages: i64,
+    shown: usize,
+    can_check: bool,
+    notice: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct FilterQ {
+    #[serde(default)]
+    show: String,
+    #[serde(default)]
+    done: String,
+}
+
+type PdfDbRow = (
+    Uuid,
+    String,
+    Option<i32>,
+    DateTime<Utc>,
+    String,
+    String,
+    Vec<String>,
+    Option<Uuid>,
+    Option<String>,
+    i64,
+);
+
+async fn pdf_rows(
+    s: &AppState,
+    show: &str,
+    limit: i64,
+) -> Result<(Vec<PdfDbRow>, Vec<(String, i64)>, i64, i64), sqlx::Error> {
+    let result = match show {
+        "cannot_read" | "hard_to_follow" | "cannot_fill" => Some(show),
+        _ => None,
+    };
+    tokio::try_join!(
+        crate::timing::db(
+            sqlx::query_as::<_, PdfDbRow>(
+                "WITH used AS (
+                     SELECT DISTINCT ON (u.media_id) u.media_id, i.id, i.title, i.path
+                       FROM pdf_check c JOIN media_usage u ON u.media_id = c.media_id
+                       JOIN content_item i ON i.id = u.item_id
+                      WHERE c.result <> 'ok' AND i.trashed_at IS NULL
+                      ORDER BY u.media_id, i.published_at DESC NULLS LAST)
+                 SELECT m.id, m.filename, c.pages, m.created_at,
+                        coalesce(NULLIF(pe.name, ''), pe.email, a.name, 'someone'),
+                        c.result, c.problems, used.id, used.title, coalesce(v.visits_30d, 0)
+                   FROM pdf_check c JOIN media m ON m.id = c.media_id
+                   LEFT JOIN person pe ON pe.id = m.uploaded_by
+                   LEFT JOIN agent a ON a.id = m.uploaded_by
+                   LEFT JOIN used ON used.media_id = c.media_id
+                   LEFT JOIN page_visits v ON v.path = used.path
+                  WHERE c.result <> 'ok' AND ($1::text IS NULL OR c.result = $1)
+                  ORDER BY coalesce(v.visits_30d, 0) DESC, m.filename, m.id LIMIT $2",
+            )
+            .bind(result)
+            .bind(limit)
+            .fetch_all(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_as::<_, (String, i64)>(
+                "SELECT result, count(*) FROM pdf_check WHERE result <> 'ok' GROUP BY result",
+            )
+            .fetch_all(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM media WHERE mime = 'application/pdf'"
+            )
+            .fetch_one(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(DISTINCT c.media_id) FROM pdf_check c
+                   JOIN media_usage u ON u.media_id = c.media_id
+                   JOIN content_item i ON i.id = u.item_id
+                   JOIN page_visits v ON v.path = i.path
+                  WHERE c.result <> 'ok' AND v.visits_30d > 100"
+            )
+            .fetch_one(&s.db)
+        ),
+    )
+}
+
+pub async fn pdfs(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(f): Query<FilterQ>,
+) -> Response {
+    let shell = match shell(&s, &me, "Inaccessible PDFs").await {
+        Ok(sh) => sh,
+        Err(r) => return r,
+    };
+    let (rows, counts, total, busy) = match pdf_rows(&s, &f.show, 50).await {
+        Ok(v) => v,
+        Err(e) => return gate::internal(e),
+    };
+    let failing: i64 = counts.iter().map(|c| c.1).sum();
+    let count = |r: &str| counts.iter().find(|c| c.0 == r).map_or(0, |c| c.1);
+    let now = Utc::now();
+    let chip = |label: &str, key: &str, n: i64| {
+        Chip::new(
+            label,
+            &fmt::num(n),
+            &if key.is_empty() {
+                "/admin/reports/inaccessible-pdfs".to_string()
+            } else {
+                format!("/admin/reports/inaccessible-pdfs?show={key}")
+            },
+            f.show == key
+                || (key.is_empty()
+                    && !["cannot_read", "hard_to_follow", "cannot_fill"]
+                        .contains(&f.show.as_str())),
+        )
+    };
+    let shown = rows.len();
+    gate::render(&PdfsPage {
+        shell,
+        chips: vec![
+            chip("All", "", failing),
+            chip("Cannot be read", "cannot_read", count("cannot_read")),
+            chip("Hard to follow", "hard_to_follow", count("hard_to_follow")),
+            chip("Forms without labels", "cannot_fill", count("cannot_fill")),
+        ],
+        rows: rows
+            .into_iter()
+            .map(
+                |(id, name, pages, at, by, result, problems, used, used_title, visits)| PdfRow {
+                    file_href: format!("/admin/media/{id}"),
+                    sub: format!(
+                        "{} · added by {by}, {}",
+                        pages.map_or("Pages unknown".into(), |p| fmt::count(
+                            p as i64, "page", "pages"
+                        )),
+                        fmt::day(at, now)
+                    ),
+                    file: name.clone(),
+                    what: problems.first().cloned().unwrap_or_default()
+                        + &if problems.len() > 1 {
+                            format!(" (and {} more)", problems.len() - 1)
+                        } else {
+                            String::new()
+                        },
+                    severe: matches!(
+                        result.as_str(),
+                        "cannot_read" | "cannot_fill" | "damaged" | "missing"
+                    ),
+                    result: pdf::result_words(&result),
+                    used_on: used_title.map(|t| untitled(&t)).unwrap_or_default(),
+                    used_href: used
+                        .map(|u| format!("/admin/content/{u}/edit"))
+                        .unwrap_or_default(),
+                    visits: fmt::num(visits),
+                    actions: vec![
+                        ActionItem::link(
+                            "Replace file",
+                            "upload",
+                            &format!("/admin/media/{id}/replace"),
+                        ),
+                        ActionItem::link("Make it a page", "file-text", "/admin/content/new"),
+                    ],
+                },
+            )
+            .collect(),
+        failing,
+        total,
+        busy_pages: busy,
+        shown,
+        can_check: me.can(permissions::CONTENT_EDIT),
+        notice: if f.done == "check" {
+            "The PDF check is running. Reload in a minute to see what it found.".into()
+        } else {
+            String::new()
+        },
+    })
+}
+
+fn csv_response(name: &str, body: String) -> Response {
+    let mut r = body.into_response();
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    r
+}
+
+pub async fn pdfs_csv(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(f): Query<FilterQ>,
+) -> Response {
+    if let Err(r) = gate::require(&s, &me, permissions::REPORTS_VIEW, "Reports").await {
+        return r;
+    }
+    let (rows, ..) = match pdf_rows(&s, &f.show, 5000).await {
+        Ok(v) => v,
+        Err(e) => return gate::internal(e),
+    };
+    let mut out = String::from("File,Pages,Result,What is wrong,Used on,Visits in 30 days\n");
+    for (_, name, pages, _, _, result, problems, _, used, visits) in rows {
+        out.push_str(&format!(
+            "{},{},{},{},{},{}\n",
+            csv(&name),
+            pages.map(|p| p.to_string()).unwrap_or_default(),
+            csv(pdf::result_words(&result)),
+            csv(&problems.join(". ")),
+            csv(&used.unwrap_or_default()),
+            visits
+        ));
+    }
+    csv_response("inaccessible-pdfs.csv", out)
+}
+
+pub async fn check_pdfs(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &s) {
+        return r;
+    }
+    if let Err(r) = gate::require(&s, &me, permissions::CONTENT_EDIT, "Inaccessible PDFs").await {
+        return r;
+    }
+    if let Err(e) = jobs::enqueue(
+        &s.db,
+        Job::new(pdf::JOB_ALL, serde_json::json!({})).dedupe(pdf::JOB_ALL),
+    )
+    .await
+    {
+        return gate::internal(e);
+    }
+    gate::see_other("/admin/reports/inaccessible-pdfs?done=check")
+}
+
+// ---- R09 Pages with accessibility issues ------------------------------------------------------
+
+pub struct IssueRow {
+    pub title: String,
+    pub href: String,
+    pub type_label: String,
+    pub issues: i64,
+    pub what: String,
+    pub blocks: bool,
+    pub editor: String,
+    pub visits: String,
+}
+
+#[derive(Template)]
+#[template(path = "admin/reports/pages.html")]
+struct PagesPage {
+    shell: Shell,
+    chips: Vec<Chip>,
+    rows: Vec<IssueRow>,
+    pages: i64,
+    issues: i64,
+    blocking: i64,
+    published: i64,
+    shown: usize,
+    total_shown: i64,
+    scan_note: String,
+    can_scan: bool,
+    notice: String,
+}
+
+type PageDbRow = (Uuid, String, String, i32, Uuid, bool, String, i64);
+
+async fn page_rows(
+    s: &AppState,
+    me: uuid::Uuid,
+    show: &str,
+    limit: i64,
+) -> Result<(Vec<PageDbRow>, (i64, i64, i64, i64, i64), i64), sqlx::Error> {
+    let filter = match show {
+        "blocks" => "AND c.blocks",
+        "harder" => "AND NOT c.blocks",
+        "mine" => "AND (i.created_by = $2 OR i.updated_by = $2)",
+        _ => "",
+    };
+    let sql = format!(
+        "WITH c AS (
+             SELECT pc.item_id, pc.problems,
+                    EXISTS (SELECT 1 FROM a11y_issue a WHERE a.item_id = pc.item_id AND a.severity = 'error') AS blocks
+               FROM a11y_page_check pc WHERE pc.problems > 0)
+         SELECT i.id, i.title, coalesce(t.label, i.type), c.problems, i.updated_by, c.blocks,
+                coalesce((SELECT string_agg(x.title, '. ') FROM (
+                    SELECT DISTINCT ON (a.title) a.title, a.n FROM a11y_issue a
+                     WHERE a.item_id = i.id ORDER BY a.title, a.n) x), ''),
+                coalesce(v.visits_30d, 0)
+           FROM c JOIN content_item i ON i.id = c.item_id
+           LEFT JOIN content_type t ON t.machine_name = i.type
+           LEFT JOIN page_visits v ON v.path = i.path
+          WHERE i.trashed_at IS NULL {filter} AND $2::uuid IS NOT NULL
+          ORDER BY c.blocks DESC, c.problems * ln(coalesce(v.visits_30d, 0) + 2.718) DESC, i.title, i.id
+          LIMIT $1"
+    );
+    tokio::try_join!(
+        crate::timing::db(
+            sqlx::query_as::<_, PageDbRow>(&sql)
+                .bind(limit)
+                .bind(me)
+                .fetch_all(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(
+                "SELECT count(*) FILTER (WHERE pc.problems > 0),
+                        coalesce(sum(pc.problems), 0)::bigint,
+                        count(*) FILTER (WHERE pc.problems > 0 AND EXISTS (
+                            SELECT 1 FROM a11y_issue a WHERE a.item_id = pc.item_id AND a.severity = 'error')),
+                        count(*) FILTER (WHERE pc.problems > 0 AND EXISTS (
+                            SELECT 1 FROM content_item i WHERE i.id = pc.item_id
+                               AND (i.created_by = $1 OR i.updated_by = $1))),
+                        (SELECT count(*) FROM axe_scan)
+                   FROM a11y_page_check pc",
+            )
+            .bind(me)
+            .fetch_one(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT coalesce(sum(n), 0)::bigint FROM content_status_count WHERE bucket = 'published'"
+            )
+            .fetch_one(&s.db)
+        ),
+    )
+}
+
+pub async fn pages(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(f): Query<FilterQ>,
+) -> Response {
+    let shell = match shell(&s, &me, "Pages with accessibility issues").await {
+        Ok(sh) => sh,
+        Err(r) => return r,
+    };
+    let (rows, (pages, issues, blocking, mine, scanned), published) =
+        match page_rows(&s, me.id, &f.show, 50).await {
+            Ok(v) => v,
+            Err(e) => return gate::internal(e),
+        };
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.4).collect();
+    let names = match fmt::Names::load(&s.db, &ids).await {
+        Ok(n) => n,
+        Err(e) => return gate::internal(e),
+    };
+    let show = match f.show.as_str() {
+        "blocks" | "harder" | "mine" => f.show.as_str(),
+        _ => "",
+    };
+    let chip = |label: &str, key: &str, n: i64| {
+        Chip::new(
+            label,
+            &fmt::num(n),
+            &if key.is_empty() {
+                "/admin/reports/pages-with-accessibility-issues".to_string()
+            } else {
+                format!("/admin/reports/pages-with-accessibility-issues?show={key}")
+            },
+            show == key,
+        )
+    };
+    let total_shown = match show {
+        "blocks" => blocking,
+        "harder" => pages - blocking,
+        "mine" => mine,
+        _ => pages,
+    };
+    let shown = rows.len();
+    let axe = crate::checks::axe::setup().and_then(|s| s.missing());
+    gate::render(&PagesPage {
+        shell,
+        chips: vec![
+            chip("All", "", pages),
+            chip("Blocks some visitors", "blocks", blocking),
+            chip("Harder to use", "harder", pages - blocking),
+            chip("Mine", "mine", mine),
+        ],
+        rows: rows
+            .into_iter()
+            .map(
+                |(id, title, type_label, problems, editor, blocks, what, visits)| IssueRow {
+                    title: untitled(&title),
+                    href: format!("/admin/content/{id}/edit"),
+                    type_label,
+                    issues: problems as i64,
+                    what,
+                    blocks,
+                    editor: names.name(editor),
+                    visits: fmt::num(visits),
+                },
+            )
+            .collect(),
+        pages,
+        issues,
+        blocking,
+        published,
+        shown,
+        total_shown,
+        scan_note: match axe {
+            None => format!(
+                "Pages are checked on every save, and axe-core scans published pages nightly in a browser ({} scanned so far).",
+                fmt::num(scanned)
+            ),
+            Some(why) => {
+                format!("Pages are checked on every save. The nightly browser scan is off: {why}")
+            }
+        },
+        can_scan: me.can(permissions::CONTENT_EDIT) && axe.is_none(),
+        notice: if f.done == "scan" {
+            "The browser scan is running. Reload in a few minutes to see what it found.".into()
+        } else {
+            String::new()
+        },
+    })
+}
+
+pub async fn pages_csv(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(f): Query<FilterQ>,
+) -> Response {
+    if let Err(r) = gate::require(&s, &me, permissions::REPORTS_VIEW, "Reports").await {
+        return r;
+    }
+    let (rows, ..) = match page_rows(&s, me.id, &f.show, 5000).await {
+        Ok(v) => v,
+        Err(e) => return gate::internal(e),
+    };
+    let mut out = String::from("Page,Type,Issues,What is wrong,Result,Visits in 30 days\n");
+    for (_, title, type_label, problems, _, blocks, what, visits) in rows {
+        out.push_str(&format!(
+            "{},{},{},{},{},{}\n",
+            csv(&untitled(&title)),
+            csv(&type_label),
+            problems,
+            csv(&what),
+            if blocks {
+                "Blocks some visitors"
+            } else {
+                "Harder to use"
+            },
+            visits
+        ));
+    }
+    csv_response("pages-with-accessibility-issues.csv", out)
+}
+
+pub async fn scan_pages(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &s) {
+        return r;
+    }
+    if let Err(r) = gate::require(&s, &me, permissions::CONTENT_EDIT, "Accessibility").await {
+        return r;
+    }
+    if let Err(e) = jobs::enqueue(
+        &s.db,
+        Job::new(crate::checks::axe::JOB_ALL, serde_json::json!({}))
+            .dedupe(crate::checks::axe::JOB_ALL),
+    )
+    .await
+    {
+        return gate::internal(e);
+    }
+    gate::see_other("/admin/reports/pages-with-accessibility-issues?done=scan")
+}

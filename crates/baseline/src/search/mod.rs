@@ -1,0 +1,639 @@
+//! Search: content, people, settings and actions from one box (H02), and the content index
+//! behind it (T05).
+//!
+//! # Interface
+//!
+//! - [`everything`]: what the ⌘K box and `/admin/search` show, grouped: content, people and
+//!   agents, settings pages, actions. A few of each.
+//! - [`content`]: content only, ranked and paged (the "Search all content" page and the
+//!   `search.content` operation).
+//! - [`sync`] keeps [`search_doc`](index) current (a job every minute, and after T05 changes);
+//!   [`rebuild`] starts again from nothing.
+//!
+//! # How content is found
+//!
+//! Postgres full-text search (English stemming, every word as a prefix, so "perm" finds
+//! "permit") over each item's title and latest revision, the title weighted above the body;
+//! when that finds little, titles by trigram similarity (so "permt" does too). Synonyms from T05 widen the query ("dump" also
+//! finds "transfer station"); pinned results come first. Only a few hundred candidates are
+//! ranked, so a common word costs the same as a rare one.
+pub mod index;
+
+use crate::auth::{CurrentPrincipal, permissions};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+pub use index::{SYNC_JOB, handlers, rebuild, sync};
+
+/// What a hit is, for its icon and group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Content,
+    Person,
+    Agent,
+    Setting,
+    Action,
+}
+
+/// One result line.
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub kind: Kind,
+    pub title: String,
+    /// At the right: "Service, Draft", "Agent", "Settings, Email".
+    pub meta: String,
+    pub href: String,
+    /// Lucide icon.
+    pub icon: &'static str,
+    /// An action that is a form post (creating something), not a link.
+    pub post: bool,
+    /// Form fields for a post action.
+    pub fields: Vec<(String, String)>,
+}
+
+/// [`everything`]'s answer.
+#[derive(Clone, Debug, Default)]
+pub struct Results {
+    pub content: Vec<Hit>,
+    pub people: Vec<Hit>,
+    pub settings: Vec<Hit>,
+    pub actions: Vec<Hit>,
+}
+
+impl Results {
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty()
+            && self.people.is_empty()
+            && self.settings.is_empty()
+            && self.actions.is_empty()
+    }
+    pub fn len(&self) -> usize {
+        self.content.len() + self.people.len() + self.settings.len() + self.actions.len()
+    }
+}
+
+/// A content result from [`content`].
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct ContentHit {
+    pub id: Uuid,
+    pub title: String,
+    pub type_label: String,
+    pub status: String,
+    pub path: String,
+    pub pinned: bool,
+    pub score: f32,
+}
+
+/// Options for [`content`].
+#[derive(Clone, Debug)]
+pub struct ContentQuery<'a> {
+    pub q: &'a str,
+    /// Only what visitors can see (the public site search, agents' `search.content`).
+    pub published_only: bool,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// `%q%` for ILIKE, with the wildcards in `q` escaped.
+fn like(q: &str) -> String {
+    let mut s = String::with_capacity(q.len() + 2);
+    s.push('%');
+    for c in q.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            s.push('\\');
+        }
+        s.push(c);
+    }
+    s.push('%');
+    s
+}
+
+/// Normalises what was typed: trimmed, at most 100 characters.
+pub fn clean(q: &str) -> String {
+    q.trim().chars().take(100).collect()
+}
+
+/// Lower-case words of `s` (letters and digits).
+fn tokens(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .take(12)
+        .collect()
+}
+
+/// The `to_tsquery` text: every word typed, each as a prefix (so "perm" finds "permit"), or
+/// any synonym as a phrase. `transfer` and `transfer station`:
+/// `(transfer:*) | (transfer <-> station)`.
+pub fn tsquery_text(q: &str, also: &[String]) -> String {
+    let mut parts = Vec::new();
+    let main = tokens(q);
+    if !main.is_empty() {
+        parts.push(
+            main.iter()
+                .map(|w| format!("{w}:*"))
+                .collect::<Vec<_>>()
+                .join(" & "),
+        );
+    }
+    for a in also {
+        let t = tokens(a);
+        if !t.is_empty() {
+            parts.push(t.join(" <-> "));
+        }
+    }
+    parts
+        .into_iter()
+        .map(|p| format!("({p})"))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// The query widened by synonyms, and the pinned items for it.
+async fn widen(db: &PgPool, q: &str) -> sqlx::Result<(String, Vec<Uuid>)> {
+    let lower = q.to_lowercase();
+    let (also, pins): (Vec<String>, Vec<Uuid>) = tokio::try_join!(
+        crate::timing::db(
+            sqlx::query_scalar(
+                "SELECT also FROM search_synonym WHERE term = $1
+                 UNION SELECT term FROM search_synonym WHERE lower(also) = $1 LIMIT 10",
+            )
+            .bind(&lower)
+            .fetch_all(db),
+        ),
+        crate::timing::db(
+            sqlx::query_scalar("SELECT item_id FROM search_pin WHERE term = $1")
+                .bind(&lower)
+                .fetch_all(db),
+        ),
+    )?;
+    Ok((tsquery_text(q, &also), pins))
+}
+
+/// At most this many candidates from each source are ranked (titles, full text).
+const CANDIDATES: i64 = 200;
+
+type Row = (Uuid, String, String, String, String, bool, f32, i64);
+
+/// Content matching `q`, best first, and how many matched (at most 400: the rest are not
+/// ranked).
+///
+/// Candidates: up to 200 items whose title or words match every word typed, the last as a
+/// prefix (full text, GIN-indexed), and the pinned items. Only those are ranked (title matches
+/// weigh most), so a word on every page costs the same as a rare one. When that finds fewer
+/// than three, titles are tried again by trigram similarity, for typos ("permt").
+pub async fn content(db: &PgPool, cq: &ContentQuery<'_>) -> sqlx::Result<(Vec<ContentHit>, i64)> {
+    let q = clean(cq.q);
+    if q.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let mut rows = ranked(db, &q, cq).await?;
+    if rows.len() < 3 && cq.offset == 0 && q.chars().count() >= 3 {
+        let more = fuzzy(db, &q, cq, &rows).await?;
+        rows.extend(more);
+    }
+    let total = rows.first().map_or(0, |r| r.7.max(rows.len() as i64));
+    Ok((
+        rows.into_iter()
+            .map(
+                |(id, title, type_label, status, path, pinned, score, _)| ContentHit {
+                    id,
+                    title,
+                    type_label,
+                    status,
+                    path,
+                    pinned,
+                    score,
+                },
+            )
+            .collect(),
+        total,
+    ))
+}
+
+async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec<Row>> {
+    let (tsq, pins) = widen(db, q).await?;
+    let sql = "WITH tq AS (SELECT CASE WHEN $2 = '' THEN NULL ELSE to_tsquery('english', $2) END AS tq),
+         f AS (SELECT d.item_id AS id, (1 + ts_rank(d.tsv, tq.tq))::real AS s
+                 FROM (SELECT item_id, tsv FROM search_doc, tq WHERE tsv @@ tq.tq LIMIT $8) d, tq),
+         p AS (SELECT unnest($4::uuid[]) AS id, 100::real AS s),
+         c AS (SELECT id, sum(s)::real AS s FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id)
+         SELECT i.id, i.title, coalesce(ct.label, i.type), i.status, i.path,
+                i.id = ANY($4), c.s, count(*) OVER ()
+           FROM c JOIN content_item i ON i.id = c.id
+           LEFT JOIN content_type ct ON ct.machine_name = i.type
+          WHERE i.trashed_at IS NULL AND (NOT $5 OR i.published_revision_id IS NOT NULL)
+            AND $3 <> ''
+          ORDER BY c.s DESC, length(i.title), i.title, i.id
+          LIMIT $6 OFFSET $7";
+    crate::timing::db(
+        sqlx::query_as(sql)
+            .bind(q)
+            .bind(&tsq)
+            .bind(like(q))
+            .bind(&pins)
+            .bind(cq.published_only)
+            .bind(cq.limit)
+            .bind(cq.offset)
+            .bind(CANDIDATES)
+            .fetch_all(db),
+    )
+    .await
+}
+
+/// For typos: each word typed that no title uses, swapped for the most similar word that one
+/// does (`search_word`, trigram-indexed). `None` when nothing changes.
+async fn corrected(db: &PgPool, q: &str) -> sqlx::Result<Option<String>> {
+    let words = tokens(q);
+    if words.is_empty() {
+        return Ok(None);
+    }
+    let best: Vec<(String, Option<String>)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT w, (SELECT s.word FROM search_word s WHERE s.word % w AND s.word <> w
+                         ORDER BY similarity(s.word, w) DESC, s.word LIMIT 1)
+               FROM unnest($1::text[]) AS u(w)
+              WHERE NOT EXISTS (SELECT 1 FROM search_word s WHERE s.word = u.w)",
+        )
+        .bind(&words)
+        .fetch_all(db),
+    )
+    .await?;
+    if best.iter().all(|(_, b)| b.is_none()) {
+        return Ok(None);
+    }
+    let fixed: Vec<String> = words
+        .iter()
+        .map(|w| {
+            best.iter()
+                .find(|(x, _)| x == w)
+                .and_then(|(_, b)| b.clone())
+                .unwrap_or_else(|| w.clone())
+        })
+        .collect();
+    Ok(Some(fixed.join(" ")))
+}
+
+/// [`content`] again with the typos corrected, for what the first try did not find.
+async fn fuzzy(
+    db: &PgPool,
+    q: &str,
+    cq: &ContentQuery<'_>,
+    have: &[Row],
+) -> sqlx::Result<Vec<Row>> {
+    let Some(fixed) = corrected(db, q).await? else {
+        return Ok(Vec::new());
+    };
+    let rows = ranked(db, &fixed, cq).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| !have.iter().any(|h| h.0 == r.0))
+        .take(cq.limit as usize - have.len().min(cq.limit as usize))
+        .collect())
+}
+
+/// Settings pages and other places, with words people might type for them.
+const PLACES: &[(&str, &str, &str, &str)] = &[
+    // (title, meta, href, extra words)
+    (
+        "Site basics",
+        "Settings",
+        "/admin/settings",
+        "name address time zone home page language visibility icon",
+    ),
+    (
+        "Text formats",
+        "Settings",
+        "/admin/settings/text-formats",
+        "formatting headings bold italic links lists quotes html",
+    ),
+    (
+        "Image sizes",
+        "Settings",
+        "/admin/settings/image-sizes",
+        "crops thumbnails derivatives pictures",
+    ),
+    (
+        "Search",
+        "Settings",
+        "/admin/settings/search",
+        "synonyms pinned results index rebuild",
+    ),
+    (
+        "Speed and cache",
+        "Settings",
+        "/admin/settings/speed-and-cache",
+        "cdn purge clear cache performance",
+    ),
+    (
+        "Email",
+        "Settings",
+        "/admin/settings/email",
+        "sender smtp mail test templates",
+    ),
+    (
+        "Invitation email",
+        "Settings, Email",
+        "/admin/settings/email#templates",
+        "invite template",
+    ),
+    (
+        "Reset access email",
+        "Settings, Email",
+        "/admin/settings/email#templates",
+        "password passkey template",
+    ),
+    (
+        "Review request email",
+        "Settings, Email",
+        "/admin/settings/email#templates",
+        "review template",
+    ),
+    (
+        "Form submission email",
+        "Settings, Email",
+        "/admin/settings/email#templates",
+        "form template",
+    ),
+    (
+        "Single sign-on",
+        "Settings",
+        "/admin/settings/single-sign-on",
+        "sso oidc saml entra okta google",
+    ),
+    (
+        "MCP and API",
+        "Settings",
+        "/admin/settings/mcp-and-api",
+        "agents tokens tools rate limit model context protocol",
+    ),
+    (
+        "Privacy and retention",
+        "Settings",
+        "/admin/settings/privacy-and-retention",
+        "logs gdpr delete export cookies analytics revisions trash",
+    ),
+    (
+        "Site status",
+        "Reports",
+        "/admin/reports",
+        "health version checks speed ttfb slow",
+    ),
+    (
+        "Activity log",
+        "Reports",
+        "/admin/reports/activity-log",
+        "errors events system log",
+    ),
+    (
+        "Broken links",
+        "Reports",
+        "/admin/reports/broken-links",
+        "links 404 link checker",
+    ),
+    (
+        "Accessibility checks",
+        "Reports",
+        "/admin/reports/accessibility",
+        "a11y wcag alt text",
+    ),
+    (
+        "Inaccessible PDFs",
+        "Reports",
+        "/admin/reports/inaccessible-pdfs",
+        "pdf documents tags",
+    ),
+    (
+        "Pages with accessibility issues",
+        "Reports",
+        "/admin/reports/pages-with-accessibility-issues",
+        "a11y wcag pages",
+    ),
+    (
+        "Not found",
+        "Reports",
+        "/admin/reports/not-found",
+        "404 redirects missing pages",
+    ),
+    (
+        "Notifications",
+        "Home",
+        "/admin/notifications",
+        "inbox mentions reviews",
+    ),
+    (
+        "Addresses and redirects",
+        "Structure",
+        "/admin/structure/addresses",
+        "redirects urls paths",
+    ),
+    (
+        "Content types",
+        "Structure",
+        "/admin/structure",
+        "types fields",
+    ),
+    (
+        "Media library",
+        "Media",
+        "/admin/media",
+        "images files pictures documents",
+    ),
+    (
+        "My account",
+        "Account",
+        "/admin/account",
+        "password passkey profile sign out",
+    ),
+];
+
+fn matches(hay: &str, q: &str) -> bool {
+    let hay = hay.to_lowercase();
+    q.to_lowercase().split_whitespace().all(|w| {
+        hay.split(|c: char| !c.is_alphanumeric())
+            .any(|h| h.starts_with(w))
+    })
+}
+
+/// Settings pages and other places matching `q`.
+pub fn places(q: &str, me: &CurrentPrincipal) -> Vec<Hit> {
+    PLACES
+        .iter()
+        .filter(|(title, meta, _, words)| {
+            (!meta.starts_with("Settings") || me.can(permissions::SETTINGS_CHANGE))
+                && (!meta.starts_with("Reports") || me.can(permissions::REPORTS_VIEW))
+                && matches(&format!("{title} {words}"), q)
+        })
+        .take(4)
+        .map(|(title, meta, href, _)| Hit {
+            kind: Kind::Setting,
+            title: (*title).into(),
+            meta: (*meta).into(),
+            href: (*href).into(),
+            icon: if meta.contains("Email") {
+                "mail"
+            } else if meta.starts_with("Reports") {
+                "chart-column"
+            } else {
+                "settings"
+            },
+            post: false,
+            fields: Vec::new(),
+        })
+        .collect()
+}
+
+/// Content, people, settings and actions for the ⌘K box. Each group's few best.
+pub async fn everything(db: &PgPool, q: &str, me: &CurrentPrincipal) -> sqlx::Result<Results> {
+    let q = clean(q);
+    if q.is_empty() {
+        return Ok(Results::default());
+    }
+    let see_content = me.can(permissions::CONTENT_VIEW);
+    let see_people = me.can(permissions::PEOPLE_VIEW);
+    let cq = ContentQuery {
+        q: &q,
+        published_only: false,
+        limit: 5,
+        offset: 0,
+    };
+    let lk = like(&q);
+    let (content, people, types) = tokio::try_join!(
+        async {
+            if see_content {
+                content(db, &cq).await
+            } else {
+                Ok((Vec::new(), 0))
+            }
+        },
+        async {
+            if !see_people {
+                return Ok(Vec::new());
+            }
+            crate::timing::db(
+                sqlx::query_as::<_, (Uuid, String, String, bool)>(
+                    "(SELECT id, CASE WHEN name = '' THEN email ELSE name END, email, false
+                        FROM person
+                       WHERE status <> 'suspended' AND email NOT LIKE '%.invalid'
+                         AND ((name || ' ' || email) ILIKE $2 ESCAPE '\\' OR (name || ' ' || email) % $1)
+                       ORDER BY word_similarity($1, name || ' ' || email) DESC, name LIMIT 3)
+                     UNION ALL
+                     (SELECT id, name, '', true FROM agent
+                       WHERE status = 'active' AND (name ILIKE $2 ESCAPE '\\' OR name % $1)
+                       ORDER BY word_similarity($1, name) DESC, name LIMIT 2)",
+                )
+                .bind(&q)
+                .bind(&lk)
+                .fetch_all(db),
+            )
+            .await
+        },
+        async {
+            crate::timing::db(
+                sqlx::query_as::<_, (String, String)>(
+                    "SELECT machine_name, label FROM content_type ORDER BY label",
+                )
+                .fetch_all(db),
+            )
+            .await
+        },
+    )?;
+    let mut r = Results {
+        content: content
+            .0
+            .into_iter()
+            .map(|h| Hit {
+                kind: Kind::Content,
+                meta: format!(
+                    "{}, {}",
+                    h.type_label,
+                    crate::admin::content::fmt::status_label(&h.status)
+                ),
+                href: format!("/admin/content/{}", h.id),
+                title: if h.title.trim().is_empty() {
+                    "Untitled".into()
+                } else {
+                    h.title
+                },
+                icon: "file-text",
+                post: false,
+                fields: Vec::new(),
+            })
+            .collect(),
+        people: people
+            .into_iter()
+            .map(|(id, name, email, agent)| Hit {
+                kind: if agent { Kind::Agent } else { Kind::Person },
+                title: name,
+                meta: if agent { "Agent".into() } else { email },
+                href: if agent {
+                    format!("/admin/people/agents/{id}")
+                } else {
+                    format!("/admin/people/{id}")
+                },
+                icon: if agent { "bot" } else { "user" },
+                post: false,
+                fields: Vec::new(),
+            })
+            .collect(),
+        settings: places(&q, me),
+        actions: Vec::new(),
+    };
+    if me.can(permissions::CONTENT_EDIT) && !types.is_empty() {
+        // "New service called permit": the type the words name, else the first type.
+        let lower = q.to_lowercase();
+        let named = types
+            .iter()
+            .find(|(m, l)| lower.contains(&l.to_lowercase()) || lower.contains(m.as_str()));
+        let (machine, label) = named.unwrap_or(&types[0]);
+        r.actions.push(Hit {
+            kind: Kind::Action,
+            title: format!("New {} called {q}", label.to_lowercase()),
+            meta: String::new(),
+            href: format!("/admin/content/new/{machine}"),
+            icon: "plus",
+            post: true,
+            fields: vec![("title".into(), q.clone())],
+        });
+    }
+    if see_content {
+        r.actions.push(Hit {
+            kind: Kind::Action,
+            title: format!("Search all content for {q}"),
+            meta: String::new(),
+            href: format!("/admin/search?in=content&q={}", crate::admin::gate::enc(&q)),
+            icon: "search",
+            post: false,
+            fields: Vec::new(),
+        });
+    }
+    Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tsquery_words_are_prefixes_and_synonyms_phrases() {
+        assert_eq!(tsquery_text("Perm", &[]), "(perm:*)");
+        assert_eq!(
+            tsquery_text("dump hours!", &["transfer station".into()]),
+            "(dump:* & hours:*) | (transfer <-> station)"
+        );
+        assert_eq!(tsquery_text("'&|!", &[]), "");
+    }
+
+    #[test]
+    fn like_escapes_wildcards() {
+        assert_eq!(like("50%_off"), "%50\\%\\_off%");
+    }
+
+    #[test]
+    fn place_words_match_by_prefix() {
+        assert!(matches("Email sender smtp", "smt"));
+        assert!(!matches("Speed and cache cdn purge", "clear cache"));
+        assert!(matches("Speed and cache cdn purge clear", "clear cache"));
+        assert!(!matches("Email", "mail"));
+    }
+}
