@@ -28,7 +28,7 @@
       {% call ui::fld_inp("email", "Email", value = email, error = error_email, itype = "email", autocomplete = "off") %}
       <fieldset class="pp-chipset">
         <legend class="lbl-text">Roles</legend>
-        {%- if !sso_note.is_empty() %}<p class="help">{{ sso_note }} <a href="/admin/people/role-mapping">Role mapping</a></p>{% endif %}
+        {%- if !sso_note.is_empty() %}<p class="help">{{ sso_note }} Change {% if grants.len() > 1 %}them{% else %}it{% endif %} in <a href="/admin/people/role-mapping">Role mapping</a>.</p>{% endif %}
         <ul class="pp-chips-list">
           {%- for g in grants %}
           <li class="pp-chip">{% if !g.sso %}<input type="hidden" name="role" value="{{ g.id }}">{% endif %}<span>{{ g.name }}</span>{% if g.sso %}<span class="pp-chip-note">single sign-on</span>{% else %}<button class="pp-chip-x" type="submit" name="remove_role" value="{{ g.id }}" aria-label="Remove the role {{ g.name }}">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}</button>{% endif %}</li>

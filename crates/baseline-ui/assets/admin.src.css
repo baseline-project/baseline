@@ -1104,6 +1104,8 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-role-lead { margin: 0 0 28px; font-size: var(--text-lg); font-weight: 800; line-height: 1.4; max-width: 60rem; }
 .pp-group { display: flex; flex-direction: column; margin: 0 0 12px; padding: 12px 0 0; border: 0; border-top: var(--rule); min-width: 0; }
 .pp-group-title { padding: 0; margin-bottom: 6px; font-size: var(--text-xl); font-weight: 800; letter-spacing: var(--tracking-head); }
+.pp-group > legend, fieldset.pp-step > legend { float: left; width: 100%; }
+.pp-group > legend + *, fieldset.pp-step > legend + * { clear: both; }
 .pp-perm { display: flex; align-items: flex-start; gap: 12px; min-height: 52px; padding: 13px 0; border-bottom: var(--divider); cursor: pointer; }
 .pp-perm .checkbox { margin-top: 1px; }
 .pp-perm-text { display: flex; flex-direction: column; gap: 2px; }
@@ -1142,7 +1144,7 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-step-title, legend.pp-step-title { display: flex; align-items: baseline; gap: 16px; margin: 0; padding: 0; font-size: var(--text-xl); font-weight: 800; letter-spacing: var(--tracking-head); }
 .pp-step-n { min-width: 20px; font-size: 1.75rem; }
 .pp-step-body { display: flex; flex-direction: column; gap: 22px; margin: 0; padding: 0 0 8px; border: 0; min-width: 0; }
-.pp-cards { gap: 10px; }
+.pp-cards { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .pp-cards > legend { margin-bottom: 10px; }
 .pp-card { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border: var(--border); cursor: pointer; }
 .pp-card:has(.radio:checked) { background: var(--color-soft); box-shadow: inset 0 0 0 2px var(--color-black); }
@@ -1263,6 +1265,7 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
   .pp-wait { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
   .pp-agents td { height: 76px; }
   .pp-agents .pp-person { width: 24%; }
+  .pp-agents .pp-a-when { white-space: nowrap; }
   .pp-factrow { display: flex; flex-wrap: wrap; gap: 20px 56px; }
   .pp-calls .pp-k-item { font-size: var(--text-base); }
   .pp-calls td { height: 64px; }

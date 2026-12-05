@@ -656,7 +656,7 @@ const AGENT_SELECT: &str = "SELECT a.id, a.name, a.description, a.connects_as, a
                       WHERE t.agent_id = a.id AND t.revoked_at IS NULL
                       ORDER BY t.expires_at DESC LIMIT 1) lt ON true
   LEFT JOIN LATERAL (SELECT tool, result, at, target_type, target_id FROM agent_call c
-                      WHERE c.agent_id = a.id ORDER BY c.id DESC LIMIT 1) lc ON true";
+                      WHERE c.agent_id = a.id ORDER BY c.agent_id, c.id DESC LIMIT 1) lc ON true";
 
 /// "What it may do" (P08, P09), from its permissions and policy.
 pub(crate) fn may_do(perms: &[String], policy: Policy) -> Vec<Value> {
@@ -1000,11 +1000,19 @@ async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
            FROM agent_call c
            LEFT JOIN agent a ON a.id = c.agent_id
            LEFT JOIN person pe ON pe.id = c.approved_by
-          {} ORDER BY c.id DESC LIMIT ${n}",
+          {} ORDER BY {}c.id DESC LIMIT ${n}",
         if filters.is_empty() {
             String::new()
         } else {
             format!("WHERE {}", filters.join(" AND "))
+        },
+        // With one filter, order by its index's columns, so the planner walks that index
+        // (an agent with few calls would otherwise scan the whole table by id).
+        match (q.agent.is_some(), q.tool.is_some(), q.result.is_some()) {
+            (true, false, false) => "c.agent_id, ",
+            (false, true, false) => "c.tool, ",
+            (false, false, true) => "c.result, ",
+            _ => "",
         }
     );
     let mut query = sqlx::query_as::<_, CallRow>(&sql);

@@ -11,6 +11,18 @@ use uuid::Uuid;
 
 pub struct People;
 
+/// name, connects as, description, policy, role, departments, content types, actions per hour.
+type AgentSeed = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Uuid,
+    &'static [&'static str],
+    &'static [&'static str],
+    i32,
+);
+
 /// The single sign-on provider seeded people sign in with.
 pub const PROVIDER_ID: Uuid = Uuid::from_u128(0x01938a00_0000_7000_8000_00000000a440);
 
@@ -270,7 +282,7 @@ impl Seeder for People {
             }
 
             // Agents: principals with a role and a policy.
-            let agents: [(&str, &str, &str, &str, Uuid, &[&str], &[&str], i32); 4] = [
+            let agents: [AgentSeed; 4] = [
                 (
                     "Permit Desk agent",
                     "Claude, over MCP",

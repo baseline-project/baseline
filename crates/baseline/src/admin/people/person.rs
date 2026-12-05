@@ -426,9 +426,9 @@ async fn render(
             .collect(),
         sso_note: match sso.as_slice() {
             [] => String::new(),
-            [one] => format!("{one} comes from single sign-on groups. Change it in Role mapping."),
+            [one] => format!("{one} comes from single sign-on groups."),
             many => format!(
-                "{} come from single sign-on groups. Change them in Role mapping.",
+                "{} come from single sign-on groups.",
                 fmt::and_list(&many.iter().map(|s| (*s).clone()).collect::<Vec<_>>())
             ),
         },

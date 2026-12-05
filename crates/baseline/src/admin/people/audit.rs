@@ -226,6 +226,7 @@ impl Row {
                 "person" | "principal" => "A removed person".into(),
                 "agent" => "A removed agent".into(),
                 "passkey" => "A passkey".into(),
+                "redirect" => "A redirect".into(),
                 _ => self.target_id.clone(),
             },
         }
@@ -778,13 +779,12 @@ async fn page(
         if let Some(c) = actions.iter().find(|c| c.selected && !c.value.is_empty()) {
             parts.push(c.label.clone());
         }
-        match f.days() {
-            Some(d) => parts.push(format!(
+        if let Some(d) = f.days() {
+            parts.push(format!(
                 "{} to {}",
                 clock.day(Utc::now() - Duration::days(d)),
                 clock.day(Utc::now())
-            )),
-            None => {}
+            ));
         }
         if parts.is_empty() {
             "Everything, newest first".into()

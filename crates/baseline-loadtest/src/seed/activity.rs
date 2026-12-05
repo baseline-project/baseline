@@ -12,6 +12,24 @@ use uuid::Uuid;
 
 pub struct Activity;
 
+/// A seeded approval request: id, agent, operation, verb, method, uri, body, args, target,
+/// label, summary, note, preview.
+type Approval = (
+    Uuid,
+    Uuid,
+    &'static str,
+    &'static str,
+    &'static str,
+    String,
+    Option<Value>,
+    Value,
+    Option<Uuid>,
+    String,
+    String,
+    String,
+    Option<Value>,
+);
+
 /// The consent page's sample request (`/admin/agents/authorize?request=…`): expired.
 pub const OAUTH_REQUEST: Uuid = Uuid::from_u128(0x01938a00_0000_7000_8000_00000000a370);
 
@@ -126,21 +144,7 @@ impl Seeder for Activity {
             .fetch_all(&cx.db)
             .await?;
             let find = |id: Uuid| titles.iter().find(|t| t.0 == id).cloned();
-            let mut approvals: Vec<(
-                Uuid,
-                Uuid,
-                &str,
-                &str,
-                &str,
-                String,
-                Option<Value>,
-                Value,
-                Option<Uuid>,
-                String,
-                String,
-                String,
-                Option<Value>,
-            )> = Vec::new();
+            let mut approvals: Vec<Approval> = Vec::new();
             if let Some((id, title, kind, _)) = find(cx.id("content", 0)) {
                 let diff = json!({
                     "fields": [{"name": "title", "label": "Title", "kind": "text", "changed": false, "changes": 0}],
