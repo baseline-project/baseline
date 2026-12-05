@@ -588,7 +588,7 @@ pub async fn everything(db: &PgPool, q: &str, me: &CurrentPrincipal) -> sqlx::Re
         let (machine, label) = named.unwrap_or(&types[0]);
         r.actions.push(Hit {
             kind: Kind::Action,
-            title: format!("New {} called {q}", label.to_lowercase()),
+            title: format!("New {label} titled “{q}”"),
             meta: String::new(),
             href: format!("/admin/content/new/{machine}"),
             icon: "plus",

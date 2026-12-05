@@ -51,7 +51,7 @@
       '<input class="sx-input" type="text" role="combobox" aria-expanded="false" aria-controls="sx-list" aria-autocomplete="list" aria-label="Search content, people, settings and actions" placeholder="Search" autocomplete="off" spellcheck="false">' +
       '<button class="sx-close" type="button" aria-label="Close search"><span class="sx-close-word" aria-hidden="true">Close</span><kbd class="key" aria-hidden="true">esc</kbd></button></div>' +
       '<ul class="sx-list" id="sx-list" role="listbox" aria-label="Results"></ul>' +
-      '<div class="sx-foot" aria-hidden="true"><kbd class="key">↑</kbd><kbd class="key">↓</kbd><span>move</span><kbd class="key">↵</kbd><span>open</span><kbd class="key">esc</kbd><span>close</span><span class="sx-hint-m">Tap a result to open it</span></div></div>';
+      '<div class="sx-foot" aria-hidden="true"><span class="sx-keys"><kbd class="key">↑</kbd><kbd class="key">↓</kbd><span>move</span><kbd class="key">↵</kbd><span>open</span><kbd class="key">esc</kbd><span>close</span></span><span class="sx-hint-m">Tap a result to open it</span></div></div>';
     document.body.append(dlg);
     input = dlg.querySelector(".sx-input");
     list = dlg.querySelector(".sx-list");

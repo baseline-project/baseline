@@ -397,7 +397,14 @@ pub fn sort_label(sort: &str) -> &'static str {
 /// "News about Permits, newest first, 10 per page".
 pub fn describe(l: &Listing, ctx: &Context) -> String {
     let mut s = match &l.content_type {
-        Some(t) => ctx.type_label(t),
+        Some(t) => {
+            let label = ctx.type_label(t);
+            if label.ends_with('s') {
+                label
+            } else {
+                format!("{label}s")
+            }
+        }
         None => "All content".to_owned(),
     };
     let terms: Vec<String> = l
@@ -413,7 +420,13 @@ pub fn describe(l: &Listing, ctx: &Context) -> String {
         s.push_str(&format!(" about {}", terms.join(" and ")));
     }
     s.push_str(", ");
-    s.push_str(&sort_label(&l.sort).to_lowercase());
+    s.push_str(match l.sort.as_str() {
+        "oldest" => "oldest first",
+        "title" => "A to Z",
+        "title_desc" => "Z to A",
+        "updated" => "recently changed first",
+        _ => "newest first",
+    });
     s.push_str(&format!(", {} per page", l.per_page));
     s
 }
@@ -618,6 +631,9 @@ pub struct Results {
     pub columns: Vec<(String, String)>,
     pub rows: Vec<ResultRow>,
     pub total: i64,
+    /// Terms whose names the rows show (a page showing them depends on each).
+    #[serde(skip)]
+    pub term_ids: Vec<Uuid>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -865,6 +881,8 @@ async fn rows_to_results(
             }
         }
     }
+    term_ids.sort();
+    term_ids.dedup();
     let terms = taxonomy::names(conn, &term_ids).await?;
     let _ = site;
     let columns: Vec<(String, String)> = l
@@ -946,6 +964,7 @@ async fn rows_to_results(
         columns,
         rows: out,
         total,
+        term_ids,
     })
 }
 
@@ -1098,9 +1117,46 @@ pub async fn public_html(
         return Ok(String::new());
     };
     keys(&l, deps);
-    let per = limit.unwrap_or(l.per_page as i64);
-    let res = run(conn, site, &l, Status::Published, per, 0).await?;
-    Ok(list_html(&res, heading, heading_id))
+    let per = limit.unwrap_or(l.per_page as i64).max(1);
+    let page = i64::from(crate::theme::listing_page());
+    let res = run(conn, site, &l, Status::Published, per, (page - 1) * per).await?;
+    deps.extend(res.term_ids.iter().map(|t| format!("term:{t}")));
+    let mut html = list_html(&res, heading, heading_id);
+    let pages = (res.total + per - 1) / per;
+    if pages > 1 {
+        // Relative to the page itself; page 1 is the stored page (`?page=1` serves it).
+        let href = |n: i64| format!("?page={n}");
+        let what = if heading.is_empty() {
+            "this list"
+        } else {
+            heading
+        };
+        let mut nav = format!(
+            "<nav class=\"pager\" aria-label=\"More of {}\"><p>Page {page} of {pages}</p><ul>",
+            escape(what)
+        );
+        if page > 1 {
+            nav.push_str(&format!(
+                "<li><a href=\"{}\" rel=\"prev\">Previous<span class=\"sr-only\"> page of {}</span></a></li>",
+                href(page - 1),
+                escape(what)
+            ));
+        }
+        if page < pages {
+            nav.push_str(&format!(
+                "<li><a href=\"{}\" rel=\"next\">Next<span class=\"sr-only\"> page of {}</span></a></li>",
+                href(page + 1),
+                escape(what)
+            ));
+        }
+        nav.push_str("</ul></nav>\n");
+        // Inside the section, after the list.
+        match html.rfind("</section>") {
+            Some(at) => html.insert_str(at, &nav),
+            None => html.push_str(&nav),
+        }
+    }
+    Ok(html)
 }
 
 /// The list markup the default theme styles (`.listing`).

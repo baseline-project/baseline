@@ -41,6 +41,16 @@ use uuid::Uuid;
 
 pub use frame::{BlockView, FrameView};
 
+tokio::task_local! {
+    /// Which page of its listings a page is drawn at (`?page=N`); 1 when not set.
+    pub static LISTING_PAGE: u32;
+}
+
+/// The page of listings being drawn.
+pub fn listing_page() -> u32 {
+    LISTING_PAGE.try_with(|p| *p).unwrap_or(1)
+}
+
 /// A compiled-in theme.
 pub struct Theme {
     pub name: &'static str,
@@ -255,7 +265,14 @@ pub fn draw(parts: &PageParts<'_>, frame: &FrameView) -> Result<String> {
         site_name: parts.site_name,
         title: parts.title,
         description: parts.description,
-        canonical: format!("{}{}", parts.origin.trim_end_matches('/'), parts.path),
+        canonical: match listing_page() {
+            1 => format!("{}{}", parts.origin.trim_end_matches('/'), parts.path),
+            n => format!(
+                "{}{}?page={n}",
+                parts.origin.trim_end_matches('/'),
+                parts.path
+            ),
+        },
         css: css_href(),
         body: parts.body,
         home: parts.path == "/",

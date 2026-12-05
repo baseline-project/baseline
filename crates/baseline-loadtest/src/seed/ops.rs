@@ -65,7 +65,7 @@ const STEPS: &[(&str, &str)] = &[
         "activity_log",
         "INSERT INTO activity_log (at, level, source, message)
          SELECT now() - (g * interval '259 seconds'),
-                CASE WHEN g % 23 = 0 THEN 'failed' WHEN g % 7 = 0 THEN 'warning' ELSE 'info' END,
+                (ARRAY['info','warning','failed','info','warning','warning','warning','failed','info','info','info','info','failed'])[1 + g % 13],
                 (ARRAY['Publishing','Sign in','Email','Search','Link checker','PDF check','Accessibility scan',
                        'Media','Agents','Cache','Settings','Retention','Jobs'])[1 + g % 13],
                 CASE g % 13
@@ -73,7 +73,7 @@ const STEPS: &[(&str, &str)] = &[
                   WHEN 1 THEN 'Sign-in blocked after 5 tries for editor' || (g % 50) || '@reference.test.'
                   WHEN 2 THEN 'Email could not be sent to editor' || (g % 50) || '@reference.test: mailbox is full.'
                   WHEN 3 THEN 'Search index rebuilt. 9,800 pages in 38 seconds.'
-                  WHEN 4 THEN 'Link checker found ' || (g % 9) || ' broken links.'
+                  WHEN 4 THEN 'Link checker found ' || (1 + g % 9) || CASE WHEN g % 9 = 0 THEN ' broken link.' ELSE ' broken links.' END
                   WHEN 5 THEN 'PDF check read 412 files; 38 cannot be used by everyone.'
                   WHEN 6 THEN 'axe-core scanned 300 pages; 12 have problems.'
                   WHEN 7 THEN 'Image \"harbor-' || g || '.tiff\" could not be resized: file is damaged.'
@@ -91,7 +91,7 @@ const STEPS: &[(&str, &str)] = &[
                 (ARRAY['review','agent','check','mention'])[1 + g % 4],
                 CASE g % 4 WHEN 0 THEN 'Someone asked you to review ' || i.title
                            WHEN 1 THEN 'Permit Desk agent wants to publish ' || i.title
-                           WHEN 2 THEN 'Check failed: Link checker found ' || (1 + g % 5) || ' broken links'
+                           WHEN 2 THEN 'Check failed: Link checker found ' || (1 + g % 5) || CASE WHEN g % 5 = 0 THEN ' broken link' ELSE ' broken links' END
                            ELSE 'Someone mentioned you in ' || i.title END,
                 CASE g % 4 WHEN 2 THEN 'On ' || i.title || '.' ELSE 'Page.' END,
                 '/admin/content/' || i.id || '/edit',

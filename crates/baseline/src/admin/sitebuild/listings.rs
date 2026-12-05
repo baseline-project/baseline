@@ -98,6 +98,7 @@ struct Row {
     shows: String,
     used: String,
     items: String,
+    sub: String,
 }
 
 #[derive(Template)]
@@ -116,6 +117,11 @@ async fn list(State(s): State<AppState>, ed: Editor) -> PageResult {
     let rows = all
         .into_iter()
         .map(|l| Row {
+            sub: if l.used_on.is_empty() {
+                "Not on a page yet".to_owned()
+            } else {
+                format!("Used on {}", l.used_on.join(", "))
+            },
             href: href(&l.listing.machine_name),
             label: l.listing.label,
             shows: l.shows,
@@ -505,14 +511,8 @@ async fn render(
         let shown = i64::from(l.per_page).min(25);
         let res = svc::run(c, site, l, l.filters.status, shown, 0).await?;
         columns = res.columns.iter().map(|(_, lb)| lb.clone()).collect();
-        if l.filters.status == Status::Any {
-            columns.push("Status".into());
-        }
         for r in &res.rows {
-            let mut cells: Vec<String> = r.cells.iter().map(|c| c.text.clone()).collect();
-            if l.filters.status == Status::Any {
-                cells.push(crate::admin::content::fmt::status_label(&r.status).to_owned());
-            }
+            let cells: Vec<String> = r.cells.iter().map(|c| c.text.clone()).collect();
             let mut lines = Vec::new();
             for ((key, lb), cell) in res.columns.iter().zip(&r.cells) {
                 if key != "title" && !cell.text.is_empty() {
@@ -571,12 +571,7 @@ async fn render(
                     "",
                     l.filters.status == Status::Published,
                 ),
-                Choice::new(
-                    "any",
-                    "Any status (drafts too; visitors only ever see published)",
-                    "",
-                    l.filters.status == Status::Any,
-                ),
+                Choice::new("any", "Any status", "", l.filters.status == Status::Any),
             ],
             rules,
             new_rules,

@@ -71,8 +71,33 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// "Dec 1", or "Dec 1, 2025" in another year.
+static SITE_ZONE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Sets the zone every admin time is shown in (the site's, from Site basics). Called at start-up,
+/// once a minute and when Site basics saves.
+pub fn set_site_zone(name: &str) {
+    if let Ok(mut z) = SITE_ZONE.write() {
+        *z = Some(name.to_string());
+    }
+}
+
+/// The site's time zone name (`UTC` until set).
+pub fn site_zone_name() -> String {
+    SITE_ZONE
+        .read()
+        .ok()
+        .and_then(|z| z.clone())
+        .unwrap_or_else(|| "UTC".into())
+}
+
+/// `at` on the site's clock.
+fn here(at: DateTime<Utc>) -> chrono::NaiveDateTime {
+    local(at, &tz(&site_zone_name()))
+}
+
+/// "Dec 1", or "Dec 1, 2025" in another year, in the site's time zone.
 pub fn day(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let (at, now) = (here(at), here(now));
     let m = MONTHS[at.month0() as usize];
     if at.year() == now.year() {
         format!("{m} {}", at.day())
@@ -81,23 +106,27 @@ pub fn day(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
-/// "9:42 am"
+/// "9:42 am", in the site's time zone.
 pub fn clock(at: DateTime<Utc>) -> String {
-    let (pm, h) = at.hour12();
-    format!("{h}:{:02} {}", at.minute(), if pm { "pm" } else { "am" })
+    let (pm, h) = here(at).hour12();
+    format!(
+        "{h}:{:02} {}",
+        here(at).minute(),
+        if pm { "pm" } else { "am" }
+    )
 }
 
-/// For lists: "Just now", "12 min ago", "3 hr ago", "Yesterday", "Dec 1".
-/// TODO(sites): times are UTC until the site's time zone is applied.
+/// For lists: "Just now", "12 min ago", "3 hr ago", "Yesterday", "Dec 1" (site's time zone).
 pub fn ago(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let secs = (now - at).num_seconds();
+    let (d, today) = (here(at).date(), here(now).date());
     if secs < 60 {
         "Just now".into()
     } else if secs < 3600 {
         format!("{} min ago", secs / 60)
-    } else if secs < 86_400 && at.date_naive() == now.date_naive() {
+    } else if secs < 86_400 && d == today {
         format!("{} hr ago", secs / 3600)
-    } else if now.date_naive().pred_opt() == Some(at.date_naive()) {
+    } else if today.pred_opt() == Some(d) {
         "Yesterday".into()
     } else if secs < 86_400 {
         format!("{} hr ago", secs / 3600)
@@ -106,9 +135,19 @@ pub fn ago(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
-/// For revisions: "Today, 9:42 am", "Dec 2, 4:10 pm".
+/// True when `at` is today on the site's clock.
+pub fn is_today(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    here(at).date() == here(now).date()
+}
+
+/// True when `at` was yesterday on the site's clock.
+pub fn is_yesterday(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    here(now).date().pred_opt() == Some(here(at).date())
+}
+
+/// For revisions: "Today, 9:42 am", "Dec 2, 4:10 pm" (site's time zone).
 pub fn when(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    if at.date_naive() == now.date_naive() {
+    if is_today(at, now) {
         format!("Today, {}", clock(at))
     } else {
         format!("{}, {}", day(at, now), clock(at))

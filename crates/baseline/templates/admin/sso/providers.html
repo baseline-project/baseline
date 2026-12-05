@@ -69,11 +69,12 @@
         {% call ui::fld_inp("name", "Name", value = e.name, help = "Shown on the sign-in button.", error = e.errors.get("name"), required = true) %}
         {% call ui::fld_inp("vendor", "Made by", value = e.vendor, help = "Optional, shown under the name: Microsoft Entra ID, Okta…") %}
         {% call ui::fld_inp("issuer_url", "Issuer address", value = e.issuer_url, help = "Baseline reads the rest of the setup from this address.", itype = "url", mono = true, error = e.errors.get("issuer_url"), required = true) %}
-        <div class="grid-2 grid-bottom">
+        <div class="grid-2 grid-top">
           {% call ui::fld_inp("client_id", "Client ID", value = e.client_id, mono = true, error = e.errors.get("client_id"), required = true) %}
           <div class="fld">
-            <label class="lbl" for="client_secret"><span class="lbl-text">Client secret</span><span class="help" id="client_secret-help">Stored encrypted. Never shown again.{% if e.secret_set %} Leave empty to keep the saved one.{% endif %}</span></label>
+            <label class="lbl" for="client_secret"><span class="lbl-text">Client secret</span></label>
             <input class="inp inp-mono" id="client_secret" name="client_secret" type="password" value="{{ e.secret_typed }}" autocomplete="off" spellcheck="false"{% if e.secret_set %} placeholder="•••••••••••• ends in {{ e.secret_hint }}"{% endif %} aria-describedby="client_secret-help">
+            <p class="help" id="client_secret-help">Stored encrypted. Never shown again.{% if e.secret_set %} Leave empty to keep the saved one.{% endif %}</p>
           </div>
         </div>
         <div class="fld">

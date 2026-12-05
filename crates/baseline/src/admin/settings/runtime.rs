@@ -159,6 +159,14 @@ pub fn apply_mcp(m: &Mcp) {
 
 /// Reads every runtime setting from the database.
 pub async fn refresh(db: &PgPool) {
+    if let Ok(Some(z)) = sqlx::query_scalar::<_, String>(
+        "SELECT time_zone FROM site ORDER BY created_at, id LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await
+    {
+        crate::admin::content::fmt::set_site_zone(&z);
+    }
     apply_formats(&store::get::<Formats>(db).await);
     let cache_saved: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM site_setting WHERE key = 'cache')")

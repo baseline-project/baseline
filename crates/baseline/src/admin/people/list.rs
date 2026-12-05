@@ -71,6 +71,7 @@ struct ListPage {
     can_invite: bool,
     summary: String,
     pages: Vec<PageLink>,
+    prev_href: String,
     next_href: String,
 }
 
@@ -339,6 +340,11 @@ async fn page(
         can_invite: me.can(permissions::PEOPLE_INVITE),
         summary,
         pages,
+        prev_href: if page_n > 1 {
+            href_page(page_n - 1)
+        } else {
+            String::new()
+        },
         next_href: if page_n < pages_total {
             href_page(page_n + 1)
         } else {

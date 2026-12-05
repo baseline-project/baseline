@@ -68,7 +68,21 @@
     <section class="pp-step" aria-labelledby="step-limits">
       <h2 class="pp-step-title" id="step-limits"><span class="pp-step-n" aria-hidden="true">4</span>Limits</h2>
       <div class="pp-step-body">
-        {% call ui::fld_inp("departments", "Departments", value = departments, help = "Separate them with commas. Leave empty for every department its role allows.", autocomplete = "off") %}
+        <fieldset class="pp-chipset">
+          <legend class="lbl-text">Departments</legend>
+          <p class="help">Tick none for every department its role allows.</p>
+          {%- if !departments.is_empty() %}
+          <div class="pp-boxes">
+            {%- for (d, on) in departments %}
+            <label class="check" for="dep-{{ loop.index }}"><input class="checkbox" type="checkbox" id="dep-{{ loop.index }}" name="dep" value="{{ d }}"{% if on %} checked{% endif %}><span class="check-text"><span>{{ d }}</span></span></label>
+            {%- endfor %}
+          </div>
+          {%- endif %}
+          <div class="fld pp-narrow-wide">
+            <label class="lbl" for="dep_new"><span class="lbl-text pp-lbl-light">{% if departments.is_empty() %}A department{% else %}Another department{% endif %}</span><span class="help" id="dep_new-help">Only if it is not in the list.</span></label>
+            <input class="inp" id="dep_new" name="dep_new" autocomplete="off" aria-describedby="dep_new-help">
+          </div>
+        </fieldset>
         {%- if !types.is_empty() %}
         <fieldset class="pp-chipset">
           <legend class="lbl-text">Content types</legend>

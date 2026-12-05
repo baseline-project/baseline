@@ -4,7 +4,7 @@
 {%- import "admin/people/_ui.html" as pp -%}
 {% block title %}{% for r in requests %}{% if !r.decline_error.is_empty() %}Fix: {% endif %}{% endfor %}Waiting for approval{% endblock %}
 {% block main %}
-{% call ui::header("Waiting for approval", "users") %}
+{% call ui::header("Waiting for approval", "bot") %}
 {% call pp::notice(notice) %}
 {% call pp::notice(error, kind = "failed") %}
 {%- if !requests.is_empty() || filtered %}

@@ -4,12 +4,12 @@
 {% block main %}
 {% include "admin/sitebuild/_style.html" %}
 {% call ui::header_open(title, "network") %}
+  {% call ui::btn("Settings", icon = "settings", href = settings_href, variant = "outline") %}
   {% call ui::btn("Add term", icon = "plus", href = add_href) %}
 {% call ui::header_close() %}
 <div class="sb-meta">
   {% call ui::link("Taxonomies", back, icon = "arrow-left") %}
   <p>{{ meta }}</p>
-  {% call ui::link("Settings", base ~ "/settings") %}
 </div>
 {%- if saved %}<div class="sb-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
 {%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}

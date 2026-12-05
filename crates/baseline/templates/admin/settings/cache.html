@@ -5,18 +5,17 @@
 <form class="ts-form" method="post" action="/admin/settings/speed-and-cache">
   <section class="ts-sec" aria-labelledby="ts-vis">
     <h3 class="ts-h" id="ts-vis">Visitors</h3>
-    {% call ui::switch("enabled", "Cache pages for visitors", "enabled", checked = enabled, help = "A CDN in front of the site keeps a saved copy, so pages open faster.") %}
+    {% call ui::switch("enabled", "Cache pages for visitors", "enabled", checked = enabled, help = "A cache in front of the site keeps a saved copy, so pages open faster.") %}
     <div class="fld">
       <label class="lbl" for="ttl"><span class="lbl-text">Keep saved pages for</span><span class="help" id="ttl-help">Editing a page refreshes its copy straight away.</span></label>
       {% call ui::sel("ttl", "ttl", ttls.as_slice(), described = "ttl-help") %}
     </div>
-    <p class="help">Pages are sent with <span class="mono">Cache-Control: {{ header }}</span></p>
     <div class="ts-save">{% call ui::btn("Save") %}</div>
   </section>
 </form>
 <section class="ts-sec" aria-labelledby="ts-clear">
   <h3 class="ts-h" id="ts-clear">Clear cache</h3>
-  <p class="help">Removes the saved copies of all {{ saved_pages }} saved pages, here and at the CDN. The next visitor to each page waits a little longer.</p>
+  <p class="help">Removes the saved copies of all {{ saved_pages }} saved pages, here and in the cache in front of the site. The next visitor to each page waits a little longer.</p>
   <form method="post" action="/admin/settings/speed-and-cache/clear">{% call ui::btn("Clear cache", icon = "trash-2", variant = "outline") %}</form>
 </section>
 <section class="ts-sec" aria-labelledby="ts-day">

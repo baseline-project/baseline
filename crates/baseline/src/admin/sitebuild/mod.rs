@@ -104,10 +104,11 @@ fn fixable(p: Problem) -> Result<Errors, PageError> {
     }
 }
 
-/// `1`…`n` as choices, `current` selected (position selects).
+/// `1 of n`…`n of n` as choices, `current` selected (position selects).
 fn positions(n: usize, current: usize) -> Vec<Choice> {
-    (1..=n.max(1))
-        .map(|p| Choice::new(&p.to_string(), &p.to_string(), "", p == current))
+    let n = n.max(1);
+    (1..=n)
+        .map(|p| Choice::new(&p.to_string(), &format!("{p} of {n}"), "", p == current))
         .collect()
 }
 

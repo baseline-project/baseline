@@ -59,7 +59,7 @@
     </tbody>
   </table>
   <p class="help pp-zone">Times are in the site's time zone, {{ zone }}.</p>
-  {% call pp::cursor_pager("", first_href, next_href, label = "Older calls") %}
+  {% call pp::cursor_pager(range, first_href, next_href, label = "Older calls", prev_label = first_label) %}
   {%- endif %}
 </section>
 {% call ui::filter_sheet_open("r7-sheet", crate::admin::agents::activity::BASE) %}

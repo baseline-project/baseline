@@ -29,5 +29,6 @@
     {%- endfor %}
   </tbody>
 </table>
+{%- if paging.pages.len() > 1 %}{% call ui::pager(paging.range, paging.pages.as_slice(), next_href = paging.next_href, label = "Broken link pages", prev_href = paging.prev_href) %}{% endif %}
 {%- endif %}
 {% endblock %}

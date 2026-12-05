@@ -397,6 +397,30 @@ impl Seeder for Activity {
             }
             rows += w.finish().await?;
 
+            // Someone whose account was removed: their principal stays, their person row is gone,
+            // so the log shows "A removed person" with the bare mark.
+            let removed = cx.id("removed", 0);
+            sqlx::query(
+                "INSERT INTO principal (id, kind) VALUES ($1, 'person') ON CONFLICT DO NOTHING",
+            )
+            .bind(removed)
+            .execute(&cx.db)
+            .await?;
+            for (k, action) in ["content.save", "content.publish"].iter().enumerate() {
+                let at = now - Duration::minutes(2 + k as i64);
+                sqlx::query(
+                    "INSERT INTO audit_event (id, at, actor_id, action, target_type, target_id)
+                     VALUES ($1, $2, $3, $4, 'content_item', $5)",
+                )
+                .bind(v7(at, &mut rng))
+                .bind(at)
+                .bind(removed)
+                .bind(action)
+                .bind(cx.id("content", 4 + k as u64).to_string())
+                .execute(&cx.db)
+                .await?;
+            }
+
             // An MCP client and its expired request: the consent page's sample.
             sqlx::query(
                 "INSERT INTO oauth_client (id, name, uri, redirect_uris, created_at)
