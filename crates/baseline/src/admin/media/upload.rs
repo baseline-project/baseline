@@ -20,6 +20,9 @@ use serde_json::json;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+/// Form values or errors by name.
+type Fields = HashMap<String, String>;
+
 /// One request may carry several files of up to the limit each.
 pub fn request_limit() -> usize {
     (media::max_bytes() as usize) * 10 + 1_000_000
@@ -83,7 +86,7 @@ async fn draw(
     me: &Me,
     batch: Uuid,
     return_to: &str,
-    typed: Option<(&HashMap<String, String>, &HashMap<String, String>)>,
+    typed: Option<(&Fields, &Fields)>,
     form_error: String,
 ) -> Result<UploadPage, Problem> {
     let (shell, rows) = tokio::join!(

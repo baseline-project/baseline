@@ -140,7 +140,7 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage>
     }
     let term = q.q.trim();
     if !term.is_empty() {
-        wh.push_str(" AND (filename ILIKE $3 OR alt_text ILIKE $3)");
+        wh.push_str(" AND (filename || ' ' || alt_text) ILIKE $3");
     }
     let like = format!(
         "%{}%",
