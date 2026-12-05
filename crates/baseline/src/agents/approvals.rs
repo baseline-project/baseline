@@ -280,8 +280,10 @@ pub async fn create(
 pub async fn suggest_instead(
     db: &PgPool,
     agent: &AgentCtx,
+    principal: &CurrentPrincipal,
     args: &Map<String, Value>,
 ) -> Result<Option<Value>, Response> {
+    let actor = crate::content::Actor::from_principal(principal);
     let Some(id) = args
         .get("id")
         .and_then(Value::as_str)
@@ -356,7 +358,7 @@ pub async fn suggest_instead(
     for (section_id, values) in changed {
         let s = suggestions::create(
             db,
-            agent.id,
+            &actor,
             id,
             suggestions::SuggestInput {
                 section_id,

@@ -1,6 +1,7 @@
 //! Redirects (S14). Items' own address changes make redirects automatically (see
 //! `items::set_path`); this module is the manual list, and the conflict check.
 
+use super::actor::Actor;
 use super::audit;
 use super::error::{FieldError, Problem, Result};
 use super::html::safe_href;
@@ -30,16 +31,21 @@ pub struct Redirect {
 pub struct ListQuery {
     /// Show redirects older than this id (ids are time-ordered).
     pub after: Option<Uuid>,
+    /// Only redirects to this address (C10 "Addresses that used to point here").
+    pub to: Option<String>,
     pub limit: Option<i64>,
 }
 
-pub async fn list(db: &PgPool, q: &ListQuery) -> Result<Page<Redirect>> {
+pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<Redirect>> {
+    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+
     let mut conn = db.acquire().await?;
     let site_id = current_site(&mut conn).await?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let mut rows = crate::timing::db(sqlx::query_as::<_, Redirect>("SELECT id, from_path, to_path, status_code, item_id, created_by, created_at, hits, last_hit_at
            FROM redirect WHERE site_id = $1 AND ($2::uuid IS NULL OR id < $2)
-          ORDER BY id DESC LIMIT $3").bind(site_id).bind(q.after).bind(limit + 1).fetch_all(&mut *conn)).await?;
+            AND ($4::text IS NULL OR to_path = $4)
+          ORDER BY id DESC LIMIT $3").bind(site_id).bind(q.after).bind(limit + 1).bind(q.to.as_deref()).fetch_all(&mut *conn)).await?;
     let next_cursor = if rows.len() as i64 > limit {
         rows.truncate(limit as usize);
         rows.last().map(|r| r.id.to_string())
@@ -65,7 +71,10 @@ fn permanent() -> i16 {
     301
 }
 
-pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<Redirect> {
+pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Redirect> {
+    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    let actor = actor.id;
+
     let mut errors = Vec::new();
     let from = path::normalise_legacy(&input.from_path)
         .map_err(|m| errors.push(FieldError::new("from_path", "path", m)))
@@ -165,7 +174,10 @@ pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<Redi
     Ok(r)
 }
 
-pub async fn delete(db: &PgPool, actor: Uuid, id: Uuid) -> Result<()> {
+pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid) -> Result<()> {
+    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    let actor = actor.id;
+
     let mut tx = db.begin().await?;
     let (from, to): (String, String) = crate::timing::db(
         sqlx::query_as("DELETE FROM redirect WHERE id = $1 RETURNING from_path, to_path")
@@ -199,7 +211,9 @@ pub struct Conflict {
     pub detail: String,
 }
 
-pub async fn conflicts(db: &PgPool) -> Result<Vec<Conflict>> {
+pub async fn conflicts(db: &PgPool, actor: &Actor) -> Result<Vec<Conflict>> {
+    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+
     let mut conn = db.acquire().await?;
     let site_id = current_site(&mut conn).await?;
     Ok(crate::timing::db(sqlx::query_as::<_, Conflict>(r#"SELECT 'shadowed' AS kind, r.id AS redirect_id, r.from_path, r.to_path,

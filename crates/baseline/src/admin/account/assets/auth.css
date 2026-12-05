@@ -1,0 +1,229 @@
+/* Baseline admin: sign-in, install, My account and single sign-on screens (G01–G08, H04, T12, P12).
+   Builds on the kit's admin.css: its tokens (--color-*, --border, --rule…) and components. */
+
+/* ---------- One-column screens (sign in, install) ---------- */
+.au-col { display: flex; flex-direction: column; gap: 24px; width: 100%; }
+.au-col > :not(.header) { width: 100%; max-width: 30rem; }
+.au-col > .au-link { width: auto; }
+.au-col > form, .au-form { display: flex; flex-direction: column; gap: 24px; margin: 0; }
+.au-col .header { margin-bottom: 0; }
+.au-site { margin: 0; font-size: var(--text-md); font-weight: 700; }
+.au-lead { margin: 0; font-size: var(--text-md); line-height: 26px; }
+.au-muted { margin: 0; color: var(--color-ink-2); font-size: var(--text-sm); line-height: 22px; }
+.au-foot { margin: 0; padding-top: 24px; border-top: var(--divider); color: var(--color-ink-2); font-size: var(--text-sm); line-height: 22px; }
+.au-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.au-stack { display: flex; flex-direction: column; gap: 12px; }
+.btn-block { width: 100%; }
+.au-link { align-self: flex-start; display: inline-block; padding-block: 10px; margin-block: -10px; font-size: var(--text-md); }
+.au-note { display: flex; gap: 14px; align-items: flex-start; margin: 0; border: var(--border); padding: 18px 16px; line-height: 24px; font-size: var(--text-md); }
+.au-note > .icon { flex-shrink: 0; width: 22px; height: 22px; margin-top: 1px; }
+.au-note p { margin: 0; }
+.au-note .au-note-text { display: flex; flex-direction: column; gap: 10px; }
+.au-err { display: flex; gap: 12px; align-items: flex-start; margin: 0; border: 2px solid var(--color-red); padding: 12px 16px; font-weight: 700; line-height: 24px; }
+.au-err .mark { margin-top: 5px; flex-shrink: 0; }
+.au-ok { display: flex; gap: 12px; align-items: flex-start; margin: 0; border: var(--border); padding: 12px 16px; font-weight: 700; line-height: 24px; }
+.au-ok .mark { margin-top: 5px; flex-shrink: 0; }
+.or { display: flex; align-items: center; gap: 14px; color: var(--color-ink-2); font-size: var(--text-sm); }
+.or::before, .or::after { content: ""; flex: 1; border-top: 2px solid var(--color-ink-2); }
+
+/* "Use a password instead": a details whose summary looks like an outlined button. */
+.au-more > summary { list-style: none; }
+.au-more[open] > summary { margin-bottom: 24px; }
+.au-more > summary .btn-label { pointer-events: none; }
+
+/* ---------- Choice cards: a radio, an icon, a title and a line of help ---------- */
+.choices { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.choices > legend { padding: 0; margin-bottom: 12px; font-weight: 800; font-size: var(--text-base); }
+.choice {
+  display: grid; grid-template-columns: 22px 24px minmax(0, 1fr); gap: 14px; align-items: start;
+  border: var(--border); padding: 18px 16px; cursor: pointer; background: var(--color-white);
+}
+.choice .radio { margin-top: 1px; }
+.choice > .icon { width: 24px; height: 24px; }
+.choice:has(.radio:checked) { border-width: 4px; padding: 16px 14px; background: var(--color-soft); }
+.choice:hover .radio { box-shadow: 0 0 0 2px var(--color-black); }
+.choice:has(.radio:focus-visible) { outline: 3px solid var(--color-link); outline-offset: 2px; }
+.choice .radio:focus-visible { outline: none; }
+.choice-text { display: flex; flex-direction: column; gap: 4px; }
+.choice-title { font-size: var(--text-lg); font-weight: 800; line-height: 1.3; }
+.choice-help { color: var(--color-ink-2); font-size: var(--text-sm); line-height: 22px; }
+.choice:has(.radio:disabled) { cursor: not-allowed; }
+.choice:has(.radio:disabled) .choice-title { color: var(--color-ink-2); }
+.choice-soon { font-size: var(--text-sm); font-weight: 700; }
+
+/* What follows a choice, shown only for the chosen one (no script needed). */
+.for-choice { display: none; }
+form:has(#m-passkey:checked) .for-passkey,
+form:has(#m-totp:checked) .for-totp,
+form:has(#m-password:checked) .for-password,
+form:has(#m-sso:checked) .for-sso,
+form:has(#m-blank:checked) .for-blank,
+form:has(#m-starter:checked) .for-starter { display: flex; }
+
+/* ---------- Numbered steps (G02) and "What happens next" (G03) ---------- */
+.steps { margin: 0; padding: 0; list-style: none; border-top: var(--rule); }
+.steps li { display: grid; grid-template-columns: 38px minmax(0, 1fr); padding: 14px 0; border-bottom: var(--divider); }
+.steps .n { font-size: var(--text-lg); font-weight: 800; }
+.steps .t { display: flex; flex-direction: column; gap: 4px; }
+.steps strong { font-size: var(--text-md); }
+.steps span.h { color: var(--color-ink-2); font-size: var(--text-sm); }
+.next-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: var(--text-md); }
+.au-panel { display: flex; flex-direction: column; gap: 14px; border-top: var(--rule); padding-top: 18px; }
+.au-panel > h2, .au-panel-title { margin: 0; font-size: var(--text-sm); font-weight: 800; }
+
+/* ---------- Second step: QR code, secret, recovery codes ---------- */
+.qr { width: 216px; height: 216px; padding: 8px; border: var(--border); background: var(--color-white); }
+.qr svg { display: block; width: 100%; height: 100%; }
+.secret {
+  margin: 0; padding: 12px 16px; border: var(--border); background: var(--color-soft);
+  font-family: var(--font-mono); font-size: var(--text-md); letter-spacing: 0.06em; overflow-wrap: anywhere; user-select: all;
+}
+.codes {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; margin: 0; padding: 16px;
+  border: var(--border); list-style: none; font-family: var(--font-mono); font-size: var(--text-md); user-select: all;
+}
+.inp-code { font-family: var(--font-mono); font-size: 1.25rem; letter-spacing: 0.2em; }
+
+/* ---------- Install: the stepper and the checks ---------- */
+.stepper { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.stepper li { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 4px solid var(--color-hair); color: var(--color-ink-2); }
+.stepper li.done, .stepper li[aria-current] { border-top-color: var(--color-black); color: var(--color-black); }
+.stepper .k { font-size: var(--text-sm); font-weight: 800; color: inherit; }
+.stepper .v { font-size: var(--text-md); line-height: 1.2; }
+.stepper li[aria-current] .v { font-weight: 800; }
+.checks { margin: 0; padding: 0; list-style: none; border-top: var(--rule); }
+.checks li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 4px 0; padding: 12px 0; border-bottom: var(--divider); }
+.checks .mark { margin-top: 5px; }
+.checks .c-text { font-size: var(--text-md); }
+.checks .c-fix { grid-column: 2; color: var(--color-ink-2); font-size: var(--text-sm); line-height: 22px; }
+.checks .c-fix code { font-family: var(--font-mono); color: var(--color-black); }
+.db-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 16px; }
+.db-grid .full { grid-column: 1 / -1; }
+
+/* ---------- Lists of things with one action (sign-in methods, sessions) ---------- */
+.items { margin: 0; padding: 0; list-style: none; }
+.item {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px 12px; align-items: start;
+  padding: 14px 0; border-bottom: var(--divider);
+}
+.item > .icon { width: 24px; height: 24px; margin-top: 2px; }
+.item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.item-title { font-size: var(--text-lg); font-weight: 700; line-height: 1.3; }
+.item-sub { color: var(--color-ink-2); font-size: var(--text-sm); line-height: 22px; }
+.item-act { grid-column: 2; display: flex; flex-wrap: wrap; gap: 10px; }
+.item-act form { margin: 0; }
+.item details > summary { list-style: none; }
+.item details[open] > summary { margin-bottom: 14px; }
+.inline-form { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 16px; border: var(--border); }
+
+/* ---------- Two-column pages (H04, P12) and Settings with its page list (T12) ---------- */
+.cols { display: grid; gap: 40px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 40px; min-width: 0; }
+.cols .panel { gap: 18px; }
+.cols form { margin: 0; }
+.panel-form { display: flex; flex-direction: column; gap: 22px; }
+.settings { display: grid; gap: 24px; }
+.side-nav { display: none; }
+.side-nav ul { margin: 0; padding: 0; list-style: none; }
+.side-nav a { display: block; padding: 10px 16px 10px 20px; border-left: 4px solid transparent; color: var(--color-black); font-size: var(--text-md); text-decoration: none; }
+.side-nav a:hover { text-decoration: underline 3px; text-underline-offset: 4px; }
+.side-nav a[aria-current] { border-left-color: var(--color-black); font-weight: 800; }
+.h-sub { margin: 0; font-size: var(--text-2xl); font-weight: 800; line-height: 1.1; letter-spacing: var(--tracking-title); }
+.sec { display: flex; flex-direction: column; gap: 18px; border-top: var(--rule); padding-top: 18px; }
+.sec > h2, .sec > h3, .sec-title { margin: 0; font-size: var(--text-lg); font-weight: 800; }
+.sec-help { margin: -12px 0 0; color: var(--color-ink-2); font-size: var(--text-sm); line-height: 22px; }
+
+/* Provider list. */
+.ptbl { width: 100%; border-collapse: collapse; }
+.ptbl thead { display: none; }
+.ptbl, .ptbl tbody, .ptbl tr, .ptbl td { display: block; }
+.ptbl tr { padding: 16px 0; border-bottom: var(--divider); }
+.ptbl td { padding: 3px 0; }
+.ptbl .pname { font-size: var(--text-lg); font-weight: 800; }
+.ptbl .act { padding-top: 10px; }
+
+/* Rules table (P12). */
+.rtbl { width: 100%; border-collapse: collapse; border-top: var(--rule); }
+.rtbl thead { display: none; }
+.rtbl, .rtbl tbody, .rtbl tr, .rtbl td { display: block; }
+.rtbl tr { padding: 14px 0; border-bottom: var(--divider); }
+.rtbl td { padding: 2px 0; }
+.rtbl .grp { font-family: var(--font-mono); font-size: var(--text-sm); }
+.rtbl .role { font-size: var(--text-lg); font-weight: 800; }
+.rtbl .meta { color: var(--color-ink-2); font-size: var(--text-sm); }
+.rtbl .act { padding-top: 10px; }
+.rtbl .d-only { display: none; }
+.rtbl tr.editing { background: var(--color-soft); padding-inline: 12px; }
+
+/* The redirect address with its Copy button. Clicking anywhere on the row selects the
+   address (user-select: all), so it copies with ⌘C even without script. */
+.copy-row { display: flex; flex-direction: column; gap: 10px; user-select: all; -webkit-user-select: all; cursor: text; }
+.copy-addr {
+  flex: 1; min-width: 0; min-height: var(--control); display: flex; align-items: center; padding: 10px 14px;
+  border: var(--border); background: var(--color-soft); font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere;
+}
+.copy-row .btn-label::after { content: attr(data-label); }
+
+.secret-inp { display: flex; align-items: center; gap: 10px; }
+.switch-row.flat { border-bottom: var(--divider); }
+.emergency { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 4px 14px; border: var(--border); padding: 20px 16px; line-height: 24px; }
+.emergency > .icon { width: 22px; height: 22px; margin-top: 1px; }
+.emergency p { margin: 0; }
+.emergency .t { font-weight: 800; }
+.emergency a { justify-self: start; display: inline-block; margin-top: 12px; padding-block: 10px; margin-block-end: -10px; }
+.confirm { display: flex; flex-direction: column; gap: 14px; border: 2px solid var(--color-red); padding: 16px; }
+.confirm p { margin: 0; line-height: 24px; }
+
+.check-result { display: flex; flex-direction: column; gap: 4px; padding-top: 16px; border-top: var(--divider); }
+.check-result .status { font-size: var(--text-md); }
+.check-result p { margin: 0; line-height: 24px; }
+
+.m-only { display: inline; }
+
+@media (width >= 48rem) {
+  .item { grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; }
+  .item-act { grid-column: auto; justify-content: flex-end; }
+  .item-act.wide { grid-column: 2 / -1; justify-content: flex-start; }
+  .copy-row { flex-direction: row; }
+  .copy-row .btn { flex-shrink: 0; }
+
+  .ptbl { display: table; }
+  .ptbl thead { display: table-header-group; }
+  .ptbl tbody { display: table-row-group; }
+  .ptbl tr { display: table-row; padding: 0; }
+  .ptbl td, .ptbl th { display: table-cell; }
+  .ptbl th { height: 44px; padding: 0 12px 0 0; border-bottom: 1px solid var(--color-black); border-top: var(--divider); font-size: var(--text-xs); font-weight: 700; text-align: left; vertical-align: middle; }
+  .ptbl td { padding: 14px 12px 14px 0; vertical-align: middle; border-bottom: var(--divider); }
+  .ptbl td:last-child, .ptbl th:last-child { padding-right: 0; text-align: right; }
+
+  .rtbl { display: table; }
+  .rtbl thead { display: table-header-group; }
+  .rtbl tbody { display: table-row-group; }
+  .rtbl tr { display: table-row; padding: 0; }
+  .rtbl td, .rtbl th { display: table-cell; }
+  .rtbl th { height: 44px; padding: 0 12px 0 0; border-bottom: 1px solid var(--color-black); font-size: var(--text-xs); font-weight: 700; text-align: left; vertical-align: middle; }
+  .rtbl td { height: 78px; padding: 8px 12px 8px 0; vertical-align: middle; border-bottom: var(--divider); }
+  .rtbl td:last-child, .rtbl th:last-child { padding-right: 0; text-align: right; }
+  .rtbl .d-only { display: table-cell; }
+  .rtbl .m-only { display: none; }
+  .rtbl .act { padding-top: 8px; }
+  .rtbl tr.editing td { padding: 16px 12px; }
+}
+@media (width >= 64rem) {
+  .cols-account { grid-template-columns: minmax(0, 47.5rem) minmax(0, 23.25rem); gap: 64px; }
+  .cols-mapping { grid-template-columns: minmax(0, 1fr) 23.25rem; gap: 64px; }
+  .settings { grid-template-columns: 16.5rem minmax(0, 45rem); gap: 48px; }
+  .side-nav { display: block; margin-top: 2px; }
+}
+
+/* ---------- Problem pages (G08): the kit styles h2; these pages lead with h1 ---------- */
+.problem .h-problem { display: flex; align-items: flex-start; gap: 10px; margin: 0; font-size: 1.875rem; line-height: 1.07; font-weight: 800; letter-spacing: var(--tracking-title); }
+.problem .h-problem .icon { width: 28px; height: 28px; margin-top: 4px; flex-shrink: 0; }
+.problem form { margin: 0; }
+@media (width >= 48rem) {
+  .problem .h-problem { font-size: var(--text-2xl); align-items: center; gap: 12px; }
+  .problem .h-problem .icon { width: 32px; height: 32px; margin-top: 0; }
+}
+.inviter-av { display: inline-grid; place-content: center; flex-shrink: 0; width: 44px; height: 44px; border-radius: var(--radius-full); background: var(--color-black); color: var(--color-white); font-size: var(--text-sm); font-weight: 800; }
+.au-col > form.au-row { flex-direction: row; align-items: center; gap: 10px; }
+.prefs .switch-text .lbl-text { font-weight: 400; }

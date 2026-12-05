@@ -1,0 +1,20 @@
+{#- G05 Install, step 1: site and first admin. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Install Baseline{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col">
+  {% call ui::header("Install Baseline", "rocket") %}
+  {% include "admin/install/stepper.html" %}
+  <p class="au-lead">Tell us about the site and who runs it first.</p>
+  {% include "admin/account/error.html" %}
+  <form class="au-form" method="post" action="/install">
+    {% call ui::fld_inp("site_name", "Site name", value = site_name, required = true) %}
+    {% call ui::fld_inp("site_address", "Site address", value = site_address, help = "Where visitors will find the site.", itype = "url", mono = true, required = true) %}
+    {% call ui::fld_inp("name", "Your name", value = name, autocomplete = "name", required = true) %}
+    {% call ui::fld_inp("email", "Your email", value = email, help = "You will sign in with this address.", itype = "email", icon = "mail", autocomplete = "email", required = true) %}
+    <div>{% call ui::btn("Continue to database", icon = "arrow-right") %}</div>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,68 @@
+{% extends "admin/content/band.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Page settings{% endblock %}
+{% block here %}Page settings{% endblock %}
+{% block band_actions %}<button class="btn btn-white" type="submit" form="settings"><span class="btn-label">Save<span class="hide-m-any"> settings</span></span></button>{% endblock %}
+{% block main %}
+<div class="st">
+{% call ui::header("Page settings", "settings") %}
+{%- if !notice.is_empty() %}<div class="ed-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>{% endif %}
+{%- if !form_error.is_empty() %}<div class="ed-notice">{% call ui::alert(form_error, kind = "failed", live = true) %}</div>{% endif %}
+<form class="st-form" id="settings" method="post" action="{{ action }}" novalidate>
+  <input type="hidden" name="base" value="{{ base }}">
+  <section class="panel" aria-labelledby="st-addr">
+    <h2 class="panel-title" id="st-addr">Address</h2>
+    <div class="fld">
+      <label class="lbl" for="st-path"><span class="lbl-text">This page's address</span><span class="help" id="st-path-help">Visitors type this after {{ host }}. Use lower case letters, numbers and hyphens.</span></label>
+      <input class="inp inp-mono" id="st-path" name="path" type="text" value="{{ path }}" spellcheck="false" aria-describedby="st-path-help{% if !path_error.is_empty() %} st-path-error{% endif %}"{% if !path_error.is_empty() %} aria-invalid="true"{% endif %}>
+      {%- if !path_error.is_empty() %}<p class="fld-error" id="st-path-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ path_error }}</p>{% endif %}
+    </div>
+    <h3 class="st-h3">Addresses that used to point here</h3>
+    {%- if old.is_empty() %}
+    <p class="help">None. When you change the address, the old one stays here and sends visitors on.</p>
+    {%- else %}
+    <ul class="st-old">
+      {%- for o in old %}
+      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span><button class="link-btn" type="submit" formaction="{{ o.remove }}" formmethod="post">Remove<span class="sr-only"> {{ o.path }}</span></button></li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </section>
+  <section class="panel" aria-labelledby="st-pub">
+    <h2 class="panel-title" id="st-pub">Publishing</h2>
+    <div class="fld">
+      <label class="lbl" for="st-status"><span class="lbl-text">Status</span></label>
+      <select class="sel" id="st-status" name="status"{% if !status_error.is_empty() %} aria-invalid="true" aria-describedby="st-status-error"{% endif %}>
+        {%- for o in actions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+      </select>
+      {%- if !status_error.is_empty() %}<p class="fld-error" id="st-status-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ status_error }}</p>{% endif %}
+    </div>
+    <div class="grid-2">
+      <div class="fld">
+        <label class="lbl" for="st-date"><span class="lbl-text">Publish on</span></label>
+        <input class="inp" id="st-date" name="publish_on" type="date" value="{{ publish_on }}" aria-describedby="st-sched-help{% if !schedule_error.is_empty() %} st-sched-error{% endif %}"{% if !schedule_error.is_empty() %} aria-invalid="true"{% endif %}>
+      </div>
+      <div class="fld">
+        <label class="lbl" for="st-time"><span class="lbl-text">Time</span></label>
+        <select class="sel" id="st-time" name="publish_time">
+          {%- for o in times %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+        </select>
+      </div>
+    </div>
+    <p class="help" id="st-sched-help">{{ scheduled_note }}</p>
+    {%- if !schedule_error.is_empty() %}<p class="fld-error" id="st-sched-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ schedule_error }}</p>{% endif %}
+  </section>
+  {%- if has_summary %}
+  <section class="panel" aria-labelledby="st-search">
+    <h2 class="panel-title" id="st-search">Search and sharing</h2>
+    <div class="fld">
+      <label class="lbl" for="st-summary"><span class="lbl-text">Description</span><span class="help" id="st-summary-help">{{ summary_help }}</span></label>
+      <textarea class="area" id="st-summary" name="summary" rows="3" aria-describedby="st-summary-help{% if !summary_error.is_empty() %} st-summary-error{% endif %}"{% if !summary_error.is_empty() %} aria-invalid="true"{% endif %}>{{ summary }}</textarea>
+      {%- if !summary_error.is_empty() %}<p class="fld-error" id="st-summary-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ summary_error }}</p>{% endif %}
+    </div>
+  </section>
+  {%- endif %}
+  <div class="ed-actions">{% call ui::btn("Save settings") %}</div>
+</form>
+</div>
+{% endblock %}

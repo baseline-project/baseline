@@ -1,0 +1,115 @@
+{#- P12 People › Role mapping. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Role mapping{% endblock %}
+{%- macro rule_fields(prefix, group, choices, deps) %}
+<div class="fld"><label class="lbl" for="{{ prefix }}-group"><span class="lbl-text">Group from the provider</span><span class="help" id="{{ prefix }}-group-help">Exactly as the provider sends it.</span></label><input class="inp inp-mono" id="{{ prefix }}-group" name="group" value="{{ group }}" required spellcheck="false" aria-describedby="{{ prefix }}-group-help"></div>
+<div class="fld"><label class="lbl" for="{{ prefix }}-role"><span class="lbl-text">Role in Baseline</span></label>{% call ui::sel(prefix ~ "-role", "role", choices) %}</div>
+<div class="fld"><label class="lbl" for="{{ prefix }}-deps"><span class="lbl-text">Departments</span><span class="help" id="{{ prefix }}-deps-help">Separate them with commas. Leave empty for all.</span></label><input class="inp" id="{{ prefix }}-deps" name="departments" value="{{ deps }}" aria-describedby="{{ prefix }}-deps-help"></div>
+{%- endmacro %}
+{% block main %}
+{% include "admin/account/css.html" %}
+{% call ui::header_open("Role mapping", "users") %}
+  {%- match provider %}{% when Some with (_p) %}{% call ui::btn("Save mapping", form = "mapping-form") %}{% when None %}{% endmatch %}
+{% call ui::header_close() %}
+<p class="au-lead" style="max-width:50rem;margin-bottom:24px">When someone signs in through a provider, Baseline reads their groups and gives them the roles below. It checks again at every sign-in.</p>
+{%- if !notice.is_empty() %}
+<p class="au-ok" role="status" style="margin-bottom:24px"><span class="mark mark-circle mark-green" aria-hidden="true"></span><span>{{ notice }}</span></p>
+{%- endif %}
+{%- if !error.is_empty() %}
+<p class="au-err" role="alert" style="margin-bottom:24px"><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span>{{ error }}</span></p>
+{%- endif %}
+{%- match provider %}
+{%- when None %}
+<div class="au-note" style="max-width:40rem">{{ baseline_ui::icon_stroke("info", 22, "2.2") }}<p>There are no single sign-on providers yet. <a href="/admin/settings/single-sign-on?new=1#edit">Add one in Settings › Single sign-on</a>, then map its groups to roles here.</p></div>
+{%- when Some with (pid) %}
+<form id="mapping-form" method="post" action="{{ crate::admin::sso::mapping::BASE }}/{{ pid }}"></form>
+<div class="cols cols-mapping">
+  <div class="col">
+    <div class="grid-2">
+      <form class="fld" method="get" action="{{ crate::admin::sso::mapping::BASE }}">
+        <label class="lbl" for="provider"><span class="lbl-text">Provider</span></label>
+        <div class="fld-row">{% call ui::sel("provider", "provider", providers) %}{% call ui::sbtn("Show") %}</div>
+      </form>
+      <div class="fld">
+        <label class="lbl" for="groups_claim"><span class="lbl-text">Read groups from</span><span class="help" id="groups_claim-help">The claim that lists a person's groups.</span></label>
+        <input class="inp inp-mono" id="groups_claim" name="groups_claim" value="{{ groups_claim }}" form="mapping-form" spellcheck="false" aria-describedby="groups_claim-help">
+      </div>
+    </div>
+    <section class="au-stack" style="gap:16px" aria-labelledby="rules-title">
+      <h2 class="h2" id="rules-title">Rules</h2>
+      {%- if rules.is_empty() %}
+      <p class="au-muted" style="border-top:var(--rule);padding-top:16px">No rules yet, so everyone gets the role at the right.</p>
+      {%- else %}
+      <table class="rtbl">
+        <caption class="sr-only">Rules, checked in order</caption>
+        <thead><tr><th scope="col">Group from the provider</th><th scope="col">Role in Baseline</th><th scope="col">Departments</th><th scope="col">People</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+          {%- for r in rules %}
+          {%- if self.is_editing(r.index) %}
+          <tr class="editing" id="rule-{{ r.index }}"><td colspan="5">
+            <form class="panel-form" method="post" action="{{ crate::admin::sso::mapping::BASE }}/{{ pid }}/rules?op=save&amp;index={{ r.index }}">
+              <h3 class="h3">Edit rule {{ r.index + 1 }}</h3>
+              {% call rule_fields("edit", r.group, self.role_choices(r.role_id), r.departments.replace("All", "")) %}
+              <div class="au-row">{% call ui::sbtn("Save rule", variant = "fill") %}{% call ui::sbtn("Cancel", href = crate::admin::sso::mapping::BASE.to_string() + "?provider=" + pid.to_string().as_str()) %}</div>
+            </form>
+          </td></tr>
+          {%- else %}
+          <tr id="rule-{{ r.index }}">
+            <td class="grp">{{ r.group }}</td>
+            <td class="role"><span class="m-only">gets </span>{{ r.role }}</td>
+            <td class="d-only">{{ r.departments }}</td>
+            <td class="d-only">{{ r.people }}</td>
+            <td class="meta m-only">Departments: {{ r.departments }} · {{ r.people }} {% if r.people == 1 %}person{% else %}people{% endif %}</td>
+            <td class="act">{% call ui::actions(r.actions.as_slice(), row = r.group) %}</td>
+          </tr>
+          {%- endif %}
+          {%- endfor %}
+        </tbody>
+      </table>
+      {%- endif %}
+      <p class="au-muted">A person in several groups gets every matching role.</p>
+      {%- if adding %}
+      <form class="inline-form" id="add-rule" method="post" action="{{ crate::admin::sso::mapping::BASE }}/{{ pid }}/rules?op=add">
+        <h3 class="h3">Add a rule</h3>
+        {% call rule_fields("add", "", roles, "") %}
+        <div class="au-row">{% call ui::sbtn("Add rule", variant = "fill") %}{% call ui::sbtn("Cancel", href = crate::admin::sso::mapping::BASE.to_string() + "?provider=" + pid.to_string().as_str()) %}</div>
+      </form>
+      {%- else %}
+      <div>{% call ui::sbtn("Add a rule", icon = "plus", href = crate::admin::sso::mapping::BASE.to_string() + "?provider=" + pid.to_string().as_str() + "&add=1#add-rule") %}</div>
+      {%- endif %}
+    </section>
+  </div>
+  <div class="col">
+    {% call ui::panel_open("If no rule matches") %}
+      <div class="fld">
+        <label class="lbl" for="default_role"><span class="lbl-text" style="font-size:var(--text-md)">Give this role</span><span class="help" id="default_role-help">Choose "No access" to keep them out.</span></label>
+        <select class="sel" id="default_role" name="default_role" form="mapping-form" aria-describedby="default_role-help">
+          {%- for o in default_roles %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+        </select>
+      </div>
+    {% call ui::panel_close() %}
+    {% call ui::panel_open("When groups change") %}
+      <label class="switch-row" for="remove_stale" style="border-bottom:0;padding:0"><span class="switch-text"><span class="lbl-text" style="font-weight:400">Remove a role when the person leaves the group</span></span><span class="switch-ctl"><span class="switch-state" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span><input class="switch" type="checkbox" role="switch" id="remove_stale" name="remove_stale" form="mapping-form"{% if remove_stale %} checked{% endif %} aria-describedby="remove_stale-help"></span></label>
+      <p class="help" id="remove_stale-help" style="margin:0">Roles given here show as "From single sign-on" on the person and cannot be changed by hand.</p>
+    {% call ui::panel_close() %}
+    {% call ui::panel_open("Check a person") %}
+      <form class="panel-form" method="get" action="{{ crate::admin::sso::mapping::BASE }}" style="gap:12px">
+        <input type="hidden" name="provider" value="{{ pid }}">
+        {% call ui::fld_inp("check", "Email", value = check_email, itype = "email", autocomplete = "off") %}
+        <div>{% call ui::sbtn("Check") %}</div>
+      </form>
+      {%- match check %}
+      {%- when Some with (c) %}
+      <div class="check-result" role="status">
+        {%- if c.access %}{% call ui::status("working", label = c.summary) %}{% else %}{% call ui::status("failed", label = c.summary) %}{% endif %}
+        {%- if !c.groups.is_empty() %}<p class="help">{{ c.groups }}</p>{% endif %}
+        {%- if !c.roles.is_empty() %}<p>{{ c.roles }}</p>{% endif %}
+      </div>
+      {%- when None %}
+      {%- endmatch %}
+    {% call ui::panel_close() %}
+  </div>
+</div>
+{%- endmatch %}
+{% endblock %}

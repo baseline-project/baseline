@@ -1,0 +1,11 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}No permission{% endblock %}
+{% block main %}
+{% call ui::header("Content", "file-text") %}
+<div class="box box-lg x03">
+  <h2 class="h2 x03-h">{{ baseline_ui::icon_stroke("lock", 26, "2.2") }}You cannot {{ what }}</h2>
+  <p class="x04-p">None of your roles includes the <code>{{ permission }}</code> permission. A site administrator can add it to one of your roles, under People › Roles.</p>
+  <p class="x04-p"><a href="/admin">Go to the dashboard</a></p>
+</div>
+{% endblock %}

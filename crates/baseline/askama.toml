@@ -1,0 +1,3 @@
+# Page templates, plus the admin kit's layouts and macros (crates/baseline-ui/templates).
+[general]
+dirs = ["templates", "../baseline-ui/templates"]

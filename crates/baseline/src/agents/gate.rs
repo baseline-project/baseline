@@ -370,7 +370,7 @@ async fn run(
             }
             Decision::Approve | Decision::SuggestOrApprove => {
                 if decision == Decision::SuggestOrApprove && op.name == "content.draft.save" {
-                    match approvals::suggest_instead(&app.db, &agent, &args).await {
+                    match approvals::suggest_instead(&app.db, &agent, &principal, &args).await {
                         Ok(Some(v)) => {
                             log.done(calls::SUGGESTED, StatusCode::ACCEPTED, None).await;
                             return (StatusCode::ACCEPTED, Json(v)).into_response();

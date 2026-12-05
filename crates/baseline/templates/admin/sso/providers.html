@@ -1,0 +1,135 @@
+{#- T12 Settings › Single sign-on. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Single sign-on{% endblock %}
+{%- macro switch_for(form_id, id, label, name, checked, help) %}
+<label class="switch-row" for="{{ id }}"><span class="switch-text"><span class="lbl-text">{{ label }}</span><span class="help" id="{{ id }}-help">{{ help }}</span></span><span class="switch-ctl"><span class="switch-state" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span><input class="switch" type="checkbox" role="switch" id="{{ id }}" name="{{ name }}" form="{{ form_id }}"{% if checked %} checked{% endif %} aria-describedby="{{ id }}-help"></span></label>
+{%- endmacro %}
+{% block main %}
+{% include "admin/account/css.html" %}
+{% call ui::header("Settings", "settings") %}
+<div class="settings">
+  <nav class="side-nav" aria-label="Settings pages">
+    <ul>
+      {%- for l in side %}
+      <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
+      {%- endfor %}
+    </ul>
+  </nav>
+  <div class="col">
+    <h2 class="h-sub">Single sign-on</h2>
+    {%- if !notice.is_empty() %}
+    <p class="au-ok" role="status"><span class="mark mark-circle mark-green" aria-hidden="true"></span><span>{{ notice }}</span></p>
+    {%- endif %}
+
+    <section class="sec" aria-labelledby="idp-title">
+      <h3 id="idp-title">Identity providers</h3>
+      <p class="sec-help">Works with any provider that speaks OpenID Connect: Microsoft Entra ID, Google Workspace, Okta, Keycloak and others.</p>
+      {%- if providers.is_empty() %}
+      <p class="au-muted">No providers yet. People sign in with a passkey or a password.</p>
+      {%- else %}
+      <table class="ptbl">
+        <caption class="sr-only">Identity providers</caption>
+        <thead><tr><th scope="col">Provider</th><th scope="col">Email domains</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+          {%- for p in providers %}
+          <tr>
+            <td><span class="pname">{{ p.name }}</span><span class="row-sub">{{ p.vendor }}</span></td>
+            <td>{% if p.domains.is_empty() %}<span class="cell-muted">None</span>{% else %}{{ p.domains }}{% endif %}</td>
+            <td>{% call ui::status(p.status, label = p.status_label) %}</td>
+            <td class="act">{% call ui::actions(p.actions.as_slice(), row = p.name) %}</td>
+          </tr>
+          {%- endfor %}
+        </tbody>
+      </table>
+      {%- endif %}
+      <div>{% call ui::sbtn("Add a provider", icon = "plus", href = crate::admin::sso::BASE.to_string() + "?new=1#edit") %}</div>
+    </section>
+
+    {%- match confirm_remove %}
+    {%- when Some with ((id, name)) %}
+    <section class="confirm" id="remove" aria-labelledby="remove-title" tabindex="-1">
+      <h3 class="sec-title" id="remove-title">Remove {{ name }}?</h3>
+      <p>People who sign in with it can no longer do so, and roles it gave them stay until they next sign in another way. Their accounts and content stay.</p>
+      <form class="au-row" method="post" action="{{ crate::admin::sso::BASE }}/{{ id }}/remove">
+        {% call ui::sbtn("Remove provider", icon = "trash-2", variant = "fill", danger = true) %}
+        {% call ui::sbtn("Cancel", href = crate::admin::sso::BASE) %}
+      </form>
+    </section>
+    {%- when None %}
+    {%- endmatch %}
+
+    {%- match edit %}
+    {%- when Some with (e) %}
+    <section class="sec" id="edit" aria-labelledby="edit-title">
+      <h3 id="edit-title">{% if e.id.is_some() %}Editing: {{ e.name }}{% else %}Add a provider{% endif %}</h3>
+      {% include "admin/account/error.html" %}
+      <form class="panel-form" id="provider-form" method="post" action="{{ e.action() }}">
+        {%- match e.id %}{% when Some with (id) %}<input type="hidden" name="id" value="{{ id }}">{% when None %}{% endmatch %}
+        {% call ui::fld_inp("name", "Name", value = e.name, help = "Shown on the sign-in button.", required = true) %}
+        {% call ui::fld_inp("vendor", "Made by", value = e.vendor, help = "Optional, shown under the name: Microsoft Entra ID, Okta…") %}
+        {% call ui::fld_inp("issuer_url", "Issuer address", value = e.issuer_url, help = "Baseline reads the rest of the setup from this address.", itype = "url", mono = true, required = true) %}
+        <div class="grid-2">
+          {% call ui::fld_inp("client_id", "Client ID", value = e.client_id, mono = true, required = true) %}
+          <div class="fld">
+            <label class="lbl" for="client_secret"><span class="lbl-text">Client secret</span><span class="help" id="client_secret-help">Stored encrypted. Never shown again.{% if e.secret_set %} Leave empty to keep the saved one.{% endif %}</span></label>
+            <input class="inp inp-mono" id="client_secret" name="client_secret" type="password" value="{{ e.secret_typed }}" autocomplete="off" spellcheck="false"{% if e.secret_set %} placeholder="•••••••••••• ends in {{ e.secret_hint }}"{% endif %} aria-describedby="client_secret-help">
+          </div>
+        </div>
+        <div class="fld">
+          <p class="lbl" id="redirect-label"><span class="lbl-text">Redirect address</span><span class="help">Give this to your provider when you register Baseline there.</span></p>
+          <div class="copy-row" role="group" aria-labelledby="redirect-label">
+            <code class="copy-addr" id="redirect-url">{{ e.redirect_url }}</code>
+            <button class="btn btn-s btn-outline" type="button" data-copy="redirect-url" aria-label="Copy the redirect address">{{ baseline_ui::icon_stroke("copy", 18, "2.4") }}<span class="btn-label" data-label="Copy"></span></button>
+          </div>
+          <span class="sr-only" aria-live="polite" id="redirect-url-live"></span>
+        </div>
+        {% call ui::fld_inp("email_domains", "Email domains", value = e.domains, help = "People with these email domains go straight to this provider when they sign in. Separate them with commas.") %}
+        <div><button class="btn btn-s btn-outline" type="submit" formaction="{{ crate::admin::sso::BASE }}/test" formnovalidate>{{ baseline_ui::icon_stroke("plug-zap", 18, "2.4") }}<span class="btn-label">Test connection</span></button></div>
+        <div id="test-result" aria-live="polite">
+          {%- match e.test %}
+          {%- when Some with ((ok, msg)) %}
+          {%- if *ok %}{% call ui::alert(msg, kind = "working") %}{% else %}{% call ui::alert(msg, kind = "failed") %}{% endif %}
+          {%- when None %}
+          {%- endmatch %}
+        </div>
+        <div class="au-row">
+          {% call ui::sbtn("Save provider", variant = "fill") %}
+          {% call ui::sbtn("Cancel", href = crate::admin::sso::BASE) %}
+        </div>
+      </form>
+    </section>
+    <section class="sec" aria-labelledby="rules-title">
+      <h3 id="rules-title">Rules</h3>
+      <div>
+        {% call switch_for("provider-form", "sso_only", "Single sign-on only", "sso_only", e.sso_only, "People on these email domains cannot use a passkey or password.") %}
+        {% call switch_for("provider-form", "jit_create", "Create an account at first sign-in", "jit_create", e.jit_create, "New people get their role from Role mapping.") %}
+        {% call switch_for("provider-form", "single_logout", "Sign out here when they sign out there", "single_logout", e.single_logout, "Ends the Baseline session when the provider ends theirs.") %}
+      </div>
+      <p class="au-muted">Rules save with the provider.</p>
+      {%- match e.id %}
+      {%- when Some with (id) %}
+      <a class="au-link" href="/admin/people/role-mapping?provider={{ id }}">Role mapping: turn provider groups into roles</a>
+      {%- when None %}
+      {%- endmatch %}
+    </section>
+    {%- when None %}
+    {%- endmatch %}
+
+    <aside class="emergency" aria-labelledby="emergency-title">
+      {{ baseline_ui::icon_stroke("key-round", 22, "2.2") }}
+      <div>
+        {%- if emergency.is_empty() %}
+        <p class="t" id="emergency-title">Nobody has emergency access</p>
+        <p>Give it to at least one administrator, so nobody is locked out if the provider is down. They can always sign in with a passkey, even when single sign-on only is on.</p>
+        {%- else %}
+        <p class="t" id="emergency-title">Emergency access: {{ emergency.join(", ") }}</p>
+        <p>{% if emergency.len() == 1 %}They can{% else %}Each can{% endif %} always sign in with a passkey, even when single sign-on only is on. Keep at least one administrator here so nobody is locked out if the provider is down.</p>
+        {%- endif %}
+        <a href="/admin/people">Change who has emergency access</a>
+      </div>
+    </aside>
+  </div>
+</div>
+{% include "admin/account/js.html" %}
+{% endblock %}

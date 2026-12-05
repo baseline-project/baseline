@@ -1,0 +1,11 @@
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+<section class="problem">
+  <h1 class="h2">{{ title }}</h1>
+  {%- if !detail.is_empty() %}<p>{{ detail }}</p>{% endif %}
+  <p class="code">Error {{ status }}</p>
+  {% call ui::btn("Go to Content", href = "/admin/content", variant = "outline") %}
+</section>
+{% endblock %}

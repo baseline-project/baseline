@@ -1,0 +1,25 @@
+//! The admin's HTML screens. Each area is its own module with its own routes
+//! and templates under `templates/admin/<area>/`.
+//!
+//! - `gate`: shared by every admin module. The session gate (`SignedIn`), the
+//!   same-origin check for form posts, the page shell, and the problem pages
+//!   (403 with "who can", 404, 500).
+//! - `account`: sign-in, second step, reset, invitations and My account (G01–G04, G08, H04)
+//! - `install`: the installer (G05–G07)
+//! - `content`: the Content screens (C01–C16) and the accessibility report (R04)
+//! - `sso`: Settings › Single sign-on and People › Role mapping (T12, P12)
+use crate::manifest::Routes;
+
+pub mod account;
+pub mod content;
+pub mod gate;
+pub mod install;
+pub mod sso;
+
+/// Every admin screen's routes.
+pub fn routes(r: Routes) -> Routes {
+    let r = account::routes(r);
+    let r = install::routes(r);
+    let r = content::routes(r);
+    sso::routes(r)
+}

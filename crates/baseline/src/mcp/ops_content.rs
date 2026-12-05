@@ -1,14 +1,16 @@
 //! Content operations (`routes::content`), for the registry. See `crate::mcp::registry`.
+//! Permissions are the ones the content service enforces (`content::actor`).
 use super::registry::{Class, Effect, Op, array, integer, obj, object, one_of, string, uuid};
 use crate::manifest::Method;
 use serde_json::{Map, Value, json};
 
-pub const VIEW: &str = "content.view";
-pub const EDIT: &str = "content.edit";
-pub const PUBLISH: &str = "content.publish";
-pub const DELETE: &str = "content.delete";
+use crate::auth::permissions::{
+    CONTENT_DELETE as DELETE, CONTENT_EDIT as EDIT, CONTENT_PUBLISH as PUBLISH,
+    CONTENT_VIEW as VIEW,
+};
+
+/// Content and section types aren't checked by the content service yet; agents need this.
 pub const STRUCTURE: &str = "structure.change";
-pub const REDIRECTS: &str = "redirects.manage";
 
 const STATUSES: &[&str] = &["draft", "in_review", "scheduled", "published", "archived"];
 const ACTIONS: &[&str] = &[
@@ -50,30 +52,29 @@ fn type_definition(kind: &str) -> Value {
     )
 }
 
-/// `submit` and `return` move work between people; the rest change what visitors see.
+/// Submitting, returning and unarchiving move work between people; the rest change what
+/// visitors see. The permission is the one the content service checks for the action.
 fn classify_transition(args: &Map<String, Value>) -> Class {
-    match args.get("action").and_then(Value::as_str) {
-        Some("submit" | "return") => Class {
-            effect: Effect::Draft,
-            verb: "change",
-            permission: Some(EDIT),
-        },
-        Some(a @ ("unpublish" | "archive" | "unarchive" | "schedule" | "unschedule")) => Class {
-            effect: Effect::Publish,
-            verb: match a {
-                "unpublish" => "unpublish",
-                "archive" => "archive",
-                "unarchive" => "unarchive",
-                "schedule" => "schedule",
-                _ => "unschedule",
-            },
-            permission: Some(PUBLISH),
-        },
-        _ => Class {
+    use crate::content::workflow::Action;
+    let action: Option<Action> = args
+        .get("action")
+        .and_then(|a| serde_json::from_value(a.clone()).ok());
+    let Some(action) = action else {
+        return Class {
             effect: Effect::Publish,
             verb: "publish",
             permission: Some(PUBLISH),
+        };
+    };
+    let draftish = matches!(action, Action::Submit | Action::Return | Action::Unarchive);
+    Class {
+        effect: if draftish {
+            Effect::Draft
+        } else {
+            Effect::Publish
         },
+        verb: if draftish { "change" } else { action.as_str() },
+        permission: Some(crate::content::actor::action_permission(action)),
     }
 }
 
@@ -322,7 +323,7 @@ pub const OPS: &[Op] = &[
         description: "Changes an item's address. The old address redirects to the new one.",
         method: Method::Put,
         path: "/api/v1/content/{id}/path",
-        permission: Some(PUBLISH),
+        permission: Some(EDIT),
         input: || {
             obj(
                 json!({"id": item_id(), "path": string("The new address, e.g. `/services/permits`")}),
@@ -336,7 +337,7 @@ pub const OPS: &[Op] = &[
         title: "Move to the trash",
         description: "Takes an item off the site and puts it in the trash, where it can be restored.",
         path: "/api/v1/content/{id}/trash",
-        permission: Some(DELETE),
+        permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),
         ..Op::write(Effect::Delete, "delete")
     },
@@ -345,7 +346,7 @@ pub const OPS: &[Op] = &[
         title: "Restore from the trash",
         description: "Brings an item back from the trash as it was.",
         path: "/api/v1/content/{id}/untrash",
-        permission: Some(DELETE),
+        permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),
         ..Op::write(Effect::Publish, "restore")
     },
@@ -448,7 +449,7 @@ pub const OPS: &[Op] = &[
         title: "Add a redirect",
         description: "Sends visitors from an old address to a page on this site or a full https:// address.",
         path: "/api/v1/redirects",
-        permission: Some(REDIRECTS),
+        permission: Some(EDIT),
         input: || {
             obj(
                 json!({
@@ -467,7 +468,7 @@ pub const OPS: &[Op] = &[
         description: "Removes a redirect.",
         method: Method::Delete,
         path: "/api/v1/redirects/{id}",
-        permission: Some(REDIRECTS),
+        permission: Some(EDIT),
         input: || obj(json!({"id": uuid("The redirect's id")}), &["id"]),
         ..Op::write(Effect::Delete, "delete")
     },

@@ -1,0 +1,20 @@
+{#- G08 problem pages: no access (403), not found (404), something broke (500), offline. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ p.title }}{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<section class="problem" aria-labelledby="problem-title">
+  <h1 class="h-problem" id="problem-title">{{ baseline_ui::icon_stroke(p.icon, 32, "2.2") }}{{ p.title }}</h1>
+  <p>{{ p.body }}</p>
+  <p class="code">{{ p.code }}</p>
+  {%- if !p.reference.is_empty() %}
+  <code class="ref">{{ p.reference }}</code>
+  {%- endif %}
+  {%- if p.retry %}
+  <form method="get">{% call ui::sbtn(p.action_label, icon = p.action_icon) %}</form>
+  {%- else if !p.action_href.is_empty() %}
+  {% call ui::sbtn(p.action_label, icon = p.action_icon, href = p.action_href) %}
+  {%- endif %}
+</section>
+{% endblock %}

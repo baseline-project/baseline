@@ -78,21 +78,43 @@ pub mod permissions {
     pub const SETTINGS_CHANGE: &str = "settings.change";
     /// See agent requests and activity, and decide on requests (P10, R07).
     pub const AGENTS_REVIEW: &str = "agents.review";
+    /// See content, its revisions, the trash and redirects.
+    pub const CONTENT_VIEW: &str = "content.view";
+    /// Create and change content, send it for review, move it to and from the trash.
+    pub const CONTENT_EDIT: &str = "content.edit";
+    /// Send content back to its author from review.
+    pub const CONTENT_REVIEW: &str = "content.review";
+    /// Publish, schedule, unpublish and archive.
+    pub const CONTENT_PUBLISH: &str = "content.publish";
+    /// Delete for good from the trash.
+    pub const CONTENT_DELETE: &str = "content.delete";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
+        (
+            "Content",
+            CONTENT_VIEW,
+            "See content, revisions and the trash",
+        ),
+        (
+            "Content",
+            CONTENT_EDIT,
+            "Create and change content, and send it for review",
+        ),
+        ("Content", CONTENT_REVIEW, "Send content back to its author"),
+        (
+            "Content",
+            CONTENT_PUBLISH,
+            "Publish, schedule, unpublish and archive",
+        ),
+        ("Content", CONTENT_DELETE, "Delete content for good"),
         ("People", PEOPLE_VIEW, "See the list of people"),
         ("People", PEOPLE_INVITE, "Invite people"),
         ("People", PEOPLE_MANAGE, "Change roles and departments"),
         ("Settings", AGENTS_CONNECT, "Connect agents"),
         ("Settings", SETTINGS_CHANGE, "Change site settings"),
         ("Settings", AGENTS_REVIEW, "Review what agents ask to do"),
-        // Content (crate::mcp::ops_content). Content routes don't check these for people yet.
-        ("Content", "content.view", "See content"),
-        ("Content", "content.edit", "Write drafts and suggestions"),
-        ("Content", "content.publish", "Publish and change addresses"),
-        ("Content", "content.delete", "Trash and delete content"),
-        ("Content", "redirects.manage", "Add and remove redirects"),
+        // Checked for agents by crate::mcp::ops_content; content types aren't checked for people yet.
         (
             "Structure",
             "structure.change",
