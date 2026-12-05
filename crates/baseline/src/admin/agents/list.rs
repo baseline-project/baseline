@@ -152,6 +152,7 @@ async fn page(State(state): State<AppState>, SignedIn(me): SignedIn) -> Response
                         } else {
                             super::did(
                                 last["tool"].as_str().unwrap_or(""),
+                                last["result"].as_str().unwrap_or(""),
                                 last["target_label"].as_str().unwrap_or(""),
                             )
                         },

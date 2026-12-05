@@ -30,7 +30,7 @@
 </div>
 {%- else %}
 <table class="pp-tbl pp-audit">
-  <caption class="sr-only">Every change, newest first. Times in {{ zone }}.</caption>
+  <caption class="sr-only">Every change, newest first. Times are in the site's time zone, {{ zone }}.</caption>
   <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Item</th><th scope="col">From where</th></tr></thead>
   <tbody>
   {%- for l in lines %}
@@ -40,11 +40,12 @@
       <td class="pp-act">{{ l.words }}</td>
       <td class="pp-item">{% if l.item_href.is_empty() %}{{ l.item }}{% else %}<a class="link-plain" href="{{ l.item_href }}">{{ l.item }}</a>{% endif %}</td>
       <td class="pp-from">{{ l.from }}</td>
+      <td class="pp-m-date" aria-hidden="true">{{ l.when }} · {{ l.from }}</td>
     </tr>
   {%- endfor %}
   </tbody>
 </table>
-<p class="help pp-zone">Times in {{ zone }}.</p>
+<p class="help pp-zone">Times are in the site's time zone, {{ zone }}.</p>
 {% call pp::cursor_pager(range, prev_href, next_href, label = "Audit log pages") %}
 {%- endif %}
 {% call ui::filter_sheet_open("audit-sheet", crate::admin::people::audit::BASE) %}

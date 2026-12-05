@@ -57,12 +57,15 @@ const SCREENS = [
   ['P08', `${P}/agents/new`],
   ['P09', `${P}/agents/${ids.agent0}`],
   ['P10', `${P}/waiting-for-approval`],
-  ['P10-open', `${P}/waiting-for-approval?show=${ids.approval0}`, async (page) => { await page.click('.pp-req-open details.actions > summary'); }],
+  // "See changes" is a link: the page comes back with the change open and the menu closed.
+  ['P10-open', `${P}/waiting-for-approval?show=${ids.approval0}`],
+  ['P10-menu', `${P}/waiting-for-approval`, async (page) => { await page.click('.pp-req:nth-child(2) details.actions > summary'); }],
   ['P10-hover', `${P}/waiting-for-approval`, force('details.actions > summary, .chip:not([aria-current])', ['hover'])],
   ['P10-focus', `${P}/waiting-for-approval`, force('details.actions > summary, .pp-req-title a', ['focus', 'focus-visible'])],
   ['P10-error', `${P}/waiting-for-approval?decline=${ids.approval0}`, submit(async () => {}, '.pp-decline button[type=submit]')],
   ['P11', `${P}/audit-log`],
   ['P11-filtered', `${P}/audit-log?who=agents&days=7`],
+  ['P01-page2', `${P}?page=2`],
   ['R07', '/admin/reports/agent-activity'],
   ['consent', `/admin/agents/authorize?request=${ids.consent}`],
 ];
@@ -79,7 +82,7 @@ const CLIPPED = () => {
   const bad = [];
   for (const el of document.querySelectorAll('body *')) {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('.sr-only, [hidden], .pp-default, .band-name')) continue;
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.clipPath.includes('inset(50%)') || el.closest('.sr-only, [hidden], .pp-default, .band-name')) continue;
     if (!el.childNodes.length || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
     const hides = ['hidden', 'clip'].includes(cs.overflowX) || ['hidden', 'clip'].includes(cs.overflowY) || cs.textOverflow === 'ellipsis';
     if (hides && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
