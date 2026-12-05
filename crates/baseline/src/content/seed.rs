@@ -19,7 +19,7 @@ pub async fn ensure_site(db: &PgPool) -> Result<Uuid> {
         return Ok(id);
     }
     let id = Uuid::now_v7();
-    crate::timing::db(sqlx::query("INSERT INTO site (id, name, origin) VALUES ($1, 'Port Alder', 'https://portalder.gov')").bind(&id).execute(db)).await?;
+    crate::timing::db(sqlx::query("INSERT INTO site (id, name, origin) VALUES ($1, 'Port Alder', 'https://portalder.gov')").bind(id).execute(db)).await?;
     Ok(id)
 }
 
@@ -72,7 +72,7 @@ pub async fn seed_items(db: &PgPool, n: usize, authors: &[Uuid], tag: &str) -> R
                     CASE WHEN pub IS NULL THEN NULL ELSE ts END, 1, author, author, ts, ts
                FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::uuid[],
                            $8::uuid[], $9::uuid[], $10::timestamptz[])
-                    AS t(id, type, status, title, path, rev, pub, author, ts)").bind(&site_id).bind(&ids).bind(&types).bind(&statuses).bind(&titles).bind(&paths).bind(&revs).bind(&published as &[Option<Uuid>]).bind(&by).bind(&at).execute(&mut *tx)).await?;
+                    AS t(id, type, status, title, path, rev, pub, author, ts)").bind(site_id).bind(&ids).bind(&types).bind(&statuses).bind(&titles).bind(&paths).bind(&revs).bind(&published as &[Option<Uuid>]).bind(&by).bind(&at).execute(&mut *tx)).await?;
         crate::timing::db(sqlx::query("INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id, created_at)
              SELECT rev, id, 1, title, jsonb_build_object('title', title), '[]'::jsonb, author, ts
                FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::uuid[], $5::timestamptz[])

@@ -39,7 +39,7 @@ pub async fn list(db: &PgPool, q: &ListQuery) -> Result<Page<Redirect>> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let mut rows = crate::timing::db(sqlx::query_as::<_, Redirect>("SELECT id, from_path, to_path, status_code, item_id, created_by, created_at, hits, last_hit_at
            FROM redirect WHERE site_id = $1 AND ($2::uuid IS NULL OR id < $2)
-          ORDER BY id DESC LIMIT $3").bind(&site_id).bind(&q.after).bind(limit + 1).fetch_all(&mut *conn)).await?;
+          ORDER BY id DESC LIMIT $3").bind(site_id).bind(q.after).bind(limit + 1).fetch_all(&mut *conn)).await?;
     let next_cursor = if rows.len() as i64 > limit {
         rows.truncate(limit as usize);
         rows.last().map(|r| r.id.to_string())
@@ -109,7 +109,7 @@ pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<Redi
         sqlx::query_scalar::<_, String>(
             "SELECT title FROM content_item WHERE site_id = $1 AND path = $2",
         )
-        .bind(&site_id)
+        .bind(site_id)
         .bind(&from)
         .fetch_optional(&mut *tx),
     )
@@ -121,7 +121,7 @@ pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<Redi
         ));
     }
     // A redirect back to where this one starts would loop.
-    let loops = crate::timing::db(sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM redirect WHERE site_id = $1 AND from_path = $2 AND to_path = $3) AS x"#).bind(&site_id).bind(&to).bind(&from).fetch_one(&mut *tx)).await?;
+    let loops = crate::timing::db(sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM redirect WHERE site_id = $1 AND from_path = $2 AND to_path = $3) AS x"#).bind(site_id).bind(&to).bind(&from).fetch_one(&mut *tx)).await?;
     if loops {
         return Err(Problem::conflict(
             "loop",
@@ -134,12 +134,12 @@ pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<Redi
             "INSERT INTO redirect (id, site_id, from_path, to_path, status_code, created_by)
          VALUES ($1, $2, $3, $4, $5, $6)",
         )
-        .bind(&id)
-        .bind(&site_id)
+        .bind(id)
+        .bind(site_id)
         .bind(&from)
         .bind(&to)
-        .bind(&input.status_code)
-        .bind(&actor)
+        .bind(input.status_code)
+        .bind(actor)
         .execute(&mut *tx),
     )
     .await
@@ -160,7 +160,7 @@ pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<Redi
     )
     .await?;
     let r = crate::timing::db(sqlx::query_as::<_, Redirect>("SELECT id, from_path, to_path, status_code, item_id, created_by, created_at, hits, last_hit_at
-           FROM redirect WHERE id = $1").bind(&id).fetch_one(&mut *tx)).await?;
+           FROM redirect WHERE id = $1").bind(id).fetch_one(&mut *tx)).await?;
     tx.commit().await?;
     Ok(r)
 }
@@ -169,7 +169,7 @@ pub async fn delete(db: &PgPool, actor: Uuid, id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
     let (from, to): (String, String) = crate::timing::db(
         sqlx::query_as("DELETE FROM redirect WHERE id = $1 RETURNING from_path, to_path")
-            .bind(&id)
+            .bind(id)
             .fetch_optional(&mut *tx),
     )
     .await?
@@ -211,5 +211,5 @@ pub async fn conflicts(db: &PgPool) -> Result<Vec<Conflict>> {
                   r.from_path || ' redirects to ' || r.to_path || ', which redirects to ' || r2.to_path
              FROM redirect r JOIN redirect r2 ON r2.site_id = r.site_id AND r2.from_path = r.to_path
             WHERE r.site_id = $1
-            ORDER BY 3"#).bind(&site_id).fetch_all(&mut *conn)).await?)
+            ORDER BY 3"#).bind(site_id).fetch_all(&mut *conn)).await?)
 }

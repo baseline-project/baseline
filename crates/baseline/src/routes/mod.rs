@@ -120,8 +120,20 @@ mod tests {
     #[tokio::test]
     async fn every_registered_route_answers() {
         let have_db = std::env::var("DATABASE_URL").is_ok();
-        let app = router(state());
+        let st = state();
+        // The public site's pages (`/`, `/{*path}`) exist only once the reference site is
+        // seeded; before that a 404 from them is the right answer, not a missing mount.
+        let seeded = have_db
+            && sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM site)")
+                .fetch_one(&st.db)
+                .await
+                .unwrap_or(false);
+        let app = router(st);
         for route in manifest() {
+            let needs_seed = route.path == "/" || route.path.contains("{*");
+            if needs_seed && !seeded {
+                continue;
+            }
             let method = match route.method {
                 Method::Get => "GET",
                 Method::Post => "POST",

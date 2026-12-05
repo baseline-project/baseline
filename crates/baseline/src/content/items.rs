@@ -78,7 +78,7 @@ async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<ItemRow> {
     crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
                   revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by
-             FROM content_item WHERE id = $1 FOR UPDATE"#).bind(&id).fetch_optional(conn)).await?
+             FROM content_item WHERE id = $1 FOR UPDATE"#).bind(id).fetch_optional(conn)).await?
     .ok_or_else(|| Problem::not_found("Content item"))
 }
 
@@ -104,7 +104,7 @@ async fn revision_by_id(conn: &mut PgConnection, id: Uuid) -> Result<Revision> {
                   credited_ids, message, restored_from, created_at
              FROM content_revision WHERE id = $1"#,
         )
-        .bind(&id)
+        .bind(id)
         .fetch_one(conn),
     )
     .await
@@ -122,8 +122,8 @@ pub async fn revision_by_number(
                   credited_ids, message, restored_from, created_at
              FROM content_revision WHERE item_id = $1 AND number = $2"#,
         )
-        .bind(&item_id)
-        .bind(&number)
+        .bind(item_id)
+        .bind(number)
         .fetch_optional(conn),
     )
     .await?
@@ -173,7 +173,7 @@ pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
     let item = crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
                   revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by
-             FROM content_item WHERE id = $1"#).bind(&id).fetch_optional(&mut *conn)).await?
+             FROM content_item WHERE id = $1"#).bind(id).fetch_optional(&mut *conn)).await?
     .ok_or_else(|| Problem::not_found("Content item"))?;
     let latest = revision_by_id(conn, item.latest_revision_id).await?;
     let published = match item.published_revision_id {
@@ -185,14 +185,14 @@ pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
             id: p,
             number: crate::timing::db(
                 sqlx::query_scalar("SELECT number FROM content_revision WHERE id = $1")
-                    .bind(&p)
+                    .bind(p)
                     .fetch_one(&mut *conn),
             )
             .await?,
         }),
         None => None,
     };
-    let pending = crate::timing::db(sqlx::query_scalar(r#"SELECT count(*) AS n FROM content_suggestion WHERE item_id = $1 AND status = 'pending'"#).bind(&id).fetch_one(&mut *conn)).await?;
+    let pending = crate::timing::db(sqlx::query_scalar(r#"SELECT count(*) AS n FROM content_suggestion WHERE item_id = $1 AND status = 'pending'"#).bind(id).fetch_one(&mut *conn)).await?;
     let status = item.status();
     Ok(ItemView {
         allowed_actions: if item.trashed_at.is_some() {
@@ -269,9 +269,9 @@ async fn path_taken(
                OR EXISTS (SELECT 1 FROM redirect WHERE site_id = $1 AND from_path = $2
                             AND (item_id IS NULL OR item_id IS DISTINCT FROM $3)) AS taken"#,
         )
-        .bind(&site_id)
-        .bind(&p)
-        .bind(&except_item)
+        .bind(site_id)
+        .bind(p)
+        .bind(except_item)
         .fetch_one(conn),
     )
     .await?)
@@ -310,7 +310,7 @@ pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<Item
             })
             .collect()
     });
-    let checked = validate::check_revision(&ct, &sts, values, sections)?;
+    let checked = validate::check_revision(&ct, &sts, values, sections, validate::Mode::Draft)?;
     let id = Uuid::now_v7();
     let item_path = match input.path {
         Some(p) => {
@@ -337,18 +337,18 @@ pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<Item
                                    revision_count, created_by, updated_by)
          VALUES ($1, $2, $3, 'draft', $4, $5, $6, 1, $7, $7)",
         )
-        .bind(&id)
-        .bind(&site_id)
+        .bind(id)
+        .bind(site_id)
         .bind(&ct.machine_name)
         .bind(&checked.title)
         .bind(&item_path)
-        .bind(&rev_id)
-        .bind(&actor)
+        .bind(rev_id)
+        .bind(actor)
         .execute(&mut *tx),
     )
     .await?;
     crate::timing::db(sqlx::query("INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id, message)
-         VALUES ($1, $2, 1, $3, $4, $5, $6, $7)").bind(&rev_id).bind(&id).bind(&checked.title).bind(Value::Object(checked.values)).bind(serde_json::to_value(&checked.sections)?).bind(&actor).bind(&input.message).execute(&mut *tx)).await?;
+         VALUES ($1, $2, 1, $3, $4, $5, $6, $7)").bind(rev_id).bind(id).bind(&checked.title).bind(Value::Object(checked.values)).bind(serde_json::to_value(&checked.sections)?).bind(actor).bind(&input.message).execute(&mut *tx)).await?;
     audit::record(
         &mut tx,
         actor,
@@ -400,17 +400,18 @@ async fn save_revision(
     };
     let ct = load_type(conn, &item.type_name).await?;
     let sts = types::section_types(conn).await?;
-    let checked = validate::check_revision(&ct, &sts, rev.values, rev.sections)?;
+    let checked =
+        validate::check_revision(&ct, &sts, rev.values, rev.sections, validate::Mode::Draft)?;
     let number = item.revision_count + 1;
     let rev_id = Uuid::now_v7();
     crate::timing::db(sqlx::query("INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id,
                                        credited_ids, message, restored_from)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)").bind(&rev_id).bind(&item.id).bind(&number).bind(&checked.title).bind(Value::Object(checked.values)).bind(serde_json::to_value(&checked.sections)?).bind(&actor).bind(&rev.credited).bind(&rev.message).bind(&rev.restored_from).execute(&mut *conn)).await?;
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)").bind(rev_id).bind(item.id).bind(number).bind(&checked.title).bind(Value::Object(checked.values)).bind(serde_json::to_value(&checked.sections)?).bind(actor).bind(&rev.credited).bind(&rev.message).bind(rev.restored_from).execute(&mut *conn)).await?;
     // A save un-schedules: what was scheduled is no longer the latest revision.
     crate::timing::db(sqlx::query("UPDATE content_item SET latest_revision_id = $2, revision_count = $3, title = $4, status = $5,
                 updated_by = $6, updated_at = now(),
                 scheduled_revision_id = NULL, publish_at = NULL, scheduled_by = NULL
-          WHERE id = $1").bind(&item.id).bind(&rev_id).bind(&number).bind(&checked.title).bind(next_status.as_str()).bind(&actor).execute(&mut *conn)).await?;
+          WHERE id = $1").bind(item.id).bind(rev_id).bind(number).bind(&checked.title).bind(next_status.as_str()).bind(actor).execute(&mut *conn)).await?;
     audit::record(
         conn,
         actor,
@@ -540,7 +541,7 @@ pub async fn revisions(db: &PgPool, id: Uuid) -> Result<Vec<RevisionSummary>> {
                   EXISTS (SELECT 1 FROM content_publication p WHERE p.revision_id = r.id) AS was_published,
                   (r.id = i.latest_revision_id) AS is_latest
              FROM content_revision r JOIN content_item i ON i.id = r.item_id
-            WHERE r.item_id = $1 ORDER BY r.number DESC"#).bind(&id).fetch_all(&mut *conn)).await?)
+            WHERE r.item_id = $1 ORDER BY r.number DESC"#).bind(id).fetch_all(&mut *conn)).await?)
 }
 
 pub async fn compare(db: &PgPool, id: Uuid, from: i32, to: i32) -> Result<Value> {
@@ -616,6 +617,9 @@ async fn apply_transition(
             allowed.join(", ")
         )));
     };
+    if matches!(action, Action::Submit | Action::Schedule | Action::Publish) {
+        check_complete(conn, item).await?;
+    }
     // Pointers after the transition.
     let mut published = item.published_revision_id;
     let mut published_at = item.published_at;
@@ -664,19 +668,19 @@ async fn apply_transition(
                 updated_by = $8, updated_at = now()
           WHERE id = $1",
         )
-        .bind(&item.id)
+        .bind(item.id)
         .bind(to.as_str())
-        .bind(&published)
-        .bind(&published_at)
-        .bind(&sched_rev)
-        .bind(&publish_at)
-        .bind(&sched_by)
-        .bind(&actor)
+        .bind(published)
+        .bind(published_at)
+        .bind(sched_rev)
+        .bind(publish_at)
+        .bind(sched_by)
+        .bind(actor)
         .execute(&mut *conn),
     )
     .await?;
     if action == Action::Publish {
-        crate::timing::db(sqlx::query("INSERT INTO content_publication (revision_id, item_id, published_by) VALUES ($1, $2, $3)").bind(&item.latest_revision_id).bind(&item.id).bind(&actor).execute(&mut *conn)).await?;
+        crate::timing::db(sqlx::query("INSERT INTO content_publication (revision_id, item_id, published_by) VALUES ($1, $2, $3)").bind(item.latest_revision_id).bind(item.id).bind(actor).execute(&mut *conn)).await?;
     }
     let mut after = json!({"status": to.as_str(), "published_revision_id": published});
     if let Some(at) = publish_at {
@@ -700,6 +704,30 @@ async fn apply_transition(
     } else {
         Ok(Purge::default())
     }
+}
+
+/// Before an item goes for review or live, its latest revision must be complete: every
+/// required field filled in, in the item and in each section.
+async fn check_complete(conn: &mut PgConnection, item: &ItemRow) -> Result<()> {
+    let rev = revision_by_id(conn, item.latest_revision_id).await?;
+    let ct = load_type(conn, &item.type_name).await?;
+    let sts = types::section_types(conn).await?;
+    let sections: Vec<Section> = serde_json::from_value(rev.sections)?;
+    validate::check_revision(
+        &ct,
+        &sts,
+        serde_json::from_value(rev.values)?,
+        sections
+            .into_iter()
+            .map(|s| SectionInput {
+                id: Some(s.id),
+                section_type: s.section_type,
+                values: s.values,
+            })
+            .collect(),
+        validate::Mode::Complete,
+    )
+    .map(|_| ())
 }
 
 /// Publishes scheduled items whose time has come, and empties the trash of items older than
@@ -788,9 +816,9 @@ pub async fn set_path(
     // Moving back to an address this item used before: its old redirect goes.
     crate::timing::db(
         sqlx::query("DELETE FROM redirect WHERE site_id = $1 AND from_path = $2 AND item_id = $3")
-            .bind(&item.site_id)
+            .bind(item.site_id)
             .bind(&new_path)
-            .bind(&id)
+            .bind(id)
             .execute(&mut *tx),
     )
     .await?;
@@ -798,9 +826,9 @@ pub async fn set_path(
         sqlx::query(
             "UPDATE content_item SET path = $2, updated_by = $3, updated_at = now() WHERE id = $1",
         )
-        .bind(&id)
+        .bind(id)
         .bind(&new_path)
-        .bind(&actor)
+        .bind(actor)
         .execute(&mut *tx),
     )
     .await?;
@@ -808,14 +836,14 @@ pub async fn set_path(
     if was_public {
         crate::timing::db(
             sqlx::query("UPDATE redirect SET to_path = $3 WHERE site_id = $1 AND to_path = $2")
-                .bind(&item.site_id)
+                .bind(item.site_id)
                 .bind(&item.path)
                 .bind(&new_path)
                 .execute(&mut *tx),
         )
         .await?;
         crate::timing::db(sqlx::query("INSERT INTO redirect (id, site_id, from_path, to_path, status_code, item_id, created_by)
-             VALUES ($1, $2, $3, $4, 301, $5, $6)").bind(Uuid::now_v7()).bind(&item.site_id).bind(&item.path).bind(&new_path).bind(&id).bind(&actor).execute(&mut *tx)).await?;
+             VALUES ($1, $2, $3, $4, 301, $5, $6)").bind(Uuid::now_v7()).bind(item.site_id).bind(&item.path).bind(&new_path).bind(id).bind(actor).execute(&mut *tx)).await?;
     }
     audit::record(
         &mut tx,
@@ -851,8 +879,8 @@ pub async fn trash(db: &PgPool, actor: Uuid, id: Uuid) -> Result<(ItemView, Purg
     }
     crate::timing::db(
         sqlx::query("UPDATE content_item SET trashed_at = now(), trashed_by = $2 WHERE id = $1")
-            .bind(&id)
-            .bind(&actor)
+            .bind(id)
+            .bind(actor)
             .execute(&mut *tx),
     )
     .await?;
@@ -882,7 +910,7 @@ pub async fn untrash(db: &PgPool, actor: Uuid, id: Uuid) -> Result<(ItemView, Pu
         ));
     }
     crate::timing::db(sqlx::query("UPDATE content_item SET trashed_at = NULL, trashed_by = NULL, updated_by = $2, updated_at = now()
-          WHERE id = $1").bind(&id).bind(&actor).execute(&mut *tx)).await?;
+          WHERE id = $1").bind(id).bind(actor).execute(&mut *tx)).await?;
     audit::record(
         &mut tx,
         actor,
@@ -917,7 +945,7 @@ pub async fn delete_for_good(db: &PgPool, actor: Uuid, id: Uuid) -> Result<Purge
     .await?;
     crate::timing::db(
         sqlx::query("DELETE FROM content_item WHERE id = $1")
-            .bind(&id)
+            .bind(id)
             .execute(&mut *tx),
     )
     .await?;
@@ -1026,7 +1054,8 @@ pub async fn list(db: &PgPool, q: &ListQuery) -> Result<Page<ListRow>> {
     }
     b.push(" ORDER BY updated_at DESC, id DESC LIMIT ")
         .push_bind(limit + 1);
-    let mut rows: Vec<ListRow> = b.build_query_as().fetch_all(&mut *conn).await?;
+    let mut rows: Vec<ListRow> =
+        crate::timing::db(b.build_query_as().fetch_all(&mut *conn)).await?;
     let next_cursor = if rows.len() as i64 > limit {
         rows.truncate(limit as usize);
         rows.last().map(|r| encode_cursor(r.updated_at, r.id))
@@ -1045,7 +1074,7 @@ pub async fn counts(db: &PgPool) -> Result<Value> {
     let site_id = current_site(&mut conn).await?;
     let rows: Vec<(String, i64)> = crate::timing::db(
         sqlx::query_as("SELECT bucket, n FROM content_status_count WHERE site_id = $1")
-            .bind(&site_id)
+            .bind(site_id)
             .fetch_all(&mut *conn),
     )
     .await?;
@@ -1079,7 +1108,7 @@ pub async fn trash_list(db: &PgPool) -> Result<Vec<TrashRow>> {
              FROM content_item WHERE site_id = $1 AND trashed_at IS NOT NULL
             ORDER BY trashed_at DESC, id DESC LIMIT 500"#,
         )
-        .bind(&site_id)
+        .bind(site_id)
         .bind(TRASH_DAYS as i32)
         .fetch_all(&mut *conn),
     )

@@ -47,11 +47,11 @@ async fn get(conn: &mut sqlx::PgConnection, id: Uuid, lock: bool) -> Result<Sugg
     let q = if lock {
         crate::timing::db(sqlx::query_as::<_, Suggestion>("SELECT id, item_id, base_revision_id, section_id, proposed_values, note, suggested_by,
                     created_at, status, decided_by, decided_at, dismiss_reason, resulting_revision_id
-               FROM content_suggestion WHERE id = $1 FOR UPDATE").bind(&id).fetch_optional(conn)).await?
+               FROM content_suggestion WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(conn)).await?
     } else {
         crate::timing::db(sqlx::query_as::<_, Suggestion>("SELECT id, item_id, base_revision_id, section_id, proposed_values, note, suggested_by,
                     created_at, status, decided_by, decided_at, dismiss_reason, resulting_revision_id
-               FROM content_suggestion WHERE id = $1").bind(&id).fetch_optional(conn)).await?
+               FROM content_suggestion WHERE id = $1").bind(id).fetch_optional(conn)).await?
     };
     q.ok_or_else(|| Problem::not_found("Suggestion"))
 }
@@ -65,8 +65,8 @@ pub async fn list(db: &PgPool, item_id: Uuid, status: Option<&str>) -> Result<Ve
           WHERE item_id = $1 AND ($2::text IS NULL OR status = $2)
           ORDER BY created_at DESC",
         )
-        .bind(&item_id)
-        .bind(&status)
+        .bind(item_id)
+        .bind(status)
         .fetch_all(db),
     )
     .await?)
@@ -100,7 +100,13 @@ pub async fn create(
         .get(&section.section_type)
         .ok_or_else(|| Problem::not_found("Section type"))?;
     let mut errors = Vec::new();
-    validate::check_values("values", &st.fields, &input.values, &mut errors);
+    validate::check_values(
+        "values",
+        &st.fields,
+        &input.values,
+        &mut errors,
+        validate::Mode::Draft,
+    );
     Problem::from_errors(errors)?;
     if input.values == section.values {
         return Err(Problem::validation(vec![FieldError::new(
@@ -112,7 +118,7 @@ pub async fn create(
     let id = Uuid::now_v7();
     crate::timing::db(sqlx::query("INSERT INTO content_suggestion (id, item_id, base_revision_id, section_id, proposed_values,
                                          note, suggested_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)").bind(&id).bind(&item_id).bind(&item.latest_revision.id).bind(&input.section_id).bind(Value::Object(input.values)).bind(&input.note).bind(&actor).execute(&mut *tx)).await?;
+         VALUES ($1, $2, $3, $4, $5, $6, $7)").bind(id).bind(item_id).bind(item.latest_revision.id).bind(input.section_id).bind(Value::Object(input.values)).bind(&input.note).bind(actor).execute(&mut *tx)).await?;
     audit::record(
         &mut tx,
         actor,
@@ -141,7 +147,7 @@ pub async fn accept(db: &PgPool, actor: Uuid, id: Uuid) -> Result<(Suggestion, i
     let base: Vec<Section> = serde_json::from_value(
         crate::timing::db(
             sqlx::query_scalar("SELECT sections FROM content_revision WHERE id = $1")
-                .bind(&sug.base_revision_id)
+                .bind(sug.base_revision_id)
                 .fetch_one(&mut *tx),
         )
         .await?,
@@ -186,7 +192,7 @@ pub async fn accept(db: &PgPool, actor: Uuid, id: Uuid) -> Result<(Suggestion, i
     .await?;
     crate::timing::db(sqlx::query("UPDATE content_suggestion SET status = 'accepted', decided_by = $2, decided_at = now(),
                 resulting_revision_id = $3
-          WHERE id = $1").bind(&id).bind(&actor).bind(&rev.id).execute(&mut *tx)).await?;
+          WHERE id = $1").bind(id).bind(actor).bind(rev.id).execute(&mut *tx)).await?;
     audit::record(
         &mut tx,
         actor,
@@ -235,7 +241,7 @@ pub async fn dismiss(
     }
     crate::timing::db(sqlx::query("UPDATE content_suggestion SET status = 'dismissed', decided_by = $2, decided_at = now(),
                 dismiss_reason = $3
-          WHERE id = $1").bind(&id).bind(&actor).bind(&reason).execute(&mut *tx)).await?;
+          WHERE id = $1").bind(id).bind(actor).bind(reason).execute(&mut *tx)).await?;
     audit::record(
         &mut tx,
         actor,

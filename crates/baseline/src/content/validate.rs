@@ -42,20 +42,29 @@ pub fn apply_defaults(fields: &[FieldDef], values: &mut Map<String, Value>) {
     }
 }
 
+/// How strictly to check. A draft may be incomplete: required fields (other than an item's
+/// title) are enforced only when the item is submitted, scheduled or published.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Draft,
+    Complete,
+}
+
 /// Checks a set of values against field definitions. Unknown keys are errors.
 pub fn check_values(
     prefix: &str,
     fields: &[FieldDef],
     values: &Map<String, Value>,
     errors: &mut Vec<FieldError>,
+    mode: Mode,
 ) {
     for f in fields {
-        check_field(
-            &format!("{prefix}.{}", f.name),
-            f,
-            values.get(&f.name),
-            errors,
-        );
+        let path = format!("{prefix}.{}", f.name);
+        let skip_required = mode == Mode::Draft && path != "values.title";
+        if skip_required && values.get(&f.name).is_none_or(is_empty) {
+            continue;
+        }
+        check_field(&path, f, values.get(&f.name), errors);
     }
     for k in values.keys() {
         if !fields.iter().any(|f| &f.name == k) {
@@ -312,9 +321,10 @@ pub fn check_revision(
     section_types: &HashMap<String, SectionType>,
     values: Map<String, Value>,
     sections: Vec<SectionInput>,
+    mode: Mode,
 ) -> Result<Checked, Problem> {
     let mut errors = Vec::new();
-    check_values("values", &ct.fields, &values, &mut errors);
+    check_values("values", &ct.fields, &values, &mut errors, mode);
     let mut out = Vec::with_capacity(sections.len());
     let mut ids = HashSet::new();
     for (i, s) in sections.into_iter().enumerate() {
@@ -346,7 +356,13 @@ pub fn check_revision(
                 "Two sections have the same id.",
             ));
         }
-        check_values(&format!("{at}.values"), &st.fields, &values, &mut errors);
+        check_values(
+            &format!("{at}.values"),
+            &st.fields,
+            &values,
+            &mut errors,
+            mode,
+        );
         out.push(Section {
             id,
             section_type: s.section_type,

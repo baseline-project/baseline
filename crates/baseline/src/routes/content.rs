@@ -52,11 +52,11 @@ use uuid::Uuid;
 type ApiResult<T = Response> = Result<T, Problem>;
 
 /// `baseline-loadtest id content 0`: the seeded, published `/about` page.
-const ITEM: (&str, &str) = ("id", "00b1b36a-0000-0000-0000-000000000000");
+const ITEM: (&str, &str) = ("id", "1d9dc733-42e5-82ce-b02b-28714b1d0889");
 /// `baseline-loadtest id suggestion 0`
-const SUGGESTION: (&str, &str) = ("id", "00b1b36a-0000-0000-0000-000000000001");
+const SUGGESTION: (&str, &str) = ("id", "9460f5bb-8585-8033-bd63-14de401dccd1");
 /// `baseline-loadtest id redirect 0`
-const REDIRECT: (&str, &str) = ("id", "00b1b36a-0000-0000-0000-000000000002");
+const REDIRECT: (&str, &str) = ("id", "f1e1d608-fcf3-8d08-90cc-ae4f69518730");
 
 const API: Route = Route {
     auth: Auth::Editor,
