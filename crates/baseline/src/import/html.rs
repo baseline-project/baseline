@@ -186,7 +186,7 @@ pub fn clean(input: &str, rewrite: Rewrite) -> Clean {
                 .collect::<String>();
             *h = plain_paragraphs(&text);
             out.notes.insert(format!(
-                "Some formatting was lost and the words kept as plain paragraphs ({e})."
+                "Some formatting is lost: the words are kept as plain paragraphs ({e})."
             ));
         }
     }
@@ -328,7 +328,7 @@ impl Walker<'_> {
                 if DROP.contains(&name) {
                     if name == "script" || name == "form" {
                         self.notes
-                            .insert("A script or form in the text was left out.".into());
+                            .insert("A script or form in the text is left out.".into());
                     }
                     return;
                 }
@@ -338,12 +338,8 @@ impl Walker<'_> {
                         .and_then(|s| url::Url::parse(s).ok())
                         .and_then(|u| u.host_str().map(str::to_string));
                     self.notes.insert(match from {
-                        Some(h) => format!(
-                            "An embedded frame from {h} was left out; add it back as a link."
-                        ),
-                        None => {
-                            "An embedded video or frame was left out; add it back as a link.".into()
-                        }
+                        Some(h) => format!("An embedded frame from {h} is left out."),
+                        None => "An embedded video or frame is left out.".into(),
                     });
                     return;
                 }
@@ -466,8 +462,7 @@ impl Walker<'_> {
             }
             "table" => {
                 self.notes.insert(
-                    "A table was turned into paragraphs, one per row: Baseline has no tables yet."
-                        .into(),
+                    "A table becomes paragraphs, one per row: Baseline has no tables yet.".into(),
                 );
                 for row in el
                     .descendants()
@@ -608,7 +603,7 @@ impl Walker<'_> {
         }
         if EMBED.contains(&name) {
             self.notes
-                .insert("An embedded video or frame was left out; add it back as a link.".into());
+                .insert("An embedded video or frame is left out.".into());
             return;
         }
         match name {

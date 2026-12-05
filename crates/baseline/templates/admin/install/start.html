@@ -15,12 +15,14 @@
       <label class="choice" for="m-starter"><input class="radio" type="radio" id="m-starter" name="start" value="starter"{% if choice == "starter" %} checked{% endif %} aria-describedby="m-starter-help">{{ baseline_ui::icon_stroke("layout-template", 24, "2") }}<span class="choice-text"><span class="choice-title">Starter site</span><span class="choice-help" id="m-starter-help">Home, services, contact and news pages with sample content you can edit or delete.</span></span></label>
       <label class="choice" for="m-drupal"><input class="radio" type="radio" id="m-drupal" name="start" value="drupal"{% if choice == "drupal" %} checked{% endif %} aria-describedby="m-drupal-help">{{ baseline_ui::icon_stroke("database", 24, "2") }}<span class="choice-text"><span class="choice-title">Import from Drupal</span><span class="choice-help" id="m-drupal-help">Bring pages, news and files across from an existing Drupal site.</span></span></label>
     </fieldset>
+    <div class="g07-drupal">
     {% call ui::fld_inp("drupal_url", "Drupal site address", value = drupal_url, help = "Needed only for the import choice. Baseline reads it and changes nothing there.", error = url_error, placeholder = "https://old.portalder.gov", itype = "url", mono = true, autocomplete = "url") %}
+    </div>
     <div class="au-row">
       {% call ui::btn("Back", href = "/install/checks", variant = "outline") %}
       {% call ui::btn("Install " ~ site.name, icon = "check") %}
     </div>
   </form>
-  <p class="au-muted">Next you choose how you sign in: a passkey or a password.{% if choice == "drupal" %} Then Content › Import shows what will come across from Drupal.{% endif %}</p>
+  <p class="au-muted">Next you choose how you sign in: a passkey or a password.<span class="g07-drupal-note"> Then Content › Import shows what will come across from Drupal.</span></p>
 </div>
 {% endblock %}

@@ -740,7 +740,7 @@ async fn setup(db: &PgPool, extra: usize, signed_in: bool) -> (Mock, Actor) {
 }
 
 async fn problems_of(db: &PgPool, a: &Actor, run: Uuid) -> Vec<ProblemRow> {
-    problems(db, a, run, 1, 1000).await.unwrap().0
+    problems(db, a, run, None, 1, 1000).await.unwrap().0
 }
 
 async fn scalar_i64(db: &PgPool, sql: &str) -> i64 {
@@ -816,7 +816,7 @@ async fn plan_then_import_then_import_again() {
     assert!(
         probs
             .iter()
-            .any(|p| p.message.contains("table was turned into paragraphs")),
+            .any(|p| p.message.contains("table becomes paragraphs")),
         "{probs:?}"
     );
     assert!(
@@ -1410,7 +1410,12 @@ async fn screens_show_each_state() {
     let (s, refresh, body) = get("/admin/content/import").await;
     assert_eq!(s, StatusCode::OK);
     assert!(refresh, "a running plan reloads itself");
-    assert!(body.contains("Planning"), "{body}");
+    assert!(body.contains("Making a plan"), "{body}");
+    assert!(
+        body.contains("mark-diamond"),
+        "in progress is the blue diamond, not the green circle"
+    );
+    assert!(body.contains("Waiting"), "every step shows from the start");
     drain(&db).await;
     let (_, refresh, body) = get("/admin/content/import").await;
     assert!(!refresh);
@@ -1418,7 +1423,7 @@ async fn screens_show_each_state() {
         body.contains("What will be made") && body.contains("Import now"),
         "{body}"
     );
-    assert!(body.contains("What cannot be brought across"));
+    assert!(body.contains("Check before you import"));
     let (s, _) = post("/admin/content/import/run", "").await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     drain(&db).await;
@@ -1427,6 +1432,15 @@ async fn screens_show_each_state() {
         body.contains("What happened") && body.contains("Import again"),
         "{body}"
     );
+    assert!(
+        body.contains("/admin/content?imported="),
+        "lands on a filtered list"
+    );
+    assert!(body.contains("Open here"), "problems link to the item here");
+    let day = chrono::Utc::now().date_naive();
+    let (s, _, list) = get(&format!("/admin/content?imported={day}")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(list.contains("show all"), "a chip clears the filter");
     let (_, _, body) = get("/admin/content/import?edit=1").await;
     assert!(body.contains("Make a plan"));
 }

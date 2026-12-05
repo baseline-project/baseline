@@ -113,6 +113,8 @@ struct Maps {
     by_alias: HashMap<String, String>,
     /// File path on the Drupal site → (media id, media URL).
     files: HashMap<String, (String, String)>,
+    /// Drupal term id → the term's name here.
+    term_names: HashMap<String, String>,
 }
 
 impl Maps {
@@ -138,9 +140,11 @@ enum Part {
 
 struct NewProblem {
     severity: &'static str,
+    kind: &'static str,
     subject: String,
     message: String,
     url: String,
+    here: String,
 }
 
 struct Ctx<'a> {
@@ -161,6 +165,8 @@ struct Ctx<'a> {
     /// The mapping the structure step worked out, to store with the run.
     new_mapping: Option<Mapping>,
     types: Option<Types>,
+    /// The thing being worked on, in the admin (for problems' "Open here").
+    here: String,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -285,6 +291,14 @@ fn is_file_path(p: &str) -> bool {
     (p.contains("/sites/") && p.contains("/files/")) || p.starts_with("/system/files/")
 }
 
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 fn plain_problem(p: &crate::content::Problem) -> String {
     let mut s = p.title.clone();
     for e in &p.errors {
@@ -387,6 +401,7 @@ pub async fn step(db: &PgPool, payload: &Value, key: Option<[u8; 32]>) -> anyhow
         step: step_name.clone(),
         new_mapping: None,
         types: None,
+        here: String::new(),
     };
     sqlx::query("UPDATE import_run SET status = 'running', updated_at = now() WHERE id = $1")
         .bind(run_id)
@@ -511,15 +526,19 @@ async fn write_problems(
     let subj: Vec<&str> = problems.iter().map(|p| p.subject.as_str()).collect();
     let msg: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
     let url: Vec<&str> = problems.iter().map(|p| p.url.as_str()).collect();
+    let kind: Vec<&str> = problems.iter().map(|p| p.kind).collect();
+    let here: Vec<&str> = problems.iter().map(|p| p.here.as_str()).collect();
     sqlx::query(
-        "INSERT INTO import_problem (run_id, severity, subject, message, source_url)
-         SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[])",
+        "INSERT INTO import_problem (run_id, severity, subject, message, source_url, kind, target_url)
+         SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])",
     )
     .bind(run)
     .bind(&sev)
     .bind(&subj)
     .bind(&msg)
     .bind(&url)
+    .bind(&kind)
+    .bind(&here)
     .execute(conn)
     .await?;
     Ok(())
@@ -538,11 +557,14 @@ impl Ctx<'_> {
         message: impl Into<String>,
         url: impl Into<String>,
     ) {
+        let (subject, message) = (subject.into(), message.into());
         self.problems.push(NewProblem {
             severity,
-            subject: subject.into(),
-            message: message.into(),
+            kind: super::problem_kind(severity, &subject, &message),
+            subject,
+            message: message.replace("alt=\"\"", "no alt text"),
             url: url.into(),
+            here: self.here.clone(),
         });
     }
 
@@ -593,6 +615,14 @@ impl Ctx<'_> {
                 },
             );
         }
+        let names: Vec<(String, String)> = sqlx::query_as(
+            "SELECT m.source_key, t.name FROM import_map m JOIN term t ON t.id::text = m.target_id
+              WHERE m.source_id = $1 AND m.entity = 'term' AND m.source_key IS NOT NULL",
+        )
+        .bind(self.source)
+        .fetch_all(self.db)
+        .await?;
+        m.term_names = names.into_iter().collect();
         self.maps = m;
         Ok(())
     }
@@ -779,7 +809,7 @@ impl Ctx<'_> {
                 self.problem(
                     "unmappable",
                     format!("{label} field on {} ({what})", t.label),
-                    format!("Not brought across: {why}."),
+                    format!("{}.", capitalise(why)),
                     "",
                 );
             }
@@ -795,31 +825,7 @@ impl Ctx<'_> {
             + mapping.sections.len()
             + mapping.vocabularies.len()
             + mapping.menus.len()) as i64;
-        let mut steps = vec!["structure".to_string()];
-        if mapping.users.is_some() {
-            steps.push("people".into());
-        }
-        for v in &mapping.vocabularies {
-            steps.push(format!("terms:{}", v.source));
-        }
-        if !self.dry {
-            for t in &mapping.types {
-                steps.push(format!("index:{}", t.bundle));
-            }
-        }
-        for m in &mapping.media {
-            steps.push(format!("media:{}", m.source));
-        }
-        for t in &mapping.types {
-            steps.push(format!("nodes:{}", t.bundle));
-        }
-        if mapping.menu_links.is_some() {
-            steps.push("menus".into());
-        }
-        if mapping.redirects.is_some() {
-            steps.push("redirects".into());
-        }
-        steps.push("finish".into());
+        let steps = steps_for(&mapping, self.dry);
         cursor.steps = steps;
         cursor.at = 1;
         cursor.next = None;
@@ -1109,10 +1115,15 @@ impl Ctx<'_> {
                 "warning",
                 "People",
                 format!(
-                    "{no_email} Drupal {} had no email address Baseline could read, so {} not added. \
-                     Drupal shows email addresses only to administrators: sign in as one in the import settings.",
-                    if no_email == 1 { "account" } else { "accounts" },
-                    if no_email == 1 { "it was" } else { "they were" }
+                    "{no_email} Drupal {} no email address Baseline can read, so {} {} added. \
+                     Drupal shows email addresses only to administrators.",
+                    if no_email == 1 {
+                        "account has"
+                    } else {
+                        "accounts have"
+                    },
+                    if no_email == 1 { "it" } else { "they" },
+                    if self.dry { "will not be" } else { "were not" }
                 ),
                 "",
             );
@@ -1419,27 +1430,37 @@ impl Ctx<'_> {
             ..crate::media::UploadInput::default()
         };
         let mut up = crate::media::upload(self.db, &self.actor, input(alt.trim())).await;
+        let mut refused = None;
         if let Err(p) = &up
             && p.kind == "validation"
             && !alt.trim().is_empty()
         {
-            let why = p
-                .errors
-                .iter()
-                .map(|e| e.message.clone())
-                .collect::<Vec<_>>()
-                .join(" ");
-            self.problem(
-                "warning",
-                format!("Image {filename}"),
-                format!("Its Drupal alt text “{}” was not used: {why} It is listed under Media as missing alt text.", alt.trim()),
-                url.as_str(),
+            refused = Some(
+                p.errors
+                    .iter()
+                    .map(|e| e.message.clone())
+                    .collect::<Vec<_>>()
+                    .join(" "),
             );
             up = crate::media::upload(self.db, &self.actor, input("")).await;
         }
         match up {
             Ok(m) => {
-                self.counts.entry("files".into()).or_default().created += 1;
+                if let Some(why) = refused {
+                    let before =
+                        std::mem::replace(&mut self.here, format!("/admin/media/{}", m.id));
+                    self.problem(
+                        "warning",
+                        format!("Image {filename}"),
+                        format!("Its Drupal alt text “{}” was not used: {why}", alt.trim()),
+                        url.as_str(),
+                    );
+                    self.here = before;
+                }
+                // Files of Drupal media items are counted as media; these are the rest.
+                if !self.step.starts_with("media:") {
+                    self.counts.entry("files".into()).or_default().created += 1;
+                }
                 let id = if file_uuid.is_empty() {
                     format!("url:{key}")
                 } else {
@@ -1544,8 +1565,13 @@ impl Ctx<'_> {
                 "unmappable",
                 format!("{} media", mm.label),
                 format!(
-                    "{not_here} {} not brought across. {}",
-                    if not_here == 1 { "was" } else { "were" },
+                    "{not_here} {} {}. {}",
+                    if not_here == 1 { "item" } else { "items" },
+                    if self.dry {
+                        "will not come across"
+                    } else {
+                        "did not come across"
+                    },
                     mm.unmappable.clone().unwrap_or_default()
                 ),
                 "",
@@ -1647,13 +1673,23 @@ impl Ctx<'_> {
         if list.is_empty() || self.dry {
             return;
         }
-        let shown: Vec<String> = list.iter().take(5).cloned().collect();
+        // A term page reads better by the term's name than by its path.
+        let shown: Vec<String> = list
+            .iter()
+            .take(5)
+            .map(|p| {
+                p.strip_prefix("/taxonomy/term/")
+                    .and_then(|tid| self.maps.term_names.get(tid.trim_end_matches('/')))
+                    .map(|n| format!("the {n} term page"))
+                    .unwrap_or_else(|| p.clone())
+            })
+            .collect();
         let more = list.len().saturating_sub(5);
         self.problem(
             "warning",
             subject,
             format!(
-                "Links to {}{} point to Drupal pages that were not imported, so they keep their old addresses. Add redirects for them, or change the links.",
+                "Links to {}{} go to Drupal pages that are not imported, so they keep their old addresses.",
                 shown.join(", "),
                 if more > 0 { format!(" and {more} more") } else { String::new() }
             ),
@@ -1709,7 +1745,7 @@ impl Ctx<'_> {
                     "warning",
                     subject,
                     format!(
-                        "An image in the text ({}) could not be brought across.",
+                        "An image in the text ({}) could not be downloaded, so it is left out.",
                         if img.src.is_empty() {
                             "an embedded media item"
                         } else {
@@ -1887,7 +1923,7 @@ impl Ctx<'_> {
                             "warning",
                             subject,
                             format!(
-                                "The {} link “{uri}” has no address here and was left out.",
+                                "The {} link “{uri}” has no address here and is left out.",
                                 fm.label
                             ),
                             url,
@@ -1950,14 +1986,14 @@ impl Ctx<'_> {
                         "warning",
                         subject,
                         format!(
-                            "{}: {missing} {} to {what} that was not imported {} left out.",
+                            "{}: {missing} {} to {what} that is not imported {} left out.",
                             fm.label,
                             if missing == 1 {
                                 "reference"
                             } else {
                                 "references"
                             },
-                            if missing == 1 { "was" } else { "were" }
+                            if missing == 1 { "is" } else { "are" }
                         ),
                         url,
                     );
@@ -1992,7 +2028,7 @@ impl Ctx<'_> {
                     self.problem(
                         "unmappable",
                         subject,
-                        format!("A {bundle} paragraph has no section type here and was left out."),
+                        format!("A {bundle} paragraph has no section type here and is left out."),
                         url,
                     );
                 }
@@ -2108,7 +2144,9 @@ impl Ctx<'_> {
         {
             self.read += 1;
             self.count().read += 1;
-            if let Err(e) = self.node(&t, &r, &inc).await {
+            let res = self.node(&t, &r, &inc).await;
+            self.here.clear();
+            if let Err(e) = res {
                 let title = s(attrs(&r), "title");
                 self.problem(
                     "error",
@@ -2139,6 +2177,13 @@ impl Ctx<'_> {
     ) -> anyhow::Result<()> {
         let a = attrs(r).clone();
         let uuid = s(r, "id");
+        if !self.dry {
+            self.here = self
+                .maps
+                .get("node", &uuid)
+                .map(|m| format!("/admin/content/{}/edit", m.target_id))
+                .unwrap_or_default();
+        }
         let nid = s(&a, "drupal_internal__nid");
         let title = html::plain_text(&s(&a, "title"), false);
         let title = if title.is_empty() {
@@ -2191,7 +2236,7 @@ impl Ctx<'_> {
                                 "warning",
                                 subject.clone(),
                                 format!(
-                                    "A paragraph in {} could not be read, so it was left out.",
+                                    "A paragraph in {} could not be read, so it is left out.",
                                     fm.label
                                 ),
                                 url.clone(),
@@ -2226,7 +2271,9 @@ impl Ctx<'_> {
             Some(x) => x,
             None => {
                 let p = self.allocate_path(&alias, &title, &nid, &uuid).await?;
-                (Uuid::now_v7(), p)
+                let id = Uuid::now_v7();
+                self.here = format!("/admin/content/{id}/edit");
+                (id, p)
             }
         };
         let canon = json!({
@@ -2430,7 +2477,7 @@ impl Ctx<'_> {
                         "warning",
                         format!("Menu link {label}"),
                         format!(
-                            "It goes to “{uri}”, which has no address here, so it was left out."
+                            "It goes to “{uri}”, which has no address here, so it is left out."
                         ),
                         "",
                     );
@@ -2492,11 +2539,12 @@ impl Ctx<'_> {
                 "warning",
                 "Menus",
                 format!(
-                    "{disabled} disabled menu {} not brought across.",
-                    if disabled == 1 {
-                        "link was"
+                    "{disabled} disabled menu {} {}.",
+                    if disabled == 1 { "link" } else { "links" },
+                    if self.dry {
+                        "will not come across"
                     } else {
-                        "links were"
+                        "did not come across"
                     }
                 ),
                 "",
@@ -2515,7 +2563,7 @@ impl Ctx<'_> {
                 format!("Menu {label}"),
                 format!(
                     "{n} {} deeper than two levels; here {} under {} top-level link.",
-                    if n == 1 { "link sat" } else { "links sat" },
+                    if n == 1 { "link sits" } else { "links sit" },
                     if n == 1 { "it sits" } else { "they sit" },
                     if n == 1 { "its" } else { "their" }
                 ),
@@ -2608,7 +2656,7 @@ impl Ctx<'_> {
                     self.problem(
                         "warning",
                         "Redirect",
-                        format!("The redirect to “{uri}” could not be brought across."),
+                        format!("The redirect to “{uri}” has no address here, so it is left out."),
                         "",
                     );
                 }
@@ -2682,6 +2730,36 @@ impl Ctx<'_> {
         )
         .await;
     }
+}
+
+/// Every step a run takes, once the mapping is known (also shown before it starts).
+pub fn steps_for(mapping: &Mapping, dry: bool) -> Vec<String> {
+    let mut steps = vec!["structure".to_string()];
+    if mapping.users.is_some() {
+        steps.push("people".into());
+    }
+    for v in &mapping.vocabularies {
+        steps.push(format!("terms:{}", v.source));
+    }
+    if !dry {
+        for t in &mapping.types {
+            steps.push(format!("index:{}", t.bundle));
+        }
+    }
+    for m in &mapping.media {
+        steps.push(format!("media:{}", m.source));
+    }
+    for t in &mapping.types {
+        steps.push(format!("nodes:{}", t.bundle));
+    }
+    if mapping.menu_links.is_some() {
+        steps.push("menus".into());
+    }
+    if mapping.redirects.is_some() {
+        steps.push("redirects".into());
+    }
+    steps.push("finish".into());
+    steps
 }
 
 /// A Drupal date as Baseline stores it: `YYYY-MM-DD`, or RFC 3339 with a time.

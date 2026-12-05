@@ -224,39 +224,290 @@ pub async fn status(db: &PgPool, actor: &Actor) -> Result<Status> {
 pub struct ProblemRow {
     pub id: i64,
     pub severity: String,
+    /// What sort of problem (see [`problem_kind`]); each kind has a next step.
+    pub kind: String,
     pub subject: String,
     pub message: String,
     pub source_url: String,
+    /// The thing here, in the admin, when there is one.
+    pub target_url: String,
 }
 
-/// A run's problems, 25 a page, plus how many there are of each severity.
+const PROBLEM_COLUMNS: &str = "id, severity, kind, subject, message, source_url, target_url";
+
+/// A run's problems in order, `per_page` a page (optionally one kind only), and how many.
 pub async fn problems(
     db: &PgPool,
     actor: &Actor,
     run: Uuid,
+    kind: Option<&str>,
     page: i64,
     per_page: i64,
 ) -> Result<(Vec<ProblemRow>, i64)> {
     actor.require(PERMISSION)?;
     let page = page.max(1);
     let rows: Vec<ProblemRow> = timing::db(
-        sqlx::query_as(
-            "SELECT id, severity, subject, message, source_url FROM import_problem
-              WHERE run_id = $1 ORDER BY id LIMIT $2 OFFSET $3",
-        )
+        sqlx::query_as(&format!(
+            "SELECT {PROBLEM_COLUMNS} FROM import_problem
+              WHERE run_id = $1 AND ($4::text IS NULL OR kind = $4) ORDER BY id LIMIT $2 OFFSET $3"
+        ))
         .bind(run)
         .bind(per_page)
         .bind((page - 1) * per_page)
+        .bind(kind)
         .fetch_all(db),
     )
     .await?;
     let total: i64 = timing::db(
-        sqlx::query_scalar("SELECT count(*) FROM import_problem WHERE run_id = $1")
-            .bind(run)
-            .fetch_one(db),
+        sqlx::query_scalar(
+            "SELECT count(*) FROM import_problem WHERE run_id = $1 AND ($2::text IS NULL OR kind = $2)",
+        )
+        .bind(run)
+        .bind(kind)
+        .fetch_one(db),
     )
     .await?;
     Ok((rows, total))
+}
+
+/// Problems of one kind: how many, and the first few.
+#[derive(Clone, Debug, Serialize)]
+pub struct ProblemGroup {
+    pub severity: String,
+    pub kind: String,
+    pub count: i64,
+    pub first: Vec<ProblemRow>,
+}
+
+/// A run's problems grouped by severity (not brought across, failed, changed on the way) and
+/// kind, with the first `per_group` of each.
+pub async fn problem_groups(
+    db: &PgPool,
+    actor: &Actor,
+    run: Uuid,
+    per_group: i64,
+) -> Result<Vec<ProblemGroup>> {
+    actor.require(PERMISSION)?;
+    let rows: Vec<(String, String, i64)> = timing::db(
+        sqlx::query_as(
+            "SELECT severity, kind, count(*) FROM import_problem WHERE run_id = $1
+              GROUP BY severity, kind
+              ORDER BY CASE severity WHEN 'unmappable' THEN 0 WHEN 'error' THEN 1 ELSE 2 END, min(id)",
+        )
+        .bind(run)
+        .fetch_all(db),
+    )
+    .await?;
+    let first: Vec<ProblemRow> = timing::db(
+        sqlx::query_as(&format!(
+            "SELECT {PROBLEM_COLUMNS} FROM (
+               SELECT *, row_number() OVER (PARTITION BY severity, kind ORDER BY id) AS rn
+                 FROM import_problem WHERE run_id = $1) x
+              WHERE rn <= $2 ORDER BY id"
+        ))
+        .bind(run)
+        .bind(per_group)
+        .fetch_all(db),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(severity, kind, count)| ProblemGroup {
+            first: first
+                .iter()
+                .filter(|p| p.severity == severity && p.kind == kind)
+                .cloned()
+                .collect(),
+            severity,
+            kind,
+            count,
+        })
+        .collect())
+}
+
+/// What sort of problem this is, from the words the run wrote.
+pub fn problem_kind(severity: &str, subject: &str, message: &str) -> &'static str {
+    let m = message;
+    match () {
+        _ if subject == "Field settings" => "field_settings",
+        _ if subject == "People" => "people",
+        _ if severity == "unmappable" && subject.contains(" field on ") => "field",
+        _ if severity == "unmappable" && subject.ends_with(" media") => "media_type",
+        _ if severity == "unmappable" && m.contains("paragraph") => "paragraph",
+        _ if m.contains("alt text") => "alt",
+        _ if m.starts_with("Links to") => "links",
+        _ if m.contains("A table becomes") => "table",
+        _ if m.contains("embedded") => "embed",
+        _ if m.contains("script or form") => "script",
+        _ if m.contains("formatting is lost") => "format",
+        _ if m.starts_with("An image in the text") => "image",
+        _ if m.contains("kept as a draft") || m.contains("stay drafts") => "draft",
+        _ if m.contains("reference") => "reference",
+        _ if m.contains(" link “") => "link_field",
+        _ if m.contains("paragraph") => "paragraph",
+        _ if m.starts_with("Left out:") => "value",
+        _ if m.contains("in the trash here") || m.contains("archived here") => "left_alone",
+        _ if subject.starts_with("Redirect") || m.starts_with("No redirect") => "redirect",
+        _ if subject.starts_with("Menu") => "menu",
+        _ if subject.starts_with("Term ") => "term",
+        _ if subject.starts_with("File ") => "file",
+        _ if severity == "error" => "error",
+        _ if severity == "warning" && !subject.contains(':') => "type",
+        _ => "other",
+    }
+}
+
+/// A kind's heading and what to do about it, with an optional link.
+pub struct NextStep {
+    pub heading: &'static str,
+    pub words: &'static str,
+    pub label: &'static str,
+    pub href: &'static str,
+}
+
+pub fn next_step(kind: &str) -> NextStep {
+    let n = |heading, words, label, href| NextStep {
+        heading,
+        words,
+        label,
+        href,
+    };
+    match kind {
+        "field_settings" => n(
+            "Field settings",
+            "Sign in to Drupal as an administrator, then make the plan again.",
+            "Change the source",
+            "/admin/content/import?edit=1",
+        ),
+        "people" => n(
+            "People",
+            "Sign in to Drupal as an administrator and import again, or invite them yourself.",
+            "People",
+            "/admin/people",
+        ),
+        "field" => n(
+            "Fields with no place here",
+            "If you need one, add a field to the content type by hand after the import.",
+            "Content types",
+            "/admin/structure",
+        ),
+        "media_type" => n(
+            "Media",
+            "Link to these from the pages that used them.",
+            "",
+            "",
+        ),
+        "paragraph" => n(
+            "Paragraphs",
+            "Add a section by hand where the paragraph was.",
+            "",
+            "",
+        ),
+        "alt" => n(
+            "Alt text",
+            "Write alt text for each image in the media library.",
+            "Media",
+            "/admin/media",
+        ),
+        "links" => n(
+            "Links to pages not imported",
+            "Add a redirect for each old address, or change the links.",
+            "Addresses",
+            "/admin/structure/addresses",
+        ),
+        "table" => n(
+            "Tables",
+            "Open the page and set the rows out as a list or under headings.",
+            "",
+            "",
+        ),
+        "embed" => n(
+            "Embedded videos and frames",
+            "Add a link to the video or map in the text.",
+            "",
+            "",
+        ),
+        "script" => n(
+            "Scripts and forms",
+            "Nothing to do: scripts and forms never come across.",
+            "",
+            "",
+        ),
+        "format" => n(
+            "Formatting",
+            "Open the page and check its formatting.",
+            "",
+            "",
+        ),
+        "image" => n(
+            "Images in text",
+            "Add the image again from the media library.",
+            "Media",
+            "/admin/media",
+        ),
+        "draft" => n(
+            "Kept as drafts",
+            "Fill in the missing value, then publish.",
+            "Drafts",
+            "/admin/content?status=draft",
+        ),
+        "reference" => n(
+            "References",
+            "Choose the item again on the page once it exists here.",
+            "",
+            "",
+        ),
+        "link_field" => n("Links", "Set the link again on the page.", "", ""),
+        "value" => n(
+            "Values left out",
+            "Check the value on the page and enter it again.",
+            "",
+            "",
+        ),
+        "left_alone" => n(
+            "Left alone",
+            "Restore the item here if you want the Drupal version, then import again.",
+            "",
+            "",
+        ),
+        "redirect" => n(
+            "Redirects",
+            "Add the redirect by hand.",
+            "Addresses",
+            "/admin/structure/addresses",
+        ),
+        "menu" => n(
+            "Menus",
+            "Check the menu and move links where you want them.",
+            "Menus",
+            "/admin/structure/menus",
+        ),
+        "term" => n(
+            "Terms",
+            "Check the taxonomy.",
+            "Taxonomies",
+            "/admin/structure/taxonomies",
+        ),
+        "file" => n(
+            "Files",
+            "Check the file opens in Drupal, then import again.",
+            "",
+            "",
+        ),
+        "type" => n(
+            "Content types",
+            "Nothing to do: this is how Drupal's types fit here.",
+            "",
+            "",
+        ),
+        "error" => n(
+            "Failed",
+            "Import again; if it fails again, check the item in Drupal.",
+            "",
+            "",
+        ),
+        _ => n("Other", "Check these after the import.", "", ""),
+    }
 }
 
 // ---- Changing ----------------------------------------------------------------------------

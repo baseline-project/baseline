@@ -1036,6 +1036,9 @@ pub struct ListQuery {
     #[serde(rename = "type")]
     pub type_name: Option<String>,
     pub author: Option<Uuid>,
+    /// Only items last changed by this principal (C01 "Imported": the Drupal importer).
+    #[serde(default)]
+    pub updated_by: Option<Uuid>,
     /// Only items changed at or after this time (C01 "Updated").
     pub updated_since: Option<DateTime<Utc>>,
     pub cursor: Option<String>,
@@ -1114,6 +1117,9 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<List
     }
     if let Some(a) = q.author {
         b.push(" AND created_by = ").push_bind(a);
+    }
+    if let Some(a) = q.updated_by {
+        b.push(" AND updated_by = ").push_bind(a);
     }
     if let Some(t) = q.updated_since {
         b.push(" AND updated_at >= ").push_bind(t);

@@ -34,10 +34,14 @@ use axum::routing::{get, post};
 use baseline_ui::{FormErrors, PageLink, Section, Shell};
 use chrono::Utc;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub const BASE: &str = "/admin/content/import";
-const T: &[&str] = &["crates/baseline/templates/admin/import/import.html"];
+const T: &[&str] = &[
+    "crates/baseline/templates/admin/import/import.html",
+    "crates/baseline/templates/admin/import/plan_table.html",
+    "crates/baseline/templates/admin/import/problem_list.html",
+];
 const PER_PAGE: i64 = 25;
 
 pub fn routes(r: Routes) -> Routes {
@@ -94,8 +98,9 @@ pub fn routes(r: Routes) -> Routes {
 
 pub struct StepLine {
     pub label: String,
-    /// passed (done), working (now), draft (waiting).
+    /// passed (done), scheduled (now), draft (waiting).
     pub mark: &'static str,
+    pub state: &'static str,
     pub words: String,
 }
 
@@ -118,11 +123,32 @@ pub struct ReportRow {
 }
 
 pub struct ProblemLine {
-    pub mark: &'static str,
-    pub kind: &'static str,
     pub subject: String,
     pub message: String,
     pub url: String,
+    pub here: String,
+}
+
+/// Problems of one kind, with what to do about them.
+pub struct KindGroup {
+    pub kind: String,
+    pub heading: &'static str,
+    pub count: i64,
+    pub next: &'static str,
+    pub next_label: &'static str,
+    pub next_href: &'static str,
+    pub rows: Vec<ProblemLine>,
+    /// "Show all 40" when more than shown.
+    pub all_href: String,
+}
+
+/// Not brought across, failed, or changed on the way.
+pub struct SeverityGroup {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub mark: &'static str,
+    pub count: i64,
+    pub kinds: Vec<KindGroup>,
 }
 
 #[derive(Template)]
@@ -141,7 +167,6 @@ struct ImportPage {
     has_source: bool,
     // The source.
     source_url: String,
-    source_host: String,
     source_auth: String,
     // The run.
     mode: String,
@@ -156,10 +181,18 @@ struct ImportPage {
     error: String,
     plan_rows: Vec<PlanRow>,
     plan_from: String,
+    /// "43 pages, 4 terms, 2 media items and 2 people".
+    plan_size: String,
     report_rows: Vec<ReportRow>,
+    show_report: bool,
+    imported_href: String,
     can_import: bool,
-    problems: Vec<ProblemLine>,
+    groups: Vec<SeverityGroup>,
     problems_total: i64,
+    // One kind, in full.
+    kind_heading: String,
+    kind_next: String,
+    kind_rows: Vec<ProblemLine>,
     problems_summary: String,
     pages: Vec<PageLink>,
     prev_href: String,
@@ -179,7 +212,6 @@ impl ImportPage {
             token_error: String::new(),
             has_source: false,
             source_url: String::new(),
-            source_host: String::new(),
             source_auth: String::new(),
             mode: String::new(),
             headline: String::new(),
@@ -193,10 +225,16 @@ impl ImportPage {
             error: String::new(),
             plan_rows: Vec::new(),
             plan_from: String::new(),
+            plan_size: String::new(),
             report_rows: Vec::new(),
+            show_report: false,
+            imported_href: "/admin/content".into(),
             can_import: false,
-            problems: Vec::new(),
+            groups: Vec::new(),
             problems_total: 0,
+            kind_heading: String::new(),
+            kind_next: String::new(),
+            kind_rows: Vec::new(),
             problems_summary: String::new(),
             pages: Vec::new(),
             prev_href: String::new(),
@@ -220,26 +258,29 @@ fn step_label(step: &str, m: Option<&Mapping>) -> String {
             .map(|t| t.label.clone())
             .unwrap_or_else(|| crate::import::schema::humanise(b))
     };
-    match kind {
-        "structure" => "Content types, sections, taxonomies and menus".into(),
-        "people" => "People".into(),
-        "terms" => format!(
+    match (kind, arg) {
+        ("structure", _) => "Content types, sections, taxonomies and menus".into(),
+        ("people", _) => "People".into(),
+        ("terms", "") => "Terms".into(),
+        ("terms", v) => format!(
             "Terms in {}",
-            m.and_then(|m| m.vocabulary(arg))
+            m.and_then(|m| m.vocabulary(v))
                 .map(|v| v.label.clone())
-                .unwrap_or_else(|| crate::import::schema::humanise(arg))
+                .unwrap_or_else(|| crate::import::schema::humanise(v))
         ),
-        "index" => format!("Addresses for {} pages", type_label(arg)),
-        "media" => format!(
+        ("index", b) => format!("Addresses for {} pages", type_label(b)),
+        ("media", "") => "Media".into(),
+        ("media", b) => format!(
             "Media: {}",
-            m.and_then(|m| m.media_type(arg))
+            m.and_then(|m| m.media_type(b))
                 .map(|v| v.label.clone())
-                .unwrap_or_else(|| crate::import::schema::humanise(arg))
+                .unwrap_or_else(|| crate::import::schema::humanise(b))
         ),
-        "nodes" => format!("Pages: {}", type_label(arg)),
-        "menus" => "Menu links".into(),
-        "redirects" => "Redirects".into(),
-        "files" => "Files".into(),
+        ("nodes", "") => "Pages".into(),
+        ("nodes", b) => format!("Pages: {}", type_label(b)),
+        ("menus", _) => "Menu links".into(),
+        ("redirects", _) => "Redirects".into(),
+        ("files", _) => "Other files, from pages' text and fields".into(),
         _ => "Finishing".into(),
     }
 }
@@ -248,13 +289,31 @@ fn counts_of(run: &RunView) -> BTreeMap<String, Counter> {
     serde_json::from_value(run.counts.clone()).unwrap_or_default()
 }
 
+/// Every step of the run, from the start: the run's own list once it has one, else the
+/// plan's, else the usual steps.
 fn steps(run: &RunView, m: Option<&Mapping>) -> Vec<StepLine> {
     let cursor: Cursor = serde_json::from_value(run.cursor.clone()).unwrap_or_default();
+    let list: Vec<String> = if cursor.steps.len() > 1 {
+        cursor.steps.clone()
+    } else if let Some(m) = m {
+        crate::import::run::steps_for(m, run.mode == "plan")
+    } else {
+        [
+            "structure",
+            "people",
+            "terms",
+            "media",
+            "nodes",
+            "menus",
+            "redirects",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    };
     let counts = counts_of(run);
     let finished = !run.active();
-    cursor
-        .steps
-        .iter()
+    list.iter()
         .enumerate()
         .filter(|(_, s)| s.as_str() != "finish")
         .map(|(i, s)| {
@@ -262,18 +321,19 @@ fn steps(run: &RunView, m: Option<&Mapping>) -> Vec<StepLine> {
             let (mark, state) = if i < cursor.at || (finished && run.status == "done") {
                 ("passed", "Done")
             } else if i == cursor.at && !finished {
-                ("working", "Now")
+                ("scheduled", "Now")
             } else {
                 ("draft", "Waiting")
             };
-            let words = if c.read > 0 || mark != "draft" {
-                format!("{state}. {} read", fmt::num(c.read))
+            let words = if c.read > 0 && mark != "draft" {
+                format!("{} read", fmt::count(c.read, "item", "items"))
             } else {
-                state.into()
+                String::new()
             };
             StepLine {
                 label: step_label(s, m),
                 mark,
+                state,
                 words,
             }
         })
@@ -302,33 +362,72 @@ fn conv_words(c: &Conv) -> &'static str {
     }
 }
 
-fn plan_rows(run: &RunView) -> Vec<PlanRow> {
+/// Baseline's own names for its types, sections and taxonomies.
+#[derive(Default)]
+struct Labels(HashMap<(String, String), String>);
+
+impl Labels {
+    async fn load(db: &sqlx::PgPool) -> sqlx::Result<Self> {
+        let rows: Vec<(String, String, String)> = crate::timing::db(
+            sqlx::query_as(
+                "SELECT 'ct', machine_name, label FROM content_type
+                 UNION ALL SELECT 'st', machine_name, label FROM section_type
+                 UNION ALL SELECT 'v', machine_name, label FROM vocabulary",
+            )
+            .fetch_all(db),
+        )
+        .await?;
+        Ok(Labels(
+            rows.into_iter().map(|(k, m, l)| ((k, m), l)).collect(),
+        ))
+    }
+    fn get(&self, kind: &str, machine: &str, fallback: &str) -> String {
+        self.0
+            .get(&(kind.to_string(), machine.to_string()))
+            .cloned()
+            .unwrap_or_else(|| fallback.to_string())
+    }
+}
+
+/// "Article, new content type" / "Page, already here".
+fn here(name: String, exists: bool, what: &str) -> String {
+    if exists {
+        format!("{name}, already here")
+    } else {
+        format!("{name}, new {what}")
+    }
+}
+
+fn plan_rows(run: &RunView, labels: &Labels) -> (Vec<PlanRow>, String) {
     let Some(m) = run.mapping() else {
-        return Vec::new();
+        return (Vec::new(), String::new());
     };
     let counts = counts_of(run);
     let read = |k: &str| counts.get(k).map(|c| c.read).unwrap_or(0);
     let mut rows = Vec::new();
+    let (mut pages, mut terms, mut media, mut people) = (0, 0, 0, 0);
     for t in &m.types {
         let fields: Vec<String> = t
             .fields
             .iter()
             .map(|f| format!("{} ({})", f.label, conv_words(&f.conv)))
             .collect();
+        let count = read(&format!("nodes:{}", t.bundle));
+        pages += count;
         rows.push(PlanRow {
             kind: "Content type",
             from: t.label.clone(),
-            to: if t.exists {
-                format!("{} (already here)", t.target)
-            } else {
-                format!("{} (new)", t.target)
-            },
+            to: here(
+                labels.get("ct", &t.target, &t.label),
+                t.exists,
+                "content type",
+            ),
             detail: if fields.is_empty() {
                 "Title only".into()
             } else {
                 fields.join(", ")
             },
-            count: fmt::count(read(&format!("nodes:{}", t.bundle)), "page", "pages"),
+            count: fmt::count(count, "page", "pages"),
         });
     }
     for s in &m.sections {
@@ -340,29 +439,27 @@ fn plan_rows(run: &RunView) -> Vec<PlanRow> {
         rows.push(PlanRow {
             kind: "Section",
             from: format!("{} paragraphs", s.label),
-            to: if s.exists {
-                format!("{} (already here)", s.target)
-            } else {
-                format!("{} (new)", s.target)
-            },
+            to: here(labels.get("st", &s.target, &s.label), s.exists, "section"),
             detail: fields.join(", "),
             count: String::new(),
         });
     }
     for v in &m.vocabularies {
+        let count = read(&format!("terms:{}", v.source));
+        terms += count;
         rows.push(PlanRow {
             kind: "Taxonomy",
             from: v.label.clone(),
-            to: if v.exists {
-                format!("{} (already here)", v.target)
-            } else {
-                format!("{} (new)", v.target)
-            },
+            to: here(labels.get("v", &v.target, &v.label), v.exists, "taxonomy"),
             detail: "With each term's parent and order".into(),
-            count: fmt::count(read(&format!("terms:{}", v.source)), "term", "terms"),
+            count: fmt::count(count, "term", "terms"),
         });
     }
     for md in &m.media {
+        let count = read(&format!("media:{}", md.source));
+        if md.unmappable.is_none() {
+            media += count;
+        }
         rows.push(PlanRow {
             kind: "Media",
             from: md.label.clone(),
@@ -371,35 +468,34 @@ fn plan_rows(run: &RunView) -> Vec<PlanRow> {
             } else {
                 "Media library".into()
             },
-            detail: md
-                .unmappable
-                .clone()
-                .unwrap_or_else(|| "Files are downloaded; alt text comes too".into()),
-            count: fmt::count(read(&format!("media:{}", md.source)), "item", "items"),
+            detail: md.unmappable.clone().unwrap_or_else(|| {
+                "Files are downloaded and alt text comes too. Images and documents used only in pages' text and fields come with their pages.".into()
+            }),
+            count: fmt::count(count, "item", "items"),
         });
     }
     if m.users.is_some() {
         let c = counts.get("people").cloned().unwrap_or_default();
+        people = c.created + c.updated + c.unchanged;
         rows.push(PlanRow {
             kind: "People",
             from: "User accounts".into(),
             to: "People, invited".into(),
             detail: format!(
-                "No passwords, and nobody is emailed. {} without a readable email address {} left out.",
-                fmt::num(c.skipped),
-                if c.skipped == 1 { "is" } else { "are" }
+                "No passwords, and nobody is emailed. {} without a readable email address will be left out.",
+                fmt::count(c.skipped, "account", "accounts")
             ),
             count: fmt::count(c.read, "account", "accounts"),
         });
     }
     if m.menu_links.is_some() {
-        let labels: Vec<String> = m.menus.iter().map(|x| x.label.clone()).collect();
+        let names: Vec<String> = m.menus.iter().map(|x| x.label.clone()).collect();
         rows.push(PlanRow {
             kind: "Menus",
-            from: if labels.is_empty() {
+            from: if names.is_empty() {
                 "Menu links".into()
             } else {
-                labels.join(", ")
+                names.join(", ")
             },
             to: "Menus".into(),
             detail: "Links to pages follow the pages' new addresses".into(),
@@ -415,7 +511,23 @@ fn plan_rows(run: &RunView) -> Vec<PlanRow> {
             count: fmt::count(read("redirects"), "redirect", "redirects"),
         });
     }
-    rows
+    let mut size: Vec<String> = Vec::new();
+    for (n, one, many) in [
+        (pages, "page", "pages"),
+        (terms, "term", "terms"),
+        (media, "media item", "media items"),
+        (people, "person", "people"),
+    ] {
+        if n > 0 {
+            size.push(fmt::count(n, one, many));
+        }
+    }
+    let size = match size.len() {
+        0 => String::new(),
+        1 => size[0].clone(),
+        k => format!("{} and {}", size[..k - 1].join(", "), size[k - 1]),
+    };
+    (rows, size)
 }
 
 fn report_rows(run: &RunView) -> Vec<ReportRow> {
@@ -445,23 +557,53 @@ fn report_rows(run: &RunView) -> Vec<ReportRow> {
         .collect()
 }
 
-fn problem_lines(rows: Vec<import::ProblemRow>) -> Vec<ProblemLine> {
-    rows.into_iter()
-        .map(|p| {
-            let (mark, kind) = match p.severity.as_str() {
-                "unmappable" => ("warning", "Not brought across"),
-                "error" => ("failed", "Failed"),
-                _ => ("warning", "Changed on the way"),
-            };
-            ProblemLine {
+fn line(p: import::ProblemRow) -> ProblemLine {
+    ProblemLine {
+        subject: p.subject,
+        message: p.message,
+        url: p.source_url,
+        here: p.target_url,
+    }
+}
+
+const PER_KIND: i64 = 10;
+
+fn severity_groups(groups: Vec<import::ProblemGroup>) -> Vec<SeverityGroup> {
+    let mut out: Vec<SeverityGroup> = Vec::new();
+    for g in groups {
+        let (id, label, mark) = match g.severity.as_str() {
+            "unmappable" => ("unmappable", "Not brought across", "warning"),
+            "error" => ("error", "Failed", "failed"),
+            _ => ("warning", "Changed on the way", "warning"),
+        };
+        if out.last().is_none_or(|s| s.id != id) {
+            out.push(SeverityGroup {
+                id,
+                label,
                 mark,
-                kind,
-                subject: p.subject,
-                message: p.message,
-                url: p.source_url,
-            }
-        })
-        .collect()
+                count: 0,
+                kinds: Vec::new(),
+            });
+        }
+        let next = import::next_step(&g.kind);
+        let sev = out.last_mut().expect("pushed above");
+        sev.count += g.count;
+        sev.kinds.push(KindGroup {
+            all_href: if g.count > PER_KIND {
+                format!("{BASE}?kind={}#problems", g.kind)
+            } else {
+                String::new()
+            },
+            kind: g.kind,
+            heading: next.heading,
+            count: g.count,
+            next: next.words,
+            next_label: next.label,
+            next_href: next.href,
+            rows: g.first.into_iter().map(line).collect(),
+        });
+    }
+    out
 }
 
 #[derive(Deserialize, Default)]
@@ -470,6 +612,8 @@ pub struct PageQ {
     edit: Option<String>,
     #[serde(default)]
     page: Option<i64>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 async fn shell(state: &AppState, me: &crate::auth::CurrentPrincipal) -> Result<Shell, Response> {
@@ -499,7 +643,6 @@ async fn page(
     p.url = src.base_url.clone();
     p.username = src.username.clone();
     p.source_url = src.base_url.clone();
-    p.source_host = host(&src.base_url);
     p.source_auth = match src.auth_kind.as_str() {
         "basic" => format!("signed in as {}", src.username),
         "bearer" => format!("with a token ending …{}", src.secret_hint),
@@ -511,6 +654,7 @@ async fn page(
     let Some(run) = st.run else {
         return gate::render(&p);
     };
+    let source_host = host(&src.base_url);
     let now = Utc::now();
     p.mode = run.mode.clone();
     p.when = fmt::when(run.finished_at.unwrap_or(run.updated_at), now);
@@ -527,98 +671,124 @@ async fn page(
         _ => "stopped",
     };
     p.can_import = !active;
+    // One line each: the mark and words say where the run is.
     (p.status_kind, p.status_words, p.headline) = match p.state {
         "running" if run.mode == "plan" => (
-            "working",
-            "Planning".into(),
-            format!("Reading {}", p.source_host),
+            "scheduled",
+            format!("Making a plan: reading {source_host}"),
+            String::new(),
         ),
         "running" => (
-            "working",
-            "Importing".into(),
-            format!("Importing from {}", p.source_host),
+            "scheduled",
+            format!("Importing from {source_host}"),
+            String::new(),
         ),
         "plan" => (
             "passed",
             "Plan ready".into(),
-            "Ready to import. Nothing has been written yet.".into(),
+            "Nothing has been written yet.".into(),
         ),
         "report" => (
             "published",
-            "Imported".into(),
-            format!("Imported from {}", p.source_host),
+            format!("Imported from {source_host}"),
+            String::new(),
         ),
-        _ if run.status == "cancelled" => {
-            ("off", "Stopped".into(), "Stopped before the end".into())
-        }
-        _ => (
-            "failed",
-            "Did not finish".into(),
-            "It did not finish".into(),
-        ),
+        _ if run.status == "cancelled" => ("off", "Stopped before the end".into(), String::new()),
+        _ => ("failed", "Did not finish".into(), String::new()),
     };
     if active {
         p.progress_value = run.done;
         p.progress_max = run.total.max(run.done);
         p.progress_words = if run.total > 0 {
             format!(
-                "{} of about {} things read",
+                "{} of about {} items read",
                 fmt::num(i64::from(run.done)),
                 fmt::num(i64::from(p.progress_max))
             )
         } else {
-            format!("{} things read so far", fmt::num(i64::from(run.done)))
+            format!(
+                "{} read so far",
+                fmt::count(i64::from(run.done), "item", "items")
+            )
         };
     }
+    let labels = match Labels::load(&state.db).await {
+        Ok(l) => l,
+        Err(e) => return gate::internal(e),
+    };
     let plan_run = if run.mode == "plan" {
         Some(&run)
     } else {
         st.plan.as_ref()
     };
     if let Some(pr) = plan_run {
-        p.plan_rows = plan_rows(pr);
+        (p.plan_rows, p.plan_size) = plan_rows(pr, &labels);
         p.plan_from = fmt::when(pr.finished_at.unwrap_or(pr.updated_at), now);
     }
     if run.mode == "import" {
         p.report_rows = report_rows(&run);
+        let any = counts_of(&run)
+            .values()
+            .any(|c| c.created + c.updated + c.unchanged + c.skipped > 0);
+        p.show_report = !active || any;
+        let day = run.finished_at.unwrap_or(run.created_at).date_naive();
+        p.imported_href = format!("/admin/content?imported={day}");
     }
-    let pg = q.page.unwrap_or(1).max(1);
-    match import::problems(&state.db, &actor, run.id, pg, PER_PAGE).await {
-        Ok((rows, total)) => {
-            p.problems = problem_lines(rows);
-            p.problems_total = total;
-            let last = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
-            if total > PER_PAGE {
-                let lo = (pg - 2).max(1);
-                let hi = (lo + 4).min(last);
-                p.pages = (lo..=hi)
-                    .map(|i| PageLink {
-                        number: i as u32,
-                        href: format!("{BASE}?page={i}#problems"),
-                        current: i == pg,
-                        wide_only: (i - pg).abs() > 1,
-                    })
-                    .collect();
-                if pg < last {
-                    p.next_href = format!("{BASE}?page={}#problems", pg + 1);
+    if let Some(kind) = q
+        .kind
+        .as_deref()
+        .filter(|k| k.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+    {
+        let pg = q.page.unwrap_or(1).max(1);
+        match import::problems(&state.db, &actor, run.id, Some(kind), pg, PER_PAGE).await {
+            Ok((rows, total)) => {
+                let next = import::next_step(kind);
+                p.kind_heading = next.heading.into();
+                p.kind_next = next.words.into();
+                p.kind_rows = rows.into_iter().map(line).collect();
+                p.problems_total = total;
+                let last = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
+                let href = |i: i64| format!("{BASE}?kind={kind}&page={i}#problems");
+                if total > PER_PAGE {
+                    let lo = (pg - 2).max(1);
+                    let hi = (lo + 4).min(last);
+                    p.pages = (lo..=hi)
+                        .map(|i| PageLink {
+                            number: i as u32,
+                            href: href(i),
+                            current: i == pg,
+                            wide_only: (i - pg).abs() > 1,
+                        })
+                        .collect();
+                    if pg < last {
+                        p.next_href = href(pg + 1);
+                    }
+                    if pg > 1 {
+                        p.prev_href = href(pg - 1);
+                    }
                 }
-                if pg > 1 {
-                    p.prev_href = format!("{BASE}?page={}#problems", pg - 1);
-                }
+                let first = (pg - 1) * PER_PAGE + 1;
+                p.problems_summary = if total == 0 {
+                    String::new()
+                } else {
+                    format!(
+                        "{}–{} of {}",
+                        fmt::num(first),
+                        fmt::num((first + PER_PAGE - 1).min(total)),
+                        fmt::num(total)
+                    )
+                };
             }
-            let first = (pg - 1) * PER_PAGE + 1;
-            p.problems_summary = if total == 0 {
-                String::new()
-            } else {
-                format!(
-                    "{}–{} of {}",
-                    fmt::num(first),
-                    fmt::num((first + PER_PAGE - 1).min(total)),
-                    fmt::num(total)
-                )
-            };
+            Err(e) => return gate::internal(e),
         }
-        Err(e) => return gate::internal(e),
+    } else {
+        match import::problem_groups(&state.db, &actor, run.id, PER_KIND).await {
+            Ok(g) => {
+                p.groups = severity_groups(g);
+                p.problems_total = p.groups.iter().map(|g| g.count).sum();
+            }
+            Err(e) => return gate::internal(e),
+        }
     }
     let mut res = gate::render(&p);
     if active {
@@ -685,6 +855,10 @@ async fn save_source(
             if !errs.any() {
                 errs.add("", p.title.clone());
             }
+            errs.title = match errs.items.len() {
+                1 => "No plan was made. Fix this:".to_owned(),
+                n => format!("No plan was made. Fix these {n} problems:"),
+            };
             page.errors = errs.finish();
             gate::render_status(StatusCode::UNPROCESSABLE_ENTITY, &page)
         }
