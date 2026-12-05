@@ -1,0 +1,43 @@
+//! Content: content types, sections, items, revisions, workflow, suggestions, addresses and
+//! the rendered-page store. The JSON API is in `routes::content`.
+//!
+//! Drupal parallels: content types are node types, sections are Paragraphs, items are nodes,
+//! and revisions are node revisions (always on, and immutable).
+//!
+//! - `schema`: field kinds and the shape of content and section type definitions
+//! - `validate`, `html`: checking values (formatted text is a strict HTML subset)
+//! - `types`: storing content and section types
+//! - `items`: items, revisions, workflow transitions, addresses, trash, lists and counts
+//! - `workflow`: the fixed v1 workflow
+//! - `suggestions`: agent suggestions on a section (C08)
+//! - `redirects`: redirects and conflicts (S14)
+//! - `render`: rendered pages, dependency-based invalidation, the `EdgePurger` hook, and the
+//!   public page handler
+//! - `diff`: compare two revisions (C12)
+//! - `audit`: the append-only audit trail
+//! - `actor`: who is acting (placeholder until the auth work lands)
+//! - `seed`: bulk seeding for tests and load checks
+
+pub mod actor;
+pub mod audit;
+pub mod diff;
+pub mod error;
+pub mod html;
+pub mod items;
+pub mod path;
+pub mod redirects;
+pub mod render;
+pub mod schema;
+pub mod seed;
+pub mod suggestions;
+pub mod types;
+pub mod validate;
+pub mod workflow;
+
+#[cfg(test)]
+mod tests;
+
+pub use actor::Actor;
+pub use error::Problem;
+pub use items::spawn_scheduler;
+pub use render::{EdgePurger, NoopPurger, set_edge_purger};

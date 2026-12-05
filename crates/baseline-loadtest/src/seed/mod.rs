@@ -22,6 +22,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
+pub mod content;
 pub mod copy;
 pub mod pending;
 pub mod rng;
@@ -90,12 +91,7 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
             rows: |p| p.media,
             owner: "content model",
         }),
-        Box::new(pending::Pending {
-            name: "content",
-            table: "content",
-            rows: |p| p.content_items,
-            owner: "content model",
-        }),
+        Box::new(content::Content),
     ]
 }
 

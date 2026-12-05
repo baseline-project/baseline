@@ -1,0 +1,1236 @@
+//! Integration tests against a real Postgres. Each `#[sqlx::test]` gets its own throwaway
+//! database on the `DATABASE_URL` server, with every migration applied.
+
+use super::{items, render, seed};
+use crate::AppState;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::time::{Duration, Instant};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+struct App {
+    router: Router,
+    editor: Uuid,
+}
+
+async fn app(db: PgPool) -> App {
+    seed::ensure_site(&db).await.unwrap();
+    let state = AppState {
+        db: db.clone(),
+        config: std::sync::Arc::new(crate::Config {
+            bind: "127.0.0.1:0".into(),
+            database_url: String::new(),
+            origin: "http://localhost".into(),
+        }),
+    };
+    App {
+        router: crate::routes::router(state),
+        editor: Uuid::now_v7(),
+    }
+}
+
+impl App {
+    async fn call_as(
+        &self,
+        actor: Uuid,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(super::actor::PRINCIPAL_HEADER, actor.to_string());
+        let body = match body {
+            Some(b) => {
+                req = req.header("content-type", "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        let res = self
+            .router
+            .clone()
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, v)
+    }
+
+    async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        self.call_as(self.editor, method, uri, body).await
+    }
+
+    async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+        let (s, v) = self.call(method, uri, body).await;
+        assert!(s.is_success(), "{method} {uri}: {s} {v:#}");
+        v
+    }
+
+    /// A public GET: (status, headers, body).
+    async fn page(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> (StatusCode, axum::http::HeaderMap, String) {
+        let mut req = Request::get(path);
+        if let Some(e) = etag {
+            req = req.header("if-none-match", e);
+        }
+        let res = self
+            .router
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (parts, body) = res.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        (
+            parts.status,
+            parts.headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+    }
+
+    async fn create_page(&self, title: &str, extra: Value) -> Value {
+        let mut body = json!({"type": "page", "values": {"title": title}, "sections": []});
+        if let Value::Object(m) = extra {
+            for (k, v) in m {
+                body[k] = v;
+            }
+        }
+        self.ok("POST", "/api/v1/content", Some(body)).await
+    }
+
+    async fn act(&self, id: &str, action: &str) -> (StatusCode, Value) {
+        self.call(
+            "POST",
+            &format!("/api/v1/content/{id}/transitions"),
+            Some(json!({"action": action})),
+        )
+        .await
+    }
+}
+
+fn id(v: &Value) -> String {
+    v["id"].as_str().unwrap().to_string()
+}
+
+fn codes(v: &Value) -> Vec<(String, String)> {
+    v["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["path"].as_str().unwrap().into(),
+                e["code"].as_str().unwrap().into(),
+            )
+        })
+        .collect()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn needs_a_principal(db: PgPool) {
+    let a = app(db).await;
+    let res = a
+        .router
+        .clone()
+        .oneshot(Request::get("/api/v1/content").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn validation(db: PgPool) {
+    let a = app(db).await;
+    // Missing title, unknown field, a bad summary.
+    let (s, v) = a
+        .call(
+            "POST",
+            "/api/v1/content",
+            Some(json!({"type": "page", "values": {"nope": 1, "summary": "<p onclick=\"x\">hi</p>"}})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let c = codes(&v);
+    assert!(
+        c.contains(&("values.title".into(), "required".into())),
+        "{c:?}"
+    );
+    assert!(
+        c.contains(&("values.nope".into(), "unknown_field".into())),
+        "{c:?}"
+    );
+    assert!(
+        c.contains(&("values.summary".into(), "html".into())),
+        "{c:?}"
+    );
+
+    // Sections: unknown type, and a bad value inside a known one.
+    let (s, v) = a
+        .call(
+            "POST",
+            "/api/v1/content",
+            Some(json!({"type": "page", "values": {"title": "T"}, "sections": [
+                {"type": "nope"},
+                {"type": "callout", "values": {"heading": "H", "message": "<p>m</p>", "tone": "loud"}},
+            ]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let c = codes(&v);
+    assert!(
+        c.contains(&("sections[0].type".into(), "unknown_section_type".into())),
+        "{c:?}"
+    );
+    assert!(
+        c.contains(&("sections[1].values.tone".into(), "option".into())),
+        "{c:?}"
+    );
+
+    // A type that allows only some sections.
+    a.ok(
+        "PUT",
+        "/api/v1/section-types/steps",
+        Some(json!({"machine_name": "steps", "label": "Steps", "icon": "list-ordered",
+                    "allowed_everywhere": false, "allowed_on": ["page"],
+                    "fields": [{"name": "steps", "label": "Steps", "kind": "text", "cardinality": 0, "required": true}]})),
+    )
+    .await;
+    let svc = a
+        .ok(
+            "POST",
+            "/api/v1/content-types",
+            Some(json!({"machine_name": "service", "label": "Service", "icon": "hand-helping",
+                "url_pattern": "/services/{title}",
+                "fields": [
+                    {"name": "title", "label": "Title", "kind": "text", "required": true, "max_length": 80},
+                    {"name": "fee", "label": "Fee", "kind": "number", "min": 0, "max": 5000, "decimals": 2},
+                    {"name": "topics", "label": "Topics", "kind": "reference", "target": "term", "cardinality": 3}
+                ],
+                "allowed_section_types": ["text"],
+                "default_sections": [{"type": "page_head"}, {"type": "text", "hint": "Summary of the service"}]})),
+        )
+        .await;
+    assert!(
+        svc["allowed_section_types"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("callout"))
+    );
+    assert!(
+        !svc["allowed_section_types"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("steps"))
+    );
+    let (s, v) = a
+        .call(
+            "POST",
+            "/api/v1/content",
+            Some(
+                json!({"type": "service", "values": {"title": "Dog licences", "fee": 12.345,
+                         "topics": ["a", "b", "c", "d"]},
+                        "sections": [{"type": "steps", "values": {"steps": ["One"]}}]}),
+            ),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let c = codes(&v);
+    assert!(
+        c.contains(&("values.fee".into(), "decimals".into())),
+        "{c:?}"
+    );
+    assert!(
+        c.contains(&("values.topics".into(), "cardinality".into())),
+        "{c:?}"
+    );
+    assert!(
+        c.contains(&("sections[0].type".into(), "section_not_allowed".into())),
+        "{c:?}"
+    );
+
+    // Valid: default sections, the address pattern, and a field's kind is fixed once made.
+    let item = a
+        .ok(
+            "POST",
+            "/api/v1/content",
+            Some(json!({"type": "service", "values": {"title": "Dog licences", "fee": 12.5}})),
+        )
+        .await;
+    assert_eq!(item["path"], "/services/dog-licences");
+    let secs = item["latest_revision"]["sections"].as_array().unwrap();
+    assert_eq!(secs.len(), 2);
+    assert_eq!(secs[1]["type"], "text");
+    let again = a
+        .ok(
+            "POST",
+            "/api/v1/content",
+            Some(json!({"type": "service", "values": {"title": "Dog licences"}})),
+        )
+        .await;
+    assert_eq!(again["path"], "/services/dog-licences-2");
+    let (s, v) = a
+        .call(
+            "PUT",
+            "/api/v1/content-types/service",
+            Some(json!({"machine_name": "service", "label": "Service",
+                "fields": [{"name": "title", "label": "Title", "kind": "text", "required": true},
+                           {"name": "fee", "label": "Fee", "kind": "text"}]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(codes(&v)[0].1, "kind_fixed");
+    let (s, _) = a
+        .call(
+            "POST",
+            "/api/v1/content-types",
+            Some(json!({"machine_name": "bad", "label": "Bad", "fields": [], "url_pattern": "/x/{slug}"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn revisions_and_compare(db: PgPool) {
+    let a = app(db.clone()).await;
+    let item = a
+        .create_page(
+            "Apply for a building permit",
+            json!({"values": {"title": "Apply for a building permit",
+            "summary": "<p>Most permits are reviewed within 10 business days.</p>"},
+            "sections": [{"type": "page_head"}, {"type": "text", "values": {"body": "<p>Start here.</p>"}}]}),
+        )
+        .await;
+    let iid = id(&item);
+    assert_eq!(item["latest_revision"]["number"], 1);
+    assert_eq!(item["status"], "draft");
+    let sections = item["latest_revision"]["sections"].clone();
+    let text_id = sections[1]["id"].clone();
+
+    let save = |summary: &str, body: &str, base: &Value| {
+        json!({"values": {"title": "Apply for a building permit", "summary": summary},
+               "sections": [sections[0].clone(), {"id": text_id, "type": "text", "values": {"body": body}}],
+               "message": "edit", "base_revision_id": base})
+    };
+    let v2 = a
+        .ok(
+            "PUT",
+            &format!("/api/v1/content/{iid}/draft"),
+            Some(save(
+                "<p>Most permits are reviewed within 10 business days.</p>",
+                "<p>Bring a site plan.</p>",
+                &item["latest_revision"]["id"],
+            )),
+        )
+        .await;
+    assert_eq!(v2["latest_revision"]["number"], 2);
+    assert_eq!(a.act(&iid, "publish").await.0, StatusCode::OK);
+
+    // An edit after publishing: visitors keep revision 2.
+    let v3 = a
+        .ok("PUT", &format!("/api/v1/content/{iid}/draft"),
+            Some(save("<p>Most permits are reviewed within 5 business days. Large projects can take longer.</p>",
+                      "<p>Bring a site plan.</p>", &v2["latest_revision"]["id"])))
+        .await;
+    assert_eq!(v3["status"], "draft");
+    assert_eq!(v3["latest_revision"]["number"], 3);
+    assert_eq!(v3["published_revision"]["number"], 2);
+
+    // A save from a stale base is refused.
+    let (s, v) = a
+        .call(
+            "PUT",
+            &format!("/api/v1/content/{iid}/draft"),
+            Some(save("<p>x</p>", "<p>y</p>", &v2["latest_revision"]["id"])),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(v["type"], "stale");
+
+    let list = a
+        .ok("GET", &format!("/api/v1/content/{iid}/revisions"), None)
+        .await;
+    let revs = list["items"].as_array().unwrap();
+    assert_eq!(revs.len(), 3);
+    assert_eq!(revs[0]["number"], 3);
+    assert_eq!(revs[0]["is_latest"], true);
+    assert_eq!(revs[1]["is_published"], true);
+    assert_eq!(revs[1]["was_published"], true);
+    assert_eq!(revs[2]["was_published"], false);
+
+    let cmp = a
+        .ok(
+            "GET",
+            &format!("/api/v1/content/{iid}/compare?from=2&to=3"),
+            None,
+        )
+        .await;
+    let fields = cmp["diff"]["fields"].as_array().unwrap();
+    let title = fields.iter().find(|f| f["name"] == "title").unwrap();
+    assert_eq!(title["changed"], false);
+    let summary = fields.iter().find(|f| f["name"] == "summary").unwrap();
+    assert_eq!(summary["changes"], 2);
+    let words = summary["words"].as_array().unwrap();
+    assert!(
+        words.contains(&json!({"op": "delete", "text": "10"})),
+        "{words:?}"
+    );
+    assert!(
+        words.contains(&json!({"op": "insert", "text": "5"})),
+        "{words:?}"
+    );
+    assert_eq!(cmp["diff"]["sections_changed"], 0);
+    let cmp13 = a
+        .ok(
+            "GET",
+            &format!("/api/v1/content/{iid}/compare?from=1&to=3"),
+            None,
+        )
+        .await;
+    let text = cmp13["diff"]["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["type"] == "text")
+        .unwrap()
+        .clone();
+    assert_eq!(text["change"], "changed");
+
+    // Restore revision 1 as revision 4.
+    let r = a
+        .ok(
+            "POST",
+            &format!("/api/v1/content/{iid}/revisions/1/restore"),
+            None,
+        )
+        .await;
+    assert_eq!(r["latest_revision"]["number"], 4);
+    assert_eq!(r["latest_revision"]["restored_from"], revs[2]["id"]);
+    assert_eq!(
+        r["latest_revision"]["values"],
+        item["latest_revision"]["values"]
+    );
+
+    // Revisions are immutable.
+    let err = sqlx::query("UPDATE content_revision SET title = 'x'")
+        .execute(&db)
+        .await;
+    assert!(err.is_err());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn workflow_rules_and_audit(db: PgPool) {
+    let a = app(db.clone()).await;
+    let iid = id(&a.create_page("Snow emergency routes", json!({})).await);
+
+    let (s, v) = a.act(&iid, "submit").await;
+    assert_eq!(
+        (s, v["status"].as_str()),
+        (StatusCode::OK, Some("in_review"))
+    );
+    let (s, v) = a.act(&iid, "submit").await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(v["type"], "transition_not_allowed");
+    assert_eq!(a.act(&iid, "return").await.1["status"], "draft");
+
+    // Schedule: needs a future time; a save cancels it.
+    let (s, _) = a
+        .call(
+            "POST",
+            &format!("/api/v1/content/{iid}/transitions"),
+            Some(json!({"action": "schedule", "publish_at": "2020-01-01T00:00:00Z"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let at = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+    let v = a
+        .ok(
+            "POST",
+            &format!("/api/v1/content/{iid}/transitions"),
+            Some(json!({"action": "schedule", "publish_at": at})),
+        )
+        .await;
+    assert_eq!(v["status"], "scheduled");
+    assert!(v["scheduled"]["publish_at"].is_string());
+    let v = a
+        .ok(
+            "PUT",
+            &format!("/api/v1/content/{iid}/draft"),
+            Some(json!({"values": {"title": "Snow emergency routes"}, "sections": []})),
+        )
+        .await;
+    assert_eq!(v["status"], "draft");
+    assert!(v["scheduled"].is_null());
+
+    // A due schedule is published by the scheduler.
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{iid}/transitions"),
+        Some(json!({"action": "schedule", "publish_at": at})),
+    )
+    .await;
+    sqlx::query(
+        "UPDATE content_item SET publish_at = now() - interval '1 minute' WHERE id = $1::uuid",
+    )
+    .bind(&iid)
+    .execute(&db)
+    .await
+    .unwrap();
+    let (published, _) = items::run_due(&db).await.unwrap();
+    assert_eq!(published, 1);
+    let v = a.ok("GET", &format!("/api/v1/content/{iid}"), None).await;
+    assert_eq!(v["status"], "published");
+    assert_eq!(v["published_revision"]["number"], 2);
+
+    // Archived items are frozen until unarchived.
+    assert_eq!(a.act(&iid, "archive").await.1["status"], "archived");
+    assert_eq!(a.act(&iid, "publish").await.0, StatusCode::CONFLICT);
+    let (s, _) = a
+        .call(
+            "PUT",
+            &format!("/api/v1/content/{iid}/draft"),
+            Some(json!({"values": {"title": "x"}})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(a.act(&iid, "unarchive").await.1["status"], "draft");
+
+    // Every step is in the audit trail, which is append-only.
+    let actions: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit_event WHERE target_id = $1 ORDER BY id")
+            .bind(&iid)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        actions,
+        [
+            "content.create",
+            "content.submit",
+            "content.return",
+            "content.schedule",
+            "content.save",
+            "content.schedule",
+            "content.publish",
+            "content.archive",
+            "content.unarchive"
+        ]
+    );
+    assert!(
+        sqlx::query("UPDATE audit_event SET action = 'x'")
+            .execute(&db)
+            .await
+            .is_err()
+    );
+    assert!(
+        sqlx::query("DELETE FROM audit_event")
+            .execute(&db)
+            .await
+            .is_err()
+    );
+    assert!(
+        sqlx::query("TRUNCATE audit_event")
+            .execute(&db)
+            .await
+            .is_err()
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn suggestions_accept_and_dismiss(db: PgPool) {
+    let a = app(db).await;
+    let agent = Uuid::now_v7();
+    let item = a
+        .create_page(
+            "Apply for a building permit",
+            json!({"sections": [
+        {"type": "text", "values": {"body": "<p>Reviewed within 30 days.</p>"}},
+        {"type": "callout", "values": {"heading": "Note", "message": "<p>Bring ID.</p>"}}]}),
+        )
+        .await;
+    let iid = id(&item);
+    let text_id = item["latest_revision"]["sections"][0]["id"].clone();
+    let callout_id = item["latest_revision"]["sections"][1]["id"].clone();
+
+    // Invalid values are refused.
+    let (s, _) = a
+        .call_as(
+            agent,
+            "POST",
+            &format!("/api/v1/content/{iid}/suggestions"),
+            Some(json!({"section_id": text_id, "values": {"body": "<script></script>"}})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (s, sug) = a
+        .call_as(
+            agent,
+            "POST",
+            &format!("/api/v1/content/{iid}/suggestions"),
+            Some(
+                json!({"section_id": text_id, "values": {"body": "<p>Reviewed within 21 days.</p>"},
+                    "note": "to match the fee schedule updated Nov 30"}),
+            ),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{sug}");
+    assert_eq!(
+        a.ok("GET", &format!("/api/v1/content/{iid}"), None).await["pending_suggestions"],
+        1
+    );
+
+    let v = a
+        .ok(
+            "POST",
+            &format!("/api/v1/suggestions/{}/accept", id(&sug)),
+            None,
+        )
+        .await;
+    assert_eq!(v["suggestion"]["status"], "accepted");
+    let rev = &v["item"]["latest_revision"];
+    assert_eq!(rev["number"], 2);
+    assert_eq!(rev["author_id"], a.editor.to_string());
+    assert_eq!(rev["credited_ids"], json!([agent.to_string()]));
+    assert_eq!(
+        rev["sections"][0]["values"]["body"],
+        "<p>Reviewed within 21 days.</p>"
+    );
+    assert_eq!(rev["sections"][1], item["latest_revision"]["sections"][1]);
+    assert_eq!(v["suggestion"]["resulting_revision_id"], rev["id"]);
+    let (s, _) = a
+        .call(
+            "POST",
+            &format!("/api/v1/suggestions/{}/accept", id(&sug)),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // A suggestion on a section that changed since is stale.
+    let (_, s2) = a.call_as(agent, "POST", &format!("/api/v1/content/{iid}/suggestions"),
+        Some(json!({"section_id": callout_id, "values": {"heading": "Before you start", "message": "<p>Bring ID.</p>"}}))).await;
+    let mut secs = rev["sections"].clone();
+    secs[1]["values"]["heading"] = json!("Edited by a person");
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{iid}/draft"),
+        Some(json!({"values": {"title": "Apply for a building permit"}, "sections": secs})),
+    )
+    .await;
+    let (s, v) = a
+        .call(
+            "POST",
+            &format!("/api/v1/suggestions/{}/accept", id(&s2)),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (s, v["type"].as_str()),
+        (StatusCode::CONFLICT, Some("stale"))
+    );
+
+    // Dismissing needs a reason, and keeps it.
+    let (s, _) = a
+        .call(
+            "POST",
+            &format!("/api/v1/suggestions/{}/dismiss", id(&s2)),
+            Some(json!({"reason": " "})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let d = a
+        .ok(
+            "POST",
+            &format!("/api/v1/suggestions/{}/dismiss", id(&s2)),
+            Some(json!({"reason": "We already changed the heading"})),
+        )
+        .await;
+    assert_eq!(d["status"], "dismissed");
+    assert_eq!(d["dismiss_reason"], "We already changed the heading");
+    assert_eq!(d["decided_by"], a.editor.to_string());
+    let all = a
+        .ok(
+            "GET",
+            &format!("/api/v1/content/{iid}/suggestions?status=pending"),
+            None,
+        )
+        .await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn path_change_makes_a_redirect(db: PgPool) {
+    let a = app(db).await;
+    let iid = id(&a
+        .create_page("Building permits", json!({"path": "/services/permits"}))
+        .await);
+    // Unpublished: no redirect.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{iid}/path"),
+        Some(json!({"path": "/services/permits-draft"})),
+    )
+    .await;
+    assert_eq!(
+        a.ok("GET", "/api/v1/redirects", None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{iid}/path"),
+        Some(json!({"path": "/services/permits"})),
+    )
+    .await;
+    a.act(&iid, "publish").await;
+
+    let v = a
+        .ok(
+            "PUT",
+            &format!("/api/v1/content/{iid}/path"),
+            Some(json!({"path": " /Services/Building-Permit/ "})),
+        )
+        .await;
+    assert_eq!(v["path"], "/services/building-permit");
+    let r = a.ok("GET", "/api/v1/redirects", None).await;
+    assert_eq!(r["items"][0]["from_path"], "/services/permits");
+    assert_eq!(r["items"][0]["to_path"], "/services/building-permit");
+    let (s, h, _) = a.page("/services/permits", None).await;
+    assert_eq!(s, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(h["location"], "/services/building-permit");
+    assert_eq!(
+        a.page("/services/building-permit", None).await.0,
+        StatusCode::OK
+    );
+
+    // A second move points the old redirect straight at the new address.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{iid}/path"),
+        Some(json!({"path": "/permits"})),
+    )
+    .await;
+    let r = a.ok("GET", "/api/v1/redirects", None).await;
+    let items = r["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|r| r["to_path"] == "/permits"));
+    assert_eq!(
+        a.ok("GET", "/api/v1/redirects/conflicts", None).await["items"],
+        json!([])
+    );
+
+    // Moving back removes the redirect from that address.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{iid}/path"),
+        Some(json!({"path": "/services/permits"})),
+    )
+    .await;
+    let r = a.ok("GET", "/api/v1/redirects", None).await;
+    assert!(
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["from_path"] != "/services/permits")
+    );
+
+    // Conflicts: an address taken by a page, a loop, a bad address, a duplicate.
+    let other = id(&a.create_page("Other", json!({"path": "/other"})).await);
+    let (s, v) = a
+        .call(
+            "PUT",
+            &format!("/api/v1/content/{other}/path"),
+            Some(json!({"path": "/services/permits"})),
+        )
+        .await;
+    assert_eq!(
+        (s, v["type"].as_str()),
+        (StatusCode::CONFLICT, Some("path_taken"))
+    );
+    let (s, _) = a
+        .call(
+            "PUT",
+            &format!("/api/v1/content/{other}/path"),
+            Some(json!({"path": "/permits"})),
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::CONFLICT,
+        "a redirect's from-address is taken too"
+    );
+    let (s, _) = a
+        .call(
+            "PUT",
+            &format!("/api/v1/content/{other}/path"),
+            Some(json!({"path": "/a b"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, _) = a
+        .call(
+            "POST",
+            "/api/v1/redirects",
+            Some(json!({"from_path": "/other", "to_path": "/x"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, r1) = a
+        .call(
+            "POST",
+            "/api/v1/redirects",
+            Some(json!({"from_path": "/Old/Page.html", "to_path": "/new", "status_code": 302})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{r1}");
+    assert_eq!(r1["from_path"], "/old/page.html");
+    let (s, _) = a
+        .call(
+            "POST",
+            "/api/v1/redirects",
+            Some(json!({"from_path": "/new", "to_path": "/old/page.html"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = a
+        .call(
+            "POST",
+            "/api/v1/redirects",
+            Some(json!({"from_path": "/old/page.html", "to_path": "/x"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = a
+        .call(
+            "POST",
+            "/api/v1/redirects",
+            Some(json!({"from_path": "/js", "to_path": "javascript:alert(1)"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    a.ok(
+        "POST",
+        "/api/v1/redirects",
+        Some(json!({"from_path": "/newer", "to_path": "/old/page.html"})),
+    )
+    .await;
+    let c = a.ok("GET", "/api/v1/redirects/conflicts", None).await;
+    assert_eq!(c["items"][0]["kind"], "chain");
+    let (s, h, _) = a.page("/old/page.html", None).await;
+    assert_eq!(
+        (s, h["location"].to_str().unwrap()),
+        (StatusCode::FOUND, "/new")
+    );
+    assert_eq!(
+        a.call("DELETE", &format!("/api/v1/redirects/{}", id(&r1)), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+async fn rendered_at(db: &PgPool, path: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    sqlx::query_scalar("SELECT rendered_at FROM rendered_page WHERE path = $1")
+        .bind(path)
+        .fetch_optional(db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn publish_renders_and_invalidation_is_exact(db: PgPool) {
+    let a = app(db.clone()).await;
+    let about = id(&a
+        .create_page(
+            "About <Port> Alder",
+            json!({"path": "/about", "sections": [
+        {"type": "text", "values": {"body": "<p>Hello &amp; welcome.</p>"}}]}),
+        )
+        .await);
+    assert_eq!(
+        a.page("/about", None).await.0,
+        StatusCode::NOT_FOUND,
+        "drafts are not public"
+    );
+    a.act(&about, "publish").await;
+    assert!(
+        rendered_at(&db, "/about").await.is_some(),
+        "publish stores the page"
+    );
+
+    let (s, h, html) = a.page("/about", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("<h1>About &lt;Port&gt; Alder</h1>"), "{html}");
+    assert!(html.contains("<p>Hello &amp; welcome.</p>"));
+    assert!(html.contains("<main id=\"main\""));
+    let etag = h["etag"].to_str().unwrap().to_string();
+    assert_eq!(
+        a.page("/about", Some(&etag)).await.0,
+        StatusCode::NOT_MODIFIED
+    );
+
+    // A page that lists news, and an unrelated page.
+    let home = id(&a
+        .create_page(
+            "Home",
+            json!({"path": "/home", "sections": [
+        {"type": "listing", "values": {"heading": "Latest news", "content_type": "news"}}]}),
+        )
+        .await);
+    a.act(&home, "publish").await;
+    let (_, _, html) = a.page("/home", None).await;
+    assert!(html.contains("Nothing here yet."));
+    let about_at = rendered_at(&db, "/about").await.unwrap();
+
+    // Publishing news drops /home (it lists news) but not /about.
+    let news = a
+        .ok(
+            "POST",
+            "/api/v1/content",
+            Some(json!({"type": "news",
+        "values": {"title": "Winter parking ban", "summary": "<p>From December 15.</p>"}, "sections": []})),
+        )
+        .await;
+    assert!(news["path"].as_str().unwrap().starts_with("/news/20"));
+    a.act(&id(&news), "publish").await;
+    assert!(
+        rendered_at(&db, "/home").await.is_none(),
+        "dependent page invalidated"
+    );
+    assert_eq!(
+        rendered_at(&db, "/about").await,
+        Some(about_at),
+        "unrelated page kept"
+    );
+    let (_, _, html) = a.page("/home", None).await;
+    assert!(
+        html.contains("Winter parking ban"),
+        "rebuilt on the next request"
+    );
+    assert!(rendered_at(&db, "/home").await.is_some());
+
+    // A draft over a published item changes nothing for visitors.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{about}/draft"),
+        Some(json!({"values": {"title": "Draft title"}, "sections": []})),
+    )
+    .await;
+    assert_eq!(rendered_at(&db, "/about").await, Some(about_at));
+    assert!(
+        a.page("/about", None)
+            .await
+            .2
+            .contains("About &lt;Port&gt; Alder")
+    );
+
+    // Trash takes the page down, and the listing that showed it.
+    a.call(
+        "POST",
+        &format!("/api/v1/content/{}/trash", id(&news)),
+        None,
+    )
+    .await;
+    assert_eq!(
+        a.page(news["path"].as_str().unwrap(), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(rendered_at(&db, "/home").await.is_none());
+    assert!(!a.page("/home", None).await.2.contains("Winter parking ban"));
+
+    // Untrash brings it back; delete for good only from the trash.
+    let (s, _) = a
+        .call("DELETE", &format!("/api/v1/content/{about}"), None)
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    a.call(
+        "POST",
+        &format!("/api/v1/content/{}/untrash", id(&news)),
+        None,
+    )
+    .await;
+    assert_eq!(
+        a.page(news["path"].as_str().unwrap(), None).await.0,
+        StatusCode::OK
+    );
+    a.call(
+        "POST",
+        &format!("/api/v1/content/{}/trash", id(&news)),
+        None,
+    )
+    .await;
+    let t = a.ok("GET", "/api/v1/trash", None).await;
+    assert_eq!(t["items"][0]["id"], news["id"]);
+    assert_eq!(
+        a.call("DELETE", &format!("/api/v1/content/{}", id(&news)), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        a.call("GET", &format!("/api/v1/content/{}", id(&news)), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // Changing a section type drops every page that uses it.
+    a.page("/about", None).await;
+    a.page("/home", None).await;
+    let mut text: Value = a.ok("GET", "/api/v1/section-types/text", None).await;
+    text["description"] = json!("Words");
+    a.ok("PUT", "/api/v1/section-types/text", Some(text)).await;
+    assert!(rendered_at(&db, "/about").await.is_none());
+    assert!(rendered_at(&db, "/home").await.is_some());
+    let _ = render::NoopPurger;
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn list_filters_cursor_and_counters(db: PgPool) {
+    let a = app(db.clone()).await;
+    let other = Uuid::now_v7();
+    let mut ids = Vec::new();
+    for i in 0..7 {
+        let v = a.create_page(&format!("Page {i}"), json!({})).await;
+        ids.push(id(&v));
+    }
+    let n = a
+        .call_as(
+            other,
+            "POST",
+            "/api/v1/content",
+            Some(json!({"type": "news",
+        "values": {"title": "News", "summary": "<p>s</p>"}, "sections": []})),
+        )
+        .await
+        .1;
+    a.act(&ids[0], "publish").await;
+    a.act(&ids[1], "submit").await;
+    a.call("POST", &format!("/api/v1/content/{}/trash", ids[2]), None)
+        .await;
+
+    let c = a.ok("GET", "/api/v1/content/counts", None).await;
+    assert_eq!(
+        c,
+        json!({"all": 7, "draft": 5, "in_review": 1, "scheduled": 0, "published": 1,
+                         "archived": 0, "trash": 1})
+    );
+
+    let l = a.ok("GET", "/api/v1/content?status=draft", None).await;
+    assert_eq!(l["items"].as_array().unwrap().len(), 5);
+    let l = a.ok("GET", "/api/v1/content?type=news", None).await;
+    assert_eq!(l["items"][0]["id"], n["id"]);
+    let l = a
+        .ok("GET", &format!("/api/v1/content?author={other}"), None)
+        .await;
+    assert_eq!(l["items"].as_array().unwrap().len(), 1);
+    let l = a
+        .ok(
+            "GET",
+            &format!("/api/v1/content?author={}&status=published", a.editor),
+            None,
+        )
+        .await;
+    assert_eq!(l["items"][0]["id"], ids[0]);
+    assert_eq!(
+        a.call("GET", "/api/v1/content?status=nope", None).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Cursor pagination walks every item once, newest change first.
+    let mut seen = Vec::new();
+    let mut uri = "/api/v1/content?limit=3".to_string();
+    loop {
+        let page = a.ok("GET", &uri, None).await;
+        for it in page["items"].as_array().unwrap() {
+            seen.push(it["id"].as_str().unwrap().to_string());
+        }
+        match page["next_cursor"].as_str() {
+            Some(c) => uri = format!("/api/v1/content?limit=3&cursor={c}"),
+            None => break,
+        }
+    }
+    assert_eq!(seen.len(), 7);
+    let mut dedup = seen.clone();
+    dedup.sort();
+    dedup.dedup();
+    assert_eq!(dedup.len(), 7);
+    assert!(!seen.contains(&ids[2]), "trashed items are not listed");
+
+    // Counters follow deletes too.
+    a.call("DELETE", &format!("/api/v1/content/{}", ids[2]), None)
+        .await;
+    assert_eq!(
+        a.ok("GET", "/api/v1/content/counts", None).await["trash"],
+        0
+    );
+}
+
+/// Prints a timing, and appends it to `$BASELINE_PERF_LOG` when set (test runners that
+/// capture output still leave the numbers somewhere).
+macro_rules! report {
+    ($($t:tt)*) => {{
+        let line = format!($($t)*);
+        eprintln!("{line}");
+        if let Ok(p) = std::env::var("BASELINE_PERF_LOG") {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }};
+}
+
+/// Median of `runs` timings of `f`.
+async fn median<F, Fut>(runs: usize, mut f: F) -> Duration
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let mut t = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        let s = Instant::now();
+        f().await;
+        t.push(s.elapsed());
+    }
+    t.sort();
+    t[runs / 2]
+}
+
+async fn explain_ms(db: &PgPool, sql: &str) -> f64 {
+    let plan: Value = sqlx::query_scalar(&format!("EXPLAIN (ANALYZE, FORMAT JSON) {sql}"))
+        .fetch_one(db)
+        .await
+        .unwrap();
+    plan[0]["Execution Time"].as_f64().unwrap()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn ten_thousand_items_stay_fast(db: PgPool) {
+    let authors: Vec<Uuid> = (0..50).map(|_| Uuid::now_v7()).collect();
+    let site = seed::ensure_site(&db).await.unwrap();
+    let start = Instant::now();
+    seed::seed_items(&db, 10_000, &authors, "perf")
+        .await
+        .unwrap();
+    report!("seeded 10,000 items in {:?}", start.elapsed());
+
+    let counts = items::counts(&db).await.unwrap();
+    assert_eq!(counts["all"], 10_000);
+    assert_eq!(counts["published"], 2_500);
+
+    // The list's DB query, per filter, as Postgres measures it.
+    let base = format!(
+        "SELECT id, type, title, status, path, created_by, updated_by, updated_at, published_revision_id
+           FROM content_item WHERE trashed_at IS NULL AND site_id = '{site}'"
+    );
+    let tail = "ORDER BY updated_at DESC, id DESC LIMIT 51";
+    let cursor_at = chrono::Utc::now() - chrono::Duration::minutes(5_000);
+    let filters = [
+        ("none", String::new()),
+        ("status", "AND status = 'published'".into()),
+        ("type", "AND type = 'news'".into()),
+        ("author", format!("AND created_by = '{}'", authors[3])),
+        (
+            "status+type",
+            "AND status = 'draft' AND type = 'page'".into(),
+        ),
+        (
+            "cursor",
+            format!(
+                "AND (updated_at, id) < ('{}', '{}')",
+                cursor_at.to_rfc3339(),
+                Uuid::max()
+            ),
+        ),
+    ];
+    for (name, f) in &filters {
+        let sql = format!("{base} {f} {tail}");
+        explain_ms(&db, &sql).await; // warm
+        let ms = explain_ms(&db, &sql).await;
+        report!("list query ({name}): {ms:.3}ms execution");
+        assert!(ms < 10.0, "list query ({name}) took {ms}ms");
+    }
+    let counts_ms = explain_ms(
+        &db,
+        &format!("SELECT bucket, n FROM content_status_count WHERE site_id = '{site}'"),
+    )
+    .await;
+    report!("counts query: {counts_ms:.3}ms execution");
+
+    // And end to end through items::list (two queries, round trips included).
+    for q in [
+        items::ListQuery::default(),
+        items::ListQuery {
+            status: Some("draft".into()),
+            ..Default::default()
+        },
+        items::ListQuery {
+            author: Some(authors[7]),
+            type_name: Some("news".into()),
+            ..Default::default()
+        },
+    ] {
+        let t = median(11, || async {
+            items::list(&db, &q).await.unwrap();
+        })
+        .await;
+        report!(
+            "items::list {:?}/{:?}/{:?}: {t:?} median wall",
+            q.status,
+            q.type_name,
+            q.author
+        );
+        assert!(t < Duration::from_millis(10), "{t:?}");
+    }
+
+    // Public pages: render the published ones in a slice, then time the hot lookup.
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY id LIMIT 500",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    let t = Instant::now();
+    for i in &ids {
+        render::render_item(&mut conn, *i).await.unwrap().unwrap();
+    }
+    drop(conn);
+    report!("rendered {} pages in {:?}", ids.len(), t.elapsed());
+    let path: String =
+        sqlx::query_scalar("SELECT path FROM rendered_page ORDER BY path LIMIT 1 OFFSET 250")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let hot = format!(
+        "SELECT html, etag FROM rendered_page
+          WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) AND path = '{path}'"
+    );
+    explain_ms(&db, &hot).await;
+    let ms = explain_ms(&db, &hot).await;
+    report!("public page lookup: {ms:.3}ms execution");
+    assert!(ms < 2.0);
+    let a = app(db.clone()).await;
+    let t = median(21, || async {
+        assert_eq!(a.page(&path, None).await.0, StatusCode::OK);
+    })
+    .await;
+    report!("public GET through the router: {t:?} median wall");
+}

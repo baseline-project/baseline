@@ -1,0 +1,1116 @@
+//! Content items, revisions, workflow transitions, addresses and the trash.
+
+use super::audit;
+use super::diff;
+use super::error::{Problem, Result};
+use super::path;
+use super::render::{self, Purge};
+use super::schema::ContentType;
+use super::types;
+use super::validate::{self, Section, SectionInput};
+use super::workflow::{self, Action, Status};
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+/// Items stay in the trash this long before they are deleted for good (C15).
+pub const TRASH_DAYS: i64 = 30;
+
+/// The site content belongs to.
+/// TODO(sites): one site per install for now; resolve from the request once there are more.
+pub async fn current_site(conn: &mut PgConnection) -> Result<Uuid> {
+    crate::timing::db(
+        sqlx::query_scalar("SELECT id FROM site ORDER BY created_at, id LIMIT 1")
+            .fetch_optional(conn),
+    )
+    .await?
+    .ok_or_else(|| {
+        Problem::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "not_installed",
+            "Baseline is not installed yet",
+        )
+    })
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ItemRow {
+    pub id: Uuid,
+    pub site_id: Uuid,
+    pub type_name: String,
+    pub status: String,
+    pub title: String,
+    pub path: String,
+    pub latest_revision_id: Uuid,
+    pub published_revision_id: Option<Uuid>,
+    pub scheduled_revision_id: Option<Uuid>,
+    pub publish_at: Option<DateTime<Utc>>,
+    pub scheduled_by: Option<Uuid>,
+    pub published_at: Option<DateTime<Utc>>,
+    pub revision_count: i32,
+    pub created_by: Uuid,
+    pub updated_by: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub trashed_at: Option<DateTime<Utc>>,
+    pub trashed_by: Option<Uuid>,
+}
+
+impl ItemRow {
+    fn status(&self) -> Status {
+        Status::parse(&self.status).unwrap_or(Status::Draft)
+    }
+    fn summary(&self) -> Value {
+        json!({
+            "status": self.status,
+            "path": self.path,
+            "revision": self.revision_count,
+            "published_revision_id": self.published_revision_id,
+            "trashed": self.trashed_at.is_some(),
+        })
+    }
+}
+
+async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<ItemRow> {
+    crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
+                  published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
+                  revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by
+             FROM content_item WHERE id = $1 FOR UPDATE"#).bind(id).fetch_optional(conn)).await?
+    .ok_or_else(|| Problem::not_found("Content item"))
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Revision {
+    pub id: Uuid,
+    pub item_id: Uuid,
+    pub number: i32,
+    pub title: String,
+    pub values: Value,
+    pub sections: Value,
+    pub author_id: Uuid,
+    pub credited_ids: Vec<Uuid>,
+    pub message: String,
+    pub restored_from: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+async fn revision_by_id(conn: &mut PgConnection, id: Uuid) -> Result<Revision> {
+    crate::timing::db(
+        sqlx::query_as::<_, Revision>(
+            r#"SELECT id, item_id, number, title, field_values AS "values", sections, author_id,
+                  credited_ids, message, restored_from, created_at
+             FROM content_revision WHERE id = $1"#,
+        )
+        .bind(id)
+        .fetch_one(conn),
+    )
+    .await
+    .map_err(Problem::from)
+}
+
+pub async fn revision_by_number(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    number: i32,
+) -> Result<Revision> {
+    crate::timing::db(
+        sqlx::query_as::<_, Revision>(
+            r#"SELECT id, item_id, number, title, field_values AS "values", sections, author_id,
+                  credited_ids, message, restored_from, created_at
+             FROM content_revision WHERE item_id = $1 AND number = $2"#,
+        )
+        .bind(item_id)
+        .bind(number)
+        .fetch_optional(conn),
+    )
+    .await?
+    .ok_or_else(|| Problem::not_found("Revision"))
+}
+
+#[derive(Debug, Serialize)]
+pub struct RevisionRef {
+    pub id: Uuid,
+    pub number: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Scheduled {
+    pub revision_id: Uuid,
+    pub publish_at: DateTime<Utc>,
+    pub scheduled_by: Option<Uuid>,
+}
+
+/// An item as the API returns it: the latest revision in full, plus what visitors see.
+#[derive(Debug, Serialize)]
+pub struct ItemView {
+    pub id: Uuid,
+    pub site_id: Uuid,
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub status: String,
+    pub title: String,
+    pub path: String,
+    pub created_by: Uuid,
+    pub updated_by: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    /// The revision editors work on ("Your changes are saved as revision 14").
+    pub latest_revision: Revision,
+    /// What visitors see ("Visitors still see revision 12"), if anything.
+    pub published_revision: Option<RevisionRef>,
+    pub published_at: Option<DateTime<Utc>>,
+    pub scheduled: Option<Scheduled>,
+    pub trashed_at: Option<DateTime<Utc>>,
+    pub trashed_by: Option<Uuid>,
+    pub allowed_actions: Vec<Action>,
+    pub pending_suggestions: i64,
+}
+
+pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
+    let item = crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
+                  published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
+                  revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by
+             FROM content_item WHERE id = $1"#).bind(id).fetch_optional(&mut *conn)).await?
+    .ok_or_else(|| Problem::not_found("Content item"))?;
+    let latest = revision_by_id(conn, item.latest_revision_id).await?;
+    let published = match item.published_revision_id {
+        Some(p) if p == latest.id => Some(RevisionRef {
+            id: p,
+            number: latest.number,
+        }),
+        Some(p) => Some(RevisionRef {
+            id: p,
+            number: crate::timing::db(
+                sqlx::query_scalar("SELECT number FROM content_revision WHERE id = $1")
+                    .bind(p)
+                    .fetch_one(&mut *conn),
+            )
+            .await?,
+        }),
+        None => None,
+    };
+    let pending = crate::timing::db(sqlx::query_scalar(r#"SELECT count(*) AS n FROM content_suggestion WHERE item_id = $1 AND status = 'pending'"#).bind(id).fetch_one(&mut *conn)).await?;
+    let status = item.status();
+    Ok(ItemView {
+        allowed_actions: if item.trashed_at.is_some() {
+            Vec::new()
+        } else {
+            workflow::allowed(status)
+        },
+        scheduled: match (item.scheduled_revision_id, item.publish_at) {
+            (Some(revision_id), Some(publish_at)) => Some(Scheduled {
+                revision_id,
+                publish_at,
+                scheduled_by: item.scheduled_by,
+            }),
+            _ => None,
+        },
+        id: item.id,
+        site_id: item.site_id,
+        type_name: item.type_name,
+        status: item.status,
+        title: item.title,
+        path: item.path,
+        created_by: item.created_by,
+        updated_by: item.updated_by,
+        created_at: item.created_at,
+        updated_at: item.updated_at,
+        latest_revision: latest,
+        published_revision: published,
+        published_at: item.published_at,
+        trashed_at: item.trashed_at,
+        trashed_by: item.trashed_by,
+        pending_suggestions: pending,
+    })
+}
+
+async fn load_type(conn: &mut PgConnection, name: &str) -> Result<ContentType> {
+    types::content_type(conn, name).await?.ok_or_else(|| {
+        Problem::validation(vec![super::error::FieldError::new(
+            "type",
+            "unknown_content_type",
+            format!("There is no content type called {name}."),
+        )])
+    })
+}
+
+/// Picks a free address: `base`, then `base-2`, `base-3`, ...
+async fn free_path(conn: &mut PgConnection, site_id: Uuid, base: &str) -> Result<String> {
+    for n in 1..=1000 {
+        let candidate = if n == 1 {
+            base.to_string()
+        } else {
+            format!("{base}-{n}")
+        };
+        if !path_taken(conn, site_id, &candidate, None).await? {
+            return Ok(candidate);
+        }
+    }
+    Err(Problem::conflict(
+        "path_taken",
+        format!("No free address near {base}."),
+    ))
+}
+
+/// Whether an address belongs to another item or a redirect that is not this item's own.
+async fn path_taken(
+    conn: &mut PgConnection,
+    site_id: Uuid,
+    p: &str,
+    except_item: Option<Uuid>,
+) -> Result<bool> {
+    Ok(crate::timing::db(
+        sqlx::query_scalar(
+            r#"SELECT EXISTS (SELECT 1 FROM content_item WHERE site_id = $1 AND path = $2
+                            AND id IS DISTINCT FROM $3)
+               OR EXISTS (SELECT 1 FROM redirect WHERE site_id = $1 AND from_path = $2
+                            AND (item_id IS NULL OR item_id IS DISTINCT FROM $3)) AS taken"#,
+        )
+        .bind(site_id)
+        .bind(p)
+        .bind(except_item)
+        .fetch_one(conn),
+    )
+    .await?)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateInput {
+    #[serde(rename = "type")]
+    pub type_name: String,
+    #[serde(default)]
+    pub values: Map<String, Value>,
+    /// Leave out to start with the type's default sections.
+    #[serde(default)]
+    pub sections: Option<Vec<SectionInput>>,
+    /// Leave out to use the type's address pattern.
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub message: String,
+}
+
+pub async fn create(db: &PgPool, actor: Uuid, input: CreateInput) -> Result<ItemView> {
+    let mut tx = db.begin().await?;
+    let site_id = current_site(&mut tx).await?;
+    let ct = load_type(&mut tx, &input.type_name).await?;
+    let sts = types::section_types(&mut tx).await?;
+    let mut values = input.values;
+    validate::apply_defaults(&ct.fields, &mut values);
+    let sections = input.sections.unwrap_or_else(|| {
+        ct.default_sections
+            .iter()
+            .map(|d| SectionInput {
+                id: None,
+                section_type: d.section_type.clone(),
+                values: Map::new(),
+            })
+            .collect()
+    });
+    let checked = validate::check_revision(&ct, &sts, values, sections, validate::Mode::Draft)?;
+    let id = Uuid::now_v7();
+    let item_path = match input.path {
+        Some(p) => {
+            let p = path::normalise(&p).map_err(|m| path_error(&m))?;
+            if path_taken(&mut tx, site_id, &p, None).await? {
+                return Err(Problem::conflict(
+                    "path_taken",
+                    format!("{p} is already used by another page or redirect."),
+                ));
+            }
+            p
+        }
+        None => {
+            let pattern = ct.url_pattern.as_deref().unwrap_or("/{title}");
+            let raw = path::expand(pattern, &checked.title, &ct.machine_name, id, Utc::now());
+            let p = path::normalise(&raw).map_err(|m| path_error(&m))?;
+            free_path(&mut tx, site_id, &p).await?
+        }
+    };
+    let rev_id = Uuid::now_v7();
+    crate::timing::db(
+        sqlx::query(
+            "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                                   revision_count, created_by, updated_by)
+         VALUES ($1, $2, $3, 'draft', $4, $5, $6, 1, $7, $7)",
+        )
+        .bind(id)
+        .bind(site_id)
+        .bind(&ct.machine_name)
+        .bind(&checked.title)
+        .bind(&item_path)
+        .bind(rev_id)
+        .bind(actor)
+        .execute(&mut *tx),
+    )
+    .await?;
+    crate::timing::db(sqlx::query("INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id, message)
+         VALUES ($1, $2, 1, $3, $4, $5, $6, $7)").bind(rev_id).bind(id).bind(&checked.title).bind(Value::Object(checked.values)).bind(serde_json::to_value(&checked.sections)?).bind(actor).bind(&input.message).execute(&mut *tx)).await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "content.create",
+        "content_item",
+        id,
+        None,
+        Some(json!({"type": ct.machine_name, "title": checked.title, "path": item_path, "revision": 1})),
+    )
+    .await?;
+    let v = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(v)
+}
+
+fn path_error(m: &str) -> Problem {
+    Problem::validation(vec![super::error::FieldError::new("path", "path", m)])
+}
+
+/// What to save as a new revision.
+pub struct NewRevision {
+    pub values: Map<String, Value>,
+    pub sections: Vec<SectionInput>,
+    pub message: String,
+    pub credited: Vec<Uuid>,
+    pub restored_from: Option<Uuid>,
+}
+
+/// Validates and stores a new revision on a locked item, and moves the item's pointers.
+/// Visitors keep seeing the published revision.
+async fn save_revision(
+    conn: &mut PgConnection,
+    actor: Uuid,
+    item: &ItemRow,
+    rev: NewRevision,
+    audit_action: &str,
+) -> Result<Revision> {
+    if item.trashed_at.is_some() {
+        return Err(Problem::conflict(
+            "trashed",
+            "This item is in the trash. Restore it before editing.",
+        ));
+    }
+    let Some(next_status) = item.status().after_save() else {
+        return Err(Problem::conflict(
+            "archived",
+            "This item is archived. Unarchive it before editing.",
+        ));
+    };
+    let ct = load_type(conn, &item.type_name).await?;
+    let sts = types::section_types(conn).await?;
+    let checked =
+        validate::check_revision(&ct, &sts, rev.values, rev.sections, validate::Mode::Draft)?;
+    let number = item.revision_count + 1;
+    let rev_id = Uuid::now_v7();
+    crate::timing::db(sqlx::query("INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id,
+                                       credited_ids, message, restored_from)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)").bind(rev_id).bind(item.id).bind(number).bind(&checked.title).bind(Value::Object(checked.values)).bind(serde_json::to_value(&checked.sections)?).bind(actor).bind(&rev.credited).bind(&rev.message).bind(rev.restored_from).execute(&mut *conn)).await?;
+    // A save un-schedules: what was scheduled is no longer the latest revision.
+    crate::timing::db(sqlx::query("UPDATE content_item SET latest_revision_id = $2, revision_count = $3, title = $4, status = $5,
+                updated_by = $6, updated_at = now(),
+                scheduled_revision_id = NULL, publish_at = NULL, scheduled_by = NULL
+          WHERE id = $1").bind(item.id).bind(rev_id).bind(number).bind(&checked.title).bind(next_status.as_str()).bind(actor).execute(&mut *conn)).await?;
+    audit::record(
+        conn,
+        actor,
+        audit_action,
+        "content_item",
+        item.id,
+        Some(item.summary()),
+        Some(json!({"status": next_status.as_str(), "revision": number, "credited": rev.credited})),
+    )
+    .await?;
+    revision_by_id(conn, rev_id).await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveInput {
+    #[serde(default)]
+    pub values: Map<String, Value>,
+    #[serde(default)]
+    pub sections: Vec<SectionInput>,
+    #[serde(default)]
+    pub message: String,
+    /// The revision the editor started from. If someone saved since, the save is refused (409)
+    /// rather than silently overwriting their work.
+    #[serde(default)]
+    pub base_revision_id: Option<Uuid>,
+}
+
+pub async fn save_draft(db: &PgPool, actor: Uuid, id: Uuid, input: SaveInput) -> Result<ItemView> {
+    let mut tx = db.begin().await?;
+    let item = lock(&mut tx, id).await?;
+    if let Some(base) = input.base_revision_id
+        && base != item.latest_revision_id
+    {
+        return Err(Problem::conflict(
+            "stale",
+            "Someone saved a newer revision since you started. Reload to see it.",
+        ));
+    }
+    save_revision(
+        &mut tx,
+        actor,
+        &item,
+        NewRevision {
+            values: input.values,
+            sections: input.sections,
+            message: input.message,
+            credited: Vec::new(),
+            restored_from: None,
+        },
+        "content.save",
+    )
+    .await?;
+    let v = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(v)
+}
+
+/// Restores an old revision by saving a copy of it as the newest revision.
+pub async fn restore(db: &PgPool, actor: Uuid, id: Uuid, number: i32) -> Result<ItemView> {
+    let mut tx = db.begin().await?;
+    let item = lock(&mut tx, id).await?;
+    let old = revision_by_number(&mut tx, id, number).await?;
+    let values: Map<String, Value> = serde_json::from_value(old.values)?;
+    let sections: Vec<Section> = serde_json::from_value(old.sections)?;
+    save_revision(
+        &mut tx,
+        actor,
+        &item,
+        NewRevision {
+            values,
+            sections: sections
+                .into_iter()
+                .map(|s| SectionInput {
+                    id: Some(s.id),
+                    section_type: s.section_type,
+                    values: s.values,
+                })
+                .collect(),
+            message: format!("Restored revision {number}"),
+            credited: Vec::new(),
+            restored_from: Some(old.id),
+        },
+        "content.restore_revision",
+    )
+    .await?;
+    let v = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(v)
+}
+
+/// Saves an accepted suggestion's change (see `suggestions`).
+pub(super) async fn save_from_suggestion(
+    conn: &mut PgConnection,
+    accepter: Uuid,
+    item_id: Uuid,
+    build: impl FnOnce(&ItemRow, Revision) -> Result<NewRevision>,
+) -> Result<Revision> {
+    let item = lock(conn, item_id).await?;
+    let latest = revision_by_id(conn, item.latest_revision_id).await?;
+    let rev = build(&item, latest)?;
+    save_revision(conn, accepter, &item, rev, "content.accept_suggestion").await
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct RevisionSummary {
+    pub id: Uuid,
+    pub number: i32,
+    pub title: String,
+    pub author_id: Uuid,
+    pub credited_ids: Vec<Uuid>,
+    pub message: String,
+    pub restored_from: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    /// Visitors see this revision now.
+    pub is_published: bool,
+    /// This revision was live at some point (C12 labels it "Published").
+    pub was_published: bool,
+    pub is_latest: bool,
+}
+
+pub async fn revisions(db: &PgPool, id: Uuid) -> Result<Vec<RevisionSummary>> {
+    let mut conn = db.acquire().await?;
+    view(&mut conn, id).await?; // 404 for a missing item
+    Ok(crate::timing::db(sqlx::query_as::<_, RevisionSummary>(r#"SELECT r.id, r.number, r.title, r.author_id, r.credited_ids, r.message, r.restored_from,
+                  r.created_at,
+                  (r.id = i.published_revision_id) IS TRUE AS is_published,
+                  EXISTS (SELECT 1 FROM content_publication p WHERE p.revision_id = r.id) AS was_published,
+                  (r.id = i.latest_revision_id) AS is_latest
+             FROM content_revision r JOIN content_item i ON i.id = r.item_id
+            WHERE r.item_id = $1 ORDER BY r.number DESC"#).bind(id).fetch_all(&mut *conn)).await?)
+}
+
+pub async fn compare(db: &PgPool, id: Uuid, from: i32, to: i32) -> Result<Value> {
+    let mut conn = db.acquire().await?;
+    let item = view(&mut conn, id).await?;
+    let a = revision_by_number(&mut conn, id, from).await?;
+    let b = revision_by_number(&mut conn, id, to).await?;
+    let ct = load_type(&mut conn, &item.type_name).await?;
+    let sts = types::section_types(&mut conn).await?;
+    let av: Map<String, Value> = serde_json::from_value(a.values)?;
+    let bv: Map<String, Value> = serde_json::from_value(b.values)?;
+    let asec: Vec<Section> = serde_json::from_value(a.sections)?;
+    let bsec: Vec<Section> = serde_json::from_value(b.sections)?;
+    let d = diff::compare(&ct.fields, &sts, &av, &asec, &bv, &bsec);
+    Ok(json!({
+        "from": {"id": a.id, "number": a.number, "author_id": a.author_id, "created_at": a.created_at},
+        "to": {"id": b.id, "number": b.number, "author_id": b.author_id, "created_at": b.created_at},
+        "diff": d,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransitionInput {
+    pub action: Action,
+    /// For `schedule`: when the latest revision goes live.
+    #[serde(default)]
+    pub publish_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub message: String,
+}
+
+pub async fn transition(
+    db: &PgPool,
+    actor: Uuid,
+    id: Uuid,
+    input: TransitionInput,
+) -> Result<(ItemView, Purge)> {
+    let mut tx = db.begin().await?;
+    let item = lock(&mut tx, id).await?;
+    let purge = apply_transition(&mut tx, actor, &item, input).await?;
+    let v = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok((v, purge))
+}
+
+async fn apply_transition(
+    conn: &mut PgConnection,
+    actor: Uuid,
+    item: &ItemRow,
+    input: TransitionInput,
+) -> Result<Purge> {
+    if item.trashed_at.is_some() {
+        return Err(Problem::conflict(
+            "trashed",
+            "This item is in the trash. Restore it first.",
+        ));
+    }
+    let from = item.status();
+    let action = input.action;
+    let Some(to) = workflow::transition(from, action) else {
+        let allowed: Vec<&str> = workflow::allowed(from).iter().map(|a| a.as_str()).collect();
+        return Err(Problem::conflict(
+            "transition_not_allowed",
+            format!(
+                "A {} item cannot be sent to {}.",
+                from.as_str(),
+                action.as_str()
+            ),
+        )
+        .detail(format!(
+            "Allowed from {}: {}.",
+            from.as_str(),
+            allowed.join(", ")
+        )));
+    };
+    if matches!(action, Action::Submit | Action::Schedule | Action::Publish) {
+        check_complete(conn, item).await?;
+    }
+    // Pointers after the transition.
+    let mut published = item.published_revision_id;
+    let mut published_at = item.published_at;
+    let (mut sched_rev, mut publish_at, mut sched_by) = (
+        item.scheduled_revision_id,
+        item.publish_at,
+        item.scheduled_by,
+    );
+    let mut visible_change = false;
+    match action {
+        Action::Schedule => {
+            let at = input.publish_at.ok_or_else(|| {
+                Problem::validation(vec![super::error::FieldError::new(
+                    "publish_at",
+                    "required",
+                    "Choose when to publish.",
+                )])
+            })?;
+            if at <= Utc::now() {
+                return Err(Problem::validation(vec![super::error::FieldError::new(
+                    "publish_at",
+                    "past",
+                    "Choose a time in the future, or publish now.",
+                )]));
+            }
+            (sched_rev, publish_at, sched_by) =
+                (Some(item.latest_revision_id), Some(at), Some(actor));
+        }
+        Action::Unschedule => (sched_rev, publish_at, sched_by) = (None, None, None),
+        Action::Publish => {
+            published = Some(item.latest_revision_id);
+            published_at = Some(Utc::now());
+            (sched_rev, publish_at, sched_by) = (None, None, None);
+            visible_change = true;
+        }
+        Action::Unpublish | Action::Archive => {
+            visible_change = published.is_some();
+            published = None;
+        }
+        Action::Submit | Action::Return | Action::Unarchive => {}
+    }
+    crate::timing::db(
+        sqlx::query(
+            "UPDATE content_item SET status = $2, published_revision_id = $3, published_at = $4,
+                scheduled_revision_id = $5, publish_at = $6, scheduled_by = $7,
+                updated_by = $8, updated_at = now()
+          WHERE id = $1",
+        )
+        .bind(item.id)
+        .bind(to.as_str())
+        .bind(published)
+        .bind(published_at)
+        .bind(sched_rev)
+        .bind(publish_at)
+        .bind(sched_by)
+        .bind(actor)
+        .execute(&mut *conn),
+    )
+    .await?;
+    if action == Action::Publish {
+        crate::timing::db(sqlx::query("INSERT INTO content_publication (revision_id, item_id, published_by) VALUES ($1, $2, $3)").bind(item.latest_revision_id).bind(item.id).bind(actor).execute(&mut *conn)).await?;
+    }
+    let mut after = json!({"status": to.as_str(), "published_revision_id": published});
+    if let Some(at) = publish_at {
+        after["publish_at"] = json!(at);
+    }
+    if !input.message.is_empty() {
+        after["message"] = json!(input.message);
+    }
+    audit::record(
+        conn,
+        actor,
+        &format!("content.{}", action.as_str()),
+        "content_item",
+        item.id,
+        Some(item.summary()),
+        Some(after),
+    )
+    .await?;
+    if visible_change {
+        render::item_changed(conn, item.site_id, item.id, &item.type_name).await
+    } else {
+        Ok(Purge::default())
+    }
+}
+
+/// Before an item goes for review or live, its latest revision must be complete: every
+/// required field filled in, in the item and in each section.
+async fn check_complete(conn: &mut PgConnection, item: &ItemRow) -> Result<()> {
+    let rev = revision_by_id(conn, item.latest_revision_id).await?;
+    let ct = load_type(conn, &item.type_name).await?;
+    let sts = types::section_types(conn).await?;
+    let sections: Vec<Section> = serde_json::from_value(rev.sections)?;
+    validate::check_revision(
+        &ct,
+        &sts,
+        serde_json::from_value(rev.values)?,
+        sections
+            .into_iter()
+            .map(|s| SectionInput {
+                id: Some(s.id),
+                section_type: s.section_type,
+                values: s.values,
+            })
+            .collect(),
+        validate::Mode::Complete,
+    )
+    .map(|_| ())
+}
+
+/// Publishes scheduled items whose time has come, and empties the trash of items older than
+/// [`TRASH_DAYS`]. Returns (published, deleted).
+pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
+    let mut published = 0;
+    loop {
+        let mut tx = db.begin().await?;
+        let due = crate::timing::db(
+            sqlx::query_scalar(
+                "SELECT id FROM content_item WHERE status = 'scheduled' AND publish_at <= now()
+              ORDER BY publish_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+            )
+            .fetch_optional(&mut *tx),
+        )
+        .await?;
+        let Some(id) = due else { break };
+        let item = lock(&mut tx, id).await?;
+        let actor = item.scheduled_by.unwrap_or(item.updated_by);
+        let purge = apply_transition(
+            &mut tx,
+            actor,
+            &item,
+            TransitionInput {
+                action: Action::Publish,
+                publish_at: None,
+                message: "Published on schedule".into(),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        purge.send();
+        published += 1;
+    }
+    let old: Vec<(Uuid, Uuid)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT id, coalesce(trashed_by, updated_by) AS by FROM content_item
+          WHERE trashed_at < now() - make_interval(days => $1::int) LIMIT 500",
+        )
+        .bind(TRASH_DAYS as i32)
+        .fetch_all(db),
+    )
+    .await?;
+    let deleted = old.len();
+    for (id, by) in old {
+        delete_for_good(db, by, id).await?.send();
+    }
+    Ok((published, deleted))
+}
+
+/// Starts the background job that runs [`run_due`] every 30 seconds.
+pub fn spawn_scheduler(db: PgPool) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            tick.tick().await;
+            if let Err(e) = run_due(&db).await {
+                tracing::warn!(error = %e, "content: scheduled publishing failed");
+            }
+        }
+    });
+}
+
+/// Changes an item's address. If visitors could reach the old address, it becomes a
+/// permanent redirect to the new one, and older redirects to it are pointed straight at the
+/// new address so there are no chains.
+pub async fn set_path(
+    db: &PgPool,
+    actor: Uuid,
+    id: Uuid,
+    new_path: &str,
+) -> Result<(ItemView, Purge)> {
+    let new_path = path::normalise(new_path).map_err(|m| path_error(&m))?;
+    let mut tx = db.begin().await?;
+    let item = lock(&mut tx, id).await?;
+    if item.path == new_path {
+        let v = view(&mut tx, id).await?;
+        return Ok((v, Purge::default()));
+    }
+    if path_taken(&mut tx, item.site_id, &new_path, Some(id)).await? {
+        return Err(Problem::conflict(
+            "path_taken",
+            format!("{new_path} is already used by another page or redirect."),
+        ));
+    }
+    // Moving back to an address this item used before: its old redirect goes.
+    crate::timing::db(
+        sqlx::query("DELETE FROM redirect WHERE site_id = $1 AND from_path = $2 AND item_id = $3")
+            .bind(item.site_id)
+            .bind(&new_path)
+            .bind(id)
+            .execute(&mut *tx),
+    )
+    .await?;
+    crate::timing::db(
+        sqlx::query(
+            "UPDATE content_item SET path = $2, updated_by = $3, updated_at = now() WHERE id = $1",
+        )
+        .bind(id)
+        .bind(&new_path)
+        .bind(actor)
+        .execute(&mut *tx),
+    )
+    .await?;
+    let was_public = item.published_revision_id.is_some() && item.trashed_at.is_none();
+    if was_public {
+        crate::timing::db(
+            sqlx::query("UPDATE redirect SET to_path = $3 WHERE site_id = $1 AND to_path = $2")
+                .bind(item.site_id)
+                .bind(&item.path)
+                .bind(&new_path)
+                .execute(&mut *tx),
+        )
+        .await?;
+        crate::timing::db(sqlx::query("INSERT INTO redirect (id, site_id, from_path, to_path, status_code, item_id, created_by)
+             VALUES ($1, $2, $3, $4, 301, $5, $6)").bind(Uuid::now_v7()).bind(item.site_id).bind(&item.path).bind(&new_path).bind(id).bind(actor).execute(&mut *tx)).await?;
+    }
+    audit::record(
+        &mut tx,
+        actor,
+        "content.change_path",
+        "content_item",
+        id,
+        Some(json!({"path": item.path})),
+        Some(json!({"path": new_path, "redirect_created": was_public})),
+    )
+    .await?;
+    let mut purge = Purge::default();
+    if was_public {
+        purge = render::item_changed(&mut tx, item.site_id, id, &item.type_name).await?;
+        purge.0.push(render::PurgeTarget {
+            site_id: item.site_id,
+            path: item.path.clone(),
+        });
+    }
+    let v = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok((v, purge))
+}
+
+pub async fn trash(db: &PgPool, actor: Uuid, id: Uuid) -> Result<(ItemView, Purge)> {
+    let mut tx = db.begin().await?;
+    let item = lock(&mut tx, id).await?;
+    if item.trashed_at.is_some() {
+        return Err(Problem::conflict(
+            "trashed",
+            "This item is already in the trash.",
+        ));
+    }
+    crate::timing::db(
+        sqlx::query("UPDATE content_item SET trashed_at = now(), trashed_by = $2 WHERE id = $1")
+            .bind(id)
+            .bind(actor)
+            .execute(&mut *tx),
+    )
+    .await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "content.trash",
+        "content_item",
+        id,
+        Some(item.summary()),
+        Some(json!({"trashed": true})),
+    )
+    .await?;
+    let purge = render::item_changed(&mut tx, item.site_id, id, &item.type_name).await?;
+    let v = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok((v, purge))
+}
+
+pub async fn untrash(db: &PgPool, actor: Uuid, id: Uuid) -> Result<(ItemView, Purge)> {
+    let mut tx = db.begin().await?;
+    let item = lock(&mut tx, id).await?;
+    if item.trashed_at.is_none() {
+        return Err(Problem::conflict(
+            "not_trashed",
+            "This item is not in the trash.",
+        ));
+    }
+    crate::timing::db(sqlx::query("UPDATE content_item SET trashed_at = NULL, trashed_by = NULL, updated_by = $2, updated_at = now()
+          WHERE id = $1").bind(id).bind(actor).execute(&mut *tx)).await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "content.untrash",
+        "content_item",
+        id,
+        Some(item.summary()),
+        Some(json!({"trashed": false})),
+    )
+    .await?;
+    let purge = render::item_changed(&mut tx, item.site_id, id, &item.type_name).await?;
+    let v = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok((v, purge))
+}
+
+/// Deletes a trashed item and all its revisions. The audit trail keeps its record.
+pub async fn delete_for_good(db: &PgPool, actor: Uuid, id: Uuid) -> Result<Purge> {
+    let mut tx = db.begin().await?;
+    let item = lock(&mut tx, id).await?;
+    if item.trashed_at.is_none() {
+        return Err(Problem::conflict(
+            "not_trashed",
+            "Move the item to the trash before deleting it for good.",
+        ));
+    }
+    let purge = render::invalidate(
+        &mut tx,
+        Some(item.site_id),
+        &[format!("item:{id}"), format!("listing:{}", item.type_name)],
+    )
+    .await?;
+    crate::timing::db(
+        sqlx::query("DELETE FROM content_item WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx),
+    )
+    .await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "content.delete",
+        "content_item",
+        id,
+        Some(
+            json!({"title": item.title, "type": item.type_name, "path": item.path,
+                    "revisions": item.revision_count}),
+        ),
+        None,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(purge)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lists
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ListQuery {
+    pub status: Option<String>,
+    #[serde(rename = "type")]
+    pub type_name: Option<String>,
+    pub author: Option<Uuid>,
+    pub cursor: Option<String>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct ListRow {
+    pub id: Uuid,
+    #[serde(rename = "type")]
+    #[sqlx(rename = "type")]
+    pub type_name: String,
+    pub title: String,
+    pub status: String,
+    pub path: String,
+    pub created_by: Uuid,
+    pub updated_by: Uuid,
+    pub updated_at: DateTime<Utc>,
+    pub published_revision_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    /// Pass as `cursor` for the next page; absent on the last page.
+    pub next_cursor: Option<String>,
+}
+
+fn encode_cursor(at: DateTime<Utc>, id: Uuid) -> String {
+    format!("{}_{}", at.timestamp_micros(), id.simple())
+}
+
+fn decode_cursor(c: &str) -> Result<(DateTime<Utc>, Uuid)> {
+    let bad = || Problem::bad_request("That cursor is not valid.");
+    let (ts, id) = c.split_once('_').ok_or_else(bad)?;
+    let at = ts
+        .parse::<i64>()
+        .ok()
+        .and_then(DateTime::from_timestamp_micros)
+        .ok_or_else(bad)?;
+    Ok((at, Uuid::parse_str(id).map_err(|_| bad())?))
+}
+
+/// The content list (C01): newest change first, filtered by status, type and author, with
+/// keyset pagination. Each filter combination is served by one of the partial indexes on
+/// `content_item`.
+pub async fn list(db: &PgPool, q: &ListQuery) -> Result<Page<ListRow>> {
+    let mut conn = db.acquire().await?;
+    let site_id = current_site(&mut conn).await?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    if let Some(s) = &q.status
+        && Status::parse(s).is_none()
+    {
+        return Err(Problem::bad_request(format!("{s} is not a status.")));
+    }
+    // Dynamic filters, so a QueryBuilder rather than a compile-checked query. Every value is
+    // a bound parameter.
+    let mut b = sqlx::QueryBuilder::new(
+        "SELECT id, type, title, status, path, created_by, updated_by, updated_at, published_revision_id
+           FROM content_item WHERE trashed_at IS NULL AND site_id = ",
+    );
+    b.push_bind(site_id);
+    if let Some(s) = &q.status {
+        b.push(" AND status = ").push_bind(s);
+    }
+    if let Some(t) = &q.type_name {
+        b.push(" AND type = ").push_bind(t);
+    }
+    if let Some(a) = q.author {
+        b.push(" AND created_by = ").push_bind(a);
+    }
+    if let Some(c) = &q.cursor {
+        let (at, id) = decode_cursor(c)?;
+        b.push(" AND (updated_at, id) < (")
+            .push_bind(at)
+            .push(", ")
+            .push_bind(id)
+            .push(")");
+    }
+    b.push(" ORDER BY updated_at DESC, id DESC LIMIT ")
+        .push_bind(limit + 1);
+    let mut rows: Vec<ListRow> =
+        crate::timing::db(b.build_query_as().fetch_all(&mut *conn)).await?;
+    let next_cursor = if rows.len() as i64 > limit {
+        rows.truncate(limit as usize);
+        rows.last().map(|r| encode_cursor(r.updated_at, r.id))
+    } else {
+        None
+    };
+    Ok(Page {
+        items: rows,
+        next_cursor,
+    })
+}
+
+/// Counts per status for the list filters, from the maintained counters.
+pub async fn counts(db: &PgPool) -> Result<Value> {
+    let mut conn = db.acquire().await?;
+    let site_id = current_site(&mut conn).await?;
+    let rows: Vec<(String, i64)> = crate::timing::db(
+        sqlx::query_as("SELECT bucket, n FROM content_status_count WHERE site_id = $1")
+            .bind(site_id)
+            .fetch_all(&mut *conn),
+    )
+    .await?;
+    let mut out = json!({"all": 0, "draft": 0, "in_review": 0, "scheduled": 0, "published": 0,
+                         "archived": 0, "trash": 0});
+    for (bucket, n) in rows {
+        out[bucket] = json!(n);
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct TrashRow {
+    pub id: Uuid,
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub title: String,
+    pub trashed_by: Option<Uuid>,
+    pub trashed_at: DateTime<Utc>,
+    /// When it will be deleted for good.
+    pub purge_at: DateTime<Utc>,
+}
+
+pub async fn trash_list(db: &PgPool) -> Result<Vec<TrashRow>> {
+    let mut conn = db.acquire().await?;
+    let site_id = current_site(&mut conn).await?;
+    Ok(crate::timing::db(
+        sqlx::query_as::<_, TrashRow>(
+            r#"SELECT id, type AS type_name, title, trashed_by, trashed_at AS trashed_at,
+                  trashed_at + make_interval(days => $2::int) AS purge_at
+             FROM content_item WHERE site_id = $1 AND trashed_at IS NOT NULL
+            ORDER BY trashed_at DESC, id DESC LIMIT 500"#,
+        )
+        .bind(site_id)
+        .bind(TRASH_DAYS as i32)
+        .fetch_all(&mut *conn),
+    )
+    .await?)
+}
