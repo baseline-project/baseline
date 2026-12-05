@@ -151,7 +151,11 @@ pub mod permissions {
             "Change content types, sections, taxonomies, menus, listings, the page frame and addresses",
         ),
         ("Settings", AUDIT_VIEW, "See the audit log"),
-        ("Structure", FORMS_CHANGE, "Build forms and choose where answers go"),
+        (
+            "Structure",
+            FORMS_CHANGE,
+            "Build forms and choose where answers go",
+        ),
         (
             "Structure",
             FORMS_SUBMISSIONS_VIEW,

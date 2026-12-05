@@ -213,7 +213,9 @@ fn request(
 /// form token from `baseline form-token`), so the form post measures a real submission.
 pub fn fill_body(data: &str) -> String {
     match std::env::var("BASELINE_FORM_TOKEN") {
-        Ok(t) if data.contains("$BASELINE_FORM_TOKEN") => data.replace("$BASELINE_FORM_TOKEN", t.trim()),
+        Ok(t) if data.contains("$BASELINE_FORM_TOKEN") => {
+            data.replace("$BASELINE_FORM_TOKEN", t.trim())
+        }
         _ => data.to_owned(),
     }
 }

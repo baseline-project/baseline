@@ -28,6 +28,45 @@ pub fn routes(r: crate::manifest::Routes) -> crate::manifest::Routes {
 
 pub(crate) const FORM: &str = "application/x-www-form-urlencoded";
 
+/// How much an agent may do alone, least to most (P08 and the consent page agree).
+pub(crate) const POLICIES: &[(&str, &str)] = &[
+    (
+        "read_only",
+        "It can read what its role allows, and change nothing.",
+    ),
+    (
+        "suggest",
+        "It proposes changes. A person approves each one.",
+    ),
+    ("draft", "It can write drafts. A person publishes them."),
+    (
+        "act_alone",
+        "It can publish and change content in its role without asking.",
+    ),
+];
+
+/// The default role for a new agent: the least role that can still edit content (so "Suggest
+/// only" means something), else the role with the fewest permissions.
+pub(crate) fn least_role<'a>(
+    roles: &[&'a (uuid::Uuid, String, Vec<String>)],
+) -> Option<&'a (uuid::Uuid, String, Vec<String>)> {
+    let broad =
+        |r: &&&(uuid::Uuid, String, Vec<String>)| r.2.iter().any(|p| p == "*" || p.ends_with(".*"));
+    roles
+        .iter()
+        .filter(|r| !broad(r))
+        .filter(|r| crate::admin::people::roles::grants(&r.2, "content.edit"))
+        .min_by_key(|r| (r.2.len(), r.1.to_lowercase()))
+        .or_else(|| {
+            roles
+                .iter()
+                .filter(|r| !r.2.is_empty() && !broad(r))
+                .min_by_key(|r| r.2.len())
+        })
+        .or(roles.first())
+        .copied()
+}
+
 pub(crate) fn s(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_owned()
 }
@@ -100,7 +139,7 @@ pub(crate) fn call_words(tool: &str, result: &str) -> String {
         "content.compare" => "Compared revisions of",
         "content.create" => "Created",
         "content.draft.save" => "Edited",
-        "content.transition" => "Moved through the workflow:",
+        "content.transition" => "Moved through the workflow",
         "content.path.set" => "Changed the address of",
         "content.trash" => "Moved to the trash",
         "content.untrash" => "Took out of the trash",

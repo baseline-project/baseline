@@ -8,7 +8,7 @@
 {%- if can_check %}<form method="post" action="/admin/reports/inaccessible-pdfs/check">{% call ui::btn("Check PDFs now", icon = "refresh-cw", variant = "outline") %}</form>{% endif %}
 {% call ui::header_close() %}
 {%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
-<p class="rp-lead"><strong>{{ failing }} of {{ total }} PDFs cannot be used by everyone.</strong> {% if busy_pages > 0 %}{{ busy_pages }} of them sit on pages with more than 100 visits a month. {% endif %}Most visited first.</p>
+<p class="rp-lead"><strong>{{ crate::admin::content::fmt::num(failing.clone()) }} of {{ crate::admin::content::fmt::num(total.clone()) }} PDFs cannot be used by everyone.</strong> {% if busy_pages > 0 %}{{ busy_pages }} of them sit on pages with more than 100 visits a month. {% endif %}Most visited first.</p>
 {% call ui::chips(chips.as_slice(), label = "Show") %}
 {%- if rows.is_empty() %}
 <p class="hm-none">No PDFs here. Every checked PDF can be read, followed and filled in.</p>
@@ -29,6 +29,7 @@
     {%- endfor %}
   </tbody>
 </table>
+{%- if paging.pages.len() > 1 %}{% call ui::pager(paging.range, paging.pages.as_slice(), next_href = paging.next_href, label = "PDF pages", prev_href = paging.prev_href) %}{% endif %}
 {%- endif %}
-<p class="rp-foot">{{ shown }} of {{ failing }} shown. PDFs are checked when they are uploaded and again every night. The check reads each file's structure: it cannot judge reading order, alt text wording or contrast.</p>
+<p class="rp-foot">PDFs are checked when they are uploaded and again every night. The check reads each file's structure: it cannot judge reading order, alt text wording or contrast.</p>
 {% endblock %}

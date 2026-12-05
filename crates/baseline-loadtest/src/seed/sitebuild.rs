@@ -474,7 +474,7 @@ fn pages(cx: &SeedCx) -> Vec<Page> {
             path: "/services",
             values: json!({"title": "Services", "summary": "<p>Everything the town does for residents and businesses, A to Z.</p>"}),
             sections: json!([head(0),
-                {"id": s(0, 1), "type": "text", "values": {"body": "<p>Find a service by name below, or search the site. Most can be done online.</p>"}},
+                {"id": s(0, 1), "type": "text", "values": {"body": "<p>Find a service by name below. Most can be done online.</p>"}},
                 {"id": s(0, 2), "type": "listing", "values": {"heading": "Services A to Z", "listing": "services_a_to_z", "limit": 5}}]),
         },
         Page {

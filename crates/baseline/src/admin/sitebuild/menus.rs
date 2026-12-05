@@ -376,8 +376,7 @@ async fn editor_page(
                 id: l.link.id.to_string(),
                 url_help: match &l.link.title {
                     Some(t) => format!(
-                        "Goes to the page {t} ({}). Paste an address to link somewhere else instead.",
-                        l.link.href
+                        "The page {t}. It follows the page if its address changes. Type another address to link somewhere else."
                     ),
                     None => "Where the link goes.".to_owned(),
                 },
@@ -399,7 +398,7 @@ async fn editor_page(
                 url: if editing {
                     view.edit_url
                         .clone()
-                        .unwrap_or_else(|| l.link.url.clone().unwrap_or_default())
+                        .unwrap_or_else(|| l.link.href.clone())
                 } else {
                     String::new()
                 },
@@ -634,7 +633,7 @@ async fn save_link(
             .ok_or_else(|| Problem::not_found("Link"))?
             .link;
         // An address typed in replaces the page; otherwise the link keeps its target.
-        let (item_id, url) = if url.is_empty() {
+        let (item_id, url) = if url.is_empty() || (l.item_id.is_some() && url == l.href) {
             (l.item_id, l.url.clone())
         } else {
             (None, Some(url.clone()))

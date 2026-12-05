@@ -426,7 +426,11 @@ async fn render(
                         let v = format!("{}|*", src.id);
                         let here = q.show_if.as_ref().is_some_and(|r| r.question == src.id);
                         if here {
-                            eq = q.show_if.as_ref().map(|r| r.equals.clone()).unwrap_or_default();
+                            eq = q
+                                .show_if
+                                .as_ref()
+                                .map(|r| r.equals.clone())
+                                .unwrap_or_default();
                         }
                         rules.push(Choice::new(
                             &v,
@@ -439,7 +443,12 @@ async fn render(
             }
             // A rule on something no longer above it still shows, so it can be fixed.
             if q.show_if.is_some() && !rules.iter().any(|c| c.selected) {
-                rules.push(Choice::new(&current, "A question that is no longer above this one", "", true));
+                rules.push(Choice::new(
+                    &current,
+                    "A question that is no longer above this one",
+                    "",
+                    true,
+                ));
             }
             let mut hidden = vec![
                 (format!("q.{}.kind", q.id), q.kind.as_str().to_owned()),
@@ -456,12 +465,14 @@ async fn render(
                 hidden.push((format!("q.{}.max_mb", q.id), m.to_string()));
             }
             if let Some(r) = &q.show_if {
-                hidden.push((format!("q.{}.rule", q.id), format!("{}|{}", r.question, r.equals)));
+                hidden.push((
+                    format!("q.{}.rule", q.id),
+                    format!("{}|{}", r.question, r.equals),
+                ));
             }
-            let has_error = errors
-                .items
-                .iter()
-                .any(|(k, _)| k == &format!("q-{}", q.id) || k.starts_with(&format!("q-{}-", q.id)));
+            let has_error = errors.items.iter().any(|(k, _)| {
+                k == &format!("q-{}", q.id) || k.starts_with(&format!("q-{}-", q.id))
+            });
             let eq_possible = rules.iter().any(|c| c.value.ends_with("|*"));
             QRow {
                 eq_possible,
@@ -512,7 +523,12 @@ async fn render(
     if let Some(k) = f.keep_days
         && !keep.iter().any(|c| c.selected)
     {
-        keep.push(Choice::new(&k.to_string(), &keep_label(i64::from(k)), "", true));
+        keep.push(Choice::new(
+            &k.to_string(),
+            &keep_label(i64::from(k)),
+            "",
+            true,
+        ));
     }
     let kinds = Kind::ALL
         .iter()
@@ -527,7 +543,11 @@ async fn render(
         shell,
         title,
         is_new,
-        action: if is_new { BASE.to_owned() } else { here.clone() },
+        action: if is_new {
+            BASE.to_owned()
+        } else {
+            here.clone()
+        },
         cancel: BASE.to_owned(),
         name_value: f.label.clone(),
         machine_name: f.machine_name.clone(),
@@ -632,8 +652,8 @@ async fn save_or_create(s: &AppState, staff: &Staff, name: &str, f: Fields) -> P
         (r.unread_count, r.submission_count)
     };
     let mut d = parse(&f, name);
-    let saving = f.get("then") == "save"
-        || !(f.has("edit") || f.has("remove") || f.get("then") == "add");
+    let saving =
+        f.get("then") == "save" || !(f.has("edit") || f.has("remove") || f.get("then") == "add");
     if !saving {
         apply(&mut d, &f);
         return render(
@@ -650,7 +670,13 @@ async fn save_or_create(s: &AppState, staff: &Staff, name: &str, f: Fields) -> P
         .await;
     }
     if !d.typed.is_empty() {
-        let open = d.typed[0].0.trim_start_matches("q-").split('-').next().unwrap_or("").to_owned();
+        let open = d.typed[0]
+            .0
+            .trim_start_matches("q-")
+            .split('-')
+            .next()
+            .unwrap_or("")
+            .to_owned();
         d.open = open;
         return render(
             s,
@@ -671,7 +697,10 @@ async fn save_or_create(s: &AppState, staff: &Staff, name: &str, f: Fields) -> P
         Ok((row, purge)) => {
             tx.commit().await?;
             purge.send();
-            Ok(see_other(&format!("{}?saved=1", href(&row.form().machine_name))))
+            Ok(see_other(&format!(
+                "{}?saved=1",
+                href(&row.form().machine_name)
+            )))
         }
         Err(p) => {
             drop(tx);

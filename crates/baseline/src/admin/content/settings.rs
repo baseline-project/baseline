@@ -197,7 +197,7 @@ async fn draw(
                 "Leave empty to publish by hand. Times are {zone_words}, the site's time zone."
             ),
             |sc| {
-                let at = fmt::local(sc.publish_at, &zone).and_utc();
+                let at = sc.publish_at;
                 format!(
                     "Scheduled for {}, {} {zone_words}. Clear the date and save to cancel.",
                     fmt::day(at, now),

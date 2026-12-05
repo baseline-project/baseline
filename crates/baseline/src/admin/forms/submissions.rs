@@ -69,7 +69,11 @@ pub fn routes(r: Routes) -> Routes {
     .add(
         Route {
             path: "/admin/structure/forms/{name}/answers/{id}/files/{q}",
-            params: &[("name", "report_a_pothole"), ("id", SAMPLE), ("q", "qphoto1")],
+            params: &[
+                ("name", "report_a_pothole"),
+                ("id", SAMPLE),
+                ("q", "qphoto1"),
+            ],
             kind: RouteKind::Asset,
             // The seeded answers have no files in the store.
             load_test: false,
@@ -109,11 +113,7 @@ async fn load(
     name: &str,
 ) -> Result<(sqlx::pool::PoolConnection<sqlx::Postgres>, svc::Row), Response> {
     staff.need(s, FORMS_SUBMISSIONS_VIEW).await?;
-    let mut c = s
-        .db
-        .acquire()
-        .await
-        .map_err(crate::admin::gate::internal)?;
+    let mut c = s.db.acquire().await.map_err(crate::admin::gate::internal)?;
     let site = crate::theme::site_id(&mut c)
         .await
         .map_err(|p| crate::admin::structure::PageError(p).into_response())?;
@@ -206,17 +206,19 @@ async fn list(
     };
     // Where this page starts: how many are newer than its first row (index-only).
     let newer: i64 = match rows.first() {
-        Some(first) if before.is_some() || after.is_some() => timing::db(
-            sqlx::query_scalar(
-                "SELECT count(*) FROM form_submission
+        Some(first) if before.is_some() || after.is_some() => {
+            timing::db(
+                sqlx::query_scalar(
+                    "SELECT count(*) FROM form_submission
                   WHERE form_id = $1 AND (created_at, id) > ($2, $3)",
+                )
+                .bind(f.id)
+                .bind(first.created_at)
+                .bind(first.id)
+                .fetch_one(&mut *c),
             )
-            .bind(f.id)
-            .bind(first.created_at)
-            .bind(first.id)
-            .fetch_one(&mut *c),
-        )
-        .await?,
+            .await?
+        }
         _ => 0,
     };
     let total = row.submission_count.max(newer + rows.len() as i64);
@@ -453,7 +455,10 @@ async fn file(
     let mut r = Response::new(Body::from(bytes));
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -503,7 +508,11 @@ async fn csv(State(s): State<AppState>, staff: Staff, Path(name): Path<String>) 
     };
     drop(c);
     let f = row.form();
-    let mut head = vec!["Sent (UTC)".to_owned(), "Page".to_owned(), "Read".to_owned()];
+    let mut head = vec![
+        "Sent (UTC)".to_owned(),
+        "Page".to_owned(),
+        "Read".to_owned(),
+    ];
     head.extend(f.questions.iter().map(|q| q.label.clone()));
     // A byte-order mark, so spreadsheets read the accents right.
     let first = format!("\u{feff}{}", csv_row(head));
@@ -569,7 +578,10 @@ async fn csv(State(s): State<AppState>, staff: Staff, Path(name): Path<String>) 
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/csv; charset=utf-8"),
     );
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
     if let Ok(v) = HeaderValue::from_str(&format!(
         "attachment; filename=\"{}-answers.csv\"",
         row.form().machine_name

@@ -54,7 +54,7 @@ impl Section {
     /// The section's pages, in menu order (N01).
     pub fn pages(self) -> &'static [&'static str] {
         match self {
-            Section::Content => &["All content", "Review queue", "Trash"],
+            Section::Content => &["All content", "Review queue", "Trash", "Import"],
             Section::Media => &["Library", "Collections"],
             Section::Structure => &[
                 "Content types",

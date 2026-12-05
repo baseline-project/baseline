@@ -1,15 +1,15 @@
 {#- H02 results, grouped. listbox: the ⌘K overlay's options (no links inside; the script opens
     them). Otherwise links and forms, for the results page without script. -#}
 {%- if listbox %}
+{%- if nothing %}
+<li role="presentation" class="sx-empty">Nothing matches “{{ q }}”. Check the spelling, or try fewer words.</li>
+{%- endif %}
 {%- for g in groups %}
 <li role="presentation" class="sx-group" id="sx-g-{{ g.id }}">{{ g.label }}</li>
 {%- for h in g.hits %}
 <li role="option" class="sx-opt" id="sx-{{ g.id }}-{{ loop.index }}" aria-selected="false" data-href="{{ h.href }}"{% if h.post %} data-post="1"{% for (k, v) in h.fields %} data-f-{{ k }}="{{ v }}"{% endfor %}{% endif %}>{{ baseline_ui::icon_stroke(h.icon, 20, "2.2") }}<span class="sx-title">{{ h.title }}</span>{% if !h.meta.is_empty() %}<span class="sx-meta">{{ h.meta }}</span>{% endif %}</li>
 {%- endfor %}
 {%- endfor %}
-{%- if groups.is_empty() && !q.is_empty() %}
-<li role="presentation" class="sx-empty">Nothing matches “{{ q }}”.</li>
-{%- endif %}
 {%- else %}
 {%- for g in groups %}
 <section class="sr-group" aria-labelledby="sr-{{ g.id }}">

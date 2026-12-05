@@ -26,6 +26,18 @@ pub struct Frame {
     pub page: &'static str,
     pub notice: String,
     pub error: String,
+    /// The error summary's lines: (field id, words); each links to its field.
+    pub problems: Vec<(String, String)>,
+    /// Settings' own page list (desktop).
+    pub side: Vec<crate::admin::sso::SideLink>,
+}
+
+/// The summary lines for `errors`, in form order: (field key, field id).
+fn problems(errors: &Errors, order: &[(&str, &str)]) -> Vec<(String, String)> {
+    order
+        .iter()
+        .filter_map(|(k, id)| errors.get(k).map(|m| ((*id).to_string(), m.clone())))
+        .collect()
 }
 
 async fn frame(
@@ -40,6 +52,8 @@ async fn frame(
         page,
         notice: notice(done),
         error: String::new(),
+        problems: Vec::new(),
+        side: crate::admin::sso::side_nav(page),
     })
 }
 
@@ -273,6 +287,15 @@ pub async fn save_basics(
     }
     if !errors.is_empty() {
         f.error = "Check the fields marked below.".into();
+        f.problems = problems(
+            &errors,
+            &[
+                ("name", "name"),
+                ("origin", "origin"),
+                ("time_zone", "time_zone"),
+                ("language", "language"),
+            ],
+        );
         return basics_page(&s, f, form, errors, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     let r = crate::timing::db(
@@ -302,6 +325,7 @@ pub async fn save_basics(
         return gate::internal(e);
     }
     runtime::apply_basics(&b);
+    fmt::set_site_zone(&form.time_zone);
     activity::log(
         &s.db,
         Level::Info,
@@ -402,6 +426,7 @@ pub struct SizeRow {
     pub height: i32,
     pub editing: bool,
     pub removable: bool,
+    pub actions: Vec<baseline_ui::ActionItem>,
 }
 
 #[derive(Template)]
@@ -507,6 +532,7 @@ async fn sizes_page(
             width: w,
             height: 0,
             removable: name != "thumb",
+            actions: Vec::new(),
             name: format!("size:{name}"),
         })
         .collect();
@@ -518,9 +544,27 @@ async fn sizes_page(
         width: w,
         height: h,
         removable: true,
+        actions: Vec::new(),
         label,
         name: format!("crop:{name}"),
     }));
+    for r in rows.iter_mut() {
+        r.actions.push(baseline_ui::ActionItem::link(
+            "Edit",
+            "pencil",
+            &format!("/admin/settings/image-sizes?edit={}#edit", r.name),
+        ));
+        if r.removable {
+            r.actions.push(
+                baseline_ui::ActionItem::post(
+                    "Remove",
+                    "trash-2",
+                    &format!("/admin/settings/image-sizes/{}/delete", r.name),
+                )
+                .danger(),
+            );
+        }
+    }
     let form = form.unwrap_or_else(|| {
         rows.iter()
             .find(|r| r.editing)
@@ -635,6 +679,14 @@ pub async fn save_size(
     };
     if !errors.is_empty() {
         f.error = "Check the fields marked below.".into();
+        f.problems = problems(
+            &errors,
+            &[
+                ("label", "sz-label"),
+                ("width", "sz-width"),
+                ("height", "sz-height"),
+            ],
+        );
         return sizes_page(
             &s,
             f,
@@ -678,6 +730,7 @@ pub async fn save_size(
             "Another size has that name. Choose a different one.".into(),
         );
         f.error = "Check the fields marked below.".into();
+        f.problems = problems(&errors, &[("label", "sz-label")]);
         return sizes_page(
             &s,
             f,
@@ -854,9 +907,13 @@ async fn search_page(
             types: types
                 .into_iter()
                 .map(|(name, label)| TypeBox {
+                    label: if label.ends_with('s') {
+                        label.clone()
+                    } else {
+                        format!("{label}s")
+                    },
                     on: settings.types.as_ref().is_none_or(|t| t.contains(&name)),
                     name,
-                    label,
                 })
                 .collect(),
             synonyms,
@@ -994,6 +1051,7 @@ pub async fn add_synonym(
         };
     }
     f.error = "Check the synonym below.".into();
+    f.problems = problems(&errors, &[("term", "term"), ("also", "also")]);
     search_page(
         &s,
         f,
@@ -1105,6 +1163,10 @@ pub async fn add_pin(
         };
     }
     f.error = "Check the pinned result below.".into();
+    f.problems = problems(
+        &errors,
+        &[("pin_term", "pin_term"), ("pin_page", "pin_page")],
+    );
     search_page(
         &s,
         f,
@@ -1177,7 +1239,6 @@ struct CachePage {
     median: String,
     p95: String,
     clears: usize,
-    header: String,
 }
 
 pub async fn cache(
@@ -1221,9 +1282,6 @@ async fn cache_page(s: &AppState, f: Frame, ttl: Option<&str>, status: StatusCod
                 crate::admin::reports::status_ms(&t.p95)
             }),
             clears: c.purges_24h.iter().filter(|t| **t > day_ago).count(),
-            header: runtime::page_cache_control()
-                .and_then(|h| h.to_str().ok().map(str::to_string))
-                .unwrap_or_else(|| "public, max-age=0, must-revalidate".into()),
         },
     )
 }
@@ -1251,6 +1309,10 @@ pub async fn save_cache(
     };
     if !TTLS.iter().any(|(v, _)| *v == form.ttl) {
         f.error = "Choose how long to keep saved pages from the list.".into();
+        f.problems = vec![(
+            "ttl".into(),
+            "Keep saved pages for: choose a time from the list.".into(),
+        )];
         return cache_page(&s, f, None, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     let mut c: Cache = store::get(&s.db).await;
@@ -1354,7 +1416,7 @@ fn templates(site: &str, base: &str) -> Vec<Template1> {
             when: "Sent when someone is invited to join.",
             subject: format!("Dana Okafor invited you to {site}"),
             text: format!(
-                "Dana Okafor invited you to {site}.\n\nAccept the invitation here:\n{base}/invite/…\n\nThe link works once and expires on 11 December 2026."
+                "Dana Okafor invited you to {site}.\n\nAccept the invitation here:\n{base}/invite/…\n\nThe link works once and expires on Dec 11, 2026."
             ),
             sent: true,
         },
@@ -1513,6 +1575,10 @@ pub async fn test_email(
     let to = form.to.trim().to_string();
     if !looks_like_email(&to) {
         f.error = "Check the address below.".into();
+        f.problems = vec![(
+            "to".into(),
+            "Send to: enter an email address, like name@example.com.".into(),
+        )];
         return email_page(
             &s,
             &me,
@@ -1782,6 +1848,7 @@ pub async fn save_mcp(
     }
     if !errors.is_empty() {
         f.error = "Check the fields marked below.".into();
+        f.problems = problems(&errors, &[("policy", "policy-suggest"), ("rate", "rate")]);
         return mcp_page(&s, f, "", false, errors, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     let m = Mcp {
@@ -1887,6 +1954,8 @@ struct PrivacyPage {
     email: String,
     email_error: String,
     confirm_delete: Option<String>,
+    /// "4:00 am Los Angeles time (America/Los_Angeles)": when retention runs, on the site's clock.
+    enforced: String,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -1936,6 +2005,18 @@ fn privacy_page(
             email,
             email_error,
             confirm_delete: confirm,
+            enforced: {
+                let at = Utc::now()
+                    .date_naive()
+                    .and_hms_opt(4, 0, 0)
+                    .map(|n| n.and_utc())
+                    .unwrap_or_else(Utc::now);
+                format!(
+                    "{} {}",
+                    fmt::clock(at),
+                    fmt::tz_words(&fmt::site_zone_name())
+                )
+            },
         },
     )
 }
@@ -2055,6 +2136,10 @@ pub async fn person_data(
     };
     let Some((id, name, mail, status, created, last)) = person else {
         f.error = "Check the address below.".into();
+        f.problems = vec![(
+            "person-email".into(),
+            "Their email address: no one with that address is on this site.".into(),
+        )];
         let msg = if looks_like_email(&email) {
             "Nobody with that email address has an account or anything else on this site."
         } else {

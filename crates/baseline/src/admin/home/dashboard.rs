@@ -100,7 +100,8 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
         }
         let rows: Vec<ReviewRow> = crate::timing::db(
             sqlx::query_as(&format!(
-                "SELECT i.id, i.title, coalesce(t.label, i.type), e.actor_id, e.at
+                "SELECT i.id, i.title, coalesce(t.label, i.type), coalesce(e.actor_id, i.updated_by),
+                        coalesce(e.at, i.updated_at)
                    FROM content_item i
                    LEFT JOIN content_type t ON t.machine_name = i.type
                    LEFT JOIN LATERAL (
@@ -347,9 +348,9 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
 
 /// "9:40 AM" today, "yesterday", else "Nov 28".
 fn sent(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    if at.date_naive() == now.date_naive() {
-        fmt::clock(at).to_uppercase()
-    } else if now.date_naive().pred_opt() == Some(at.date_naive()) {
+    if fmt::is_today(at, now) {
+        fmt::clock(at)
+    } else if fmt::is_yesterday(at, now) {
         "yesterday".into()
     } else {
         fmt::day(at, now)

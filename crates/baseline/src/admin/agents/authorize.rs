@@ -69,12 +69,18 @@ pub struct PolicyCard {
 struct ConsentPage {
     request: String,
     client: String,
-    client_host: String,
     return_host: String,
     /// "This app runs on this computer" for a loopback address; empty otherwise.
     return_words: String,
     access: String,
-    may: Vec<MayLine>,
+    access_note: String,
+    site_name: String,
+    site_host: String,
+    /// The least role's name, for the Role help ("Reader is the least").
+    least: String,
+    /// One can/cannot list per role and choice; CSS (`:has`) shows the one picked, no script.
+    may_sets: Vec<MaySet>,
+    may_css: String,
     open: bool,
     closed: String,
     me: String,
@@ -106,23 +112,6 @@ fn host(u: &str) -> String {
         .unwrap_or_else(|| u.to_owned())
 }
 
-/// Least to most.
-const POLICIES: &[(&str, &str)] = &[
-    (
-        "read_only",
-        "It can read what its role allows, and change nothing.",
-    ),
-    (
-        "suggest",
-        "It proposes changes. A person approves each one.",
-    ),
-    ("draft", "It can write drafts. A person publishes them."),
-    (
-        "act_alone",
-        "It can publish and change content in its role without asking.",
-    ),
-];
-
 /// Whether a redirect address is this computer (a desktop app's loopback listener).
 fn loopback(u: &str) -> bool {
     url::Url::parse(u).ok().is_some_and(|x| {
@@ -136,6 +125,12 @@ fn loopback(u: &str) -> bool {
 pub struct MayLine {
     pub allowed: bool,
     pub text: String,
+}
+
+pub struct MaySet {
+    pub key: String,
+    pub heading: String,
+    pub lines: Vec<MayLine>,
 }
 
 #[derive(Default)]
@@ -200,42 +195,57 @@ async fn render(
     let role_sel = givable
         .iter()
         .find(|r| r.0.to_string() == p.role)
-        // Otherwise the least: the role with the fewest permissions.
-        .or_else(|| {
-            givable
-                .iter()
-                .filter(|r| !r.2.is_empty())
-                .min_by_key(|r| (r.2.iter().any(|p| p == "*" || p.ends_with(".*")), r.2.len()))
-        })
-        .or(givable.first())
-        .copied();
+        .copied()
+        .or_else(|| super::least_role(&givable));
     let policy = Policy::parse(&p.policy).unwrap_or(Policy::Suggest);
+    let site = gate::site(state).await;
     let redirect = g["redirect_uri"].as_str().unwrap_or("").to_owned();
-    let may = role_sel
-        .map(|r| crate::agents::api::may_do(&r.2, policy))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|v| MayLine {
-            allowed: v["allowed"].as_bool().unwrap_or(false),
-            text: v["text"].as_str().unwrap_or("").to_owned(),
-        })
-        .collect();
+    let least = super::least_role(&givable)
+        .map(|r| r.1.clone())
+        .unwrap_or_default();
+    let mut may_sets = Vec::new();
+    let mut may_css = String::new();
+    for r in &givable {
+        for (pv, _) in super::POLICIES {
+            let pol = Policy::parse(pv).unwrap_or(Policy::Suggest);
+            let key = format!("{}-{pv}", r.0);
+            // Ids are UUIDs and policy names: safe in a selector.
+            may_css.push_str(&format!(
+                ".pp-consent:has(#role option[value=\"{}\"]:checked):has(#policy-{pv}:checked) .pp-may-set[data-k=\"{key}\"] {{ display: flex; }}\n",
+                r.0
+            ));
+            may_sets.push(MaySet {
+                heading: format!("With {} and {}, it could", r.1, pol.label()),
+                lines: crate::agents::api::may_do(&r.2, pol)
+                    .into_iter()
+                    .map(|v| MayLine {
+                        allowed: v["allowed"].as_bool().unwrap_or(false),
+                        text: v["text"].as_str().unwrap_or("").to_owned(),
+                    })
+                    .collect(),
+                key,
+            });
+        }
+    }
     let role_sel = role_sel.map(|r| r.0);
     let page = ConsentPage {
         request: id.to_string(),
-        client_host: host(g["client"]["uri"].as_str().unwrap_or("")),
         return_host: host(&redirect),
         return_words: if loopback(&redirect) {
-            "This app runs on this computer".into()
+            "On this computer".into()
         } else {
             String::new()
         },
-        access: format!(
-            "Until you revoke it on the agent's page. It renews its access each hour, and has to \
-             ask again if it goes {} days without connecting.",
+        access: "Until you revoke it".into(),
+        access_note: format!(
+            "It must ask again after {} days without connecting.",
             oauth::REFRESH_TTL.num_days()
         ),
-        may,
+        site_name: site.name,
+        site_host: site.host,
+        least,
+        may_sets,
+        may_css,
         open: closed.is_empty(),
         closed,
         me: me.name.clone(),
@@ -253,7 +263,7 @@ async fn render(
             .iter()
             .map(|r| Choice::new(&r.0.to_string(), &r.1, "", Some(r.0) == role_sel))
             .collect(),
-        policies: POLICIES
+        policies: super::POLICIES
             .iter()
             .map(|(v, help)| PolicyCard {
                 value: v,

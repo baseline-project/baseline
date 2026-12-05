@@ -38,10 +38,9 @@ pub async fn key<'e>(db: impl sqlx::PgExecutor<'e>) -> sqlx::Result<[u8; 32]> {
     if let Some(k) = KEY.get() {
         return Ok(*k);
     }
-    let raw: Vec<u8> = crate::timing::db(
-        sqlx::query_scalar("SELECT key FROM form_secret WHERE id").fetch_one(db),
-    )
-    .await?;
+    let raw: Vec<u8> =
+        crate::timing::db(sqlx::query_scalar("SELECT key FROM form_secret WHERE id").fetch_one(db))
+            .await?;
     let mut k = [0u8; 32];
     k.copy_from_slice(&raw[..32.min(raw.len())]);
     Ok(*KEY.get_or_init(|| k))

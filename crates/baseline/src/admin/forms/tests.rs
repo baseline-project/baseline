@@ -156,8 +156,10 @@ async fn page_with_form(a: &App) -> String {
         .ok(
             "POST",
             "/api/v1/content",
-            Some(json!({"type": "page", "path": "/report", "values": {"title": "Report a problem"},
-                         "sections": [{"type": "form", "values": {"form": "report_a_pothole"}}]})),
+            Some(
+                json!({"type": "page", "path": "/report", "values": {"title": "Report a problem"},
+                         "sections": [{"type": "form", "values": {"form": "report_a_pothole"}}]}),
+            ),
         )
         .await;
     let id = item["id"].as_str().unwrap().to_owned();
@@ -183,24 +185,39 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
     // The page comes from the store, form and token included, with its own path filled in.
     let page = a.visit("/report").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains(&format!("action=\"/forms/{}", fid.simple())));
+    assert!(
+        page.body
+            .contains(&format!("action=\"/forms/{}", fid.simple()))
+    );
     assert!(page.body.contains("name=\"_page\" value=\"/report\""));
     assert!(page.body.contains("name=\"_t\""));
     assert!(page.body.contains("<legend>Is it blocking traffic?"));
     assert!(page.body.contains("data-if=\"blocking\""));
-    let stored: String = sqlx::query_scalar("SELECT html FROM rendered_page WHERE path = '/report'")
-        .fetch_one(&a.db)
-        .await
+    let stored: String =
+        sqlx::query_scalar("SELECT html FROM rendered_page WHERE path = '/report'")
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+    let token_attr = stored
+        .split("name=\"_t\" value=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
         .unwrap();
-    let token_attr = stored.split("name=\"_t\" value=\"").nth(1).unwrap().split('"').next().unwrap();
     assert!(page.body.contains(token_attr), "served from the store");
 
-    let token = crate::forms::public::fresh_token(&a.db, fid, 30).await.unwrap();
+    let token = crate::forms::public::fresh_token(&a.db, fid, 30)
+        .await
+        .unwrap();
     let base = format!("_page=%2Freport&_t={}&website=", enc(&token));
 
     // Something to fix: 422, the summary links to the field, the entry is kept as typed.
     let r = a
-        .send_form(&id, &format!("{base}&where=&blocking=Yes&lane=&email=not+an+email"))
+        .send_form(
+            &id,
+            &format!("{base}&where=&blocking=Yes&lane=&email=not+an+email"),
+        )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(r.body.contains("<title>Error: Report a problem"));
@@ -213,10 +230,16 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
 
     // A hidden question isn't required.
     let r = a
-        .send_form(&id, &format!("{base}&where=Main+St&blocking=No&lane=&email="))
+        .send_form(
+            &id,
+            &format!("{base}&where=Main+St&blocking=No&lane=&email="),
+        )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
-    assert_eq!(r.location, format!("/report?sent={fid}#form-{}", fid.simple()));
+    assert_eq!(
+        r.location,
+        format!("/report?sent={fid}#form-{}", fid.simple())
+    );
     assert_eq!(a.count().await, 1);
     let answers: Value = sqlx::query_scalar("SELECT answers FROM form_submission")
         .fetch_one(&a.db)
@@ -244,14 +267,20 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].to, "inspections@example.org");
     assert!(sent[0].text.contains("Where is it?\nMain St"));
-    assert!(sent[0].text.contains("/admin/structure/forms/report_a_pothole/answers/"));
+    assert!(
+        sent[0]
+            .text
+            .contains("/admin/structure/forms/report_a_pothole/answers/")
+    );
 
     // S15 counts it as new; opening it marks it read.
     let list = a.get("/admin/structure/forms").await;
     assert_eq!(list.status, StatusCode::OK);
     assert!(list.body.contains("Report a pothole"));
     assert!(list.body.contains("<b>1</b> new / 1"));
-    let answers = a.get("/admin/structure/forms/report_a_pothole/answers").await;
+    let answers = a
+        .get("/admin/structure/forms/report_a_pothole/answers")
+        .await;
     assert_eq!(answers.status, StatusCode::OK);
     assert!(answers.body.contains("Main St"));
     let sid: Uuid = sqlx::query_scalar("SELECT id FROM form_submission")
@@ -259,7 +288,9 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
         .await
         .unwrap();
     let one = a
-        .get(&format!("/admin/structure/forms/report_a_pothole/answers/{sid}"))
+        .get(&format!(
+            "/admin/structure/forms/report_a_pothole/answers/{sid}"
+        ))
         .await;
     assert_eq!(one.status, StatusCode::OK);
     assert!(one.body.contains("Main St"));
@@ -305,10 +336,15 @@ async fn robots_and_strangers_are_turned_away(db: PgPool) {
     let other = crate::forms::public::fresh_token(&a.db, Uuid::now_v7(), 30)
         .await
         .unwrap();
-    a.send_form(&id, &format!("_page=%2Freport&_t={}&{answers}", enc(&other)))
-        .await;
+    a.send_form(
+        &id,
+        &format!("_page=%2Freport&_t={}&{answers}", enc(&other)),
+    )
+    .await;
     // The honeypot, and a post a second after the page was made: thanked, not kept.
-    let t = crate::forms::public::fresh_token(&a.db, fid, 30).await.unwrap();
+    let t = crate::forms::public::fresh_token(&a.db, fid, 30)
+        .await
+        .unwrap();
     let r = a
         .send_form(
             &id,
@@ -316,9 +352,14 @@ async fn robots_and_strangers_are_turned_away(db: PgPool) {
         )
         .await;
     assert!(r.location.contains("?sent="));
-    let quick = crate::forms::public::fresh_token(&a.db, fid, 0).await.unwrap();
+    let quick = crate::forms::public::fresh_token(&a.db, fid, 0)
+        .await
+        .unwrap();
     let r = a
-        .send_form(&id, &format!("_page=%2Freport&_t={}&{answers}", enc(&quick)))
+        .send_form(
+            &id,
+            &format!("_page=%2Freport&_t={}&{answers}", enc(&quick)),
+        )
         .await;
     assert!(r.location.contains("?sent="));
     assert_eq!(a.count().await, 0);
@@ -402,7 +443,10 @@ async fn the_builder_works_without_script(db: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
-    assert_eq!(r.location, "/admin/structure/forms/volunteer_sign_up?saved=1");
+    assert_eq!(
+        r.location,
+        "/admin/structure/forms/volunteer_sign_up?saved=1"
+    );
     let f = a.ok("GET", "/api/v1/forms/volunteer_sign_up", None).await;
     assert_eq!(f["questions"][0]["options"], json!(["Saturday", "Sunday"]));
     assert_eq!(f["questions"][0]["required"], json!(true));
@@ -433,7 +477,9 @@ async fn the_builder_works_without_script(db: PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
     assert_eq!(
-        a.get("/admin/structure/forms/volunteer_sign_up").await.status,
+        a.get("/admin/structure/forms/volunteer_sign_up")
+            .await
+            .status,
         StatusCode::NOT_FOUND
     );
 }

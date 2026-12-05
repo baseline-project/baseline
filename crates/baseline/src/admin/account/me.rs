@@ -238,7 +238,6 @@ async fn render(
     .ok()
     .flatten()
     .unwrap_or_else(|| "UTC".into());
-    let zone = crate::admin::content::fmt::tz(&zone_name);
     let zone_words = crate::admin::content::fmt::tz_words(&zone_name);
     let sessions = match session::list(state, me.id, Some(me.session_id)).await {
         Ok(v) => v,
@@ -282,11 +281,11 @@ async fn render(
                         .map(|ip| format!("From {ip}. "))
                         .unwrap_or_default();
                 let sub = if s.current {
-                    let at = crate::admin::content::fmt::local(s.created_at, &zone).and_utc();
+                    let at = s.created_at;
                     format!(
                         "{from}Signed in {}, {} {zone_words}, with {how}.",
                         super::day(at),
-                        at.format("%-I:%M %p")
+                        crate::admin::content::fmt::clock(at)
                     )
                 } else {
                     format!(

@@ -457,7 +457,11 @@ pub fn check(f: &Form) -> Result<()> {
             ));
         }
         if q.label.trim().is_empty() {
-            errors.push(FieldError::new(at("label"), "required", "Write the question."));
+            errors.push(FieldError::new(
+                at("label"),
+                "required",
+                "Write the question.",
+            ));
         } else if q.label.chars().count() > 200 {
             errors.push(FieldError::new(
                 at("label"),
@@ -507,13 +511,15 @@ pub fn check(f: &Form) -> Result<()> {
                     "kind",
                     "A rule can't look at a file question.",
                 )),
-                Some(src) if src.kind.has_options() && !src.options.contains(&r.equals) => {
-                    errors.push(FieldError::new(
+                Some(src) if src.kind.has_options() && !src.options.contains(&r.equals) => errors
+                    .push(FieldError::new(
                         at("show_if"),
                         "unknown",
-                        format!("“{}” is not one of the choices of “{}”.", r.equals, src.label),
-                    ))
-                }
+                        format!(
+                            "“{}” is not one of the choices of “{}”.",
+                            r.equals, src.label
+                        ),
+                    )),
                 Some(_) if r.equals.trim().is_empty() => errors.push(FieldError::new(
                     at("show_if"),
                     "required",
@@ -679,7 +685,11 @@ pub async fn save(
     audit::record(
         conn,
         actor.id,
-        if existing { "form.update" } else { "form.create" },
+        if existing {
+            "form.update"
+        } else {
+            "form.create"
+        },
         "form",
         &f.machine_name,
         old.as_ref()
@@ -785,7 +795,10 @@ fn rule_holds(src: &Question, rule: &Rule, e: &Entry) -> bool {
             let want = matches!(rule.equals.to_lowercase().as_str(), "yes" | "on" | "true");
             on == want
         }
-        _ => e.get(&src.id).trim().eq_ignore_ascii_case(rule.equals.trim()),
+        _ => e
+            .get(&src.id)
+            .trim()
+            .eq_ignore_ascii_case(rule.equals.trim()),
     }
 }
 
@@ -829,7 +842,11 @@ pub fn validate(f: &Form, e: &Entry) -> std::result::Result<Checked, Vec<(String
         let raw = e.get(&q.id).trim();
         let mut err = |m: String| errors.push((q.id.clone(), m));
         match q.kind {
-            Kind::ShortText | Kind::LongText | Kind::Phone | Kind::Email | Kind::Number
+            Kind::ShortText
+            | Kind::LongText
+            | Kind::Phone
+            | Kind::Email
+            | Kind::Number
             | Kind::Date => {
                 let max = if q.kind == Kind::LongText {
                     LONG_MAX
@@ -863,7 +880,10 @@ pub fn validate(f: &Form, e: &Entry) -> std::result::Result<Checked, Vec<(String
                                 .chars()
                                 .all(|c| c.is_ascii_digit() || " +-().".contains(c))
                     }
-                    Kind::Number => raw.replace(',', "").parse::<f64>().is_ok_and(f64::is_finite),
+                    Kind::Number => raw
+                        .replace(',', "")
+                        .parse::<f64>()
+                        .is_ok_and(f64::is_finite),
                     Kind::Date => chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").is_ok(),
                     _ => true,
                 };
@@ -895,11 +915,8 @@ pub fn validate(f: &Form, e: &Entry) -> std::result::Result<Checked, Vec<(String
                 }
             }
             Kind::Multiple => {
-                let picked: Vec<&str> = e
-                    .all(&q.id)
-                    .into_iter()
-                    .filter(|v| !v.is_empty())
-                    .collect();
+                let picked: Vec<&str> =
+                    e.all(&q.id).into_iter().filter(|v| !v.is_empty()).collect();
                 if picked.iter().any(|v| !q.options.iter().any(|o| o == v)) {
                     err(format!("Choose from the answers for “{name}”"));
                 } else if picked.is_empty() {

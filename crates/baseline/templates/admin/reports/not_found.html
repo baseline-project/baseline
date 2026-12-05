@@ -5,11 +5,11 @@
 {% block main %}
 {% call ui::header("Not found", "chart-column") %}
 {%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
-<p class="rp-intro">Addresses visitors tried that do not exist on the site. {{ rows.len() }} shown, most hits first.</p>
+<p class="rp-intro">Addresses visitors tried in the last 30 days that do not exist on the site: {{ crate::admin::content::fmt::count(total.clone(), "address", "addresses") }}, most hits first.</p>
 {%- match form %}
 {%- when Some with ((from, to, error)) %}
 <section class="nf-make" id="make" aria-labelledby="nf-make-t" tabindex="-1">
-  <h2 class="hm-h" id="nf-make-t">Make a redirect from <span class="mono">{{ from }}</span></h2>
+  <h2 class="hm-h nf-make-h" id="nf-make-t">Make a redirect from <span class="mono nf-path">{{ from }}</span></h2>
   <form method="post" action="/admin/reports/not-found/redirect" novalidate>
     <input type="hidden" name="from" value="{{ from }}">
     <div class="fld">
@@ -39,5 +39,6 @@
     {%- endfor %}
   </tbody>
 </table>
+{%- if paging.pages.len() > 1 %}{% call ui::pager(paging.range, paging.pages.as_slice(), next_href = paging.next_href, label = "Not found pages", prev_href = paging.prev_href) %}{% endif %}
 {%- endif %}
 {% endblock %}

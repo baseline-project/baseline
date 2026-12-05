@@ -54,10 +54,10 @@ pub async fn page(
     let mut today = Vec::new();
     let mut earlier = Vec::new();
     for n in list {
-        let is_today = n.created_at.date_naive() == now.date_naive();
+        let is_today = fmt::is_today(n.created_at, now);
         let when = if is_today {
-            fmt::clock(n.created_at).to_uppercase()
-        } else if now.date_naive().pred_opt() == Some(n.created_at.date_naive()) {
+            fmt::clock(n.created_at)
+        } else if fmt::is_yesterday(n.created_at, now) {
             "Yesterday".into()
         } else {
             fmt::day(n.created_at, now)

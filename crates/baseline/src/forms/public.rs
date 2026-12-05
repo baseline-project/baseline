@@ -610,7 +610,10 @@ async fn read_entry(req: Request, multipart: bool) -> std::result::Result<Entry,
             let name = field.name().unwrap_or("").to_owned();
             match field.file_name().map(str::to_owned) {
                 Some(filename) => {
-                    let bytes = field.bytes().await.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+                    let bytes = field
+                        .bytes()
+                        .await
+                        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
                     e.files.push(Upload {
                         name,
                         filename,
@@ -708,11 +711,22 @@ async fn submit(State(state): State<AppState>, Path(id): Path<String>, req: Requ
         token::Check::Stale => {
             let st = FormState {
                 entry: Some(&entry),
-                errors: vec![(String::new(), "Check your answers and send them again.".into())],
+                errors: vec![(
+                    String::new(),
+                    "Check your answers and send them again.".into(),
+                )],
                 title: "This page was open a long time, so your answers were not sent.".into(),
             };
-            return error_page(&state, &f, &page, &key, now, &st, StatusCode::UNPROCESSABLE_ENTITY)
-                .await;
+            return error_page(
+                &state,
+                &f,
+                &page,
+                &key,
+                now,
+                &st,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
         }
         token::Check::Fresh(age) => {
             if f.spam_check && (age < token::MIN_AGE || !entry.get("website").is_empty()) {
@@ -729,8 +743,16 @@ async fn submit(State(state): State<AppState>, Path(id): Path<String>, req: Requ
             title: "This form has been sent many times from your network, so your answers were not sent."
                 .into(),
         };
-        return error_page(&state, &f, &page, &key, issued, &st, StatusCode::TOO_MANY_REQUESTS)
-            .await;
+        return error_page(
+            &state,
+            &f,
+            &page,
+            &key,
+            issued,
+            &st,
+            StatusCode::TOO_MANY_REQUESTS,
+        )
+        .await;
     }
     let checked = match super::validate(&f, &entry) {
         Ok(c) => c,
@@ -800,11 +822,13 @@ pub async fn fresh_token(db: &sqlx::PgPool, form: Uuid, age_secs: i64) -> sqlx::
 /// `baseline form-token <form>`: a token for the named form, made a minute ago (old enough to
 /// pass the too-fast check), for the load test's form post.
 pub async fn cli_token(db: &sqlx::PgPool, name: &str) -> anyhow::Result<String> {
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM form WHERE machine_name = $1 ORDER BY created_at LIMIT 1")
-        .bind(name)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("there is no form called {name}"))?;
+    let id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM form WHERE machine_name = $1 ORDER BY created_at LIMIT 1",
+    )
+    .bind(name)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("there is no form called {name}"))?;
     Ok(fresh_token(db, id, 60).await?)
 }
 

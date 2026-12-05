@@ -32,7 +32,7 @@
         <td class="cell-main"><span class="row-title">{{ r.label }}</span></td>
         <td>{{ r.size }}</td>
         <td class="cell-block cell-muted">{{ r.used_by }}</td>
-        <td class="cell-act"><div class="sz-links"><a href="/admin/settings/image-sizes?edit={{ r.name }}#edit">Edit<span class="sr-only"> {{ r.label }}</span></a>{% if r.removable %}<form method="post" action="/admin/settings/image-sizes/{{ r.name }}/delete"><button class="linkbtn danger" type="submit">Remove<span class="sr-only"> {{ r.label }}</span></button></form>{% endif %}</div></td>
+        <td class="cell-act">{% call ui::actions(r.actions.as_slice(), row = r.label) %}</td>
       </tr>
       {%- endif %}
       {%- endfor %}

@@ -504,6 +504,7 @@ dependencies = [
  "baseline-a11y",
  "baseline-ui",
  "chrono",
+ "ego-tree",
  "futures-util",
  "hmac 0.12.1",
  "image",

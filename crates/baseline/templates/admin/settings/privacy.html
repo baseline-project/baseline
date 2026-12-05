@@ -6,11 +6,11 @@
   <section class="ts-sec" aria-labelledby="ts-keep">
     <h3 class="ts-h" id="ts-keep">How long to keep things</h3>
     <div class="fld"><label class="lbl" for="activity_days"><span class="lbl-text">Activity logs</span><span class="help" id="activity_days-help">System events and errors, and read notifications.</span></label>{% call ui::sel("activity_days", "activity_days", activity.as_slice(), described = "activity_days-help") %}</div>
-    <div class="fld"><label class="lbl" for="audit_days"><span class="lbl-text">Audit log</span><span class="help" id="audit_days-help">Cannot be shorter than 1 year. This is the record of who did what, people and agents. It is append-only: Baseline never deletes it.</span></label>{% call ui::sel("audit_days", "audit_days", audit.as_slice(), described = "audit_days-help") %}</div>
+    <div class="fld"><label class="lbl" for="audit_days"><span class="lbl-text">Audit log, kept at least</span><span class="help" id="audit_days-help">The record of who did what, people and agents. Never less than 1 year. Baseline keeps every entry at least this long and deletes none: the log is append-only.</span></label>{% call ui::sel("audit_days", "audit_days", audit.as_slice(), described = "audit_days-help") %}</div>
     <div class="fld"><label class="lbl" for="submissions_days"><span class="lbl-text">Form submissions</span><span class="help" id="submissions_days-help">Answers people sent through forms, when Baseline has forms.</span></label>{% call ui::sel("submissions_days", "submissions_days", submissions.as_slice(), described = "submissions_days-help") %}</div>
     <div class="fld"><label class="lbl" for="revisions_keep"><span class="lbl-text">Old revisions</span><span class="help" id="revisions_keep-help">Published revisions are always kept.</span></label>{% call ui::sel("revisions_keep", "revisions_keep", revisions.as_slice(), described = "revisions_keep-help") %}</div>
     <div class="fld"><label class="lbl" for="trash_days"><span class="lbl-text">Trash</span><span class="help" id="trash_days-help">After this, deleted items are gone for good.</span></label>{% call ui::sel("trash_days", "trash_days", trash.as_slice(), described = "trash_days-help") %}</div>
-    <p class="help">Enforced every night at 4:00.</p>
+    <p class="help">Enforced every night at {{ enforced }}.</p>
     <div class="ts-save">{% call ui::btn("Save") %}</div>
   </section>
 </form>

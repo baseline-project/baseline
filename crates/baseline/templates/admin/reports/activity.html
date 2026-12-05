@@ -4,7 +4,7 @@
 {% block title %}Activity log{% endblock %}
 {% block main %}
 {% call ui::header("Activity log", "chart-column") %}
-<form class="ra-filters" method="get" action="/admin/reports/activity-log">
+<form class="ra-filters hide-m-any" method="get" action="/admin/reports/activity-log">
   <div class="inp-wrap ra-q">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="ra-q">Search messages</label><input class="inp" id="ra-q" name="q" type="search" value="{{ q }}" placeholder="Search messages"></div>
   <div class="ra-sels">
     {% call ui::sel("ra-level", "level", levels.as_slice(), label = "Level") %}
@@ -13,7 +13,25 @@
   </div>
   {% call ui::btn("Filter", variant = "outline") %}
 </form>
-<p class="ra-summary">{% if active > 0 %}Showing: {{ summary }}. <a href="/admin/reports/activity-log">Clear filters</a>{% else %}{{ summary }}{% endif %}</p>
+<form class="ra-phone" method="get" action="/admin/reports/activity-log">
+  {%- if !level.is_empty() %}<input type="hidden" name="level" value="{{ level }}">{% endif %}
+  {%- if !source.is_empty() %}<input type="hidden" name="source" value="{{ source }}">{% endif %}
+  {%- if !when.is_empty() %}<input type="hidden" name="when" value="{{ when }}">{% endif %}
+  <div class="filters-m">
+    <div class="inp-wrap" role="search">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="ra-q-m">Search messages</label><input class="inp" id="ra-q-m" name="q" type="search" value="{{ q }}" placeholder="Search messages"></div>
+    <div class="filters-m-row">
+      <button class="filters-btn" type="button" popovertarget="ra-sheet">{{ baseline_ui::icon_stroke("list-filter", 18, "2.4") }}Filters{% if active > 0 %}<span class="badge"><span class="sr-only">, </span>{{ active }}<span class="sr-only"> in use</span></span>{% endif %}</button>
+      <span class="filters-summary">{{ summary }}</span>
+    </div>
+  </div>
+</form>
+{% call ui::filter_sheet_open("ra-sheet", "/admin/reports/activity-log", "Filters") %}
+<input type="hidden" name="q" value="{{ q }}">
+{% call ui::group_open("Level") %}{% call ui::radio_rows("level", levels.as_slice()) %}{% call ui::group_close() %}
+{% call ui::group_open("Source") %}{% call ui::radio_rows("source", sources.as_slice()) %}{% call ui::group_close() %}
+{% call ui::group_open("When") %}{% call ui::radio_rows("when", whens.as_slice()) %}{% call ui::group_close() %}
+{% call ui::filter_sheet_close("Show results", "/admin/reports/activity-log") %}
+<p class="ra-summary hide-m-any">{% if active > 0 %}Showing: {{ summary }}. <a href="/admin/reports/activity-log">Clear filters</a>{% else %}{{ summary }}{% endif %}</p>
 {%- if rows.is_empty() %}
 <p class="hm-none">Nothing in the log{% if active > 0 || !q.is_empty() %} matches{% endif %}.</p>
 {%- else %}

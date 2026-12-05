@@ -1,13 +1,14 @@
 {#- T08 Settings › MCP and API. -#}
 {% extends "admin/settings/frame.html" %}
 {%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
 {% block page %}
 <form class="ts-form" method="post" action="/admin/settings/mcp-and-api">
   <section class="ts-sec" aria-labelledby="ts-conn">
     <h3 class="ts-h" id="ts-conn">Connection</h3>
     <div class="fld">
-      <label class="lbl" for="mcp-address"><span class="lbl-text">MCP address</span><span class="help" id="mcp-address-help">Give this to the agent's tool settings.</span></label>
-      <input class="inp inp-mono" id="mcp-address" type="text" value="{{ address }}" readonly aria-describedby="mcp-address-help">
+      <p class="lbl" id="mcp-url-label"><span class="lbl-text">MCP address</span><span class="help">Give this to the agent's tool settings.</span></p>
+      {% call pp::copy("mcp-url", "the MCP address", address) %}
     </div>
     {% call ui::switch("enabled", "Allow agents to connect", "enabled", checked = enabled, help = "Turn off to disconnect every agent at once.") %}
   </section>
@@ -59,7 +60,7 @@
         <td><span class="hide-d">Ends in </span><span class="mono">{{ t.hint }}</span></td>
         <td>{{ t.role }}</td>
         <td class="cell-muted">{{ t.expires }}</td>
-        <td class="cell-act"><form method="post" action="/admin/settings/mcp-and-api/tokens/{{ t.id }}/revoke"><button class="linkbtn danger" type="submit">Revoke<span class="sr-only"> {{ t.agent }}'s token ending {{ t.hint }}</span></button></form></td>
+        <td class="cell-act cell-block ts-revoke"><form method="post" action="/admin/settings/mcp-and-api/tokens/{{ t.id }}/revoke"><button class="linkbtn danger" type="submit">Revoke<span class="sr-only"> {{ t.agent }}'s token ending {{ t.hint }}</span></button></form></td>
       </tr>
       {%- endfor %}
     </tbody>

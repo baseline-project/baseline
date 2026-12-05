@@ -111,7 +111,8 @@ struct ConnectPage {
     description: String,
     roles: Vec<Choice>,
     policies: Vec<PolicyCard>,
-    departments: String,
+    /// Departments to tick: those known on the site and those the agent has.
+    departments: Vec<(String, bool)>,
     types: Vec<TypeBox>,
     per_hour: String,
     may: Vec<MayLine>,
@@ -149,7 +150,14 @@ impl Input {
             description: one("description"),
             role: one("role"),
             policy: one("policy"),
-            departments: one("departments"),
+            // Ticked departments (`dep`) and one typed in (`dep_new`).
+            departments: pairs
+                .iter()
+                .filter(|(k, _)| k == "dep" || k == "dep_new")
+                .map(|(_, v)| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
             types: pairs
                 .iter()
                 .filter(|(k, _)| k == "type")
@@ -167,22 +175,6 @@ struct Errors {
     role: String,
     hour: String,
 }
-
-const POLICIES: &[(&str, &str)] = &[
-    (
-        "suggest",
-        "It proposes changes. A person approves each one.",
-    ),
-    ("draft", "It can write drafts. A person publishes them."),
-    (
-        "act_alone",
-        "It can publish and change content in its role without asking.",
-    ),
-    (
-        "read_only",
-        "It can read what its role allows, and change nothing.",
-    ),
-];
 
 async fn render(
     state: &AppState,
@@ -212,9 +204,8 @@ async fn render(
     let selected = givable
         .iter()
         .find(|r| r.0.to_string() == f.role)
-        .or_else(|| givable.iter().find(|r| r.1.eq_ignore_ascii_case("editor")))
-        .or(givable.first())
-        .copied();
+        .copied()
+        .or_else(|| super::least_role(&givable));
     let policy = Policy::parse(&f.policy).unwrap_or(Policy::Suggest);
     let may = selected
         .map(|r| api::may_do(&r.2, policy))
@@ -261,7 +252,7 @@ async fn render(
                 )
             })
             .collect(),
-        policies: POLICIES
+        policies: super::POLICIES
             .iter()
             .map(|(v, help)| PolicyCard {
                 value: v,
@@ -270,7 +261,23 @@ async fn render(
                 checked: policy.as_str() == *v,
             })
             .collect(),
-        departments: f.departments.clone(),
+        departments: {
+            let chosen = split_list(&f.departments);
+            let mut known = crate::admin::people::invite::known_departments(state).await;
+            for d in &chosen {
+                if !known.iter().any(|k| k.eq_ignore_ascii_case(d)) {
+                    known.push(d.clone());
+                }
+            }
+            known.sort_by_key(|k| k.to_lowercase());
+            known
+                .into_iter()
+                .map(|k| {
+                    let on = chosen.iter().any(|d| d.eq_ignore_ascii_case(&k));
+                    (k, on)
+                })
+                .collect()
+        },
         types: types
             .into_iter()
             .map(|(v, l)| TypeBox {

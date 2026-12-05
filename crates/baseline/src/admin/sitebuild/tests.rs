@@ -261,11 +261,27 @@ async fn terms_nest_reorder_and_count_items(db: PgPool) {
     let list = a.ok("GET", "/api/v1/vocabularies", None).await;
     assert_eq!(list["items"][0]["used_by"], json!(["Page"]));
 
-    // The term's name shows on the page, and renaming it rebuilds exactly that page.
+    // Pages don't list an item's own terms (there are no term pages to link to)…
     let p = a.page("/decks").await;
-    assert!(p.body.contains("<dd>Building</dd>"), "{}", p.body);
+    assert!(!p.body.contains("<dt>Topics</dt>"), "{}", p.body);
+    // …but a listing can show them, and renaming a term rebuilds exactly the pages showing it.
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        Some(json!({"label": "Tagged", "content_type": "page", "fields": ["title", "f:topics"]})),
+    )
+    .await;
+    a.publish(
+        "page",
+        "Tagged",
+        "/tagged",
+        json!({}),
+        json!([{"type": "listing", "values": {"listing": "tagged"}}]),
+    )
+    .await;
     a.publish("page", "Other", "/other", json!({}), json!([]))
         .await;
+    assert!(a.page("/tagged").await.body.contains("<dd>Building</dd>"));
     a.page("/other").await;
     a.ok(
         "PUT",
@@ -274,12 +290,12 @@ async fn terms_nest_reorder_and_count_items(db: PgPool) {
     )
     .await;
     assert!(
-        !a.stored("/decks").await,
+        !a.stored("/tagged").await,
         "a renamed term drops the pages that show it"
     );
     assert!(a.stored("/other").await, "and only those");
     assert!(
-        a.page("/decks")
+        a.page("/tagged")
             .await
             .body
             .contains("<dd>Construction</dd>")
@@ -631,6 +647,29 @@ async fn listings_filter_sort_and_invalidate(db: PgPool) {
         a.get("/admin/structure/listings/new").await.status,
         StatusCode::OK
     );
+
+    // Listings page: three per page here, so page 2 exists, and it is drawn, not stored.
+    a.publish(
+        "page",
+        "Fourth permit",
+        "/fourth",
+        json!({"topics": [permits]}),
+        json!([]),
+    )
+    .await;
+    let p = a.page("/permits").await;
+    assert!(
+        p.body.contains("Page 1 of") && p.body.contains("href=\"?page=2\""),
+        "{}",
+        p.body
+    );
+    let p2 = a.page("/permits?page=2").await;
+    assert_eq!(p2.status, StatusCode::OK);
+    assert!(p2.body.contains("Page 2 of") && p2.body.contains("rel=\"prev\""));
+    assert!(
+        p2.body.contains("/permits?page=2\">"),
+        "canonical names the page"
+    );
 }
 
 #[sqlx::test]
@@ -642,7 +681,10 @@ async fn page_frame_regions_hold_blocks(db: PgPool) {
         !p.body.contains("class=\"side\""),
         "no side region until it holds something"
     );
-    assert!(p.body.contains(crate::theme::css_href()));
+    assert!(
+        !p.body.contains("stylesheet"),
+        "the default theme is raw HTML"
+    );
     assert!(p.body.contains(
         "<meta name=\"description\" content=\"Hello there, this is a page about things.\">"
     ));
@@ -651,18 +693,21 @@ async fn page_frame_regions_hold_blocks(db: PgPool) {
     let r = a
         .post(
             "/admin/structure/page-frame/default/blocks",
-            "region=side&kind=text&heading=Opening+hours&body=%3Cp%3E9+to+5%3C%2Fp%3E",
+            "region=side&kind=text&heading=Opening+hours&body=9+to+5%2C+**weekdays**",
         )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
     assert!(!a.stored("/hello").await, "the frame changed");
     let p = a.page("/hello").await;
-    assert!(p.body.contains("Opening hours") && p.body.contains("<p>9 to 5</p>"));
-    // Bad text is refused on the form.
+    assert!(
+        p.body.contains("Opening hours")
+            && p.body.contains("<p>9 to 5, <strong>weekdays</strong></p>")
+    );
+    // Text is typed plain (no tags); empty text is refused on the form.
     let r = a
         .post(
             "/admin/structure/page-frame/default/blocks",
-            "region=side&kind=text&body=%3Cscript%3E",
+            "region=side&kind=text&body=+",
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);

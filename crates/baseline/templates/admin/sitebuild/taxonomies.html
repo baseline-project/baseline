@@ -19,7 +19,7 @@
 {%- for r in rows %}
   <tr>
     <td class="cell-main"><a class="row-title" href="{{ r.href }}">{{ r.label }}</a></td>
-    <td class="cell-block cell-muted">{{ r.description }}<span class="row-sub hide-d">{{ r.terms }} terms · used by {{ r.used_by }}</span></td>
+    <td class="cell-block cell-muted">{{ r.description }}<span class="row-sub hide-d">{{ r.sub }}</span></td>
     <td class="hide-m">{{ r.terms }}</td>
     <td class="hide-m">{{ r.used_by }}</td>
   </tr>
