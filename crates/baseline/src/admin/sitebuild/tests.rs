@@ -681,7 +681,10 @@ async fn page_frame_regions_hold_blocks(db: PgPool) {
         !p.body.contains("class=\"side\""),
         "no side region until it holds something"
     );
-    assert!(p.body.contains(crate::theme::css_href()));
+    assert!(
+        !p.body.contains("stylesheet"),
+        "the default theme is raw HTML"
+    );
     assert!(p.body.contains(
         "<meta name=\"description\" content=\"Hello there, this is a page about things.\">"
     ));
