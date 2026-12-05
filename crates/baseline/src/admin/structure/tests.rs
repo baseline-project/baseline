@@ -1,5 +1,5 @@
 //! Integration tests for the Structure screens and their API, against a real Postgres. Each
-//! `#[sqlx::test]` gets its own database with every migration applied.
+//! test gets its own database (`db::test_database`) with every migration applied.
 
 use crate::AppState;
 use crate::content::seed;
@@ -139,8 +139,9 @@ impl App {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn usage_counters_follow_saves_trash_and_deletes(db: PgPool) {
+#[tokio::test]
+async fn usage_counters_follow_saves_trash_and_deletes() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let base_page = a.usage("type:page").await;
     let id = a.page_with("Dog licences", Some("<p>Every dog</p>")).await;
@@ -189,8 +190,9 @@ async fn usage_counters_follow_saves_trash_and_deletes(db: PgPool) {
     assert_eq!(a.usage("type:news").await, 250);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn field_api_confirms_what_is_lost(db: PgPool) {
+#[tokio::test]
+async fn field_api_confirms_what_is_lost() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let fee = json!({"name": "fee", "label": "Fee", "kind": "number", "min": 0, "decimals": 2});
     let v = a
@@ -367,8 +369,9 @@ async fn field_api_confirms_what_is_lost(db: PgPool) {
     assert!(n >= 8, "{n} audit rows");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn types_and_sections_delete_only_when_unused(db: PgPool) {
+#[tokio::test]
+async fn types_and_sections_delete_only_when_unused() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     a.page_with("Home", None).await;
     let r = a.api("DELETE", "/api/v1/content-types/page", None).await;
@@ -402,8 +405,9 @@ async fn types_and_sections_delete_only_when_unused(db: PgPool) {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn redirects_can_be_read_and_edited(db: PgPool) {
+#[tokio::test]
+async fn redirects_can_be_read_and_edited() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     a.page_with("About", None).await;
     let r = a
@@ -439,8 +443,9 @@ async fn redirects_can_be_read_and_edited(db: PgPool) {
     assert_eq!(r.json()["type"], "path_taken");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn screens_render_and_need_permission(db: PgPool) {
+#[tokio::test]
+async fn screens_render_and_need_permission() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     a.page_with("About", Some("<p>Us</p>")).await;
     let redirect = a
@@ -542,8 +547,9 @@ async fn screens_render_and_need_permission(db: PgPool) {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn forms_save_reorder_and_confirm(db: PgPool) {
+#[tokio::test]
+async fn forms_save_reorder_and_confirm() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
 
     // S02: rename, move Summary first, drop a default section, change the pattern.

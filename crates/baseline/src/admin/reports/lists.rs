@@ -1140,12 +1140,10 @@ pub async fn pages(
         }),
         scan_note: match axe {
             None => format!(
-                "Pages are checked on every save, and axe-core scans published pages nightly in a browser ({} scanned so far).",
+                "Pages are checked on every save, and the accessibility checker scans published pages nightly in a browser ({} scanned so far).",
                 fmt::num(scanned)
             ),
-            Some(why) => {
-                format!("Pages are checked on every save. The nightly browser scan is off: {why}")
-            }
+            Some(_) => "Pages are checked on every save. The nightly check in a browser is off on this server; your host can turn it on.".into(),
         },
         can_scan: me.can(permissions::CONTENT_EDIT) && axe.is_none(),
         notice: if f.done == "scan" {

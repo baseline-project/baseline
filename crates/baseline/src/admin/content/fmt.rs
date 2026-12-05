@@ -191,6 +191,19 @@ pub fn tz_words(name: &str) -> String {
     }
 }
 
+/// "Los Angeles time", or "UTC": the zone, short, for one line under a page's times.
+pub fn zone_short(name: &str) -> String {
+    match name.rsplit_once('/') {
+        Some((_, city)) => format!("{} time", city.replace('_', " ")),
+        None => name.to_string(),
+    }
+}
+
+/// "Times are Los Angeles time.": the line on each page that shows times (site's time zone).
+pub fn zone_line() -> String {
+    format!("Times are {}.", zone_short(&site_zone_name()))
+}
+
 /// An instant as the wall-clock time in the zone.
 pub fn local(at: DateTime<Utc>, zone: &jiff::tz::TimeZone) -> chrono::NaiveDateTime {
     let fallback = at.naive_utc();
@@ -267,6 +280,8 @@ mod tests {
             "Toronto time (America/Toronto)"
         );
         assert_eq!(tz_words("UTC"), "UTC");
+        assert_eq!(zone_short("America/Los_Angeles"), "Los Angeles time");
+        assert_eq!(zone_short("UTC"), "UTC");
         assert_eq!(local(noon, &tz("Nowhere/Else")), noon.naive_utc());
     }
 }

@@ -8,7 +8,7 @@
 {% call ui::header_close() %}
 {%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
 <div class="rl-intro">
-  <p class="rl-bot">{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}<span>The Link checker checks every link nightly at 2:00. {{ last_run }}</span></p>
+  <p class="rl-bot">{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}<span>The Link checker checks every link nightly at 2:00 am. {{ last_run }} {{ crate::admin::content::fmt::zone_line() }}</span></p>
   {%- if show_fixed %}<a href="/admin/reports/broken-links">Still broken {{ open_count }}</a>{% else %}<a href="/admin/reports/broken-links?show=fixed">Fixed this month {{ fixed_month }}</a>{% endif %}
 </div>
 {%- if rows.is_empty() %}

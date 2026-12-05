@@ -138,6 +138,7 @@ pub fn apply_basics(b: &Basics) {
 /// Settings › MCP and API: the policy a new agent starts with.
 pub fn default_agent_policy() -> crate::agents::Policy {
     match AGENT_POLICY.load(Relaxed) {
+        3 => crate::agents::Policy::ReadOnly,
         2 => crate::agents::Policy::ActAlone,
         1 => crate::agents::Policy::Draft,
         _ => crate::agents::Policy::Suggest,
@@ -147,6 +148,7 @@ pub fn default_agent_policy() -> crate::agents::Policy {
 pub fn apply_mcp(m: &Mcp) {
     AGENT_POLICY.store(
         match m.default_policy.as_str() {
+            "read_only" => 3,
             "act_alone" => 2,
             "draft" => 1,
             _ => 0,

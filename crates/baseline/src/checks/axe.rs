@@ -286,7 +286,7 @@ pub async fn scan_all(db: &PgPool, setup: &Setup, limit: i64) -> anyhow::Result<
             },
             "Accessibility scan",
             &format!(
-                "axe-core scanned {}; {} have problems.",
+                "The accessibility checker scanned {}; {} have problems.",
                 crate::admin::content::fmt::count(scanned as i64, "page", "pages"),
                 failing
             ),
@@ -382,7 +382,7 @@ pub async fn record(
             .bind(v["wcag"].as_str().unwrap_or(""))
             .bind(help)
             .bind(format!(
-                "{help}. Found by axe-core on {}.",
+                "{help}. Found by the accessibility checker on {}.",
                 crate::admin::content::fmt::count(n, "element", "elements")
             ))
             .execute(&mut *tx)

@@ -194,8 +194,9 @@ async fn topics(a: &App) -> (String, String) {
     (permits, building)
 }
 
-#[sqlx::test]
-async fn terms_nest_reorder_and_count_items(db: PgPool) {
+#[tokio::test]
+async fn terms_nest_reorder_and_count_items() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let (permits, building) = topics(&a).await;
     let pets = a
@@ -302,8 +303,9 @@ async fn terms_nest_reorder_and_count_items(db: PgPool) {
     );
 }
 
-#[sqlx::test]
-async fn taxonomy_screens_work_without_script(db: PgPool) {
+#[tokio::test]
+async fn taxonomy_screens_work_without_script() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let r = a
         .post(
@@ -381,8 +383,9 @@ async fn taxonomy_screens_work_without_script(db: PgPool) {
     );
 }
 
-#[sqlx::test]
-async fn menus_render_and_invalidate_exactly(db: PgPool) {
+#[tokio::test]
+async fn menus_render_and_invalidate_exactly() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let about = a
         .publish("page", "About us", "/about", json!({}), json!([]))
@@ -487,8 +490,9 @@ async fn menus_render_and_invalidate_exactly(db: PgPool) {
     assert_eq!(r.location, "/admin/structure/menus/quick_links");
 }
 
-#[sqlx::test]
-async fn listings_filter_sort_and_invalidate(db: PgPool) {
+#[tokio::test]
+async fn listings_filter_sort_and_invalidate() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let (permits, building) = topics(&a).await;
     a.publish(
@@ -672,8 +676,9 @@ async fn listings_filter_sort_and_invalidate(db: PgPool) {
     );
 }
 
-#[sqlx::test]
-async fn page_frame_regions_hold_blocks(db: PgPool) {
+#[tokio::test]
+async fn page_frame_regions_hold_blocks() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     a.publish("page", "Hello", "/hello", json!({}), json!([{"type": "text", "values": {"body": "<p>Hello there, this is a page about things.</p>"}}])).await;
     let p = a.page("/hello").await;
@@ -728,8 +733,9 @@ async fn page_frame_regions_hold_blocks(db: PgPool) {
     assert!(!a.page("/hello").await.body.contains("Opening hours"));
 }
 
-#[sqlx::test]
-async fn image_sections_use_the_media_library(db: PgPool) {
+#[tokio::test]
+async fn image_sections_use_the_media_library() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let id = Uuid::now_v7();
     sqlx::query(

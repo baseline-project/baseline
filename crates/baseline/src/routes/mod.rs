@@ -47,14 +47,21 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;
 
-    fn state() -> AppState {
+    /// With `DATABASE_URL`, a fresh migrated database of this test's own (`db::test_database`);
+    /// without, a pool that never connects.
+    async fn state() -> AppState {
         let url = std::env::var("DATABASE_URL")
             .unwrap_or_else(|_| "postgres://nobody@127.0.0.1:1/none".into());
-        AppState {
-            db: sqlx::postgres::PgPoolOptions::new()
+        let db = if std::env::var("DATABASE_URL").is_ok() {
+            crate::db::test_database().await
+        } else {
+            sqlx::postgres::PgPoolOptions::new()
                 .acquire_timeout(std::time::Duration::from_secs(2))
                 .connect_lazy(&url)
-                .unwrap(),
+                .unwrap()
+        };
+        AppState {
+            db,
             config: std::sync::Arc::new(crate::Config {
                 bind: "127.0.0.1:0".into(),
                 database_url: url,
@@ -136,7 +143,7 @@ mod tests {
     #[tokio::test]
     async fn every_registered_route_answers() {
         let have_db = std::env::var("DATABASE_URL").is_ok();
-        let st = state();
+        let st = state().await;
         // The public site's pages (`/`, `/{*path}`) exist only once the reference site is
         // seeded; before that a 404 from them is the right answer, not a missing mount.
         let seeded = have_db
@@ -191,7 +198,7 @@ mod tests {
 
     #[tokio::test]
     async fn not_found_carries_server_timing() {
-        let res = router(state())
+        let res = router(state().await)
             .oneshot(Request::get("/no-such-page").body(Body::empty()).unwrap())
             .await
             .unwrap();

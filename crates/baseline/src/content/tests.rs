@@ -1,5 +1,5 @@
-//! Integration tests against a real Postgres. Each `#[sqlx::test]` gets its own throwaway
-//! database on the `DATABASE_URL` server, with every migration applied.
+//! Integration tests against a real Postgres. Each test gets its own throwaway
+//! database on the `DATABASE_URL` server (`db::test_database`), with every migration applied.
 
 use super::{items, render, seed};
 use crate::AppState;
@@ -140,8 +140,9 @@ fn codes(v: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn needs_a_principal(db: PgPool) {
+#[tokio::test]
+async fn needs_a_principal() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let res = a
         .router
@@ -152,8 +153,9 @@ async fn needs_a_principal(db: PgPool) {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn validation(db: PgPool) {
+#[tokio::test]
+async fn validation() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     // Missing title, unknown field, a bad summary.
     let (s, v) = a
@@ -303,8 +305,9 @@ async fn validation(db: PgPool) {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn revisions_and_compare(db: PgPool) {
+#[tokio::test]
+async fn revisions_and_compare() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let item = a
         .create_page(
@@ -431,8 +434,9 @@ async fn revisions_and_compare(db: PgPool) {
     assert!(err.is_err());
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn workflow_rules_and_audit(db: PgPool) {
+#[tokio::test]
+async fn workflow_rules_and_audit() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let iid = id(&a.create_page("Snow emergency routes", json!({})).await);
 
@@ -549,8 +553,9 @@ async fn workflow_rules_and_audit(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn suggestions_accept_and_dismiss(db: PgPool) {
+#[tokio::test]
+async fn suggestions_accept_and_dismiss() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let agent = Uuid::now_v7();
     let item = a
@@ -672,8 +677,9 @@ async fn suggestions_accept_and_dismiss(db: PgPool) {
     assert_eq!(all["items"].as_array().unwrap().len(), 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn path_change_makes_a_redirect(db: PgPool) {
+#[tokio::test]
+async fn path_change_makes_a_redirect() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let iid = id(&a
         .create_page("Building permits", json!({"path": "/services/permits"}))
@@ -854,8 +860,9 @@ async fn rendered_at(db: &PgPool, path: &str) -> Option<chrono::DateTime<chrono:
         .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn publish_renders_and_invalidation_is_exact(db: PgPool) {
+#[tokio::test]
+async fn publish_renders_and_invalidation_is_exact() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let about = id(&a
         .create_page(
@@ -1002,8 +1009,9 @@ async fn publish_renders_and_invalidation_is_exact(db: PgPool) {
     let _ = render::NoopPurger;
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn list_filters_cursor_and_counters(db: PgPool) {
+#[tokio::test]
+async fn list_filters_cursor_and_counters() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let other = Uuid::now_v7();
     let mut ids = Vec::new();
@@ -1122,8 +1130,9 @@ async fn explain_ms(db: &PgPool, sql: &str) -> f64 {
     plan[0]["Execution Time"].as_f64().unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn ten_thousand_items_stay_fast(db: PgPool) {
+#[tokio::test]
+async fn ten_thousand_items_stay_fast() {
+    let db = crate::db::test_database().await;
     let authors: Vec<Uuid> = (0..50).map(|_| Uuid::now_v7()).collect();
     let site = seed::ensure_site(&db).await.unwrap();
     let start = Instant::now();
@@ -1276,8 +1285,9 @@ async fn call_with(
     )
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn permissions_are_enforced_by_the_service_layer(db: PgPool) {
+#[tokio::test]
+async fn permissions_are_enforced_by_the_service_layer() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     const VIEW: &str = "content.view";
     const EDITOR: &str = "content.view,content.edit,content.review";

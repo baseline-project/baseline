@@ -6,6 +6,7 @@
 {% call ui::header_open("Notifications", "bell") %}
 {%- if unread > 0 %}<form method="post" action="/admin/notifications/read">{% call ui::btn("Mark all read", variant = "outline") %}</form>{% endif %}
 {% call ui::header_close() %}
+<p class="zone-note">{{ crate::admin::content::fmt::zone_line() }}</p>
 {%- if done %}<p class="nt-done" role="status">{% call ui::status("passed", label = "Every notification is marked read.") %}</p>{% endif %}
 {%- if days.is_empty() %}
 <p class="hm-none">No notifications yet. Reviews, mentions, agent requests and failed checks show here.</p>

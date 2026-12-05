@@ -60,7 +60,7 @@
         <td><span class="hide-d">Ends in </span><span class="mono">{{ t.hint }}</span></td>
         <td>{{ t.role }}</td>
         <td class="cell-muted">{{ t.expires }}</td>
-        <td class="cell-act cell-block ts-revoke"><form method="post" action="/admin/settings/mcp-and-api/tokens/{{ t.id }}/revoke"><button class="linkbtn danger" type="submit">Revoke<span class="sr-only"> {{ t.agent }}'s token ending {{ t.hint }}</span></button></form></td>
+        <td class="cell-act cell-block ts-revoke"><form method="post" action="/admin/settings/mcp-and-api/tokens/{{ t.id }}/revoke"><button class="btn btn-s btn-outline btn-danger" type="submit"><span class="btn-label">Revoke</span><span class="sr-only"> {{ t.agent }}'s token ending {{ t.hint }}</span></button></form></td>
       </tr>
       {%- endfor %}
     </tbody>

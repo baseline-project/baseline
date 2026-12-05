@@ -160,7 +160,7 @@ impl Setting for EmailSettings {
 #[serde(default)]
 pub struct Mcp {
     pub enabled: bool,
-    /// The policy a new agent starts with: `suggest`, `draft` or `act_alone`.
+    /// The policy a new agent starts with: `read_only`, `suggest`, `draft` or `act_alone`.
     pub default_policy: String,
     /// Requests a minute for each agent; 0 is no limit.
     pub rate_limit: i64,

@@ -382,7 +382,7 @@ pub async fn report(
                         .to_string()
                 }),
             };
-            let sub = meta.map_or("Found by axe-core in a browser".to_string(), |m| {
+            let sub = meta.map_or("Found by the accessibility checker in a browser".to_string(), |m| {
                 let check = checks.get(m.check.as_str()).copied().unwrap_or("");
                 format!("{check} · WCAG {}", m.wcag)
             });

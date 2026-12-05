@@ -93,7 +93,7 @@ fn multipart(files: &[(&str, &[u8])]) -> (String, Vec<u8>) {
 
 #[tokio::test]
 async fn upload_queue_alt_text_and_library() {
-    let Some(db) = test_db().await else { return };
+    let db = test_db().await;
     seed::ensure_site(&db).await.unwrap();
     let app = router(&db);
     let me = Uuid::now_v7();
@@ -188,7 +188,7 @@ async fn upload_queue_alt_text_and_library() {
 
 #[tokio::test]
 async fn picker_fills_a_content_field() {
-    let Some(db) = test_db().await else { return };
+    let db = test_db().await;
     seed::ensure_site(&db).await.unwrap();
     let app = router(&db);
     let me = Uuid::now_v7();
@@ -266,7 +266,7 @@ async fn picker_fills_a_content_field() {
 
 #[tokio::test]
 async fn permissions_and_forms_from_elsewhere() {
-    let Some(db) = test_db().await else { return };
+    let db = test_db().await;
     seed::ensure_site(&db).await.unwrap();
     let app = router(&db);
     let me = Uuid::now_v7();

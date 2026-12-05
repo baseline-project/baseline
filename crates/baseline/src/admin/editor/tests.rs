@@ -1,4 +1,4 @@
-//! The inline editor's server side against a real Postgres (`#[sqlx::test]`), through the
+//! The inline editor's server side against a real Postgres (`db::test_database`), through the
 //! router: the page, autosave into a working copy, one revision per session, merges and
 //! conflicts, Send for review blocked by accessibility problems, presence.
 //! (`sanitize`, `tracked` and `session::merge` have their own unit tests.)
@@ -110,8 +110,9 @@ fn body(
     })
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn autosave_is_one_revision_per_session(db: PgPool) {
+#[tokio::test]
+async fn autosave_is_one_revision_per_session() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let me = Uuid::now_v7();
     let (id, base, ids) = page(&a, me, "<p>Reviewed within 30 days.</p>").await;
@@ -227,8 +228,9 @@ async fn autosave_is_one_revision_per_session(db: PgPool) {
     assert_eq!(v["revision"], 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sessions_merge_by_section_and_refuse_clashes(db: PgPool) {
+#[tokio::test]
+async fn sessions_merge_by_section_and_refuse_clashes() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let (me, luis) = (Uuid::now_v7(), Uuid::now_v7());
     let (id, base, ids) = page(&a, me, "<p>Reviewed within 30 days.</p>").await;
@@ -336,8 +338,9 @@ async fn sessions_merge_by_section_and_refuse_clashes(db: PgPool) {
     assert!(v["title"].as_str().unwrap().contains("newer revision"));
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn send_for_review_waits_for_accessibility(db: PgPool) {
+#[tokio::test]
+async fn send_for_review_waits_for_accessibility() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let me = Uuid::now_v7();
     let (id, base, ids) = page(&a, me, "<p>Fees.</p><h4>Costs</h4>").await;
@@ -393,8 +396,9 @@ async fn send_for_review_waits_for_accessibility(db: PgPool) {
     assert_eq!(v["status"], "in_review");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn suggestion_is_tracked_then_accepted(db: PgPool) {
+#[tokio::test]
+async fn suggestion_is_tracked_then_accepted() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let (me, agent) = (Uuid::now_v7(), Uuid::now_v7());
     let (id, _, ids) = page(&a, me, "<p>Reviewed within 30 days.</p>").await;
@@ -432,8 +436,9 @@ async fn suggestion_is_tracked_then_accepted(db: PgPool) {
     assert_eq!(v["revision"], 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn presence_shows_others_and_take_over(db: PgPool) {
+#[tokio::test]
+async fn presence_shows_others_and_take_over() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let (me, luis) = (Uuid::now_v7(), Uuid::now_v7());
     let (id, _, ids) = page(&a, me, "<p>x</p>").await;
@@ -479,8 +484,9 @@ async fn presence_shows_others_and_take_over(db: PgPool) {
     assert_eq!(v["others"], json!([]), "{v}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn an_agents_suggestion_is_drawn_with_the_bot(db: PgPool) {
+#[tokio::test]
+async fn an_agents_suggestion_is_drawn_with_the_bot() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let me = Uuid::now_v7();
     let agent = Uuid::now_v7();

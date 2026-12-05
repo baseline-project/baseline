@@ -925,8 +925,9 @@ async fn search_page(
             errors,
             index_line: match settings.last_rebuild_at {
                 Some(at) => format!(
-                    "Last rebuilt {}. {} in the index.",
+                    "Last rebuilt {} {}. {} in the index.",
                     fmt::when(at, now).to_lowercase(),
+                    fmt::zone_short(&fmt::site_zone_name()),
                     fmt::count(indexed, "page", "pages")
                 ),
                 None => format!(
@@ -1501,9 +1502,10 @@ async fn email_page(
                     e.last_test_ok,
                     if e.last_test_ok {
                         format!(
-                            "Test email sent to {} at {}.",
+                            "Test email sent to {} at {} {}.",
                             e.last_test_to,
-                            fmt::when(at, now).to_lowercase()
+                            fmt::when(at, now).to_lowercase(),
+                            fmt::zone_short(&fmt::site_zone_name())
                         )
                     } else {
                         format!(
@@ -1686,6 +1688,11 @@ struct McpPage {
 }
 
 pub const POLICIES: &[(&str, &str, &str)] = &[
+    (
+        "read_only",
+        "Read only",
+        "Agents can read. They cannot change anything.",
+    ),
     (
         "suggest",
         "Suggest only",
@@ -2005,18 +2012,8 @@ fn privacy_page(
             email,
             email_error,
             confirm_delete: confirm,
-            enforced: {
-                let at = Utc::now()
-                    .date_naive()
-                    .and_hms_opt(4, 0, 0)
-                    .map(|n| n.and_utc())
-                    .unwrap_or_else(Utc::now);
-                format!(
-                    "{} {}",
-                    fmt::clock(at),
-                    fmt::tz_words(&fmt::site_zone_name())
-                )
-            },
+            // Retention runs nightly at 4:00 on the site's clock (checks::TASKS).
+            enforced: format!("4:00 am {}", fmt::tz_words(&fmt::site_zone_name())),
         },
     )
 }

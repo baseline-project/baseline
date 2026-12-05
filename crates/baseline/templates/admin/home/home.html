@@ -4,6 +4,7 @@
 {% block title %}Home{% endblock %}
 {% block main %}
 {% call ui::header("Home", "house") %}
+<p class="zone-note">{{ crate::admin::content::fmt::zone_line() }}</p>
 <div class="hm">
   <section class="hm-sec hm-wait" aria-labelledby="hm-wait">
     <h2 class="hm-h" id="hm-wait">Waiting on you <span class="hm-n">{{ crate::admin::content::fmt::num(waiting_count.clone()) }}</span></h2>
