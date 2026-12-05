@@ -813,7 +813,7 @@ async fn plan_then_import_then_import_again() {
     assert!(
         unmappable
             .iter()
-            .any(|p| p.message.contains("Remote videos")),
+            .any(|p| p.kind == "media_type" && p.message.contains("will not come across")),
         "{unmappable:?}"
     );
     assert!(
@@ -950,7 +950,7 @@ async fn plan_then_import_then_import_again() {
     assert!(
         probs
             .iter()
-            .any(|p| p.message.contains("IMG_0042.png") && p.message.contains("was not used")),
+            .any(|p| p.subject == "IMG_0042.png" && p.message.contains("was not used")),
         "{probs:?}"
     );
 

@@ -136,7 +136,7 @@ pub struct KindGroup {
     pub kind: String,
     pub heading: &'static str,
     pub count: i64,
-    pub next: &'static str,
+    pub next: String,
     pub next_label: &'static str,
     pub next_href: &'static str,
     pub rows: Vec<ProblemLine>,
@@ -182,6 +182,8 @@ struct ImportPage {
     progress_value: i32,
     progress_max: i32,
     progress_words: String,
+    /// "51 come across. 10 are read and left out; the plan lists them."
+    progress_note: String,
     error: String,
     plan_rows: Vec<PlanRow>,
     plan_from: String,
@@ -227,6 +229,7 @@ impl ImportPage {
             progress_value: 0,
             progress_max: 0,
             progress_words: String::new(),
+            progress_note: String::new(),
             error: String::new(),
             plan_rows: Vec::new(),
             plan_from: String::new(),
@@ -463,9 +466,22 @@ fn here(name: String, exists: bool, what: &str) -> String {
     }
 }
 
-fn plan_rows(run: &RunView, labels: &Labels) -> (Vec<PlanRow>, String) {
+/// What the plan found: its rows, the size line, and (coming across, read in all).
+struct PlanView {
+    rows: Vec<PlanRow>,
+    size: String,
+    coming: i64,
+    listed: i64,
+}
+
+fn plan_rows(run: &RunView, labels: &Labels) -> PlanView {
     let Some(m) = run.mapping() else {
-        return (Vec::new(), String::new());
+        return PlanView {
+            rows: Vec::new(),
+            size: String::new(),
+            coming: 0,
+            listed: 0,
+        };
     };
     let counts = counts_of(run);
     let read = |k: &str| counts.get(k).map(|c| c.read).unwrap_or(0);
@@ -622,7 +638,23 @@ fn plan_rows(run: &RunView, labels: &Labels) -> (Vec<PlanRow>, String) {
         1 => size[0].clone(),
         k => format!("{} and {}", size[..k - 1].join(", "), size[k - 1]),
     };
-    (rows, size)
+    // Everything the import reads, against what comes across (what is left out is listed).
+    let listed: i64 = counts
+        .iter()
+        .filter(|(k, _)| !k.starts_with("index:") && k.as_str() != "structure")
+        .map(|(_, c)| c.read)
+        .sum();
+    let comes: i64 = counts
+        .iter()
+        .filter(|(k, _)| !k.starts_with("index:") && k.as_str() != "structure")
+        .map(|(_, c)| c.created + c.updated + c.unchanged)
+        .sum();
+    PlanView {
+        rows,
+        size,
+        coming: comes,
+        listed,
+    }
 }
 
 fn report_rows(run: &RunView) -> Vec<ReportRow> {
@@ -676,7 +708,10 @@ fn report_rows(run: &RunView) -> Vec<ReportRow> {
 
 fn line(p: import::ProblemRow) -> ProblemLine {
     ProblemLine {
-        message: if p.subject.is_empty() {
+        // The kind's line says what happens to tables; each row names its page.
+        message: if p.message.starts_with("A table becomes paragraphs") && !p.subject.is_empty() {
+            p.subject.clone()
+        } else if p.subject.is_empty() {
             p.message.clone()
         } else {
             format!("{}: {}", p.subject, p.message)
@@ -714,6 +749,36 @@ fn severity_groups(groups: Vec<import::ProblemGroup>) -> Vec<SeverityGroup> {
             _ => "warning",
         };
         let next = import::next_step(&g.kind);
+        let mut words = next.words.to_string();
+        let mut heading = next.heading;
+        let mut first = g.first;
+        if g.kind == "type" {
+            // Types that already exist need nothing: one line names them, no rows.
+            let (here, rest): (Vec<_>, Vec<_>) = first
+                .into_iter()
+                .partition(|r| r.message.contains("already exists here"));
+            let names: Vec<String> = here
+                .iter()
+                .filter_map(|r| r.message.split(" already exists here").next())
+                .map(str::to_string)
+                .collect();
+            if !names.is_empty() {
+                heading = "Content types already here";
+                let k = names.len();
+                let list = if k == 1 {
+                    names[0].clone()
+                } else {
+                    format!("{} and {}", names[..k - 1].join(", "), names[k - 1])
+                };
+                words = format!(
+                    "Nothing to do. {list} {} used as {} {}.",
+                    if k == 1 { "is" } else { "are" },
+                    if k == 1 { "it" } else { "they" },
+                    if k == 1 { "is" } else { "are" }
+                );
+            }
+            first = rest;
+        }
         let sev = out.iter_mut().find(|s| s.id == id).expect("listed above");
         sev.count += g.count;
         sev.kinds.push(KindGroup {
@@ -722,14 +787,13 @@ fn severity_groups(groups: Vec<import::ProblemGroup>) -> Vec<SeverityGroup> {
             } else {
                 String::new()
             },
-            heading: next.heading,
+            heading,
             count: g.count,
-            next: next.words,
+            next: words,
             next_label: next.label,
             next_href: next.href,
             // A row that only repeats its group's heading ("People" under People) drops it.
-            rows: g
-                .first
+            rows: first
                 .into_iter()
                 .map(|mut r| {
                     // A subject that only names the group again ("People") is dropped.
@@ -862,7 +926,20 @@ async fn page(
         st.plan.as_ref()
     };
     if let Some(pr) = plan_run {
-        (p.plan_rows, p.plan_size) = plan_rows(pr, &labels);
+        let pv = plan_rows(pr, &labels);
+        (p.plan_rows, p.plan_size) = (pv.rows, pv.size);
+        if active && run.mode == "import" && pv.listed > pv.coming {
+            p.progress_note = format!(
+                "{} come across. {} {} read and left out; the plan lists them.",
+                fmt::num(pv.coming),
+                fmt::num(pv.listed - pv.coming),
+                if pv.listed - pv.coming == 1 {
+                    "is"
+                } else {
+                    "are"
+                }
+            );
+        }
         p.plan_from = at_words(pr.finished_at.unwrap_or(pr.updated_at), now);
     }
     if run.mode == "import" {

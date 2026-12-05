@@ -2685,7 +2685,6 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
   .im-problem-text { flex: 1; }
   .im-problem-links { margin: 0; flex: none; }
 }
-.im-next .link { display: inline-flex; align-items: center; min-height: 44px; }
 @media (min-width: 48rem) { .im-problem .im-problem-text { max-width: none; } }
 /* C17 at 375: the run's buttons stack full width, the primary first. */
 @media (width < 48rem) {
@@ -2693,3 +2692,10 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
   .im-actions > form, .im-actions .btn { width: 100%; }
   .im-actions .btn { justify-content: center; }
 }
+/* wave 5d: next steps in the help style, the link kept with its sentence; 12px under Make a plan. */
+.im-next { font-size: var(--text-sm); color: var(--color-ink-2); }
+.im-next .im-next-link { display: inline; min-height: 0; white-space: nowrap; }
+.im-form .im-foot { margin-top: -12px; }
+.im-problem-links { gap: 8px 12px; }
+.im-progress-note { margin: -4px 0 0; }
+.im-note-h { display: inline-flex; align-items: center; gap: 8px; }
