@@ -3,7 +3,6 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Add an authenticator app{% endblock %}
 {% block main %}
-{% include "admin/account/css.html" %}
 <div class="au-col">
   {% call ui::header("Add an authenticator app", "smartphone") %}
   <p class="au-lead">Scan this code with your authenticator app. It adds {{ site.name }} to the app.</p>

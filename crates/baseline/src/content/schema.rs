@@ -60,6 +60,67 @@ pub struct ListOption {
     pub label: String,
 }
 
+/// How a number reads on the page: `85.00`, `$85.00` or `85%`.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberShow {
+    #[default]
+    Plain,
+    /// Dollars, with thousands separated. TODO(sites): the site's currency.
+    Money,
+    Percent,
+}
+
+impl NumberShow {
+    pub fn is_plain(&self) -> bool {
+        *self == NumberShow::Plain
+    }
+
+    pub fn parse(s: &str) -> NumberShow {
+        match s {
+            "money" => NumberShow::Money,
+            "percent" => NumberShow::Percent,
+            _ => NumberShow::Plain,
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            NumberShow::Plain => "plain",
+            NumberShow::Money => "money",
+            NumberShow::Percent => "percent",
+        }
+    }
+
+    /// `1284.5` with 2 decimals: `1284.50`, `$1,284.50`, `1284.50%`.
+    pub fn format(&self, n: f64, decimals: u8) -> String {
+        let plain = format!("{n:.prec$}", prec = usize::from(decimals));
+        match self {
+            NumberShow::Plain => plain,
+            NumberShow::Percent => format!("{plain}%"),
+            NumberShow::Money => {
+                let (sign, digits) = match plain.strip_prefix('-') {
+                    Some(d) => ("-", d),
+                    None => ("", plain.as_str()),
+                };
+                let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
+                let mut grouped = String::new();
+                for (i, c) in int.chars().enumerate() {
+                    if i > 0 && (int.len() - i).is_multiple_of(3) {
+                        grouped.push(',');
+                    }
+                    grouped.push(c);
+                }
+                if frac.is_empty() {
+                    format!("{sign}${grouped}")
+                } else {
+                    format!("{sign}${grouped}.{frac}")
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FieldKind {
@@ -83,6 +144,9 @@ pub enum FieldKind {
         /// Decimal places allowed; 0 means whole numbers.
         #[serde(default)]
         decimals: u8,
+        /// How visitors see it (S04 "Show on the page as").
+        #[serde(default, skip_serializing_if = "NumberShow::is_plain")]
+        show: NumberShow,
     },
     Boolean,
     /// `YYYY-MM-DD`, or an RFC 3339 timestamp when `with_time`.

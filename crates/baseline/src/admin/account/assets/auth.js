@@ -135,7 +135,14 @@
   if (webauthn) {
     for (const el of document.querySelectorAll("[data-needs-passkeys]")) el.hidden = false;
     for (const el of document.querySelectorAll("[data-no-passkeys]")) el.hidden = true;
+    // G01: with passkeys, the password form waits behind "Use a password instead".
+    for (const d of document.querySelectorAll("details.au-password:not([data-keep-open])")) d.open = false;
   }
+  // Opening it hides the button, so focus moves to the form's first field.
+  document.addEventListener("click", (e) => {
+    const s = e.target instanceof Element ? e.target.closest(".au-password > summary") : null;
+    if (s) setTimeout(() => s.parentElement.querySelector("input:not([type=hidden])")?.focus());
+  });
 
   document.addEventListener("click", (e) => {
     const t = e.target instanceof Element ? e.target : null;

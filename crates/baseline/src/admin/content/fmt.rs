@@ -139,6 +139,48 @@ pub fn status_label(status: &str) -> &'static str {
     }
 }
 
+/// The site's time zone (UTC if the name is unknown).
+pub fn tz(name: &str) -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::get(name).unwrap_or(jiff::tz::TimeZone::UTC)
+}
+
+/// "UTC", or "Toronto time (America/Toronto)": the zone, named for editors.
+pub fn tz_words(name: &str) -> String {
+    match name.rsplit_once('/') {
+        Some((_, city)) => format!("{} time ({name})", city.replace('_', " ")),
+        None => name.to_string(),
+    }
+}
+
+/// An instant as the wall-clock time in the zone.
+pub fn local(at: DateTime<Utc>, zone: &jiff::tz::TimeZone) -> chrono::NaiveDateTime {
+    let fallback = at.naive_utc();
+    let Ok(ts) = jiff::Timestamp::from_microsecond(at.timestamp_micros()) else {
+        return fallback;
+    };
+    let dt = zone.to_datetime(ts);
+    chrono::NaiveDate::from_ymd_opt(i32::from(dt.year()), dt.month() as u32, dt.day() as u32)
+        .and_then(|d| d.and_hms_opt(dt.hour() as u32, dt.minute() as u32, dt.second() as u32))
+        .unwrap_or(fallback)
+}
+
+/// A wall-clock time in the zone as an instant (the earlier one when clocks go back; a time
+/// skipped when clocks go forward moves forward by the gap).
+pub fn from_local(n: chrono::NaiveDateTime, zone: &jiff::tz::TimeZone) -> Option<DateTime<Utc>> {
+    let dt = jiff::civil::DateTime::new(
+        i16::try_from(n.year()).ok()?,
+        i8::try_from(n.month()).ok()?,
+        i8::try_from(n.day()).ok()?,
+        i8::try_from(n.hour()).ok()?,
+        i8::try_from(n.minute()).ok()?,
+        i8::try_from(n.second()).ok()?,
+        0,
+    )
+    .ok()?;
+    let ts = zone.to_timestamp(dt).ok()?;
+    DateTime::from_timestamp_micros(ts.as_microsecond())
+}
+
 /// Percent-encodes a query value.
 pub fn q(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -176,5 +218,16 @@ mod tests {
         assert_eq!(when(now, now), "Today, 2:00 pm");
         assert_eq!(status_kind("in_review"), "in-review");
         assert_eq!(q("a b/é"), "a%20b%2F%C3%A9");
+        let toronto = tz("America/Toronto");
+        let noon = Utc.with_ymd_and_hms(2026, 12, 4, 17, 0, 0).unwrap();
+        let wall = local(noon, &toronto);
+        assert_eq!(wall.to_string(), "2026-12-04 12:00:00");
+        assert_eq!(from_local(wall, &toronto), Some(noon));
+        assert_eq!(
+            tz_words("America/Toronto"),
+            "Toronto time (America/Toronto)"
+        );
+        assert_eq!(tz_words("UTC"), "UTC");
+        assert_eq!(local(noon, &tz("Nowhere/Else")), noon.naive_utc());
     }
 }

@@ -2,7 +2,6 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Sections{% endblock %}
 {% block main %}
-{% include "admin/structure/_style.html" %}
 {% call ui::header_open("Sections", "network") %}
   {% call ui::btn("New section", icon = "plus", href = "/admin/structure/sections/new") %}
 {% call ui::header_close() %}

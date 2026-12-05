@@ -148,7 +148,6 @@ pub struct Shown {
     pub title: String,
     pub message: String,
     pub fix: String,
-    pub error: bool,
 }
 
 impl From<&Issue> for Shown {
@@ -157,7 +156,6 @@ impl From<&Issue> for Shown {
             title: i.title.clone(),
             message: i.message.clone(),
             fix: i.fix.clone(),
-            error: i.severity == Severity::Error,
         }
     }
 }
@@ -249,7 +247,10 @@ pub struct Group {
     pub sub: String,
     pub count_text: String,
     pub rows: Vec<GroupRow>,
-    pub more: i64,
+    /// "26–50 of 3,227 pages", when the group has more pages than one screen.
+    pub range: String,
+    pub prev_href: String,
+    pub next_href: String,
     /// Opens this group (its pages load only when open).
     pub href: String,
     pub open: bool,
@@ -274,7 +275,7 @@ struct ChecksPage {
     running: bool,
 }
 
-/// Pages shown in the open group before "and N more".
+/// Pages shown in the open group at a time.
 const PER_GROUP: i64 = 25;
 
 /// R04: accessibility problems across published pages, grouped by what is wrong. Three
@@ -286,10 +287,18 @@ pub async fn report(
     axum::extract::RawQuery(q): axum::extract::RawQuery,
 ) -> AdminResult<Response> {
     me.actor.require(crate::auth::permissions::CONTENT_VIEW)?;
-    let wanted = super::form::pairs(q.as_deref().unwrap_or(""))
-        .into_iter()
+    let pairs = super::form::pairs(q.as_deref().unwrap_or(""));
+    let wanted = pairs
+        .iter()
         .find(|(k, _)| k == "rule")
-        .map(|(_, v)| v);
+        .map(|(_, v)| v.clone());
+    // The open group's pages, 25 at a time (`from` is the offset).
+    let from: i64 = pairs
+        .iter()
+        .find(|(k, _)| k == "from")
+        .and_then(|(_, v)| v.parse().ok())
+        .unwrap_or(0)
+        .clamp(0, 1_000_000);
     let summary_sql = format!(
         "SELECT count(*) FILTER (WHERE c.problems > 0),
                 coalesce(sum(c.problems), 0)::bigint,
@@ -298,7 +307,7 @@ pub async fn report(
                   WHERE published_revision_id IS NOT NULL AND trashed_at IS NULL)
          {LIVE}"
     );
-    let groups_sql = "SELECT a.rule, count(*) AS n FROM a11y_issue a
+    let groups_sql = "SELECT a.rule, count(*) AS n, count(DISTINCT a.item_id) FROM a11y_issue a
            JOIN a11y_page_check c ON c.item_id = a.item_id
           WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
           GROUP BY a.rule ORDER BY n DESC, a.rule";
@@ -314,14 +323,16 @@ pub async fn report(
         },
         async {
             Ok::<_, AdminError>(
-                crate::timing::db(sqlx::query_as::<_, (String, i64)>(groups_sql).fetch_all(&s.db))
-                    .await?,
+                crate::timing::db(
+                    sqlx::query_as::<_, (String, i64, i64)>(groups_sql).fetch_all(&s.db),
+                )
+                .await?,
             )
         },
     )?;
     let open = wanted
-        .filter(|w| counts.iter().any(|(r, _)| r == w))
-        .or_else(|| counts.first().map(|(r, _)| r.clone()));
+        .filter(|w| counts.iter().any(|(r, _, _)| r == w))
+        .or_else(|| counts.first().map(|(r, _, _)| r.clone()));
     let rows: Vec<(Uuid, String, String, i64)> = match &open {
         Some(rule) => {
             crate::timing::db(
@@ -332,10 +343,11 @@ pub async fn report(
                        JOIN content_item i ON i.id = c.item_id
                       WHERE a.rule = $1
                         AND c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
-                      GROUP BY i.id, i.title ORDER BY i.title, i.id LIMIT $2",
+                      GROUP BY i.id, i.title ORDER BY i.title, i.id LIMIT $2 OFFSET $3",
                 )
                 .bind(rule)
                 .bind(PER_GROUP)
+                .bind(from)
                 .fetch_all(&s.db),
             )
             .await?
@@ -351,7 +363,7 @@ pub async fn report(
         .collect();
     let groups: Vec<Group> = counts
         .into_iter()
-        .map(|(rule, count)| {
+        .map(|(rule, count, page_count)| {
             let meta = rules.get(&rule);
             let title = match rule.as_str() {
                 "reading-level" => "Reading level above the target".to_string(),
@@ -390,15 +402,37 @@ pub async fn report(
             } else {
                 Vec::new()
             };
+            let at = |n: i64| {
+                format!(
+                    "/admin/reports/accessibility?rule={}&from={n}#r-{rule}",
+                    fmt::q(&rule)
+                )
+            };
+            let paged = is_open && page_count > PER_GROUP;
             Group {
                 href: format!(
                     "/admin/reports/accessibility?rule={}#r-{rule}",
                     fmt::q(&rule)
                 ),
-                more: if is_open {
-                    (count - shown.len() as i64).max(0)
+                range: if paged && !shown.is_empty() {
+                    format!(
+                        "{}–{} of {} pages",
+                        fmt::num(from + 1),
+                        fmt::num(from + shown.len() as i64),
+                        fmt::num(page_count)
+                    )
                 } else {
-                    0
+                    String::new()
+                },
+                prev_href: if paged && from > 0 {
+                    at((from - PER_GROUP).max(0))
+                } else {
+                    String::new()
+                },
+                next_href: if paged && from + PER_GROUP < page_count {
+                    at(from + PER_GROUP)
+                } else {
+                    String::new()
                 },
                 count_text: fmt::num(count),
                 rows: shown,

@@ -3,21 +3,20 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Install Baseline: database and checks{% endblock %}
 {% block main %}
-{% include "admin/account/css.html" %}
 <div class="au-col">
   {% call ui::header("Install Baseline", "database") %}
   {% include "admin/install/stepper.html" %}
   <div class="db-grid">
-    <div class="fld"><label class="lbl" for="db-host"><span class="lbl-text">Host</span></label><input class="inp inp-mono" id="db-host" value="{{ db.host }}" readonly aria-describedby="db-help"></div>
-    <div class="fld"><label class="lbl" for="db-port"><span class="lbl-text">Port</span></label><input class="inp inp-mono" id="db-port" value="{{ db.port }}" readonly aria-describedby="db-help"></div>
-    <div class="fld"><label class="lbl" for="db-name"><span class="lbl-text">Database name</span></label><input class="inp inp-mono" id="db-name" value="{{ db.name }}" readonly aria-describedby="db-help"></div>
-    <div class="fld"><label class="lbl" for="db-user"><span class="lbl-text">User</span></label><input class="inp inp-mono" id="db-user" value="{{ db.user }}" readonly aria-describedby="db-help"></div>
+    <div class="fld"><label class="lbl" for="db-host"><span class="lbl-text">Host</span></label><textarea class="area area-fit area-ro inp-mono" id="db-host" rows="1" readonly aria-describedby="db-help">{{ db.host }}</textarea></div>
+    <div class="fld"><label class="lbl" for="db-port"><span class="lbl-text">Port</span></label><textarea class="area area-fit area-ro inp-mono" id="db-port" rows="1" readonly aria-describedby="db-help">{{ db.port }}</textarea></div>
+    <div class="fld"><label class="lbl" for="db-name"><span class="lbl-text">Database name</span></label><textarea class="area area-fit area-ro inp-mono" id="db-name" rows="1" readonly aria-describedby="db-help">{{ db.name }}</textarea></div>
+    <div class="fld"><label class="lbl" for="db-user"><span class="lbl-text">User</span></label><textarea class="area area-fit area-ro inp-mono" id="db-user" rows="1" readonly aria-describedby="db-help">{{ db.user }}</textarea></div>
     <div class="fld full"><label class="lbl" for="db-password"><span class="lbl-text">Password</span></label><input class="inp inp-mono" id="db-password" type="password" value="{% if db.has_password %}not-shown-here{% endif %}" readonly aria-describedby="db-help"></div>
     <p class="au-muted full" id="db-help">Baseline reads these from DATABASE_URL when it starts. To use another database, change DATABASE_URL and restart.</p>
   </div>
   <section class="au-stack" aria-labelledby="checks-title">
     <h2 class="au-panel-title" id="checks-title">Checks</h2>
-    <ul class="checks">
+    <ul class="au-checks">
       {%- for c in checks %}
       <li><span class="mark {{ baseline_ui::mark_class(c.kind) }}" aria-hidden="true"></span><span class="c-text"><span class="sr-only">{% if c.kind == "passed" %}Passed: {% else if c.kind == "warning" %}Warning: {% else %}Failed: {% endif %}</span>{{ c.text }}</span>{% if !c.fix.is_empty() %}<span class="c-fix">{{ c.fix }}</span>{% endif %}</li>
       {%- endfor %}
