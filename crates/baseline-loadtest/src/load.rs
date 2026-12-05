@@ -1,0 +1,436 @@
+//! The origin load test: every registered route, one at a time, at a fixed
+//! concurrency; fails if any route's p99 server time (`Server-Timing: app`)
+//! is over budget, or any request errors.
+use crate::args::Args;
+use crate::client::{self, Conn, Server, parse_server_timing};
+use crate::stats::{Summary, summarise};
+use anyhow::Context;
+use bytes::Bytes;
+use http_body_util::Full;
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+
+/// One entry of `baseline routes` (see `baseline::manifest::Route`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct RouteSpec {
+    pub method: String,
+    pub path: String,
+    pub sample_path: String,
+    #[serde(default)]
+    pub body: Option<BodySpec>,
+    pub auth: String,
+    pub kind: String,
+    pub load_test: bool,
+    pub expect_status: u16,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct BodySpec {
+    pub content_type: String,
+    pub data: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub concurrency: usize,
+    pub warmup: Duration,
+    pub duration: Duration,
+    pub budget_ms: f64,
+    pub cookie: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RouteResult {
+    pub method: String,
+    pub path: String,
+    pub sample_path: String,
+    /// pass, fail or skip
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub requests: usize,
+    pub rps: f64,
+    pub errors: usize,
+    /// Round trip seen by the client, including the body.
+    pub client_ms: Summary,
+    /// `Server-Timing: app`: the number the budget applies to.
+    pub server_ms: Summary,
+    pub db_ms: Summary,
+    pub tpl_ms: Summary,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub pass: bool,
+    pub budget_ms: f64,
+    pub concurrency: usize,
+    pub warmup_s: f64,
+    pub duration_s: f64,
+    pub routes: Vec<RouteResult>,
+}
+
+const KNOWN: &[&str] = &[
+    "bin",
+    "manifest",
+    "base-url",
+    "database-url",
+    "concurrency",
+    "duration",
+    "warmup",
+    "budget-ms",
+    "route",
+    "cookie",
+    "json",
+    "format",
+];
+
+pub async fn main(argv: impl Iterator<Item = String>) -> anyhow::Result<i32> {
+    let args = Args::parse(argv, &[])?;
+    args.only(KNOWN)?;
+    let bin = args
+        .str("bin")
+        .unwrap_or("target/release/baseline")
+        .to_owned();
+    let opts = Options {
+        concurrency: args.get("concurrency", 8usize)?.max(1),
+        warmup: Duration::from_secs_f64(args.get("warmup", 1.0)?),
+        duration: Duration::from_secs_f64(args.get("duration", 3.0)?),
+        budget_ms: args.get("budget-ms", 15.0)?,
+        cookie: args.str_or_env("cookie", "BASELINE_SESSION_COOKIE"),
+    };
+    let format = args.str("format").unwrap_or("table");
+
+    let manifest_json = match args.str("manifest") {
+        Some(path) => std::fs::read_to_string(path).with_context(|| format!("read {path}"))?,
+        None => {
+            let out = std::process::Command::new(&bin)
+                .arg("routes")
+                .output()
+                .with_context(|| format!("run `{bin} routes`"))?;
+            anyhow::ensure!(out.status.success(), "`{bin} routes` failed");
+            String::from_utf8(out.stdout)?
+        }
+    };
+    let mut routes: Vec<RouteSpec> =
+        serde_json::from_str(&manifest_json).context("parse route manifest")?;
+    if let Some(filter) = args.str("route") {
+        routes.retain(|r| r.path.contains(filter));
+    }
+    anyhow::ensure!(!routes.is_empty(), "no routes to test");
+
+    // Keep `_server` alive for the whole run; dropping it stops the binary.
+    let (_server, authority) = match args.str("base-url") {
+        Some(url) => {
+            let authority = client::authority(url)?;
+            client::wait_ready(&authority, Duration::from_secs(60), None).await?;
+            (None, authority)
+        }
+        None => {
+            let db = args
+                .str_or_env("database-url", "DATABASE_URL")
+                .context("--database-url or DATABASE_URL is needed to start the server")?;
+            let server = Server::start(&bin, &db).await?;
+            let authority = server.authority.clone();
+            (Some(server), authority)
+        }
+    };
+
+    eprintln!(
+        "load test: {} routes on {authority}, {} connections, {:?} warmup + {:?} each, budget p99 {}ms",
+        routes.len(),
+        opts.concurrency,
+        opts.warmup,
+        opts.duration,
+        opts.budget_ms
+    );
+    let mut results = Vec::with_capacity(routes.len());
+    for route in &routes {
+        let r = drive(&authority, route, &opts).await;
+        eprintln!(
+            "  {:<4} {:<40} {} (server p99 {:.3}ms)",
+            r.method, r.path, r.status, r.server_ms.p99
+        );
+        results.push(r);
+    }
+    let report = Report {
+        pass: results.iter().all(|r| r.status != "fail"),
+        budget_ms: opts.budget_ms,
+        concurrency: opts.concurrency,
+        warmup_s: opts.warmup.as_secs_f64(),
+        duration_s: opts.duration.as_secs_f64(),
+        routes: results,
+    };
+    let json = serde_json::to_string_pretty(&report)?;
+    if let Some(path) = args.str("json") {
+        std::fs::write(path, &json).with_context(|| format!("write {path}"))?;
+    }
+    match format {
+        "json" => println!("{json}"),
+        _ => print!("{}", table(&report)),
+    }
+    Ok(if report.pass { 0 } else { 1 })
+}
+
+struct Sample {
+    client_us: u32,
+    app_us: u32,
+    db_us: u32,
+    tpl_us: u32,
+}
+
+#[derive(Default)]
+struct WorkerOut {
+    samples: Vec<Sample>,
+    errors: usize,
+    first_error: Option<String>,
+}
+
+fn request(
+    authority: &str,
+    route: &RouteSpec,
+    body: &Bytes,
+    cookie: Option<&str>,
+) -> anyhow::Result<hyper::Request<Full<Bytes>>> {
+    let mut b = hyper::Request::builder()
+        .method(route.method.as_str())
+        .uri(&route.sample_path)
+        .header("host", authority)
+        .header("accept", "*/*");
+    if let Some(c) = cookie {
+        b = b.header("cookie", c);
+    }
+    if let Some(spec) = &route.body {
+        b = b.header("content-type", &spec.content_type);
+    }
+    Ok(b.body(Full::new(body.clone()))?)
+}
+
+fn us(ms: Option<f64>) -> u32 {
+    ms.map(|v| (v * 1000.0).round() as u32).unwrap_or(0)
+}
+
+async fn worker(
+    authority: String,
+    route: RouteSpec,
+    cookie: Option<String>,
+    measure_from: Instant,
+    end: Instant,
+) -> WorkerOut {
+    let mut out = WorkerOut::default();
+    let body = Bytes::from(
+        route
+            .body
+            .as_ref()
+            .map(|b| b.data.clone())
+            .unwrap_or_default(),
+    );
+    let fail = |out: &mut WorkerOut, msg: String| {
+        out.errors += 1;
+        out.first_error.get_or_insert(msg);
+    };
+    let mut conn = None;
+    while Instant::now() < end {
+        if conn.is_none() {
+            match Conn::open(&authority).await {
+                Ok(c) => conn = Some(c),
+                Err(e) => {
+                    fail(&mut out, format!("{e:#}"));
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            }
+        }
+        let req = match request(&authority, &route, &body, cookie.as_deref()) {
+            Ok(r) => r,
+            Err(e) => {
+                fail(&mut out, format!("{e:#}"));
+                return out;
+            }
+        };
+        let sent_at = Instant::now();
+        let answer = conn.as_mut().expect("connected").send(req).await;
+        let measured = sent_at >= measure_from;
+        match answer {
+            Err(e) => {
+                conn = None;
+                if measured {
+                    fail(&mut out, format!("{e:#}"));
+                }
+            }
+            Ok(a) if a.status != route.expect_status => {
+                if measured {
+                    fail(
+                        &mut out,
+                        format!("status {} (expected {})", a.status, route.expect_status),
+                    );
+                }
+            }
+            Ok(a) => {
+                let Some(st) = a.server_timing.as_deref() else {
+                    fail(&mut out, "no Server-Timing header".into());
+                    continue;
+                };
+                let t = parse_server_timing(st);
+                if t.app.is_none() {
+                    fail(&mut out, format!("no app;dur in Server-Timing {st:?}"));
+                    continue;
+                }
+                if measured {
+                    out.samples.push(Sample {
+                        client_us: a.elapsed.as_micros().min(u32::MAX as u128) as u32,
+                        app_us: us(t.app),
+                        db_us: us(t.db),
+                        tpl_us: us(t.tpl),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+pub async fn drive(authority: &str, route: &RouteSpec, opts: &Options) -> RouteResult {
+    let mut result = RouteResult {
+        method: route.method.clone(),
+        path: route.path.clone(),
+        sample_path: route.sample_path.clone(),
+        status: "pass",
+        reason: None,
+        requests: 0,
+        rps: 0.0,
+        errors: 0,
+        client_ms: Summary::default(),
+        server_ms: Summary::default(),
+        db_ms: Summary::default(),
+        tpl_ms: Summary::default(),
+    };
+    if !route.load_test {
+        result.status = "skip";
+        result.reason = Some("load_test: false in the manifest".into());
+        return result;
+    }
+    if route.auth != "public" && opts.cookie.is_none() {
+        result.status = "fail";
+        result.reason = Some(format!(
+            "needs a {} session: pass --cookie or set BASELINE_SESSION_COOKIE",
+            route.auth
+        ));
+        return result;
+    }
+    let measure_from = Instant::now() + opts.warmup;
+    let end = measure_from + opts.duration;
+    let tasks: Vec<_> = (0..opts.concurrency)
+        .map(|_| {
+            tokio::spawn(worker(
+                authority.to_owned(),
+                route.clone(),
+                if route.auth == "public" {
+                    None
+                } else {
+                    opts.cookie.clone()
+                },
+                measure_from,
+                end,
+            ))
+        })
+        .collect();
+    let mut samples = Vec::new();
+    let mut first_error = None;
+    for t in tasks {
+        match t.await {
+            Ok(mut w) => {
+                samples.append(&mut w.samples);
+                result.errors += w.errors;
+                if first_error.is_none() {
+                    first_error = w.first_error;
+                }
+            }
+            Err(e) => {
+                result.errors += 1;
+                first_error.get_or_insert(e.to_string());
+            }
+        }
+    }
+    result.requests = samples.len();
+    result.rps = (samples.len() as f64 / opts.duration.as_secs_f64()).round();
+    let col = |f: fn(&Sample) -> u32| summarise(&mut samples.iter().map(f).collect::<Vec<_>>());
+    result.client_ms = col(|s| s.client_us);
+    result.server_ms = col(|s| s.app_us);
+    result.db_ms = col(|s| s.db_us);
+    result.tpl_ms = col(|s| s.tpl_us);
+
+    let mut reasons = Vec::new();
+    if result.requests == 0 {
+        reasons.push("no successful requests".to_owned());
+    }
+    if result.errors > 0 {
+        reasons.push(format!(
+            "{} errors, first: {}",
+            result.errors,
+            first_error.unwrap_or_default()
+        ));
+    }
+    if result.server_ms.p99 > opts.budget_ms {
+        reasons.push(format!(
+            "server p99 {:.3}ms is over the {}ms budget",
+            result.server_ms.p99, opts.budget_ms
+        ));
+    }
+    if !reasons.is_empty() {
+        result.status = "fail";
+        result.reason = Some(reasons.join("; "));
+    }
+    result
+}
+
+pub fn table(report: &Report) -> String {
+    use std::fmt::Write;
+    let width = report
+        .routes
+        .iter()
+        .map(|r| r.method.len() + 1 + r.path.len())
+        .max()
+        .unwrap_or(5)
+        .clamp(5, 60);
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "{:<width$}  {:>8} {:>7}  {:>23}  {:>23}  {:>7} {:>7}  RESULT",
+        "ROUTE",
+        "REQS",
+        "RPS",
+        "CLIENT p50/p95/p99 ms",
+        "SERVER p50/p95/p99 ms",
+        "DB p99",
+        "TPL p99"
+    );
+    for r in &report.routes {
+        let name = format!("{} {}", r.method, r.path);
+        let trio = |m: &Summary| format!("{:.3}/{:.3}/{:.3}", m.p50, m.p95, m.p99);
+        let _ = writeln!(
+            s,
+            "{:<width$}  {:>8} {:>7}  {:>23}  {:>23}  {:>7.3} {:>7.3}  {}",
+            name,
+            r.requests,
+            r.rps,
+            trio(&r.client_ms),
+            trio(&r.server_ms),
+            r.db_ms.p99,
+            r.tpl_ms.p99,
+            r.status.to_uppercase()
+        );
+        if let Some(reason) = &r.reason {
+            let _ = writeln!(s, "{:<width$}    ↳ {reason}", "");
+        }
+    }
+    let failed = report.routes.iter().filter(|r| r.status == "fail").count();
+    let _ = writeln!(
+        s,
+        "\n{} routes, {} failed. Budget: server p99 ≤ {}ms per route. {}",
+        report.routes.len(),
+        failed,
+        report.budget_ms,
+        if report.pass { "PASS" } else { "FAIL" }
+    );
+    s
+}

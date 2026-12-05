@@ -1,0 +1,23 @@
+[package]
+name = "baseline-loadtest"
+description = "Baseline's origin load test (15ms p99 gate) and reference-site seed generator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+baseline = { path = "../baseline" }
+tokio = { workspace = true, features = ["net", "process", "io-util"] }
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+anyhow.workspace = true
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
