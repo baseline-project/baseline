@@ -10,7 +10,7 @@ use super::{
 };
 use crate::AppState;
 use crate::admin::structure::{Errors, Form, PageResult, Query};
-use crate::listings::{self as svc, Context, Filters, Listing, Rule, Status};
+use crate::listings::{self as svc, Context, Filters, Listing, Relative, Rule, Status};
 use crate::manifest::{Route, Routes};
 use askama::Template;
 use axum::extract::{Path, State};
@@ -160,13 +160,17 @@ fn draft_of(l: Listing) -> Draft {
         .iter()
         .map(|r| {
             (
-                r.kind().to_owned(),
+                match r {
+                    Rule::DateField { field, .. } => format!("date_field:{field}"),
+                    other => other.kind().to_owned(),
+                },
                 match r {
                     Rule::Term { term } => term.to_string(),
                     Rule::Author { author } => author.to_string(),
                     Rule::PublishedAfter { date } | Rule::PublishedBefore { date } => {
                         date.to_string()
                     }
+                    Rule::DateField { when, .. } => when.key().to_owned(),
                 },
             )
         })
@@ -211,6 +215,8 @@ fn parse(f: &Form, machine_name: &str, errors: &mut Vec<(String, String)>) -> Dr
             let k = f.get("new_rule");
             if ["term", "author", "published_after", "published_before"].contains(&k) {
                 rules.push((k.to_owned(), String::new()));
+            } else if k.starts_with("date_field:") {
+                rules.push((k.to_owned(), Relative::TodayOrLater.key().to_owned()));
             }
         }
         "add_field" => {
@@ -241,7 +247,12 @@ fn parse(f: &Form, machine_name: &str, errors: &mut Vec<(String, String)>) -> Dr
                 .map(|author| Rule::Author { author }),
             "published_after" => date(v).map(|date| Rule::PublishedAfter { date }),
             "published_before" => date(v).map(|date| Rule::PublishedBefore { date }),
-            _ => None,
+            other => other.strip_prefix("date_field:").and_then(|field| {
+                Relative::parse(v).map(|when| Rule::DateField {
+                    field: field.to_owned(),
+                    when,
+                })
+            }),
         };
         match rule {
             Some(r) => typed.push(r),
@@ -266,11 +277,7 @@ fn parse(f: &Form, machine_name: &str, errors: &mut Vec<(String, String)>) -> Dr
             label: f.get("label").trim().to_owned(),
             content_type: (!ty.is_empty()).then(|| ty.to_owned()),
             filters: Filters {
-                status: if f.get("status") == "any" {
-                    Status::Any
-                } else {
-                    Status::Published
-                },
+                status: status_of(f),
                 rules: typed,
             },
             sort: f.get("sort").to_owned(),
@@ -282,15 +289,31 @@ fn parse(f: &Form, machine_name: &str, errors: &mut Vec<(String, String)>) -> Dr
     }
 }
 
+/// The status rule: shown only while it is "Published". Removing it means any status (drafts
+/// too, in previews and for agents); New rule › Status adds it back.
+fn status_of(f: &Form) -> Status {
+    if f.has("remove_status") {
+        Status::Any
+    } else if f.get("then") == "add_rule" && f.get("new_rule") == "status" {
+        Status::Published
+    } else if f.get("status") == "published" {
+        Status::Published
+    } else {
+        Status::Any
+    }
+}
+
 struct RuleRow {
     index: usize,
     id: String,
-    subject: &'static str,
+    subject: String,
     verb: &'static str,
     kind: String,
     /// "select" or "date"
     widget: &'static str,
     options: Vec<Choice>,
+    /// Options in labelled groups, after `options` (terms, by vocabulary).
+    groups: Vec<(String, Vec<Choice>)>,
     value: String,
     error: String,
 }
@@ -320,6 +343,7 @@ struct BuilderPage {
     types: Vec<Choice>,
     show_help: String,
     statuses: Vec<Choice>,
+    status_published: bool,
     rules: Vec<RuleRow>,
     new_rules: Vec<Choice>,
     sorts: Vec<Choice>,
@@ -433,19 +457,30 @@ async fn render(
         .iter()
         .enumerate()
         .map(|(i, (k, v))| {
+            let mut groups: Vec<(String, Vec<Choice>)> = Vec::new();
             let (subject, verb, widget, options) = match k.as_str() {
                 "term" => {
-                    let mut o = vec![Choice::new("", "Choose a term", "", v.is_empty())];
+                    // The vocabulary goes in the label and the option groups, so the select
+                    // holds only the term's name and fits a phone.
+                    let o = vec![Choice::new("", "Choose a term", "", v.is_empty())];
+                    let mut subject = "Term".to_owned();
                     for (vocab, t) in &terms {
                         let id = t.term.id.to_string();
-                        o.push(Choice::new(
+                        if &id == v {
+                            subject = vocab.clone();
+                        }
+                        let c = Choice::new(
                             &id,
-                            &format!("{vocab}: {}{}", "– ".repeat(t.depth), t.term.name),
+                            &format!("{}{}", "– ".repeat(t.depth), t.term.name),
                             "",
                             &id == v,
-                        ));
+                        );
+                        match groups.last_mut() {
+                            Some((g, list)) if g == vocab => list.push(c),
+                            _ => groups.push((vocab.clone(), vec![c])),
+                        }
                     }
-                    ("Term", "is", "select", o)
+                    (subject, "is", "select", o)
                 }
                 "author" => {
                     let mut o = vec![Choice::new("", "Choose a person", "", v.is_empty())];
@@ -453,10 +488,23 @@ async fn render(
                         let id = id.to_string();
                         o.push(Choice::new(&id, name, "", &id == v));
                     }
-                    ("Author", "is", "select", o)
+                    ("Author".to_owned(), "is", "select", o)
                 }
-                "published_after" => ("Published", "on or after", "date", Vec::new()),
-                _ => ("Published", "before", "date", Vec::new()),
+                "published_after" => ("Published".to_owned(), "on or after", "date", Vec::new()),
+                "published_before" => ("Published".to_owned(), "before", "date", Vec::new()),
+                other => {
+                    let field = other.strip_prefix("date_field:").unwrap_or(other);
+                    let o = Relative::ALL
+                        .iter()
+                        .map(|r| Choice::new(r.key(), r.label(), "", r.key() == v))
+                        .collect();
+                    (
+                        ctx.field_label(ty, &format!("f:{field}")),
+                        "is",
+                        "select",
+                        o,
+                    )
+                }
             };
             RuleRow {
                 index: i,
@@ -466,21 +514,53 @@ async fn render(
                 kind: k.clone(),
                 widget,
                 options,
+                groups,
                 value: v.clone(),
                 error: errors.get(&format!("rule{i}")),
             }
         })
         .collect();
-    let new_rules = vec![
+    let dates = ctx.date_fields(ty);
+    let mut new_rules = vec![
         Choice::new("term", "Term is…", "", true),
         Choice::new("author", "Author is…", "", false),
-        Choice::new("published_after", "Published on or after…", "", false),
-        Choice::new("published_before", "Published before…", "", false),
     ];
-    let sorts = svc::SORTS
+    for (name, label) in &dates {
+        new_rules.push(Choice::new(
+            &format!("date_field:{name}"),
+            &format!("{label} is today or later, or before today…"),
+            "",
+            false,
+        ));
+    }
+    new_rules.push(Choice::new(
+        "published_after",
+        "Published on or after…",
+        "",
+        false,
+    ));
+    new_rules.push(Choice::new(
+        "published_before",
+        "Published before…",
+        "",
+        false,
+    ));
+    if l.filters.status == Status::Any {
+        new_rules.push(Choice::new("status", "Status is published", "", false));
+    }
+    let mut sorts: Vec<Choice> = svc::SORTS
         .iter()
         .map(|(k, lb)| Choice::new(k, lb, "", *k == l.sort))
         .collect();
+    for (name, label) in &dates {
+        for (key, how) in [
+            (format!("f:{name}"), "soonest first"),
+            (format!("f:{name}:desc"), "latest first"),
+        ] {
+            let selected = key == l.sort;
+            sorts.push(Choice::new(&key, &format!("{label}, {how}"), "", selected));
+        }
+    }
     let choices = ctx.field_choices(ty);
     let fields = l
         .fields
@@ -573,6 +653,7 @@ async fn render(
                 ),
                 Choice::new("any", "Any status", "", l.filters.status == Status::Any),
             ],
+            status_published: l.filters.status == Status::Published,
             rules,
             new_rules,
             sorts,

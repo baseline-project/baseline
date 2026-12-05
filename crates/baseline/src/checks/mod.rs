@@ -60,6 +60,11 @@ pub const TASKS: &[Task] = &[
         when: When::Every(Duration::from_secs(300)),
     },
     Task {
+        name: "listings.new_day",
+        job: crate::listings::NEW_DAY_JOB,
+        when: When::Daily(0, 0),
+    },
+    Task {
         name: "links.check",
         job: links::JOB_ALL,
         when: When::Daily(2, 0),
@@ -181,6 +186,7 @@ pub fn handlers(h: Handlers, config: &crate::Config) -> Handlers {
     let h = links::handlers(h);
     let h = pdf::handlers(h);
     let h = axe::handlers(h, config);
+    let h = crate::listings::handlers(h);
     retention::handlers(h)
 }
 

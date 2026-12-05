@@ -22,23 +22,32 @@
   {% call ui::panel_close() %}
   {% call ui::panel_open("Only where") %}
     <p class="help">Every rule must be true for an item to appear. A term includes the terms under it. Visitors only ever see published items.</p>
+    {#- Status shows only while it narrows something: "Any" is the absence of the rule. #}
+    {%- if status_published %}
     <div class="sb-rule">
       <span class="sb-rule-text"><label for="status"><b>Status</b> is</label>
         <select class="sel" id="status" name="status">{% for o in statuses %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
       </span>
+      <button class="sb-linkbtn sb-danger-link" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_status" value="1">Remove<span class="sr-only"> the status rule</span></button>
     </div>
+    {%- endif %}
     {%- for r in rules %}
+    {%- if status_published || !loop.first %}
     <p class="sb-and">and</p>
+    {%- endif %}
     <div class="sb-rule">
       <input type="hidden" name="rule_kind" value="{{ r.kind }}">
       <span class="sb-rule-text"><label for="{{ r.id }}"><b>{{ r.subject }}</b> {{ r.verb }}</label>
         {%- if r.widget == "date" %}
         <input class="inp" type="date" id="{{ r.id }}" name="rule_value" value="{{ r.value }}"{% if !r.error.is_empty() %} aria-invalid="true" aria-describedby="{{ r.id }}-error"{% endif %}>
         {%- else %}
-        <select class="sel" id="{{ r.id }}" name="rule_value"{% if !r.error.is_empty() %} aria-invalid="true" aria-describedby="{{ r.id }}-error"{% endif %}>{% for o in r.options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+        <select class="sel" id="{{ r.id }}" name="rule_value"{% if !r.error.is_empty() %} aria-invalid="true" aria-describedby="{{ r.id }}-error"{% endif %}>
+          {%- for o in r.options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+          {%- for (group, opts) in r.groups %}<optgroup label="{{ group }}">{% for o in opts %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</optgroup>{% endfor %}
+        </select>
         {%- endif %}
       </span>
-      <button class="sb-linkbtn" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_rule" value="{{ r.index }}">Remove<span class="sr-only"> the {{ r.subject|lower }} rule</span></button>
+      <button class="sb-linkbtn sb-danger-link" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_rule" value="{{ r.index }}">Remove<span class="sr-only"> the {{ r.subject|lower }} rule</span></button>
       {%- if !r.error.is_empty() %}<p class="fld-error" id="{{ r.id }}-error" style="flex-basis:100%"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ r.error }}</p>{% endif %}
     </div>
     {%- endfor %}
@@ -62,7 +71,7 @@
         <input type="hidden" name="field" value="{{ f.key }}">
         <select class="sel" name="field_pos" aria-label="Position of {{ f.label }}">{% for o in f.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
         <span class="sb-field-name">{{ f.label }}</span>
-        <button class="sb-linkbtn" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_field" value="{{ f.index }}">Remove<span class="sr-only"> {{ f.label }}</span></button>
+        <button class="sb-linkbtn sb-danger-link" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_field" value="{{ f.index }}">Remove<span class="sr-only"> {{ f.label }}</span></button>
       </li>
       {%- endfor %}
     </ul>
