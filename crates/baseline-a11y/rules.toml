@@ -1,0 +1,470 @@
+# Baseline accessibility rules: metadata.
+#
+# The one place that maps each rule to WCAG 2.2 and holds the words people see.
+# Code lives in src/rules/; every rule id below must be registered there and
+# every registered rule must appear here (a test enforces both directions).
+#
+# Bump `version` whenever a rule is added, removed, or changes severity or
+# criterion, so stored reports can say which rule set produced them.
+#
+# Fields:
+#   id        stable rule id (kebab-case, never reused)
+#   check     the group shown as one line in the editor's checks rail
+#   wcag      WCAG 2.2 success criterion
+#   level     A, AA or AAA (the level of that criterion)
+#   severity  error (blocks some visitors), warning (harder to use), notice (worth a look)
+#   title     a short label for the problem strip, e.g. "Image: no description"
+#   message   what is wrong, in plain words. {name} placeholders are filled in by the rule.
+#   fix       what to do about it, in plain words.
+
+version = 1
+wcag = "2.2"
+
+# The checks rail, in display order.
+[[check]]
+id = "images"
+title = "Images have descriptions"
+
+[[check]]
+id = "headings"
+title = "Headings are in order"
+
+[[check]]
+id = "links"
+title = "Link text makes sense alone"
+
+[[check]]
+id = "contrast"
+title = "Text contrast"
+
+[[check]]
+id = "reading"
+title = "Reading level"
+
+[[check]]
+id = "tables"
+title = "Tables have headers"
+
+[[check]]
+id = "forms"
+title = "Form fields have labels"
+
+[[check]]
+id = "language"
+title = "Page language is set"
+
+[[check]]
+id = "structure"
+title = "Lists and spacing use real markup"
+
+[[check]]
+id = "aria"
+title = "ARIA and ids are valid"
+
+[[check]]
+id = "media"
+title = "Video and audio have alternatives"
+
+[[check]]
+id = "documents"
+title = "Linked documents are checked"
+
+[[check]]
+id = "page"
+title = "Page has a title"
+
+# ---------------------------------------------------------------- images
+
+[[rule]]
+id = "img-alt-missing"
+check = "images"
+wcag = "1.1.1"
+level = "A"
+severity = "error"
+title = "No description"
+message = "This image has no description. People who use a screen reader will not know what it shows."
+fix = "Add a description that says what the image shows. One sentence is enough. If it is only decoration, mark it as decoration (alt=\"\")."
+
+[[rule]]
+id = "img-alt-filler"
+check = "images"
+wcag = "1.1.1"
+level = "A"
+severity = "error"
+title = "Description is a placeholder"
+message = "This image's description is \"{alt}\", which does not say what the image shows."
+fix = "Replace it with a sentence that says what the image shows. If it is only decoration, mark it as decoration (alt=\"\")."
+
+[[rule]]
+id = "img-alt-repeats-caption"
+check = "images"
+wcag = "1.1.1"
+level = "A"
+severity = "warning"
+title = "Description repeats the caption"
+message = "This image's description repeats the caption next to it, so screen reader users hear the same words twice."
+fix = "Describe what the image shows instead, or mark it as decoration (alt=\"\") if the caption already says it all."
+
+[[rule]]
+id = "img-decorative-alt"
+check = "images"
+wcag = "1.1.1"
+level = "A"
+severity = "warning"
+title = "Decoration has a description"
+message = "This image looks like decoration but has the description \"{alt}\". Screen readers will read it out."
+fix = "Use an empty description (alt=\"\") for images that are only decoration."
+
+[[rule]]
+id = "img-link-no-text"
+check = "images"
+wcag = "2.4.4"
+level = "A"
+severity = "error"
+title = "Image link has no text"
+message = "This link is only an image, and the image has no description, so the link has no name."
+fix = "Give the image a description that says where the link goes, such as \"Home\" or \"Download the permit form\"."
+
+# ---------------------------------------------------------------- headings
+
+[[rule]]
+id = "heading-order"
+check = "headings"
+wcag = "1.3.1"
+level = "A"
+severity = "error"
+title = "Heading skips a level"
+message = "This heading jumps from level {from} to level {to}. People who navigate by headings will think something is missing."
+fix = "Make it a level {expected} heading, or add the missing level above it."
+
+[[rule]]
+id = "heading-empty"
+check = "headings"
+wcag = "1.3.1"
+level = "A"
+severity = "error"
+title = "Empty heading"
+message = "This heading has no text. Screen readers announce it as a heading with nothing in it."
+fix = "Add the heading text, or remove the empty heading."
+
+[[rule]]
+id = "heading-multiple-h1"
+check = "headings"
+wcag = "1.3.1"
+level = "A"
+severity = "warning"
+title = "More than one main heading"
+message = "This page has {count} main (level 1) headings. A page should have one, naming what the page is about."
+fix = "Keep one level 1 heading for the page title and make the others level 2."
+
+[[rule]]
+id = "heading-missing-h1"
+check = "headings"
+wcag = "2.4.6"
+level = "AA"
+severity = "warning"
+title = "No main heading"
+message = "This page has no main (level 1) heading, so people cannot jump straight to what it is about."
+fix = "Add a level 1 heading with the page title."
+
+# ---------------------------------------------------------------- links
+
+[[rule]]
+id = "link-empty"
+check = "links"
+wcag = "2.4.4"
+level = "A"
+severity = "error"
+title = "Link has no text"
+message = "This link has no text, so screen readers can only read out its address."
+fix = "Add link text that says where the link goes."
+
+[[rule]]
+id = "link-ambiguous"
+check = "links"
+wcag = "2.4.4"
+level = "A"
+severity = "warning"
+title = "Link text like \"{text}\""
+message = "The link text \"{text}\" does not say where the link goes. People who list the links on a page hear it out of context."
+fix = "Use words that say where it goes, such as \"Read the parking rules\" instead of \"{text}\"."
+
+[[rule]]
+id = "link-same-text-different-url"
+check = "links"
+wcag = "2.4.4"
+level = "A"
+severity = "warning"
+title = "Same link text, different places"
+message = "Two links on this page say \"{text}\" but go to different places."
+fix = "Change the link text so each one says where it goes."
+
+[[rule]]
+id = "link-url-text"
+check = "links"
+wcag = "2.4.4"
+level = "A"
+severity = "warning"
+title = "Web address as link text"
+message = "This link's text is a web address. Screen readers read addresses out character by character."
+fix = "Use words that say where the link goes, such as the name of the page."
+
+[[rule]]
+id = "link-new-window"
+check = "links"
+wcag = "3.2.5"
+level = "AAA"
+severity = "notice"
+title = "Opens a new window without warning"
+message = "This link opens a new window or tab without saying so. That can confuse people who cannot see the new window open."
+fix = "Add \"(opens in a new tab)\" to the link text, or let it open in the same tab."
+
+# ---------------------------------------------------------------- documents
+
+[[rule]]
+id = "link-pdf"
+check = "documents"
+wcag = "1.3.1"
+level = "A"
+severity = "notice"
+title = "Links to a PDF"
+message = "This link goes to a PDF. PDFs must be accessible too; Baseline checks them separately."
+fix = "Make sure the PDF has tagged headings and text, or publish the content as a page instead."
+
+# ---------------------------------------------------------------- tables
+
+[[rule]]
+id = "table-no-headers"
+check = "tables"
+wcag = "1.3.1"
+level = "A"
+severity = "error"
+title = "Table has no headers"
+message = "This table has no header cells, so screen readers cannot say which column or row a value belongs to."
+fix = "Mark the first row (or first column) as headers (th)."
+
+[[rule]]
+id = "table-th-scope"
+check = "tables"
+wcag = "1.3.1"
+level = "A"
+severity = "warning"
+title = "Header direction unclear"
+message = "This table has headers across the top and down the side, and this header does not say which way it applies."
+fix = "Add scope=\"col\" to column headers and scope=\"row\" to row headers."
+
+[[rule]]
+id = "table-layout"
+check = "tables"
+wcag = "1.3.1"
+level = "A"
+severity = "notice"
+title = "Table used for layout"
+message = "This table seems to be used to lay out the page rather than to hold data. Screen readers will announce it as a table."
+fix = "Lay out the content with sections instead of a table, or add role=\"presentation\" to the table."
+
+# ---------------------------------------------------------------- forms
+
+[[rule]]
+id = "form-label-missing"
+check = "forms"
+wcag = "4.1.2"
+level = "A"
+severity = "error"
+title = "Form field has no label"
+message = "This {field} has no label, so people using a screen reader will not know what to enter."
+fix = "Add a label element connected to the field (label for=\"…\"), or an aria-label."
+
+[[rule]]
+id = "form-placeholder-only"
+check = "forms"
+wcag = "3.3.2"
+level = "A"
+severity = "error"
+title = "Placeholder used as the label"
+message = "This field's only label is its placeholder, \"{placeholder}\", which disappears as soon as someone starts typing."
+fix = "Add a visible label above the field. Keep the placeholder for an example, if at all."
+
+[[rule]]
+id = "button-name"
+check = "forms"
+wcag = "4.1.2"
+level = "A"
+severity = "error"
+title = "Button has no name"
+message = "This button has no text, so screen readers cannot say what it does."
+fix = "Add text to the button, or an aria-label that says what it does."
+
+# ---------------------------------------------------------------- language
+
+[[rule]]
+id = "lang-missing"
+check = "language"
+wcag = "3.1.1"
+level = "A"
+severity = "error"
+title = "Page language not set"
+message = "The page does not say what language it is in, so screen readers may read it with the wrong pronunciation."
+fix = "Add lang=\"{suggested}\" to the html element."
+
+[[rule]]
+id = "lang-invalid"
+check = "language"
+wcag = "3.1.1"
+level = "A"
+severity = "error"
+title = "Page language code is not valid"
+message = "The page language is set to \"{lang}\", which is not a valid language code."
+fix = "Use a language code such as \"en\", \"en-US\" or \"fr-CA\"."
+
+[[rule]]
+id = "lang-part-invalid"
+check = "language"
+wcag = "3.1.2"
+level = "AA"
+severity = "error"
+title = "Language code is not valid"
+message = "This passage is marked as language \"{lang}\", which is not a valid language code."
+fix = "Use a language code such as \"es\" or \"zh-Hant\", or remove the lang attribute."
+
+[[rule]]
+id = "lang-mismatch"
+check = "language"
+wcag = "3.1.1"
+level = "A"
+severity = "notice"
+title = "Page language differs from the site"
+message = "The page says it is in \"{lang}\" but the site language is \"{expected}\"."
+fix = "Check the page language. If the page really is in \"{lang}\", this is fine."
+
+# ---------------------------------------------------------------- structure
+
+[[rule]]
+id = "fake-list"
+check = "structure"
+wcag = "1.3.1"
+level = "A"
+severity = "warning"
+title = "List typed as paragraphs"
+message = "These {count} lines start with \"{marker}\" like a list, but are not marked up as one. Screen readers will not say it is a list or how many items it has."
+fix = "Turn them into a bulleted or numbered list."
+
+[[rule]]
+id = "br-spacing"
+check = "structure"
+wcag = "1.3.1"
+level = "A"
+severity = "notice"
+title = "Line breaks used for spacing"
+message = "There are {count} {what} in a row here, used to add space. Screen readers may announce each one as a blank line."
+fix = "Remove them; the theme sets the space between paragraphs."
+
+# ---------------------------------------------------------------- aria
+
+[[rule]]
+id = "aria-role-invalid"
+check = "aria"
+wcag = "4.1.2"
+level = "A"
+severity = "error"
+title = "Unknown role"
+message = "The role \"{role}\" is not a real ARIA role, so assistive technology will ignore it."
+fix = "Use a valid role (such as \"navigation\" or \"button\"), or remove the role attribute."
+
+[[rule]]
+id = "aria-hidden-focusable"
+check = "aria"
+wcag = "4.1.2"
+level = "A"
+severity = "error"
+title = "Hidden element can be focused"
+message = "This element is hidden from screen readers (aria-hidden) but can still be reached with the keyboard, so keyboard users land on something that is not announced."
+fix = "Remove aria-hidden, or take the links and buttons inside out of the tab order (tabindex=\"-1\")."
+
+[[rule]]
+id = "duplicate-id"
+check = "aria"
+wcag = "1.3.1"
+level = "A"
+severity = "warning"
+title = "Duplicate id"
+message = "The id \"{id}\" is used {count} times on this page. Ids must be unique."
+fix = "Give each element its own id."
+
+[[rule]]
+id = "duplicate-id-referenced"
+check = "aria"
+wcag = "1.3.1"
+level = "A"
+severity = "error"
+title = "Duplicate id used by a label"
+message = "The id \"{id}\" is used {count} times, and a label or ARIA attribute points to it, so it may describe the wrong element."
+fix = "Give each element its own id, and point the label at the right one."
+
+# ---------------------------------------------------------------- contrast
+
+[[rule]]
+id = "contrast-theme"
+check = "contrast"
+wcag = "1.4.3"
+level = "AA"
+severity = "error"
+title = "Theme colours too close"
+message = "The theme's {pair} text has a contrast of {ratio}:1 against its background. It needs at least {required}:1."
+fix = "Darken the text or lighten the background in the theme until the contrast reaches {required}:1."
+
+[[rule]]
+id = "contrast-inline"
+check = "contrast"
+wcag = "1.4.3"
+level = "AA"
+severity = "error"
+title = "Text hard to read"
+message = "This text ({fg} on {bg}) has a contrast of {ratio}:1. It needs at least {required}:1."
+fix = "Remove the custom colours so the theme's colours apply, or choose colours with more contrast."
+
+# ---------------------------------------------------------------- reading
+
+[[rule]]
+id = "reading-level"
+check = "reading"
+wcag = "3.1.5"
+level = "AAA"
+severity = "warning"
+title = "Reading level is grade {grade}"
+message = "This text reads at about grade {grade}; the target is grade {target}. It has {sentences} sentences; the longest has {longest} words."
+fix = "Use shorter sentences and everyday words. Start with the longest sentences."
+
+# ---------------------------------------------------------------- media
+
+[[rule]]
+id = "video-captions"
+check = "media"
+wcag = "1.2.2"
+level = "A"
+severity = "error"
+title = "Video has no captions"
+message = "This video has no captions, so people who are deaf or hard of hearing will miss what is said."
+fix = "Add a captions file (a track element with kind=\"captions\")."
+
+[[rule]]
+id = "audio-transcript"
+check = "media"
+wcag = "1.2.1"
+level = "A"
+severity = "notice"
+title = "Audio may have no transcript"
+message = "This audio does not seem to have a transcript nearby."
+fix = "Add a transcript on the page, or a link to one, next to the audio."
+
+# ---------------------------------------------------------------- page
+
+[[rule]]
+id = "document-title"
+check = "page"
+wcag = "2.4.2"
+level = "A"
+severity = "error"
+title = "Page has no title"
+message = "The page has no title, so browser tabs, bookmarks and screen readers cannot name it."
+fix = "Add a title element in the head that names the page."
