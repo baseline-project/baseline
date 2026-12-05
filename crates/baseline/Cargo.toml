@@ -24,3 +24,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tower.workspace = true
 tower-http.workspace = true
+
+[features]
+# TODO(auth): trusts the x-baseline-principal header. Development only; see content::actor.
+dev-principal = []
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }

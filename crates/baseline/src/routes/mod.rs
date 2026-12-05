@@ -2,12 +2,14 @@ use crate::AppState;
 use crate::manifest::{Route, Routes};
 use axum::{Router, middleware};
 
+pub mod content;
 pub mod health;
 
 /// Every module's routes. Add yours here: `let r = my_module::routes(r);`.
 /// See `crate::manifest` and docs/performance.md.
 pub fn register(r: Routes) -> Routes {
-    health::routes(r)
+    let r = health::routes(r);
+    content::routes(r)
 }
 
 /// The route manifest, as `baseline routes` prints it.
