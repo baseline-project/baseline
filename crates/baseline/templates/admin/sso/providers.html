@@ -64,7 +64,7 @@
       <h3 id="edit-title">{% if e.id.is_some() %}Editing: {{ e.name }}{% else %}Add a provider{% endif %}</h3>
       {% include "admin/account/error.html" %}
       {% call ui::error_summary(e.errors) %}
-      <form class="panel-form" id="provider-form" method="post" action="{{ e.action() }}">
+      <form class="panel-form" id="provider-form" method="post" action="{{ e.action() }}" novalidate>
         {%- match e.id %}{% when Some with (id) %}<input type="hidden" name="id" value="{{ id }}">{% when None %}{% endmatch %}
         {% call ui::fld_inp("name", "Name", value = e.name, help = "Shown on the sign-in button.", error = e.errors.get("name"), required = true) %}
         {% call ui::fld_inp("vendor", "Made by", value = e.vendor, help = "Optional, shown under the name: Microsoft Entra ID, Okta…") %}
