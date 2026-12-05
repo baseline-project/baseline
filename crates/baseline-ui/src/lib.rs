@@ -216,8 +216,6 @@ pub fn status_label(kind: &str) -> String {
     }
 }
 
-/// String equality for templates, where macro arguments arrive behind extra references.
-#[doc(hidden)]
 /// An address as HTML that may wrap only after `/` and `.` (a `<wbr>` there), so a narrow
 /// screen never breaks it mid-word ("callbac / k"). Escaped; use with `|safe`. Copying reads
 /// the text, which `<wbr>` does not change.
@@ -250,6 +248,8 @@ mod url_break_tests {
     }
 }
 
+/// String equality for templates, where macro arguments arrive behind extra references.
+#[doc(hidden)]
 pub fn is(a: &str, b: &str) -> bool {
     a == b
 }

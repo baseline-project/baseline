@@ -495,8 +495,9 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 .err-sum-list li { line-height: 24px; }
 .err-sum-next { margin: 0 0 0 30px; line-height: 24px; }
 .alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; border: var(--border); padding: 12px 16px; }
-.alert-text { display: flex; align-items: center; gap: 12px; font-weight: 700; min-width: 0; overflow-wrap: break-word; }
-/* A message may quote an address too long for a phone: let it wrap rather than push the page. */
+.alert-text { display: flex; align-items: first baseline; gap: 12px; font-weight: 700; min-width: 0; overflow-wrap: break-word; }
+/* A message may quote an address too long for a phone: it wraps after / and . (url_breaks), and
+   only mid-word as a last resort. The mark sits on the first line's baseline, so it stays at the top. */
 .alert-text > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .alert-text .mark { margin-top: 0; }
 .dialog {
