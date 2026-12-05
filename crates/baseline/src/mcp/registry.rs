@@ -113,6 +113,11 @@ pub struct Op {
     pub classify: Option<Classify>,
     /// Only a person may do this (deciding on an agent's request, approving a connection).
     pub people_only: bool,
+    /// Arguments that go in the query string even on POST, PUT and PATCH (`confirm`).
+    pub query: &'static [&'static str],
+    /// Send this one argument as the whole body, instead of the remaining arguments (when
+    /// the body has a field named like a path parameter).
+    pub body: Option<&'static str>,
 }
 
 fn no_input() -> Value {
@@ -132,6 +137,8 @@ impl Op {
         input: no_input,
         classify: None,
         people_only: false,
+        query: &[],
+        body: None,
     };
 
     /// A POST that does `effect`. Override `method` for PUT, PATCH or DELETE.
@@ -193,11 +200,17 @@ impl Op {
                 None => uri.push_str(seg),
             }
         }
-        if self.sends_body() {
-            return Ok((uri, Some(Value::Object(rest))));
-        }
+        let body = self.sends_body();
         let mut q = url::form_urlencoded::Serializer::new(String::new());
-        for (k, v) in &rest {
+        let in_query: Vec<(String, Value)> = if body {
+            self.query
+                .iter()
+                .filter_map(|k| rest.remove(*k).map(|v| ((*k).to_owned(), v)))
+                .collect()
+        } else {
+            std::mem::take(&mut rest).into_iter().collect()
+        };
+        for (k, v) in &in_query {
             match v {
                 Value::Null => {}
                 Value::String(s) => {
@@ -216,7 +229,11 @@ impl Op {
             uri.push('?');
             uri.push_str(&q);
         }
-        Ok((uri, None))
+        let payload = match self.body {
+            Some(k) => rest.remove(k).unwrap_or(Value::Object(Map::new())),
+            None => Value::Object(rest),
+        };
+        Ok((uri, body.then_some(payload)))
     }
 
     /// The MCP tool description: the op's own words plus what it needs.
@@ -280,6 +297,7 @@ pub fn parse_method(m: &axum::http::Method) -> Option<Method> {
 pub const SOURCES: &[&[Op]] = &[
     super::ops_auth::OPS,
     super::ops_content::OPS,
+    super::ops_structure::OPS,
     crate::agents::api::OPS,
     super::oauth::OPS,
 ];
@@ -609,5 +627,12 @@ mod tests {
             json!({"id": "x", "n": "3"}).as_object().unwrap().clone()
         );
         assert!(registry().get("content_list").is_some());
+        // A body argument, and a query argument on a PUT.
+        let op = registry().get("content.types.fields.update").unwrap();
+        let args = json!({"name": "page", "field": "title", "confirm": true,
+                          "definition": {"name": "title", "label": "Title", "kind": "text"}});
+        let (uri, body) = op.request_parts(args.as_object().unwrap()).unwrap();
+        assert_eq!(uri, "/api/v1/content-types/page/fields/title?confirm=true");
+        assert_eq!(body.unwrap()["name"], "title");
     }
 }

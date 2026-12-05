@@ -1218,3 +1218,49 @@ async fn oauth_flow(db: PgPool) {
     .await;
     assert_eq!(again.body["error"], "invalid_grant");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn structure_tools(db: PgPool) {
+    let app = app(db).await;
+    let (_, token) = app
+        .agent(
+            "Builder",
+            &["content.view", "structure.change"],
+            "act_alone",
+        )
+        .await;
+    let r = app
+        .tool(
+            &token,
+            "content.types.fields.add",
+            json!({"name": "page", "definition": {"name": "note", "label": "Note", "kind": "text"}}),
+        )
+        .await;
+    assert_eq!(ok(&r)["name"], "note");
+    let r = app
+        .tool(
+            &token,
+            "content.types.fields.impact",
+            json!({"name": "page", "field": "note"}),
+        )
+        .await;
+    assert!(ok(&r)["impact"].is_object());
+    let r = app
+        .tool(
+            &token,
+            "content.types.fields.delete",
+            json!({"name": "page", "field": "note", "confirm": true}),
+        )
+        .await;
+    ok(&r);
+    // Without structure.change: the gate names it.
+    let (_, reader) = app.agent("Reader", &["content.view"], "act_alone").await;
+    let r = app
+        .tool(
+            &reader,
+            "content.types.fields.impact",
+            json!({"name": "page", "field": "title"}),
+        )
+        .await;
+    assert!(err(&r).contains("structure.change"));
+}

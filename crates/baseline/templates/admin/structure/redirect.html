@@ -1,0 +1,23 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+{% include "admin/structure/_style.html" %}
+<form method="post" action="{{ action }}" novalidate>
+{% call ui::header_open(title, "network") %}
+  {% call ui::btn("Cancel", href = "/admin/structure/addresses", variant = "outline") %}
+  {% call ui::btn("Save redirect", icon = "check") %}
+{% call ui::header_close() %}
+{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+<div class="st-narrow">
+  {% call ui::fld_inp("from_path", "From", value = from_path, help = "The old address, starting with /. It may end in .html or .php.", error = self.err("from_path"), placeholder = "/old-permits", mono = true, autocomplete = "off") %}
+  {% call ui::fld_inp("to_path", "To", value = to_path, help = "An address on this site, or a full https:// address.", error = self.err("to_path"), placeholder = "/services/permits", mono = true, autocomplete = "off") %}
+  <fieldset class="st-radios">
+    <legend>Kind</legend>
+    {% call ui::check("permanent", "Permanent (301)", "status_code", value = "301", checked = permanent, kind = "radio", help = "The page has moved for good. Search engines move to the new address.") %}
+    {% call ui::check("temporary", "Temporary (302)", "status_code", value = "302", checked = !permanent, kind = "radio", help = "For now only, such as during an event.") %}
+  </fieldset>
+  {%- if !hits.is_empty() %}<p class="st-note">{{ hits }}</p>{% endif %}
+</div>
+</form>
+{% endblock %}

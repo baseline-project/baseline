@@ -129,6 +129,18 @@ pub async fn save_content_type(
     ty: ContentType,
     existing: bool,
 ) -> Result<(ContentType, render::Purge)> {
+    store_content_type(conn, actor, ty, existing, true).await
+}
+
+/// [`save_content_type`], optionally letting a field's kind change in place. Only
+/// `fields::change_kind` turns the check off, after confirming nothing will be lost.
+pub(crate) async fn store_content_type(
+    conn: &mut PgConnection,
+    actor: Uuid,
+    ty: ContentType,
+    existing: bool,
+    kinds_fixed: bool,
+) -> Result<(ContentType, render::Purge)> {
     ty.check()?;
     let sections = section_types(conn).await?;
     let mut errors = Vec::new();
@@ -168,7 +180,8 @@ pub async fn save_content_type(
                 ),
             ));
         }
-        (Some(o), true) => check_kinds_unchanged(&o.fields, &ty.fields)?,
+        (Some(o), true) if kinds_fixed => check_kinds_unchanged(&o.fields, &ty.fields)?,
+        (Some(_), true) => {}
         (None, false) => {}
     }
     let fields = serde_json::to_value(&ty.fields).map_err(Problem::from)?;
@@ -242,6 +255,18 @@ pub async fn save_section_type(
     st: SectionType,
     existing: bool,
 ) -> Result<(SectionType, render::Purge)> {
+    store_section_type(conn, actor, st, existing, true).await
+}
+
+/// [`save_section_type`], optionally letting a field's kind change in place (see
+/// [`store_content_type`]).
+pub(crate) async fn store_section_type(
+    conn: &mut PgConnection,
+    actor: Uuid,
+    st: SectionType,
+    existing: bool,
+    kinds_fixed: bool,
+) -> Result<(SectionType, render::Purge)> {
     st.check()?;
     let old = section_types(conn).await?.remove(&st.machine_name);
     match (&old, existing) {
@@ -255,7 +280,8 @@ pub async fn save_section_type(
                 ),
             ));
         }
-        (Some(o), true) => check_kinds_unchanged(&o.fields, &st.fields)?,
+        (Some(o), true) if kinds_fixed => check_kinds_unchanged(&o.fields, &st.fields)?,
+        (Some(_), true) => {}
         (None, false) => {}
     }
     let known: Vec<String> = timing::db(
@@ -334,4 +360,127 @@ pub async fn save_section_type(
         .remove(&st.machine_name)
         .ok_or_else(|| Problem::not_found("Section type"))?;
     Ok((saved, purge))
+}
+
+/// How many items (trashed ones included) are of a content type.
+pub async fn items_of_type(conn: &mut PgConnection, name: &str) -> Result<i64> {
+    Ok(timing::db(
+        sqlx::query_scalar("SELECT count(*) FROM content_item WHERE type = $1")
+            .bind(name)
+            .fetch_one(&mut *conn),
+    )
+    .await?)
+}
+
+/// Deletes a content type that no item uses (items in the trash count: they can come back).
+pub async fn delete_content_type(
+    conn: &mut PgConnection,
+    actor: Uuid,
+    name: &str,
+) -> Result<render::Purge> {
+    let old = content_type(conn, name)
+        .await?
+        .ok_or_else(|| Problem::not_found("Content type"))?;
+    let n = items_of_type(conn, name).await?;
+    if n > 0 {
+        return Err(Problem::conflict(
+            "in_use",
+            format!(
+                "{} {} {} of this type. Delete or empty them first, including the trash.",
+                n,
+                if n == 1 { "item is" } else { "items are" },
+                old.label
+            ),
+        ));
+    }
+    timing::db(
+        sqlx::query("DELETE FROM content_type WHERE machine_name = $1")
+            .bind(name)
+            .execute(&mut *conn),
+    )
+    .await?;
+    audit::record(
+        conn,
+        actor,
+        "content_type.delete",
+        "content_type",
+        name,
+        Some(summary(&old.label, &old.fields)),
+        None,
+    )
+    .await?;
+    render::invalidate(conn, None, &[format!("type:{name}")]).await
+}
+
+/// Where a section type is used: items whose latest revision has one (from the maintained
+/// counter), and content types that start new items with one.
+pub struct SectionUse {
+    pub items: i64,
+    pub default_in: Vec<String>,
+}
+
+pub async fn section_type_use(conn: &mut PgConnection, name: &str) -> Result<SectionUse> {
+    let (items, default_in): (i64, Vec<String>) = timing::db(
+        sqlx::query_as(
+            "SELECT coalesce((SELECT sum(n) FROM structure_usage WHERE key = 'section:' || $1), 0)::bigint,
+                    ARRAY(SELECT label FROM content_type
+                           WHERE default_sections @> jsonb_build_array(jsonb_build_object('type', $1::text))
+                           ORDER BY label)",
+        )
+        .bind(name)
+        .fetch_one(&mut *conn),
+    )
+    .await?;
+    Ok(SectionUse { items, default_in })
+}
+
+/// Deletes a section type that no item uses and no content type starts with.
+pub async fn delete_section_type(
+    conn: &mut PgConnection,
+    actor: Uuid,
+    name: &str,
+) -> Result<render::Purge> {
+    let old = section_types(conn)
+        .await?
+        .remove(name)
+        .ok_or_else(|| Problem::not_found("Section type"))?;
+    let used = section_type_use(conn, name).await?;
+    if used.items > 0 {
+        return Err(Problem::conflict(
+            "in_use",
+            format!(
+                "{} is used on {} {}. Remove it from them first.",
+                old.label,
+                used.items,
+                if used.items == 1 { "page" } else { "pages" }
+            ),
+        ));
+    }
+    if !used.default_in.is_empty() {
+        return Err(Problem::conflict(
+            "in_use",
+            format!(
+                "New {} start with {}. Take it out of what they start with first.",
+                used.default_in.join(", "),
+                old.label
+            ),
+        ));
+    }
+    timing::db(
+        sqlx::query("DELETE FROM section_type WHERE machine_name = $1")
+            .bind(name)
+            .execute(&mut *conn),
+    )
+    .await?;
+    audit::record(
+        conn,
+        actor,
+        "section_type.delete",
+        "section_type",
+        name,
+        Some(summary(&old.label, &old.fields)),
+        None,
+    )
+    .await?;
+    render::invalidate(conn, None, &[format!("section_type:{name}")]).await
 }

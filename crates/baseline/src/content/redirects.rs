@@ -71,10 +71,8 @@ fn permanent() -> i16 {
     301
 }
 
-pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Redirect> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
-    let actor = actor.id;
-
+/// Checks and normalises a redirect's addresses: `(from, to)`.
+fn check_input(input: &CreateInput) -> Result<(String, String)> {
     let mut errors = Vec::new();
     let from = path::normalise_legacy(&input.from_path)
         .map_err(|m| errors.push(FieldError::new("from_path", "path", m)))
@@ -110,17 +108,26 @@ pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Re
         ));
     }
     Problem::from_errors(errors)?;
+    Ok((from, to))
+}
 
-    let mut tx = db.begin().await?;
-    let site_id = current_site(&mut tx).await?;
+/// Refuses a redirect whose from-address is a page's, or that would loop. `except` is the
+/// redirect being edited.
+async fn check_target(
+    conn: &mut sqlx::PgConnection,
+    site_id: Uuid,
+    from: &str,
+    to: &str,
+    except: Option<Uuid>,
+) -> Result<()> {
     // "/permits points to two pages": an address that is a live page cannot also redirect.
     if let Some(title) = crate::timing::db(
         sqlx::query_scalar::<_, String>(
             "SELECT title FROM content_item WHERE site_id = $1 AND path = $2",
         )
         .bind(site_id)
-        .bind(&from)
-        .fetch_optional(&mut *tx),
+        .bind(from)
+        .fetch_optional(&mut *conn),
     )
     .await?
     {
@@ -130,13 +137,23 @@ pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Re
         ));
     }
     // A redirect back to where this one starts would loop.
-    let loops = crate::timing::db(sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM redirect WHERE site_id = $1 AND from_path = $2 AND to_path = $3) AS x"#).bind(site_id).bind(&to).bind(&from).fetch_one(&mut *tx)).await?;
+    let loops = crate::timing::db(sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM redirect WHERE site_id = $1 AND from_path = $2 AND to_path = $3 AND id IS DISTINCT FROM $4) AS x"#).bind(site_id).bind(to).bind(from).bind(except).fetch_one(&mut *conn)).await?;
     if loops {
         return Err(Problem::conflict(
             "loop",
             format!("{to} already redirects to {from}, so this would loop."),
         ));
     }
+    Ok(())
+}
+
+pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Redirect> {
+    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    let actor = actor.id;
+    let (from, to) = check_input(&input)?;
+    let mut tx = db.begin().await?;
+    let site_id = current_site(&mut tx).await?;
+    check_target(&mut tx, site_id, &from, &to, None).await?;
     let id = Uuid::now_v7();
     crate::timing::db(
         sqlx::query(
@@ -170,6 +187,68 @@ pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Re
     .await?;
     let r = crate::timing::db(sqlx::query_as::<_, Redirect>("SELECT id, from_path, to_path, status_code, item_id, created_by, created_at, hits, last_hit_at
            FROM redirect WHERE id = $1").bind(id).fetch_one(&mut *tx)).await?;
+    tx.commit().await?;
+    Ok(r)
+}
+
+const COLUMNS: &str =
+    "id, from_path, to_path, status_code, item_id, created_by, created_at, hits, last_hit_at";
+
+pub async fn get(conn: &mut sqlx::PgConnection, id: Uuid) -> Result<Redirect> {
+    crate::timing::db(
+        sqlx::query_as::<_, Redirect>(&format!("SELECT {COLUMNS} FROM redirect WHERE id = $1"))
+            .bind(id)
+            .fetch_optional(&mut *conn),
+    )
+    .await?
+    .ok_or_else(|| Problem::not_found("Redirect"))
+}
+
+/// Changes a redirect's addresses or kind, with the same checks as [`create`].
+pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: CreateInput) -> Result<Redirect> {
+    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    let actor = actor.id;
+    let (from, to) = check_input(&input)?;
+    let mut tx = db.begin().await?;
+    let old = crate::timing::db(
+        sqlx::query_as::<_, Redirect>(&format!(
+            "SELECT {COLUMNS} FROM redirect WHERE id = $1 FOR UPDATE"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *tx),
+    )
+    .await?
+    .ok_or_else(|| Problem::not_found("Redirect"))?;
+    let site_id = current_site(&mut tx).await?;
+    check_target(&mut tx, site_id, &from, &to, Some(id)).await?;
+    crate::timing::db(
+        sqlx::query(
+            "UPDATE redirect SET from_path = $2, to_path = $3, status_code = $4 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(&from)
+        .bind(&to)
+        .bind(input.status_code)
+        .execute(&mut *tx),
+    )
+    .await
+    .map_err(|e| match Problem::from(e) {
+        p if p.kind == "conflict" => {
+            Problem::conflict("exists", format!("{from} already redirects somewhere."))
+        }
+        p => p,
+    })?;
+    audit::record(
+        &mut tx,
+        actor,
+        "redirect.update",
+        "redirect",
+        id,
+        Some(json!({"from": old.from_path, "to": old.to_path, "status": old.status_code})),
+        Some(json!({"from": from, "to": to, "status": input.status_code})),
+    )
+    .await?;
+    let r = get(&mut tx, id).await?;
     tx.commit().await?;
     Ok(r)
 }

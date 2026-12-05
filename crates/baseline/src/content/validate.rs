@@ -307,6 +307,35 @@ fn valid_email(s: &str) -> bool {
         && !domain.contains("..")
 }
 
+/// Drops values left behind by a deleted or replaced field (`content::fields`): keys no longer
+/// in the schema whose value is exactly what `base` (the revision being edited or restored)
+/// stores. A client that sends the whole item back unchanged then saves cleanly, while a key
+/// it made up is still refused as `unknown_field`.
+pub fn drop_orphans(
+    ct: &ContentType,
+    section_types: &HashMap<String, SectionType>,
+    values: &mut Map<String, Value>,
+    sections: &mut [SectionInput],
+    base_values: &Value,
+    base_sections: &Value,
+) {
+    let stale = |fields: &[FieldDef], k: &str, v: &Value, base: Option<&Value>| {
+        !fields.iter().any(|f| f.name == k) && base.and_then(|b| b.get(k)) == Some(v)
+    };
+    values.retain(|k, v| !stale(&ct.fields, k, v, Some(base_values)));
+    let base: Vec<Section> = serde_json::from_value(base_sections.clone()).unwrap_or_default();
+    for s in sections.iter_mut() {
+        let (Some(id), Some(st)) = (s.id, section_types.get(&s.section_type)) else {
+            continue;
+        };
+        let Some(old) = base.iter().find(|b| b.id == id) else {
+            continue;
+        };
+        let old = Value::Object(old.values.clone());
+        s.values.retain(|k, v| !stale(&st.fields, k, v, Some(&old)));
+    }
+}
+
 /// The validated contents of a revision.
 pub struct Checked {
     pub title: String,

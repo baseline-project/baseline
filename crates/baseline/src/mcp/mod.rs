@@ -25,6 +25,7 @@ pub mod dispatch;
 pub mod oauth;
 pub mod ops_auth;
 pub mod ops_content;
+pub mod ops_structure;
 pub mod registry;
 
 pub use dispatch::wire;

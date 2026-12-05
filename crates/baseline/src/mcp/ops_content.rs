@@ -9,8 +9,7 @@ use crate::auth::permissions::{
     CONTENT_VIEW as VIEW,
 };
 
-/// Content and section types aren't checked by the content service yet; agents need this.
-pub const STRUCTURE: &str = "structure.change";
+use crate::auth::permissions::STRUCTURE_CHANGE as STRUCTURE;
 
 const STATUSES: &[&str] = &["draft", "in_review", "scheduled", "published", "archived"];
 const ACTIONS: &[&str] = &[

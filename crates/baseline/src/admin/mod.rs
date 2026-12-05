@@ -8,6 +8,7 @@
 //! - `install`: the installer (G05–G07)
 //! - `content`: the Content screens (C01–C16) and the accessibility report (R04)
 //! - `sso`: Settings › Single sign-on and People › Role mapping (T12, P12)
+//! - `structure`: content types, fields, sections, addresses and redirects (S01–S06, S14)
 use crate::manifest::Routes;
 
 pub mod account;
@@ -15,11 +16,13 @@ pub mod content;
 pub mod gate;
 pub mod install;
 pub mod sso;
+pub mod structure;
 
 /// Every admin screen's routes.
 pub fn routes(r: Routes) -> Routes {
     let r = account::routes(r);
     let r = install::routes(r);
     let r = content::routes(r);
-    sso::routes(r)
+    let r = sso::routes(r);
+    structure::routes(r)
 }

@@ -1,0 +1,33 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Content types{% endblock %}
+{% block main %}
+{% include "admin/structure/_style.html" %}
+{% call ui::header_open("Content types", "network") %}
+  {% call ui::btn("New content type", icon = "plus", href = "/admin/structure/content-types/new") %}
+{% call ui::header_close() %}
+{%- if rows.is_empty() %}
+<div class="st-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("file-text", 36) }}</div>
+  <h2 class="h2">Content types say what each kind of page holds.</h2>
+  {% call ui::btn("New content type", icon = "plus", href = "/admin/structure/content-types/new") %}
+  <p class="help" style="margin:0">Start with Page, News or Service: each gets its own fields and sections.</p>
+</div>
+{%- else %}
+{% call ui::table_open("Content types") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Name") %}{% call ui::th("Description", class = "hide-m") %}{% call ui::th("Fields", class = "hide-m") %}{% call ui::th("Sections allowed", class = "hide-m") %}{% call ui::th("Items", class = "cell-end hide-m") %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main"><a class="row-title st-tbl-ico" href="{{ r.href }}">{{ baseline_ui::icon(r.icon, 22) }}{{ r.label }}</a></td>
+    <td class="cell-block cell-muted">{{ r.description }}<span class="row-sub hide-d">{{ r.meta }}</span></td>
+    <td class="hide-m">{{ r.fields }}</td>
+    <td class="hide-m">{{ r.sections }}</td>
+    <td class="hide-m cell-end">{{ r.items }}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+<p class="st-foot">{{ total }}</p>
+{%- endif %}
+{% endblock %}

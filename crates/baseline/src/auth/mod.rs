@@ -88,6 +88,8 @@ pub mod permissions {
     pub const CONTENT_PUBLISH: &str = "content.publish";
     /// Delete for good from the trash.
     pub const CONTENT_DELETE: &str = "content.delete";
+    /// Content types, fields, sections, addresses and redirects (the Structure screens).
+    pub const STRUCTURE_CHANGE: &str = "structure.change";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -114,11 +116,10 @@ pub mod permissions {
         ("Settings", AGENTS_CONNECT, "Connect agents"),
         ("Settings", SETTINGS_CHANGE, "Change site settings"),
         ("Settings", AGENTS_REVIEW, "Review what agents ask to do"),
-        // Checked for agents by crate::mcp::ops_content; content types aren't checked for people yet.
         (
             "Structure",
-            "structure.change",
-            "Change content and section types",
+            STRUCTURE_CHANGE,
+            "Change content types, sections and addresses",
         ),
     ];
 }

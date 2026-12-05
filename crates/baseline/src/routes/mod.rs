@@ -135,6 +135,13 @@ mod tests {
                 .fetch_one(&st.db)
                 .await
                 .unwrap_or(false);
+        // Sample requests to sign-in and reset count as failures; without this, repeated
+        // runs against the same database hit the throttle (429) instead of the route.
+        if have_db {
+            let _ = sqlx::query("DELETE FROM auth_throttle")
+                .execute(&st.db)
+                .await;
+        }
         let app = router(st);
         for route in manifest() {
             let needs_seed = route.path == "/" || route.path.contains("{*");
