@@ -88,6 +88,14 @@ pub mod permissions {
     pub const CONTENT_DELETE: &str = "content.delete";
     /// Content types, fields, sections, addresses and redirects (the Structure screens).
     pub const STRUCTURE_CHANGE: &str = "structure.change";
+    /// See the media library, a file and where it is used.
+    pub const MEDIA_VIEW: &str = "media.view";
+    /// Upload files.
+    pub const MEDIA_UPLOAD: &str = "media.upload";
+    /// Change alt text, captions, focal points and crops; replace a file.
+    pub const MEDIA_EDIT: &str = "media.edit";
+    /// Delete files.
+    pub const MEDIA_DELETE: &str = "media.delete";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -108,6 +116,14 @@ pub mod permissions {
             "Publish, schedule, unpublish and archive",
         ),
         ("Content", CONTENT_DELETE, "Delete content for good"),
+        ("Media", MEDIA_VIEW, "See the media library"),
+        ("Media", MEDIA_UPLOAD, "Upload files"),
+        (
+            "Media",
+            MEDIA_EDIT,
+            "Change alt text, captions and crops, and replace files",
+        ),
+        ("Media", MEDIA_DELETE, "Delete files"),
         ("People", PEOPLE_VIEW, "See the list of people"),
         ("People", PEOPLE_INVITE, "Invite people"),
         ("People", PEOPLE_MANAGE, "Change roles and departments"),
