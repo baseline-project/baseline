@@ -32,7 +32,7 @@
       {%- if q.open %}
       <div class="fm-q-body">
         <input type="hidden" name="q.{{ q.id }}.kind" value="{{ q.kind }}">
-        {% call ui::fld_area("q-" ~ q.id ~ "-label", "Question", value = q.label, error = self.err("q-" ~ q.id ~ "-label"), rows = 1, fit = true) %}
+        {% call ui::fld_area("q-" ~ q.id ~ "-label", "Question", value = q.text, error = self.err("q-" ~ q.id ~ "-label"), rows = 1, fit = true) %}
         {% call ui::fld_area("q-" ~ q.id ~ "-help", "Help text", value = q.help, help = "Shown under the question.", error = self.err("q-" ~ q.id ~ "-help"), rows = 1, fit = true) %}
         {%- if q.kind == "single" || q.kind == "multiple" %}
         {% call ui::fld_area("q-" ~ q.id ~ "-options", "Choices", value = q.options, help = "One per line, in order.", error = self.err("q-" ~ q.id ~ "-options"), rows = 4) %}

@@ -229,6 +229,8 @@ fn apply(d: &mut Draft, f: &Fields) {
 struct QRow {
     id: String,
     label: String,
+    /// The question as typed (the field's value; `label` has a stand-in when empty).
+    text: String,
     summary: String,
     kind: &'static str,
     kind_label: &'static str,
@@ -476,6 +478,7 @@ async fn render(
             let eq_possible = rules.iter().any(|c| c.value.ends_with("|*"));
             QRow {
                 eq_possible,
+                text: q.label.clone(),
                 label: if q.label.is_empty() {
                     format!("New {} question", q.kind.label().to_lowercase())
                 } else {

@@ -18,10 +18,6 @@ CREATE TABLE form (
     -- NULL: as Settings › Privacy and retention says. Never longer than that.
     keep_days          integer CHECK (keep_days IS NULL OR keep_days > 0),
     spam_check         boolean NOT NULL DEFAULT true,
-    -- Kept by the statement triggers below, so S15 never counts 50,000 rows.
-    submission_count   bigint NOT NULL DEFAULT 0,
-    unread_count       bigint NOT NULL DEFAULT 0,
-    last_submission_at timestamptz,
     created_at         timestamptz NOT NULL DEFAULT now(),
     updated_at         timestamptz NOT NULL DEFAULT now(),
     updated_by         uuid,
@@ -47,36 +43,47 @@ CREATE INDEX form_submission_newest ON form_submission (form_id, created_at DESC
 -- Retention: oldest first across every form.
 CREATE INDEX form_submission_age ON form_submission (created_at);
 
+-- Counts for S15, kept by the statement triggers below so the list never counts 50,000 rows.
+-- Spread over 16 slots per form, so concurrent submissions don't queue on one row lock;
+-- readers sum the slots.
+CREATE TABLE form_tally (
+    form_id uuid NOT NULL REFERENCES form (id) ON DELETE CASCADE,
+    slot    smallint NOT NULL,
+    total   bigint NOT NULL DEFAULT 0,
+    unread  bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (form_id, slot)
+);
+
+CREATE FUNCTION form_tally_add(f uuid, d_total bigint, d_unread bigint) RETURNS void
+LANGUAGE sql AS $$
+    INSERT INTO form_tally (form_id, slot, total, unread)
+    VALUES (f, floor(random() * 16)::smallint, d_total, d_unread)
+    ON CONFLICT (form_id, slot) DO UPDATE
+       SET total = form_tally.total + excluded.total, unread = form_tally.unread + excluded.unread
+$$;
+
 CREATE FUNCTION form_submission_counts_ins() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE form f SET submission_count = f.submission_count + n.total,
-                      unread_count = f.unread_count + n.unread,
-                      last_submission_at = greatest(f.last_submission_at, n.latest)
-      FROM (SELECT form_id, count(*) AS total, count(*) FILTER (WHERE read_at IS NULL) AS unread,
-                   max(created_at) AS latest
-              FROM new_rows GROUP BY form_id) n
-     WHERE f.id = n.form_id;
+    PERFORM form_tally_add(form_id, count(*), count(*) FILTER (WHERE read_at IS NULL))
+       FROM new_rows WHERE EXISTS (SELECT 1 FROM form WHERE id = new_rows.form_id)
+      GROUP BY form_id;
     RETURN NULL;
 END $$;
 
 CREATE FUNCTION form_submission_counts_del() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE form f SET submission_count = greatest(f.submission_count - o.total, 0),
-                      unread_count = greatest(f.unread_count - o.unread, 0)
-      FROM (SELECT form_id, count(*) AS total, count(*) FILTER (WHERE read_at IS NULL) AS unread
-              FROM old_rows GROUP BY form_id) o
-     WHERE f.id = o.form_id;
+    PERFORM form_tally_add(form_id, -count(*), -count(*) FILTER (WHERE read_at IS NULL))
+       FROM old_rows WHERE EXISTS (SELECT 1 FROM form WHERE id = old_rows.form_id)
+      GROUP BY form_id;
     RETURN NULL;
 END $$;
 
 CREATE FUNCTION form_submission_counts_upd() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE form f SET unread_count = greatest(f.unread_count + d.delta, 0)
-      FROM (SELECT n.form_id,
-                   sum((n.read_at IS NULL)::int - (o.read_at IS NULL)::int) AS delta
-              FROM new_rows n JOIN old_rows o ON o.id = n.id
-             GROUP BY n.form_id) d
-     WHERE f.id = d.form_id AND d.delta <> 0;
+    PERFORM form_tally_add(d.form_id, 0, d.delta)
+       FROM (SELECT n.form_id, sum((n.read_at IS NULL)::int - (o.read_at IS NULL)::int) AS delta
+               FROM new_rows n JOIN old_rows o ON o.id = n.id GROUP BY n.form_id) d
+      WHERE d.delta <> 0;
     RETURN NULL;
 END $$;
 

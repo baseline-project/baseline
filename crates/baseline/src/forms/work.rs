@@ -62,22 +62,25 @@ pub async fn accept(db: &PgPool, f: &Form, c: Checked, page: &str) -> Result<()>
         );
         keys.push(key);
     }
-    let mut tx = db.begin().await?;
     let id = Uuid::now_v7();
-    if f.store {
-        timing::db(
-            sqlx::query(
-                "INSERT INTO form_submission (id, form_id, answers, file_keys, page_path)
-                 VALUES ($1, $2, $3, $4, $5)",
-            )
+    let insert = |q| {
+        sqlx::query(q)
             .bind(id)
             .bind(f.id)
             .bind(Value::Object(answers.clone()))
             .bind(&keys)
             .bind(page)
-            .execute(&mut *tx),
-        )
-        .await?;
+    };
+    const INSERT: &str = "INSERT INTO form_submission (id, form_id, answers, file_keys, page_path)
+                          VALUES ($1, $2, $3, $4, $5)";
+    if f.email_to.is_empty() {
+        // The common case is one statement: one round trip, one commit.
+        timing::db(insert(INSERT).execute(db)).await?;
+        return Ok(());
+    }
+    let mut tx = timing::db(db.begin()).await?;
+    if f.store {
+        timing::db(insert(INSERT).execute(&mut *tx)).await?;
     }
     for to in &f.email_to {
         let mut payload = json!({"form": f.id, "to": to, "page": page});
@@ -95,7 +98,7 @@ pub async fn accept(db: &PgPool, f: &Form, c: Checked, page: &str) -> Result<()>
         ))
         .await?;
     }
-    tx.commit().await?;
+    timing::db(tx.commit()).await?;
     Ok(())
 }
 

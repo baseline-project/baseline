@@ -315,7 +315,9 @@ impl Form {
 
 /// The columns a [`Row`] reads.
 pub const COLUMNS: &str = "id, machine_name, label, status, questions, confirmation, submit_label, \
-     email_to, store, keep_days, spam_check, submission_count, unread_count";
+     email_to, store, keep_days, spam_check, \
+     (SELECT coalesce(sum(t.total), 0)::bigint FROM form_tally t WHERE t.form_id = form.id) AS submission_count, \
+     (SELECT coalesce(sum(t.unread), 0)::bigint FROM form_tally t WHERE t.form_id = form.id) AS unread_count";
 
 #[derive(sqlx::FromRow)]
 pub struct Row {

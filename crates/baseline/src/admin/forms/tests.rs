@@ -294,7 +294,7 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
         .await;
     assert_eq!(one.status, StatusCode::OK);
     assert!(one.body.contains("Main St"));
-    let unread: i64 = sqlx::query_scalar("SELECT unread_count FROM form")
+    let unread: i64 = sqlx::query_scalar("SELECT sum(unread)::bigint FROM form_tally")
         .fetch_one(&a.db)
         .await
         .unwrap();
@@ -524,7 +524,7 @@ async fn saving_a_form_rebuilds_its_pages_and_retention_deletes(db: PgPool) {
     }
     assert_eq!(crate::forms::work::retention(&a.db).await.unwrap(), 2);
     assert_eq!(a.count().await, 1);
-    let total: i64 = sqlx::query_scalar("SELECT submission_count FROM form")
+    let total: i64 = sqlx::query_scalar("SELECT sum(total)::bigint FROM form_tally")
         .fetch_one(&a.db)
         .await
         .unwrap();
