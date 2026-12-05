@@ -1,0 +1,41 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Delete 3 items?{% endblock %}
+{% block inert %} inert{% endblock %}
+{% block main %}
+{% call ui::header_open("Content", "file-text") %}
+  {% call ui::btn("New content", href = "#new") %}
+{% call ui::header_close() %}
+{% call ui::chips(chips, label = "Filter by status") %}
+{% call ui::table_open("Content", select = true) %}
+{% call ui::thead_open() %}
+  {% call ui::th("Select", class = "cell-sel", hidden = true) %}{% call ui::th("Title") %}{% call ui::th("Type", class = "hide-m") %}{% call ui::th("Status") %}{% call ui::th("Author", class = "hide-m") %}{% call ui::th("Updated", class = "cell-end") %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-sel">{% call ui::row_check(r.id, "ids", r.id, r.title, checked = r.checked) %}</td>
+    <td class="cell-main">{% call ui::row_title(r.title, href = "#") %}</td>
+    <td class="hide-m">{{ r.kind }}</td>
+    <td>{% call ui::status(r.status) %}<span class="cell-muted hide-d" style="margin-left:12px">{{ r.kind }}</span></td>
+    <td class="hide-m">{{ r.author }}</td>
+    <td class="cell-end cell-muted">{{ r.updated }}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{% endblock %}
+{% block after %}
+{% call ui::overlay_open() %}
+<form method="post" action="#delete">
+{% call ui::dialog_open("x04-dialog", "Delete 3 items?") %}
+  <p style="margin:0">These 3 items leave portalder.gov now:</p>
+  <ul>
+    {%- for r in rows %}{% if r.checked %}<li>{{ r.title }}</li>{% endif %}{% endfor %}
+  </ul>
+  <p style="margin:0;line-height:26px">You can restore them from Trash for 30 days. After that they are deleted for good, with their 31 earlier revisions and the Board of Health meeting's publish time.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="#cancel" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn("Delete 3 items", danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Listings{% endblock %}
+{% block main %}
+{% call ui::header_open("Listings", "network") %}
+  {% call ui::btn("New listing", icon = "plus", href = "#new") %}
+{% call ui::header_close() %}
+{% call ui::table_open("Listings") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Name") %}{% call ui::th("What it shows", class = "hide-m") %}{% call ui::th("Where it is used", class = "hide-m") %}{% call ui::th("Items now", class = "num hide-m") %}
+{% call ui::thead_close() %}
+{%- for r in [("Latest news", "News, newest first, 10 per page", "Home page, News", "86"), ("Upcoming meetings", "Events about Meetings, soonest first", "Home page, Meetings", "7"), ("Services A to Z", "Services, A to Z, all on one page", "Services", "112"), ("Department directory", "Departments, A to Z", "Departments", "14"), ("Job openings", "Pages under Jobs, newest first", "Jobs", "5")] %}
+  <tr>
+    <td class="cell-main">{% call ui::row_title(r.0, href = "#") %}<span class="row-sub hide-d">{{ r.1 }}</span></td>
+    <td class="hide-m">{{ r.1 }}</td>
+    <td class="hide-m">{{ r.2 }}</td>
+    <td class="num hide-m">{{ r.3 }}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{% endblock %}

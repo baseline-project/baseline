@@ -1,0 +1,65 @@
+{%- import "kit/ui.html" as ui -%}
+<!doctype html>
+<html lang="en">
+<head>
+{% include "kit/head.html" %}
+<title>Apply for a building permit · Port Alder</title>
+</head>
+<body>
+<header class="edit-band on-black">
+  <div class="edit-band-left">
+    <a class="iconbtn" href="/admin/content" aria-label="Back to Content">{{ baseline_ui::icon_stroke("arrow-left", 20, "2.2") }}</a>
+    <nav class="crumbs-e" aria-label="Breadcrumb">
+      <a class="link-plain" href="/admin/content" style="color:var(--color-white)">Content</a><span aria-hidden="true">/</span><span aria-current="page" style="font-weight:800">Apply for a building permit</span>
+    </nav>
+    <span class="crumbs-m" style="font-weight:800">Content</span>
+  </div>
+  <div class="edit-band-right">
+    <span class="status"><span class="mark mark-circle mark-white mark-ring" style="border-color:var(--color-white);background:var(--color-black)" aria-hidden="true"></span><span>Draft<span class="hide-m-any">, saved 2:14 PM</span></span></span>
+    <a class="btn btn-white btn-outline preview" href="#preview">{{ baseline_ui::icon_stroke("eye", 18, "2.4") }}<span class="btn-label">Preview</span></a>
+    <form method="post" action="#review"><button class="btn btn-white" type="submit"><span class="btn-label">Send for review</span></button></form>
+  </div>
+</header>
+<main id="main" style="display:flex;flex-direction:column">
+  <div style="padding:16px var(--gutter)" class="x05-notice">
+    <div class="notice" role="status">
+      <div class="notice-main">{{ baseline_ui::icon_stroke("users", 22, "2.2") }}<div><p style="margin:0;font-size:var(--text-md)"><strong>Luis Ferreira</strong> is editing Steps on this page.</p><p class="help" style="margin:0">You can edit any other section. Taking over ends his edit and tells him.</p></div></div>
+      <div class="notice-actions">
+        <form method="post" action="#take-over">{% call ui::btn("Take over", variant = "outline") %}</form>
+        {% call ui::btn("Edit a different section", href = "#sections") %}
+      </div>
+    </div>
+  </div>
+  <div class="x05-work">
+    <div class="x05-canvas">
+      <article class="x05-page">
+        <p class="x05-site">Town of Port Alder</p>
+        <div class="x05-body">
+          <h1 class="x05-h1">Apply for a building permit</h1>
+          <p style="margin:0 0 28px;line-height:30px;font-size:var(--text-md)">Most work on a building needs a permit: new construction, additions, decks, roofing, and changes to plumbing, gas or wiring.</p>
+          <section class="section-frame" aria-labelledby="x05-steps">
+            <div class="section-bar on-black">{{ baseline_ui::icon_stroke("users", 18, "2.2") }}<strong>Steps</strong><span>Luis Ferreira is editing</span></div>
+            <div style="padding:16px 18px 20px">
+              <h2 id="x05-steps" class="h2" style="padding-bottom:12px;border-bottom:var(--divider)">How to apply</h2>
+              <ol style="margin:0;padding:0;list-style:none">
+                {%- for s in steps %}
+                <li style="display:flex;gap:20px;padding:14px 0;border-bottom:{% if loop.last %}0{% else %}var(--divider){% endif %};font-size:var(--text-md)"><strong style="min-width:1em">{{ loop.index }}</strong><span>{{ s }}</span></li>
+                {%- endfor %}
+              </ol>
+            </div>
+          </section>
+        </div>
+      </article>
+    </div>
+    <aside class="x05-rail" aria-labelledby="x05-sections">
+      <h2 class="panel-title" id="x05-sections" style="padding:12px 0">Sections</h2>
+      <ol class="rail" style="border-top:var(--divider);margin:0;padding:0;list-style:none">
+        {%- for (name, note, bold) in [("Page head", "Title, summary", false), ("Text", "", false), ("Steps", "Luis Ferreira editing", true), ("Contact", "Inspections", false)] %}
+        <li class="rail-row">{{ baseline_ui::icon("grip-vertical", 16) }}<span style="flex:1;font-size:var(--text-md){% if bold %};font-weight:800{% endif %}">{{ name }}</span><span class="help"{% if bold %} style="color:var(--color-black);font-weight:800"{% endif %}>{{ note }}</span></li>
+        {%- endfor %}
+      </ol>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

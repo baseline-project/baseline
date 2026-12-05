@@ -1,0 +1,407 @@
+{#- Baseline admin components. Import with {% import "kit/ui.html" as ui %}.
+    Names follow the design handoff (HANDOFF.md). Containers that wrap other markup come as
+    `_open` / `_close` pairs, because Askama 0.14 macros cannot take a body.
+    `state` arguments ("hover", "focus", "active") force a look for the gallery only. -#}
+
+{#- ===================== Shell ===================== -#}
+
+{#- Black top bar: site name, the public address, search, account. -#}
+{% macro band(shell) %}
+<header class="band on-black">
+  <div class="band-site">
+    <a class="band-name" href="{{ baseline_ui::ADMIN }}">{{ shell.site_name }}</a>
+    {%- if !shell.site_host.is_empty() %}
+    <a class="band-url" href="{{ shell.site_href }}">{{ shell.site_host }}<span class="sr-only"> (public site)</span>{{ baseline_ui::icon_stroke("arrow-up-right", 16, "2.4") }}</a>
+    {%- endif %}
+  </div>
+  <div class="band-tools">
+    <form class="band-search" role="search" action="{{ shell.search_action }}" method="get">
+      <div class="search-box">
+        {{ baseline_ui::icon_stroke("search", 18, "2.4") }}
+        <label class="sr-only" for="band-q">Search content, people, settings and actions</label>
+        <input id="band-q" name="q" type="search" placeholder="Search" autocomplete="off">
+        <kbd aria-hidden="true">⌘K</kbd>
+      </div>
+    </form>
+    <a class="iconbtn band-search-m" href="{{ shell.search_action }}" aria-label="Search">{{ baseline_ui::icon_stroke("search", 20, "2.2") }}</a>
+    <details class="account dd" data-dd>
+      <summary aria-label="Account: {{ shell.user_name }}"><span class="avatar" aria-hidden="true">{{ shell.user_initials }}</span></summary>
+      <ul class="dd-panel menu-box menu-box-end">
+        <li><a class="menu-row" href="{{ shell.account_href }}"><span class="menu-row-label">My account</span></a></li>
+        <li><form method="post" action="{{ shell.sign_out_action }}"><button class="menu-row" type="submit"><span class="menu-row-label">Sign out</span></button></form></li>
+      </ul>
+    </details>
+  </div>
+</header>
+{% endmacro %}
+
+{#- Main menu: every section opens a dropdown of its pages (N01). -#}
+{% macro menu(shell) %}
+<nav class="menu" aria-label="Main">
+  <ul class="menu-list">
+    {%- for m in shell.menu() %}
+    <li class="menu-item">
+      <details name="main-menu" data-dd{% if m.open %} open{% endif %}>
+        <summary class="menu-top"{% if m.current %} data-current{% endif %}>
+          {{ baseline_ui::icon(m.icon, 22) }}<span class="menu-label">{{ m.label }}</span>{% if m.current %}<span class="sr-only"> (current section)</span>{% endif %}
+          <span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 15, "2.6") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 15, "2.6") }}</span>
+        </summary>
+        <ul class="dd-panel">
+          {%- for p in m.pages %}
+          <li><a class="dd-link" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}>{{ p.label }}</a></li>
+          {%- endfor %}
+        </ul>
+      </details>
+    </li>
+    {%- endfor %}
+  </ul>
+</nav>
+{% endmacro %}
+
+{#- Breadcrumbs above the page title. The last crumb is the current page. -#}
+{% macro crumbs(crumbs) %}
+{%- if !crumbs.is_empty() %}
+<nav class="crumbs" aria-label="Breadcrumb">
+  <ol>
+    {%- for c in crumbs %}
+    {%- match c.href %}
+    {%- when Some with (href) %}
+    <li><a href="{{ href }}">{{ c.label }}</a></li>
+    {%- when None %}
+    <li><span aria-current="page">{{ c.label }}</span></li>
+    {%- endmatch %}
+    {%- endfor %}
+  </ol>
+</nav>
+{%- endif %}
+{% endmacro %}
+
+{#- Page title row: section icon, 48px title (36px on phone), actions at the right (below on phone). -#}
+{% macro header_open(title, icon) %}
+<div class="header">
+  <div class="header-title">{% if !icon.is_empty() %}{{ baseline_ui::icon_stroke(icon, 38, "2.4") }}{% endif %}<h1>{{ title }}</h1></div>
+  <div class="header-actions">
+{% endmacro %}
+{% macro header_close() %}
+  </div>
+</div>
+{% endmacro %}
+{% macro header(title, icon) %}
+<div class="header">
+  <div class="header-title">{% if !icon.is_empty() %}{{ baseline_ui::icon_stroke(icon, 38, "2.4") }}{% endif %}<h1>{{ title }}</h1></div>
+</div>
+{% endmacro %}
+
+{#- Band for bare screens (sign in, install, problem pages): product name only. -#}
+{% macro bare_band(title = "Baseline") %}
+<header class="bare-band on-black"><span class="band-name">{{ title }}</span></header>
+{% endmacro %}
+
+{#- ===================== Actions ===================== -#}
+
+{#- 48px button. variant: "fill" or "outline". With href it is a link styled as a button. -#}
+{% macro btn(label, icon = "", href = "", variant = "fill", danger = false, btype = "submit", name = "", value = "", state = "", extra = "", id = "", form = "") %}
+{%- let cls %}{% if baseline_ui::is(variant, "outline") %}{% let cls = " btn-outline" %}{% else %}{% let cls = "" %}{% endif %}
+{%- if href.is_empty() %}
+<button class="btn{{ cls }}{% if danger %} btn-danger{% endif %}{% if !state.is_empty() %} is-{{ state }}{% endif %}{% if !extra.is_empty() %} {{ extra }}{% endif %}" type="{{ btype }}"{% if !id.is_empty() %} id="{{ id }}"{% endif %}{% if !name.is_empty() %} name="{{ name }}" value="{{ value }}"{% endif %}{% if !form.is_empty() %} form="{{ form }}"{% endif %}>{% if !icon.is_empty() %}{{ baseline_ui::icon_stroke(icon, 18, "2.4") }}{% endif %}<span class="btn-label">{{ label }}</span></button>
+{%- else %}
+<a class="btn{{ cls }}{% if danger %} btn-danger{% endif %}{% if !state.is_empty() %} is-{{ state }}{% endif %}{% if !extra.is_empty() %} {{ extra }}{% endif %}" href="{{ href }}"{% if !id.is_empty() %} id="{{ id }}"{% endif %}>{% if !icon.is_empty() %}{{ baseline_ui::icon_stroke(icon, 18, "2.4") }}{% endif %}<span class="btn-label">{{ label }}</span></a>
+{%- endif %}
+{% endmacro %}
+
+{#- 44px button, outlined unless variant = "fill". -#}
+{% macro sbtn(label, icon = "", href = "", variant = "outline", danger = false, btype = "submit", name = "", value = "", state = "", extra = "") %}
+{%- let cls %}{% if baseline_ui::is(variant, "outline") %}{% let cls = " btn-outline" %}{% else %}{% let cls = "" %}{% endif %}
+{%- if href.is_empty() %}
+<button class="btn btn-s{{ cls }}{% if danger %} btn-danger{% endif %}{% if !state.is_empty() %} is-{{ state }}{% endif %}{% if !extra.is_empty() %} {{ extra }}{% endif %}" type="{{ btype }}"{% if !name.is_empty() %} name="{{ name }}" value="{{ value }}"{% endif %}>{% if !icon.is_empty() %}{{ baseline_ui::icon_stroke(icon, 18, "2.4") }}{% endif %}<span class="btn-label">{{ label }}</span></button>
+{%- else %}
+<a class="btn btn-s{{ cls }}{% if danger %} btn-danger{% endif %}{% if !state.is_empty() %} is-{{ state }}{% endif %}{% if !extra.is_empty() %} {{ extra }}{% endif %}" href="{{ href }}">{% if !icon.is_empty() %}{{ baseline_ui::icon_stroke(icon, 18, "2.4") }}{% endif %}<span class="btn-label">{{ label }}</span></a>
+{%- endif %}
+{% endmacro %}
+
+{#- 44px icon-only button. label is its accessible name. -#}
+{% macro iconbtn(icon, label, href = "", btype = "button", state = "", extra = "") %}
+{%- if href.is_empty() %}
+<button class="iconbtn{% if !state.is_empty() %} is-{{ state }}{% endif %}{% if !extra.is_empty() %} {{ extra }}{% endif %}" type="{{ btype }}" aria-label="{{ label }}">{{ baseline_ui::icon_stroke(icon, 20, "2.2") }}</button>
+{%- else %}
+<a class="iconbtn{% if !state.is_empty() %} is-{{ state }}{% endif %}{% if !extra.is_empty() %} {{ extra }}{% endif %}" href="{{ href }}" aria-label="{{ label }}">{{ baseline_ui::icon_stroke(icon, 20, "2.2") }}</a>
+{%- endif %}
+{% endmacro %}
+
+{#- Row actions: ONE "Actions" button that opens a menu (rule 6). `items` is a slice of
+    baseline_ui::ActionItem. `row` names the row for screen readers ("Actions for <row>").
+    align = "end" opens the menu to the left on desktop. -#}
+{% macro actions(items, row = "", open = false, align = "end", label = "Actions", state = "") %}
+<details class="actions dd"{% if !open %} data-dd{% endif %}{% if open %} open{% endif %}>
+  <summary class="{% if !state.is_empty() %}is-{{ state }}{% endif %}">{{ label }}{% if !row.is_empty() %}<span class="sr-only"> for {{ row }}</span>{% endif %}<span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 16, "2.6") }}</span></summary>
+  <ul class="menu-box{% if baseline_ui::is(align, "end") %} menu-box-end{% endif %}">
+    {%- for it in items %}
+    <li>
+      {%- if it.post %}
+      <form method="post" action="{{ it.href }}"><button class="menu-row{% if it.danger %} danger{% endif %}" type="submit">{% if !it.icon.is_empty() %}{{ baseline_ui::icon_stroke(it.icon, 18, "2.2") }}{% endif %}<span class="menu-row-label">{{ it.label }}</span></button></form>
+      {%- else %}
+      <a class="menu-row{% if it.danger %} danger{% endif %}" href="{{ it.href }}">{% if !it.icon.is_empty() %}{{ baseline_ui::icon_stroke(it.icon, 18, "2.2") }}{% endif %}<span class="menu-row-label">{{ it.label }}</span></a>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ul>
+</details>
+{% endmacro %}
+
+{#- A link: blue, underlined, regular weight. -#}
+{% macro link(label, href, icon = "", state = "") %}
+<a class="link{% if !state.is_empty() %} is-{{ state }}{% endif %}" href="{{ href }}">{% if !icon.is_empty() %}{{ baseline_ui::icon_stroke(icon, 18, "2.2") }}{% endif %}{{ label }}</a>
+{% endmacro %}
+
+{#- ===================== Lists ===================== -#}
+
+{#- Table: <table class="tbl"> with these heads. Rows are plain <tr>/<td>; cell classes:
+    cell-sel (checkbox), cell-main (title, full width on phone), cell-end (right on phone and
+    desktop), cell-block (own line on phone), cell-act (actions), hide-m (desktop only). Below
+    48rem rows become stacked blocks. -#}
+{% macro table_open(caption, select = false) %}
+<table class="tbl{% if select %} tbl-select{% endif %}">
+  <caption class="sr-only">{{ caption }}</caption>
+{% endmacro %}
+{% macro thead_open() %}
+  <thead><tr>
+{% endmacro %}
+{% macro th(label, class = "", hidden = false) %}
+<th scope="col"{% if !class.is_empty() %} class="{{ class }}"{% endif %}>{% if hidden %}<span class="sr-only">{{ label }}</span>{% else %}{{ label }}{% endif %}</th>
+{% endmacro %}
+{% macro thead_close() %}
+  </tr></thead>
+  <tbody>
+{% endmacro %}
+{% macro table_close() %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{#- A row's title cell content: bold title link and an optional line under it. -#}
+{% macro row_title(title, href = "", sub = "") %}
+{%- if href.is_empty() %}<span class="row-title">{{ title }}</span>{% else %}<a class="row-title" href="{{ href }}">{{ title }}</a>{% endif %}
+{%- if !sub.is_empty() %}<span class="row-sub">{{ sub }}</span>{% endif %}
+{% endmacro %}
+
+{#- Row checkbox with a 44px target. -#}
+{% macro row_check(id, name, value, row, checked = false) %}
+<label for="{{ id }}"><input class="checkbox" type="checkbox" id="{{ id }}" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}><span class="sr-only">Select {{ row }}</span></label>
+{% endmacro %}
+
+{#- List filters: chips on desktop; on phone one 48px "Show: <choice> <count>" control (rule 5).
+    `items` is a slice of baseline_ui::Chip. -#}
+{% macro chips(items, label = "Filter", open = false, phone = true) %}
+<ul class="chips" aria-label="{{ label }}">
+  {%- for c in items %}
+  <li><a class="chip" href="{{ c.href }}"{% if c.current %} aria-current="true"{% endif %}><span class="chip-label">{{ c.label }}</span>{% if !c.count.is_empty() %}<span class="chip-count">{{ c.count }}</span>{% endif %}</a></li>
+  {%- endfor %}
+</ul>
+{%- if phone %}
+<details class="show-m"{% if open %} open{% else %} data-dd{% endif %}>
+  <summary>
+    {{ baseline_ui::icon_stroke("list-filter", 18, "2.4") }}<span class="show-word">Show<span class="sr-only">:</span></span>
+    <span class="show-pick">
+    {%- for c in items %}{% if c.current %}<span class="show-current">{{ c.label }}</span>{% if !c.count.is_empty() %}<span class="chip-count">{{ c.count }}</span>{% endif %}{% endif %}{% endfor -%}
+    </span>
+    <span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 18, "2.4") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 18, "2.4") }}</span>
+  </summary>
+  <ul class="show-list" aria-label="{{ label }}">
+    {%- for c in items %}
+    <li><a href="{{ c.href }}"{% if c.current %} aria-current="true"{% endif %}><span class="dot" aria-hidden="true"></span><span class="show-list-label">{{ c.label }}</span>{% if !c.count.is_empty() %}<span class="count">{{ c.count }}</span>{% endif %}</a></li>
+    {%- endfor %}
+  </ul>
+</details>
+{%- endif %}
+{% endmacro %}
+
+{#- Phone filter bar for a list with several filters: optional search, ONE "Filters" button with
+    the count in use, and a one-line summary. The button opens filter_sheet `sheet`. Hidden on desktop. -#}
+{% macro filters_m(sheet, active = 0, summary = "", search = "", search_name = "q", state = "") %}
+<div class="filters-m">
+  {%- if !search.is_empty() %}
+  <div class="inp-wrap" role="search">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="{{ sheet }}-q">{{ search }}</label><input class="inp" id="{{ sheet }}-q" name="{{ search_name }}" type="search" placeholder="{{ search }}"></div>
+  {%- endif %}
+  <div class="filters-m-row">
+    <button class="filters-btn{% if !state.is_empty() %} is-{{ state }}{% endif %}" type="button" popovertarget="{{ sheet }}">{{ baseline_ui::icon_stroke("list-filter", 18, "2.4") }}Filters{% if !baseline_ui::is(active.to_string().as_str(), "0") %}<span class="badge"><span class="sr-only">, </span>{{ active }}<span class="sr-only"> in use</span></span>{% endif %}</button>
+    {%- if !summary.is_empty() %}<span class="filters-summary">{{ summary }}</span>{% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+{#- Full-screen filter sheet (C02 at 375): a popover holding a GET form. Put sheet_group blocks
+    between open and close. demo = true draws it in place (gallery). -#}
+{% macro filter_sheet_open(id, action, title = "Filters", demo = false) %}
+<div class="sheet{% if demo %} sheet-demo{% endif %}" id="{{ id }}"{% if !demo %} popover{% endif %} role="dialog" aria-labelledby="{{ id }}-title">
+  <form method="get" action="{{ action }}">
+    <div class="sheet-head on-black"><h2 id="{{ id }}-title">{{ title }}</h2>{% if demo %}<button class="iconbtn" type="button" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>{% else %}<button class="iconbtn" type="button" popovertarget="{{ id }}" popovertargetaction="hide" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>{% endif %}</div>
+    <div class="sheet-body">
+{% endmacro %}
+{% macro filter_sheet_close(result, clear_href) %}
+    </div>
+    <div class="sheet-foot">
+      <a class="btn btn-outline" href="{{ clear_href }}"><span class="btn-label">Clear all</span></a>
+      <button class="btn btn-wide" type="submit"><span class="btn-label">{{ result }}</span></button>
+    </div>
+  </form>
+</div>
+{% endmacro %}
+{#- A group in a sheet or form: 4px rule and a bold heading. A fieldset, so its controls are named by it. -#}
+{% macro group_open(heading) %}
+<fieldset class="group"><legend class="group-title">{{ heading }}</legend>
+{% endmacro %}
+{% macro group_close() %}
+</fieldset>
+{% endmacro %}
+
+{#- Single choices as 48px rows: radio, label, count. `items` is a slice of baseline_ui::Choice. -#}
+{% macro radio_rows(name, items) %}
+<div class="radio-rows">
+  {%- for c in items %}
+  <label class="radio-row"><input class="radio" type="radio" name="{{ name }}" value="{{ c.value }}"{% if c.selected %} checked{% endif %}><span class="radio-row-label">{{ c.label }}</span>{% if !c.count.is_empty() %}<span class="count">{{ c.count }}</span>{% endif %}</label>
+  {%- endfor %}
+</div>
+{% endmacro %}
+
+{#- Pager: "1–10 of 1,284", page links, Next. `pages` is a slice of baseline_ui::PageLink. -#}
+{% macro pager(summary, pages, next_href = "", label = "Pages") %}
+<nav class="pager" aria-label="{{ label }}">
+  <span class="pager-count">{{ summary }}</span>
+  <ol>
+    {%- for p in pages %}
+    <li{% if p.wide_only %} class="pg-wide"{% endif %}><a class="pg" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}><span class="sr-only">Page </span>{{ p.number }}</a></li>
+    {%- endfor %}
+    {%- if !next_href.is_empty() %}
+    <li><a class="pg pg-next" href="{{ next_href }}">Next{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a></li>
+    {%- endif %}
+  </ol>
+</nav>
+{% endmacro %}
+
+{#- Status: shape + colour + words, never colour alone (rule 7). kind: see baseline_ui::mark_class. -#}
+{% macro status(kind, label = "") %}
+<span class="status"><span class="mark {{ baseline_ui::mark_class(kind) }}" aria-hidden="true"></span>{% if label.is_empty() %}{{ baseline_ui::status_label(kind) }}{% else %}{{ label }}{% endif %}</span>
+{% endmacro %}
+
+{#- The mark alone (decorative; put words beside it). -#}
+{% macro mark(kind) %}<span class="mark {{ baseline_ui::mark_class(kind) }}" aria-hidden="true"></span>{% endmacro %}
+
+{#- ===================== Forms ===================== -#}
+
+{#- Label with optional help. Help gets id "<for>-help" for aria-describedby. -#}
+{% macro lbl(text, target, help = "") %}
+<label class="lbl" for="{{ target }}"><span class="lbl-text">{{ text }}</span>{% if !help.is_empty() %}<span class="help" id="{{ target }}-help">{{ help }}</span>{% endif %}</label>
+{% endmacro %}
+
+{#- Field wrapper for any control: label, help, then the control, then the error. -#}
+{% macro fld_open(id, label, help = "") %}
+<div class="fld">
+  <label class="lbl" for="{{ id }}"><span class="lbl-text">{{ label }}</span>{% if !help.is_empty() %}<span class="help" id="{{ id }}-help">{{ help }}</span>{% endif %}</label>
+{% endmacro %}
+{% macro fld_close(id, error = "") %}
+  {%- if !error.is_empty() %}<p class="fld-error" id="{{ id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{#- 48px text input. described: ids for aria-describedby (e.g. "x-help x-error"). -#}
+{% macro inp(id, name, value = "", placeholder = "", itype = "text", icon = "", mono = false, described = "", invalid = false, state = "", autocomplete = "", required = false, disabled = false) %}
+{%- if !icon.is_empty() %}<div class="inp-wrap">{{ baseline_ui::icon_stroke(icon, 18, "2.4") }}{% endif -%}
+<input class="inp{% if mono %} inp-mono{% endif %}{% if !state.is_empty() %} is-{{ state }}{% endif %}" id="{{ id }}" name="{{ name }}" type="{{ itype }}" value="{{ value }}"{% if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}{% if !described.is_empty() %} aria-describedby="{{ described }}"{% endif %}{% if invalid %} aria-invalid="true"{% endif %}{% if !autocomplete.is_empty() %} autocomplete="{{ autocomplete }}"{% endif %}{% if required %} required{% endif %}{% if disabled %} disabled{% endif %}{% if mono %} spellcheck="false"{% endif %}>
+{%- if !icon.is_empty() %}</div>{% endif %}
+{% endmacro %}
+
+{#- 48px select. `options` is a slice of baseline_ui::Choice. -#}
+{% macro sel(id, name, options, described = "", invalid = false, state = "", label = "") %}
+<select class="sel{% if !state.is_empty() %} is-{{ state }}{% endif %}" id="{{ id }}" name="{{ name }}"{% if !label.is_empty() %} aria-label="{{ label }}"{% endif %}{% if !described.is_empty() %} aria-describedby="{{ described }}"{% endif %}{% if invalid %} aria-invalid="true"{% endif %}>
+  {%- for o in options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+</select>
+{% endmacro %}
+
+{#- Multi-line text. -#}
+{% macro area(id, name, value = "", rows = 3, described = "", invalid = false, state = "") %}
+<textarea class="area{% if !state.is_empty() %} is-{{ state }}{% endif %}" id="{{ id }}" name="{{ name }}" rows="{{ rows }}"{% if !described.is_empty() %} aria-describedby="{{ described }}"{% endif %}{% if invalid %} aria-invalid="true"{% endif %}>{{ value }}</textarea>
+{% endmacro %}
+
+{#- Ready-made fields: label + help + control + error, wired with aria-describedby. -#}
+{% macro fld_inp(id, label, value = "", help = "", error = "", placeholder = "", itype = "text", mono = false, icon = "", autocomplete = "", required = false, disabled = false) %}
+<div class="fld">
+  <label class="lbl" for="{{ id }}"><span class="lbl-text">{{ label }}</span>{% if !help.is_empty() %}<span class="help" id="{{ id }}-help">{{ help }}</span>{% endif %}</label>
+  {%- if !icon.is_empty() %}<div class="inp-wrap">{{ baseline_ui::icon_stroke(icon, 18, "2.4") }}{% endif %}
+  <input class="inp{% if mono %} inp-mono{% endif %}" id="{{ id }}" name="{{ id }}" type="{{ itype }}" value="{{ value }}"{% if !placeholder.is_empty() %} placeholder="{{ placeholder }}"{% endif %}{% if !help.is_empty() || !error.is_empty() %} aria-describedby="{% if !help.is_empty() %}{{ id }}-help{% endif %}{% if !help.is_empty() && !error.is_empty() %} {% endif %}{% if !error.is_empty() %}{{ id }}-error{% endif %}"{% endif %}{% if !error.is_empty() %} aria-invalid="true"{% endif %}{% if !autocomplete.is_empty() %} autocomplete="{{ autocomplete }}"{% endif %}{% if required %} required{% endif %}{% if disabled %} disabled{% endif %}{% if mono %} spellcheck="false"{% endif %}>
+  {%- if !icon.is_empty() %}</div>{% endif %}
+  {%- if !error.is_empty() %}<p class="fld-error" id="{{ id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
+</div>
+{% endmacro %}
+{% macro fld_sel(id, label, options, help = "", error = "") %}
+<div class="fld">
+  <label class="lbl" for="{{ id }}"><span class="lbl-text">{{ label }}</span>{% if !help.is_empty() %}<span class="help" id="{{ id }}-help">{{ help }}</span>{% endif %}</label>
+  <select class="sel" id="{{ id }}" name="{{ id }}"{% if !help.is_empty() || !error.is_empty() %} aria-describedby="{% if !help.is_empty() %}{{ id }}-help{% endif %}{% if !help.is_empty() && !error.is_empty() %} {% endif %}{% if !error.is_empty() %}{{ id }}-error{% endif %}"{% endif %}{% if !error.is_empty() %} aria-invalid="true"{% endif %}>
+    {%- for o in options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+  </select>
+  {%- if !error.is_empty() %}<p class="fld-error" id="{{ id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
+</div>
+{% endmacro %}
+{% macro fld_area(id, label, value = "", help = "", error = "", rows = 3) %}
+<div class="fld">
+  <label class="lbl" for="{{ id }}"><span class="lbl-text">{{ label }}</span>{% if !help.is_empty() %}<span class="help" id="{{ id }}-help">{{ help }}</span>{% endif %}</label>
+  <textarea class="area" id="{{ id }}" name="{{ id }}" rows="{{ rows }}"{% if !help.is_empty() || !error.is_empty() %} aria-describedby="{% if !help.is_empty() %}{{ id }}-help{% endif %}{% if !help.is_empty() && !error.is_empty() %} {% endif %}{% if !error.is_empty() %}{{ id }}-error{% endif %}"{% endif %}{% if !error.is_empty() %} aria-invalid="true"{% endif %}>{{ value }}</textarea>
+  {%- if !error.is_empty() %}<p class="fld-error" id="{{ id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{#- Bare controls (put them in a <label> or use `check`). -#}
+{% macro checkbox(id, name, value = "on", checked = false, state = "", disabled = false) %}<input class="checkbox{% if !state.is_empty() %} is-{{ state }}{% endif %}" type="checkbox" id="{{ id }}" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}{% if disabled %} disabled{% endif %}>{% endmacro %}
+{% macro radio(id, name, value, checked = false, state = "", disabled = false) %}<input class="radio{% if !state.is_empty() %} is-{{ state }}{% endif %}" type="radio" id="{{ id }}" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}{% if disabled %} disabled{% endif %}>{% endmacro %}
+
+{#- Checkbox or radio with its label and optional help: a 44px row. kind: "checkbox" or "radio". -#}
+{% macro check(id, label, name, value = "on", checked = false, kind = "checkbox", help = "", state = "", disabled = false) %}
+<label class="check" for="{{ id }}"><input class="{{ kind }}{% if !state.is_empty() %} is-{{ state }}{% endif %}" type="{{ kind }}" id="{{ id }}" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}{% if disabled %} disabled{% endif %}{% if !help.is_empty() %} aria-describedby="{{ id }}-help"{% endif %}><span class="check-text"><span>{{ label }}</span>{% if !help.is_empty() %}<span class="help" id="{{ id }}-help">{{ help }}</span>{% endif %}</span></label>
+{% endmacro %}
+
+{#- On/off setting: title and help at the left, "On"/"Off" and the switch at the right (T12). -#}
+{% macro switch(id, label, name, checked = false, help = "", state = "") %}
+<label class="switch-row" for="{{ id }}"><span class="switch-text"><span class="lbl-text">{{ label }}</span>{% if !help.is_empty() %}<span class="help" id="{{ id }}-help">{{ help }}</span>{% endif %}</span><span class="switch-ctl"><span class="switch-state" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span><input class="switch{% if !state.is_empty() %} is-{{ state }}{% endif %}" type="checkbox" role="switch" id="{{ id }}" name="{{ name }}"{% if checked %} checked{% endif %}{% if !help.is_empty() %} aria-describedby="{{ id }}-help"{% endif %}></span></label>
+{% endmacro %}
+
+{#- ===================== Containers ===================== -#}
+
+{#- 4px rule with a small bold title. level: heading level for the title. -#}
+{% macro panel_open(title, level = 2) %}
+<section class="panel"><h{{ level }} class="panel-title">{{ title }}</h{{ level }}>
+{% endmacro %}
+{% macro panel_close() %}
+</section>
+{% endmacro %}
+
+{#- 2px bordered box. -#}
+{% macro box_open(extra = "") %}<div class="box{% if !extra.is_empty() %} {{ extra }}{% endif %}">{% endmacro %}
+{% macro box_close() %}</div>{% endmacro %}
+
+{#- Inline message with a status mark. kind: a status kind (saved, failed, offline, warning...).
+    live = true announces it (role=status, or role=alert for failed/error). -#}
+{% macro alert(text, kind = "warning", action = "", href = "", live = false) %}
+<div class="alert"{% if live %}{% if baseline_ui::is(kind, "failed") || baseline_ui::is(kind, "error") %} role="alert"{% else %} role="status"{% endif %}{% endif %}>
+  <p class="alert-text"><span class="mark {{ baseline_ui::mark_class(kind) }}" aria-hidden="true"></span>{{ text }}</p>
+  {%- if !action.is_empty() %}<a href="{{ href }}">{{ action }}</a>{% endif %}
+</div>
+{% endmacro %}
+
+{#- Dialog box: title under a 4px rule, body, actions at the foot. Use inside overlay_open/close
+    and render the page behind it with `inert`. -#}
+{% macro dialog_open(id, title) %}
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="{{ id }}-title" id="{{ id }}">
+  <div class="dialog-head"><h2 id="{{ id }}-title">{{ title }}</h2></div>
+  <div class="dialog-body">
+{% endmacro %}
+{% macro dialog_foot() %}
+  </div>
+  <div class="dialog-foot">
+{% endmacro %}
+{% macro dialog_close() %}
+  </div>
+</div>
+{% endmacro %}
+
+{#- The dimmed page behind a dialog. demo = true keeps it inside its parent (gallery). -#}
+{% macro overlay_open(demo = false) %}<div class="overlay{% if demo %} overlay-demo{% endif %}">{% endmacro %}
+{% macro overlay_close() %}</div>{% endmacro %}

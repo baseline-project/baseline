@@ -1,0 +1,26 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Content{% endblock %}
+{% block main %}
+{% call ui::header_open("Content", "file-text") %}
+  {% call ui::btn("New content", href = "#new") %}
+{% call ui::header_close() %}
+{% call ui::chips(chips, label = "Filter by status") %}
+<table class="tbl tbl-select" aria-busy="true" aria-describedby="x01-loading">
+  <caption class="sr-only">Content</caption>
+  {% call ui::thead_open() %}
+    {% call ui::th("Select", class = "cell-sel", hidden = true) %}{% call ui::th("Title") %}{% call ui::th("Type", class = "hide-m") %}{% call ui::th("Status", class = "hide-m") %}{% call ui::th("Author", class = "hide-m") %}{% call ui::th("Updated", class = "cell-end") %}
+  {% call ui::thead_close() %}
+  {%- for w in widths %}
+  <tr aria-hidden="true">
+    <td class="cell-sel hide-m"><span class="skel skel-box"></span></td>
+    <td class="cell-main"><span class="skel" style="width:{{ w }}%"></span></td>
+    <td class="hide-m" style="width:150px"><span class="skel" style="width:80px"></span></td>
+    <td style="width:170px"><span class="skel" style="width:90px"></span></td>
+    <td style="width:170px"><span class="skel" style="width:70px"></span></td>
+    <td class="cell-end" style="width:110px"><span class="skel" style="width:56px;margin-left:auto"></span></td>
+  </tr>
+  {%- endfor %}
+{% call ui::table_close() %}
+<p class="help" id="x01-loading" role="status" style="margin-top:16px">Loading content</p>
+{% endblock %}

@@ -1,0 +1,197 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Component kit{% endblock %}
+{% block main %}
+{% call ui::header_open("Component kit", "layout-grid") %}
+  {% call ui::btn("New content", icon = "plus", href = "#") %}
+{% call ui::header_close() %}
+<p class="kit-note">Every Baseline admin component and state. Hover, focus and pressed are forced in the rows marked so. Full screens:</p>
+<ul class="kit-index">
+  {%- for p in pages_nav %}{% if !p.0.is_empty() %}<li><a href="{{ baseline_ui::gallery::BASE }}/{{ p.0 }}">{{ p.1 }}</a></li>{% endif %}{% endfor %}
+</ul>
+
+<section class="kit-section" aria-labelledby="k-shell">
+  <h2 class="h2" id="k-shell">Shell</h2>
+  <p class="kit-note">band, menu, crumbs and header are at the top of this page. The open menu is on N01. bare:</p>
+  <div class="kit-frame">{% call ui::bare_band("Baseline") %}</div>
+  <div class="kit-cell">
+    <span class="kit-note">header without actions</span>
+    {% call ui::header("Review queue", "list-checks") %}
+  </div>
+</section>
+
+<section class="kit-section" aria-labelledby="k-actions">
+  <h2 class="h2" id="k-actions">Actions</h2>
+  <h3 class="h3">btn: default, hover, focus, pressed</h3>
+  {%- for st in states %}
+  <div class="kit-row">
+    <span class="kit-note" style="min-width:5rem">{% if st.is_empty() %}default{% else %}{{ st }}{% endif %}</span>
+    {% call ui::btn("Save", btype = "button", state = st) %}
+    {% call ui::btn("Upload media", icon = "upload", btype = "button", state = st) %}
+    {% call ui::btn("Cancel", variant = "outline", btype = "button", state = st) %}
+    {% call ui::btn("Delete 3 items", danger = true, btype = "button", state = st) %}
+    {% call ui::btn("Remove", icon = "trash-2", variant = "outline", danger = true, btype = "button", state = st) %}
+  </div>
+  {%- endfor %}
+  <h3 class="h3">sbtn (44px)</h3>
+  {%- for st in states %}
+  <div class="kit-row">
+    <span class="kit-note" style="min-width:5rem">{% if st.is_empty() %}default{% else %}{{ st }}{% endif %}</span>
+    {% call ui::sbtn("Go to Content", btype = "button", state = st) %}
+    {% call ui::sbtn("Test connection", icon = "plug-zap", btype = "button", state = st) %}
+    {% call ui::sbtn("Save provider", variant = "fill", btype = "button", state = st) %}
+  </div>
+  {%- endfor %}
+  <h3 class="h3">iconbtn</h3>
+  <div class="kit-row">
+    {%- for st in states %}
+    {% call ui::iconbtn("x", "Close", state = st) %}
+    {%- endfor %}
+    <div class="on-black kit-row" style="padding:4px">
+    {%- for st in states %}
+    {% call ui::iconbtn("search", "Search", state = st) %}
+    {%- endfor %}
+    </div>
+  </div>
+  <h3 class="h3">link</h3>
+  <div class="kit-row">
+    {%- for st in states %}
+    {% call ui::link("Role mapping: turn provider groups into roles", "#role-mapping", state = st) %}
+    {%- endfor %}
+  </div>
+  <h3 class="h3">actions (row menu; destructive items are red)</h3>
+  <div class="kit-row" style="align-items:flex-start;min-height:250px">
+    {% call ui::actions(review_actions, row = "Apply for a building permit", align = "start") %}
+    {% call ui::actions(review_actions, row = "Transfer station hours", align = "start", state = "hover") %}
+    {% call ui::actions(review_actions, row = "Board of Health meeting", align = "start", state = "focus") %}
+    {% call ui::actions(row_actions, row = "Town staff accounts", open = true, align = "start") %}
+  </div>
+</section>
+
+<section class="kit-section" aria-labelledby="k-lists">
+  <h2 class="h2" id="k-lists">Lists</h2>
+  <h3 class="h3">chips (phone: one "Show" control)</h3>
+  {% call ui::chips(chips, label = "Filter by status") %}
+  {% call ui::chips(few_chips, label = "Filter the review queue", open = true) %}
+  <div class="kit-row">
+    <a class="chip is-hover" href="#c1"><span class="chip-label">Hover</span><span class="chip-count">4</span></a>
+    <a class="chip is-focus" href="#c2"><span class="chip-label">Focus</span></a>
+    <a class="chip is-active" href="#c3"><span class="chip-label">Pressed</span></a>
+  </div>
+  <h3 class="h3">filters_m (phone only) and filter_sheet</h3>
+  {% call ui::filters_m("kit-sheet", active = 2, summary = "Draft, Service, 5 items", search = "Search content") %}
+  {% call ui::filter_sheet_open("kit-sheet", "#", title = "Filters") %}
+    {% call ui::group_open("Status") %}{% call ui::radio_rows("status", status_choices) %}{% call ui::group_close() %}
+    {% call ui::group_open("Type") %}{% call ui::sel("kit-sheet-type", "type", type_options, label = "Type") %}{% call ui::group_close() %}
+  {% call ui::filter_sheet_close("Show 5 items", "#") %}
+  <p class="kit-note">The sheet opens full screen from "Filters" (popover, no script). C02 shows it in place.</p>
+
+  <h3 class="h3">thead, th, trow (stacked rows below 48rem)</h3>
+  {% call ui::table_open("Content", select = true) %}
+  {% call ui::thead_open() %}
+    {% call ui::th("Select", class = "cell-sel", hidden = true) %}
+    {% call ui::th("Title") %}
+    {% call ui::th("Type", class = "hide-m") %}
+    {% call ui::th("Status") %}
+    {% call ui::th("Author", class = "hide-m") %}
+    {% call ui::th("Updated", class = "cell-end") %}
+    {% call ui::th("Actions", class = "cell-act", hidden = true) %}
+  {% call ui::thead_close() %}
+  {%- for r in rows %}
+    <tr>
+      <td class="cell-sel">{% call ui::row_check(r.id, "ids", r.id, r.title, checked = r.checked) %}</td>
+      <td class="cell-main">{% call ui::row_title(r.title, href = "#") %}</td>
+      <td class="hide-m">{{ r.kind }}</td>
+      <td>{% call ui::status(r.status) %}</td>
+      <td class="hide-m">{{ r.author }}</td>
+      <td class="cell-end cell-muted">{{ r.updated }}</td>
+      <td class="cell-act cell-block">{% if loop.first %}{% call ui::actions(review_actions, row = r.title) %}{% else %}{% call ui::sbtn("Review", href = "#review") %}{% endif %}</td>
+    </tr>
+  {%- endfor %}
+  {% call ui::table_close() %}
+  <h3 class="h3">pager</h3>
+  {% call ui::pager("1–10 of 1,284", pages, next_href = "?page=2") %}
+
+  <h3 class="h3">status and mark</h3>
+  <div class="kit-row" style="gap:24px">
+    {%- for s in statuses %}{% call ui::status(s) %}{% endfor %}
+  </div>
+  <div class="kit-row" style="gap:24px">
+    {%- for s in statuses %}{% call ui::mark(s) %}{% endfor %}
+  </div>
+  <h3 class="h3">radio_rows</h3>
+  <div style="max-width:22rem">{% call ui::radio_rows("kit-status", status_choices) %}</div>
+</section>
+
+<section class="kit-section" aria-labelledby="k-forms">
+  <h2 class="h2" id="k-forms">Forms</h2>
+  <div class="kit-grid">
+    {% call ui::fld_inp("f-name", "Name", value = "Town staff accounts", help = "Shown on the sign-in button.") %}
+    {% call ui::fld_inp("f-issuer", "Issuer address", value = "https://login.microsoftonline.com/7c1e/v2.0", help = "Baseline reads the rest of the setup from this address.", mono = true, itype = "url") %}
+    {% call ui::fld_inp("f-email", "Work email", value = "dana@", error = "Enter a whole email address, like dana@portalder.gov.", itype = "email", autocomplete = "email") %}
+    {% call ui::fld_inp("f-search", "Search", placeholder = "Find content by title", icon = "search", itype = "search") %}
+    {% call ui::fld_sel("f-role", "Share with role", type_options, help = "Everyone in this role sees the view in their list.") %}
+    {% call ui::fld_inp("f-off", "Client ID", value = "3f9a2c1e-88b4-4d17", mono = true, disabled = true) %}
+    {% call ui::fld_area("f-summary", "Summary", value = "Most work on a building needs a permit: new construction, additions, decks, roofing, and changes to plumbing, gas or wiring.", help = "Shown in search results and listings.") %}
+    {% call ui::fld_open("f-redirect", "Redirect address", help = "Give this to your provider when you register Baseline there.") %}
+      <div class="fld-row">{% call ui::inp("f-redirect", "redirect", value = "https://portalder.gov/sso/callback", mono = true, described = "f-redirect-help") %}{% call ui::sbtn("Copy", icon = "copy", btype = "button") %}</div>
+    {% call ui::fld_close("f-redirect") %}
+  </div>
+  <h3 class="h3">lbl, inp, sel, area: hover and focus</h3>
+  <div class="kit-grid">
+    <div class="fld">{% call ui::lbl("Hover", "s-h") %}{% call ui::inp("s-h", "s-h", value = "Apply for a building permit", state = "hover") %}</div>
+    <div class="fld">{% call ui::lbl("Focus", "s-f") %}{% call ui::inp("s-f", "s-f", value = "Apply for a building permit", state = "focus") %}</div>
+    <div class="fld">{% call ui::lbl("Select, focus", "s-s") %}{% call ui::sel("s-s", "s-s", type_options, state = "focus") %}</div>
+    <div class="fld">{% call ui::lbl("Text area, focus", "s-a") %}{% call ui::area("s-a", "s-a", value = "Three lines tall.", state = "focus") %}</div>
+  </div>
+  <h3 class="h3">checkbox, radio, check</h3>
+  <div class="kit-row" style="gap:20px">
+    <label class="check" for="cb1">{% call ui::checkbox("cb1", "cb1") %}<span>Off</span></label>
+    <label class="check" for="cb2">{% call ui::checkbox("cb2", "cb2", checked = true) %}<span>On</span></label>
+    <label class="check" for="cb3">{% call ui::checkbox("cb3", "cb3", state = "hover") %}<span>Hover</span></label>
+    <label class="check" for="cb4">{% call ui::checkbox("cb4", "cb4", checked = true, state = "focus") %}<span>Focus</span></label>
+    <label class="check" for="cb5">{% call ui::checkbox("cb5", "cb5", disabled = true) %}<span>Unavailable</span></label>
+  </div>
+  <div class="kit-row" style="gap:20px">
+    <label class="check" for="rd1">{% call ui::radio("rd1", "rd", "a") %}<span>Off</span></label>
+    <label class="check" for="rd2">{% call ui::radio("rd2", "rd", "b", checked = true) %}<span>On</span></label>
+    <label class="check" for="rd3">{% call ui::radio("rd3", "rd-h", "c", state = "hover") %}<span>Hover</span></label>
+    <label class="check" for="rd4">{% call ui::radio("rd4", "rd-f", "d", checked = true, state = "focus") %}<span>Focus</span></label>
+  </div>
+  {% call ui::check("ck1", "Save as a view", "save_view", checked = true) %}
+  {% call ui::check("ck2", "Act alone", "mode", value = "alone", kind = "radio", help = "The agent's changes go live without a person approving them.") %}
+  {% call ui::check("ck3", "Ask first", "mode", value = "ask", kind = "radio", checked = true, help = "Every change waits in Waiting for approval.") %}
+  <h3 class="h3">switch</h3>
+  <div style="max-width:45rem">
+    {% call ui::switch("sw1", "Single sign-on only", "sso_only", checked = true, help = "People on these email domains cannot use a passkey or password.") %}
+    {% call ui::switch("sw2", "Create an account at first sign-in", "jit", help = "New people get their role from Role mapping.") %}
+    {% call ui::switch("sw3", "Hover", "sw3", state = "hover") %}
+    {% call ui::switch("sw4", "Focus", "sw4", checked = true, state = "focus") %}
+  </div>
+</section>
+
+<section class="kit-section" aria-labelledby="k-containers">
+  <h2 class="h2" id="k-containers">Containers</h2>
+  {% call ui::panel_open("After a save", level = 3) %}
+    {% call ui::alert("Saved 2:14 PM", kind = "saved") %}
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("When saving fails", level = 3) %}
+    {% call ui::alert("Could not save: your changes are kept on this device.", kind = "failed", action = "Try again", href = "#retry") %}
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("When the connection drops", level = 3) %}
+    {% call ui::alert("You are offline", kind = "offline") %}
+  {% call ui::panel_close() %}
+  {% call ui::box_open() %}
+    <p class="notice-main">{{ baseline_ui::icon_stroke("key-round", 20, "2.2") }}<span><strong>Emergency access: Priya Raman</strong><br>She can always sign in with a passkey, even when single sign-on only is on.</span></p>
+  {% call ui::box_close() %}
+  <h3 class="h3">dialog in overlay</h3>
+  {% call ui::overlay_open(demo = true) %}
+    {% call ui::dialog_open("kit-dialog", "Delete 3 items?") %}
+      <p>These 3 items leave portalder.gov now. You can restore them from Trash for 30 days.</p>
+    {% call ui::dialog_foot() %}
+      {% call ui::btn("Cancel", variant = "outline", btype = "button") %}
+      {% call ui::btn("Delete 3 items", danger = true, btype = "button") %}
+    {% call ui::dialog_close() %}
+  {% call ui::overlay_close() %}
+</section>
+{% endblock %}

@@ -1,0 +1,313 @@
+//! Data for the admin shell: the band, the main menu and the breadcrumbs.
+
+/// Where the admin lives. Menu links are built below it.
+pub const ADMIN: &str = "/admin";
+
+/// A main-menu section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Section {
+    Content,
+    Media,
+    Structure,
+    People,
+    Reports,
+    Extend,
+    Settings,
+}
+
+impl Section {
+    pub const ALL: [Section; 7] = [
+        Section::Content,
+        Section::Media,
+        Section::Structure,
+        Section::People,
+        Section::Reports,
+        Section::Extend,
+        Section::Settings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Content => "Content",
+            Section::Media => "Media",
+            Section::Structure => "Structure",
+            Section::People => "People",
+            Section::Reports => "Reports",
+            Section::Extend => "Extend",
+            Section::Settings => "Settings",
+        }
+    }
+
+    /// The Lucide icon shown beside the section in the menu and beside its page titles.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Section::Content => "file-text",
+            Section::Media => "image",
+            Section::Structure => "network",
+            Section::People => "users",
+            Section::Reports => "chart-column",
+            Section::Extend => "puzzle",
+            Section::Settings => "settings",
+        }
+    }
+
+    /// The section's pages, in menu order (N01).
+    pub fn pages(self) -> &'static [&'static str] {
+        match self {
+            Section::Content => &["All content", "Review queue", "Trash"],
+            Section::Media => &["Library", "Collections"],
+            Section::Structure => &[
+                "Content types",
+                "Sections",
+                "Taxonomies",
+                "Menus",
+                "Listings",
+                "Page frame",
+                "Addresses",
+                "Forms",
+                "Workflows",
+            ],
+            Section::People => &[
+                "People",
+                "Roles",
+                "Role mapping",
+                "Agents",
+                "Waiting for approval",
+                "Audit log",
+            ],
+            Section::Reports => &[
+                "Site status",
+                "Activity log",
+                "Broken links",
+                "Accessibility",
+                "Inaccessible PDFs",
+                "Pages with accessibility issues",
+                "Not found",
+                "Search terms",
+                "Agent activity",
+            ],
+            Section::Extend => &["Extensions", "Updates"],
+            Section::Settings => &[
+                "Site basics",
+                "Languages",
+                "Text formats",
+                "Image sizes",
+                "Search",
+                "Speed and cache",
+                "Email",
+                "Single sign-on",
+                "MCP and API",
+                "Configuration sync",
+                "Backups and environments",
+                "Privacy and retention",
+            ],
+        }
+    }
+
+    pub fn slug(self) -> String {
+        slug(self.label())
+    }
+
+    /// The section's first page.
+    pub fn href(self) -> String {
+        format!("{ADMIN}/{}", self.slug())
+    }
+
+    /// A page of this section: the first page is the section's own address.
+    pub fn page_href(self, page: &str) -> String {
+        if self.pages().first() == Some(&page) {
+            self.href()
+        } else {
+            format!("{ADMIN}/{}/{}", self.slug(), slug(page))
+        }
+    }
+}
+
+/// `"Single sign-on"` → `"single-sign-on"`.
+pub fn slug(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for c in label.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
+/// One step in the breadcrumbs. The last crumb is the current page and has no link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crumb {
+    pub label: String,
+    pub href: Option<String>,
+}
+
+impl Crumb {
+    pub fn link(label: impl Into<String>, href: impl Into<String>) -> Self {
+        Crumb {
+            label: label.into(),
+            href: Some(href.into()),
+        }
+    }
+    pub fn here(label: impl Into<String>) -> Self {
+        Crumb {
+            label: label.into(),
+            href: None,
+        }
+    }
+}
+
+/// A row of the main menu, ready to render.
+#[derive(Clone, Debug)]
+pub struct MenuSection {
+    pub section: Section,
+    pub label: &'static str,
+    pub icon: &'static str,
+    pub current: bool,
+    /// Drawn open on first render (used by the gallery for N01).
+    pub open: bool,
+    pub pages: Vec<MenuPage>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MenuPage {
+    pub label: &'static str,
+    pub href: String,
+    pub current: bool,
+}
+
+/// Everything the shell (band, menu, crumbs) needs. Pages that extend `kit/layout.html`
+/// have a field named `shell` of this type.
+#[derive(Clone, Debug)]
+pub struct Shell {
+    pub site_name: String,
+    /// The public site's address, shown in the band (`portalder.gov`). Empty hides it.
+    pub site_host: String,
+    pub site_href: String,
+    pub user_name: String,
+    pub user_initials: String,
+    pub section: Option<Section>,
+    pub page: Option<String>,
+    pub crumbs: Vec<Crumb>,
+    pub open: Option<Section>,
+    pub search_action: String,
+    pub account_href: String,
+    pub sign_out_action: String,
+}
+
+impl Shell {
+    pub fn new(site_name: impl Into<String>, user_name: impl Into<String>) -> Self {
+        let user_name = user_name.into();
+        Shell {
+            site_name: site_name.into(),
+            site_host: String::new(),
+            site_href: "/".into(),
+            user_initials: initials(&user_name),
+            user_name,
+            section: None,
+            page: None,
+            crumbs: Vec::new(),
+            open: None,
+            search_action: format!("{ADMIN}/search"),
+            account_href: format!("{ADMIN}/account"),
+            sign_out_action: "/sign-out".into(),
+        }
+    }
+
+    /// The public site's address for the band, e.g. `("portalder.gov", "https://portalder.gov")`.
+    pub fn site(mut self, host: impl Into<String>, href: impl Into<String>) -> Self {
+        self.site_host = host.into();
+        self.site_href = href.into();
+        self
+    }
+
+    /// Mark the current section and page, and set the crumbs to `Section / page`.
+    pub fn at(mut self, section: Section, page: &str) -> Self {
+        self.section = Some(section);
+        self.page = Some(page.to_owned());
+        self.crumbs = vec![
+            Crumb::link(section.label(), section.href()),
+            Crumb::here(page),
+        ];
+        self
+    }
+
+    /// Replace the crumbs (the last one is the current page).
+    pub fn crumbs(mut self, crumbs: Vec<Crumb>) -> Self {
+        self.crumbs = crumbs;
+        self
+    }
+
+    /// Draw a section's dropdown open (gallery only).
+    pub fn open(mut self, section: Section) -> Self {
+        self.open = Some(section);
+        self
+    }
+
+    pub fn menu(&self) -> Vec<MenuSection> {
+        Section::ALL
+            .iter()
+            .map(|&s| {
+                let current = self.section == Some(s);
+                MenuSection {
+                    section: s,
+                    label: s.label(),
+                    icon: s.icon(),
+                    current,
+                    open: self.open == Some(s),
+                    pages: s
+                        .pages()
+                        .iter()
+                        .map(|&p| MenuPage {
+                            label: p,
+                            href: s.page_href(p),
+                            current: current && self.page.as_deref() == Some(p),
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+}
+
+/// `"Dana Okafor"` → `"DO"`.
+pub fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs_and_hrefs() {
+        assert_eq!(slug("Single sign-on"), "single-sign-on");
+        assert_eq!(slug("MCP and API"), "mcp-and-api");
+        assert_eq!(Section::Content.page_href("All content"), "/admin/content");
+        assert_eq!(
+            Section::People.page_href("Role mapping"),
+            "/admin/people/role-mapping"
+        );
+        assert_eq!(initials("Dana Okafor"), "DO");
+    }
+
+    #[test]
+    fn menu_has_sso_pages() {
+        assert!(Section::People.pages().contains(&"Role mapping"));
+        assert!(Section::Settings.pages().contains(&"Single sign-on"));
+    }
+
+    #[test]
+    fn menu_marks_current() {
+        let s = Shell::new("Port Alder", "Dana Okafor").at(Section::Structure, "Listings");
+        let m = s.menu();
+        let st = m.iter().find(|m| m.current).unwrap();
+        assert_eq!(st.section, Section::Structure);
+        assert_eq!(st.pages.iter().filter(|p| p.current).count(), 1);
+    }
+}

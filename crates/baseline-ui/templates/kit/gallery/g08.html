@@ -1,0 +1,30 @@
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Problem pages{% endblock %}
+{% block main %}
+<h1 class="sr-only">Problem pages</h1>
+<section class="problem" aria-labelledby="g08-403">
+  <h2 id="g08-403">{{ baseline_ui::icon_stroke("lock", 32, "2.2") }}You do not have access</h2>
+  <p>Only an Administrator can give you access to Settings. Ask Priya Raman, or reply to your invitation email.</p>
+  <p class="code">Error 403</p>
+  {% call ui::sbtn("Go to Content", href = "/admin/content") %}
+</section>
+<section class="problem" aria-labelledby="g08-404">
+  <h2 id="g08-404">{{ baseline_ui::icon_stroke("search-x", 32, "2.2") }}We cannot find that page</h2>
+  <p>It may have been moved or deleted. Check the address, or search from the top of any page.</p>
+  <p class="code">Error 404</p>
+  {% call ui::sbtn("Search the site", icon = "search", href = "/admin/search") %}
+</section>
+<section class="problem" aria-labelledby="g08-500">
+  <h2 id="g08-500">{{ baseline_ui::icon_stroke("triangle-alert", 32, "2.2") }}Something broke on our side</h2>
+  <p>Your work is safe. Try again in a minute. If it keeps happening, send this reference code to your administrator.</p>
+  <p class="code">Error 500</p>
+  <code class="ref">ref bl-7f3a-92c1-0e48</code>
+</section>
+<section class="problem" aria-labelledby="g08-off">
+  <h2 id="g08-off">{{ baseline_ui::icon_stroke("wifi-off", 32, "2.2") }}You are offline</h2>
+  <p>Drafts are kept on this device and will save when you reconnect. You can keep editing.</p>
+  <p class="code">Offline</p>
+  {% call ui::sbtn("Try again", icon = "refresh-cw", btype = "button") %}
+</section>
+{% endblock %}

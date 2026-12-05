@@ -1,0 +1,21 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Apply for a building permit{% endblock %}
+{% block main %}
+{% call ui::header("Apply for a building permit", "file-text") %}
+<div style="display:flex;flex-direction:column;gap:28px">
+{% call ui::panel_open("After a save") %}
+  {% call ui::alert("Saved 2:14 PM", kind = "saved", live = true) %}
+  {% call ui::fld_inp("x06-t1", "Title", value = "Apply for a building permit") %}
+{% call ui::panel_close() %}
+{% call ui::panel_open("When saving fails") %}
+  {% call ui::alert("Could not save: your changes are kept on this device.", kind = "failed", action = "Try again", href = "#retry") %}
+  {% call ui::fld_inp("x06-t2", "Title", value = "Apply for a building permit, 21 days") %}
+{% call ui::panel_close() %}
+{% call ui::panel_open("When the connection drops") %}
+  {% call ui::alert("You are offline", kind = "offline") %}
+  <p class="help" style="margin:-4px 0 0">You can keep editing. Changes save when you are back online.</p>
+  {% call ui::fld_inp("x06-t3", "Title", value = "Apply for a building permit, 21 days") %}
+{% call ui::panel_close() %}
+</div>
+{% endblock %}
