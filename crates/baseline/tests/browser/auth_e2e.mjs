@@ -219,7 +219,7 @@ try {
   await audit(p, 'G01-local');
   await p.locator('summary', { hasText: 'Use a password instead' }).click();
   expect(!(await p.locator('summary', { hasText: 'Use a password instead' }).isVisible()), 'the open password form has no button above it');
-  expect(await p.evaluate(() => document.activeElement?.id === 'email'), 'opening the password form moves focus to it');
+  expect(await p.waitForFunction(() => document.activeElement?.id === 'email', null, { timeout: 2000 }).then(() => true, () => false), 'opening the password form moves focus to it');
   await audit(p, 'G01-local-open');
   await p.fill('#password', PASSWORD);
   await clickText(p, 'button', 'Sign in');
@@ -258,7 +258,11 @@ try {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'Editor', description: 'Editors write and change pages, news and events.', permissions: ['content.edit'] }),
     });
-    return (await res.json()).id;
+    const made = await res.json();
+    if (made.id) return made.id;
+    // The install may already have made an Editor role.
+    const all = await (await fetch('/api/v1/people/roles')).json();
+    return (all.roles || all.items || all).find((r) => r.name === "Editor").id;
   });
   await p.goto(`${B}/admin/people/role-mapping`);
   await p.getByRole('link', { name: 'Add a rule' }).click();
