@@ -58,9 +58,12 @@
   const frame = document.getElementById("pv-frame"), live = document.getElementById("pv-live");
   const cap = document.getElementById("pv-caption"), as = document.getElementById("pv-as");
   const apply = () => {
-    const w = document.querySelector(".pv-radio:checked").value;
-    for (const f of [frame, live]) if (f) f.style.width = Math.min(widths[w][0], innerWidth - 32) + "px";
-    cap.textContent = widths[w][1];
+    // On a phone the page is shown at the phone's own width: wider frames would not fit.
+    const narrow = innerWidth < 768;
+    const w = narrow ? "phone" : document.querySelector(".pv-radio:checked").value;
+    const px = narrow ? innerWidth : Math.min(widths[w][0], innerWidth - 32);
+    for (const f of [frame, live]) if (f) f.style.width = px + "px";
+    cap.textContent = narrow ? "Phone, " + px + " px wide" : widths[w][1];
     const showLive = as.value === "live" && live;
     frame.hidden = !!showLive;
     if (live) { live.hidden = !showLive; if (showLive && !live.src) live.src = live.dataset.src; }

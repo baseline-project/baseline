@@ -1,0 +1,56 @@
+{#- P11 People › Audit log. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}Audit log{% endblock %}
+{% block main %}
+{% call ui::header_open("Audit log", "users") %}
+  {% call ui::btn("Export", icon = "download", href = export_href, variant = "outline") %}
+{% call ui::header_close() %}
+{% call pp::notice(error, kind = "failed") %}
+<form class="pp-filters" method="get" action="{{ crate::admin::people::audit::BASE }}" role="search" aria-label="Audit log">
+  <div class="inp-wrap pp-filters-q">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="audit-q">Search the log</label><input class="inp" id="audit-q" name="q" type="search" value="{{ q }}" placeholder="Search the log"></div>
+  <div class="pp-filters-d">
+    {% call ui::sel("audit-who", "who", who, label = "Who") %}
+    {% call ui::sel("audit-action", "action", actions, label = "Action") %}
+    {% call ui::sel("audit-days", "days", days, label = "When") %}
+  </div>
+  {% call ui::sbtn("Show", extra = "pp-filters-go") %}
+</form>
+<div class="filters-m">
+  <div class="filters-m-row">
+    <button class="filters-btn" type="button" popovertarget="audit-sheet">{{ baseline_ui::icon_stroke("list-filter", 18, "2.4") }}Filters{% if in_use > 0 %}<span class="badge"><span class="sr-only">, </span>{{ in_use }}<span class="sr-only"> in use</span></span>{% endif %}</button>
+    <span class="filters-summary">{{ summary }}</span>
+  </div>
+</div>
+{%- if lines.is_empty() %}
+<div class="pp-empty">
+  <h2 class="h2">{% if filtered %}Nothing matches these filters.{% else %}Nothing has happened yet.{% endif %}</h2>
+  {%- if filtered %}{% call ui::btn("Clear filters", href = crate::admin::people::audit::BASE, variant = "outline") %}{% endif %}
+</div>
+{%- else %}
+<table class="pp-tbl pp-audit">
+  <caption class="sr-only">Every change, newest first. Times in {{ zone }}.</caption>
+  <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Item</th><th scope="col">From where</th></tr></thead>
+  <tbody>
+  {%- for l in lines %}
+    <tr>
+      <td class="pp-when">{{ l.when }}</td>
+      <td class="pp-cell-who">{% call pp::who(l.who, l.initials, l.agent, href = l.who_href) %}</td>
+      <td class="pp-act">{{ l.words }}</td>
+      <td class="pp-item">{% if l.item_href.is_empty() %}{{ l.item }}{% else %}<a class="link-plain" href="{{ l.item_href }}">{{ l.item }}</a>{% endif %}</td>
+      <td class="pp-from">{{ l.from }}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+<p class="help pp-zone">Times in {{ zone }}.</p>
+{% call pp::cursor_pager(range, prev_href, next_href, label = "Audit log pages") %}
+{%- endif %}
+{% call ui::filter_sheet_open("audit-sheet", crate::admin::people::audit::BASE) %}
+  <input type="hidden" name="q" value="{{ q }}">
+  {% call ui::group_open("Who") %}{% call ui::sel("audit-who-m", "who", who, label = "Who") %}{% call ui::group_close() %}
+  {% call ui::group_open("Action") %}{% call ui::radio_rows("action", actions) %}{% call ui::group_close() %}
+  {% call ui::group_open("When") %}{% call ui::radio_rows("days", days) %}{% call ui::group_close() %}
+{% call ui::filter_sheet_close("Show changes", crate::admin::people::audit::BASE) %}
+{% endblock %}

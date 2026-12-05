@@ -268,7 +268,7 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
                 } else {
                     format!("{summary}, waiting {}", sent(*at, now))
                 },
-                href: format!("/admin/people/waiting-for-approval?request={id}"),
+                href: format!("/admin/people/waiting-for-approval?show={id}#req-{id}"),
                 action: "See changes",
             }),
     );

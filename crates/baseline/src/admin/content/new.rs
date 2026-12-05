@@ -169,7 +169,10 @@ pub async fn create(
     )
     .await
     {
-        Ok(v) => Ok(see_other(&format!("/admin/content/{}?done=create", v.id))),
+        Ok(v) => Ok(see_other(&format!(
+            "/admin/content/{}/edit?done=create",
+            v.id
+        ))),
         Err(p) if p.status == StatusCode::UNPROCESSABLE_ENTITY => {
             let errors = super::edit::error_map(&p);
             let (status, page) = draw(&s, &me, &type_name, Some((&posted, errors))).await?;

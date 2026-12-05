@@ -3,7 +3,6 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Install Baseline{% endblock %}
 {% block main %}
-{% include "admin/account/css.html" %}
 <section class="problem" aria-labelledby="locked-title">
   <h1 class="h-problem" id="locked-title">{{ baseline_ui::icon_stroke("lock", 32, "2.2") }}{% if elsewhere %}Someone is installing Baseline{% else %}Baseline is installed{% endif %}</h1>
   {%- if elsewhere %}

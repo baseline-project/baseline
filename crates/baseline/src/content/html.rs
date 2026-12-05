@@ -189,7 +189,7 @@ pub fn safe_href(href: &str) -> bool {
         || lower.starts_with('#')
 }
 
-fn decode_entities(s: &str) -> Result<String, String> {
+pub(crate) fn decode_entities(s: &str) -> Result<String, String> {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {

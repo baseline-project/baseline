@@ -1,0 +1,65 @@
+{#- P10 People › Waiting for approval. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}{% for r in requests %}{% if !r.decline_error.is_empty() %}Fix: {% endif %}{% endfor %}Waiting for approval{% endblock %}
+{% block main %}
+{% call ui::header("Waiting for approval", "users") %}
+{% call pp::notice(notice) %}
+{% call pp::notice(error, kind = "failed") %}
+{%- if !requests.is_empty() || filtered %}
+{% call ui::chips(chips, label = "Show requests") %}
+{%- endif %}
+{%- if requests.is_empty() %}
+<div class="pp-empty">
+  <h2 class="h2">{% if filtered %}Nothing of this kind is waiting.{% else %}Nothing is waiting for approval.{% endif %}</h2>
+  <p>When an agent's policy makes it ask first, its request shows here.</p>
+  {%- if filtered %}{% call ui::btn("Show all", href = crate::admin::agents::approvals::BASE, variant = "outline") %}{% endif %}
+</div>
+{%- else %}
+<ul class="pp-reqs">
+  {%- for r in requests %}
+  <li class="pp-req{% if r.open %} pp-req-open{% endif %}" id="{{ r.anchor }}">
+    <div class="pp-req-head">
+      {% call pp::avatar("", true) %}
+      <div class="pp-req-text">
+        <p class="pp-req-title"><a class="pp-who-name" href="{{ r.agent_href }}">{{ r.agent }}</a><span class="sr-only"> (agent)</span> {{ r.verb }} {% if r.target_href.is_empty() %}<strong>{{ r.target }}</strong>{% else %}<a href="{{ r.target_href }}">{{ r.target }}</a>{% endif %}</p>
+        <p class="pp-sub">{{ r.summary }}{% if !r.when.is_empty() %} · {{ r.when }}{% endif %}</p>
+        {%- if !r.note.is_empty() %}<p class="pp-req-note">{{ r.note }}</p>{% endif %}
+      </div>
+      <div class="pp-req-act">{% call ui::actions(r.actions.as_slice(), row = r.row) %}</div>
+    </div>
+    {%- if r.open %}
+    <section class="pp-diff" aria-labelledby="{{ r.anchor }}-diff">
+      <h3 class="pp-diff-title" id="{{ r.anchor }}-diff">The change{% if !r.diff.is_empty() %}, in the page text{% endif %}</h3>
+      {%- for b in r.diff %}
+      <div class="pp-diff-block">
+        {%- if r.diff.len() > 1 %}<p class="pp-diff-label">{{ b.heading }}</p>{% endif %}
+        {%- if !b.runs.is_empty() %}
+        <p class="pp-diff-text">{% for x in b.runs %}{{ x.same }}{% if !x.removed.is_empty() %}<del><span class="sr-only">removed: </span>{{ x.removed }}</del>{% endif %}{% if !x.removed.is_empty() && !x.added.is_empty() %} {% endif %}{% if !x.added.is_empty() %}<ins><span class="sr-only">added: </span>{{ x.added }}</ins>{% endif %}{% endfor %}</p>
+        {%- else %}
+        <p class="pp-diff-text">{% if !b.before.is_empty() %}<del><span class="sr-only">was: </span>{{ b.before }}</del>{% endif %}{% if !b.before.is_empty() && !b.after.is_empty() %} {% endif %}{% if !b.after.is_empty() %}<ins><span class="sr-only">becomes: </span>{{ b.after }}</ins>{% endif %}</p>
+        {%- endif %}
+      </div>
+      {%- endfor %}
+      {%- if !r.diff_note.is_empty() %}<p class="pp-sub">{{ r.diff_note }}</p>{% endif %}
+    </section>
+    {%- endif %}
+    {%- if r.declining %}
+    <form class="pp-decline" method="post" action="{{ crate::admin::agents::approvals::BASE }}/{{ r.id }}/decline">
+      <div class="fld">
+        <label class="lbl" for="reason-{{ r.id }}"><span class="lbl-text">Why decline?</span><span class="help" id="reason-{{ r.id }}-help">The agent and the person who connected it see this.</span></label>
+        <textarea class="area" id="reason-{{ r.id }}" name="reason" rows="2" aria-describedby="reason-{{ r.id }}-help{% if !r.decline_error.is_empty() %} reason-{{ r.id }}-error{% endif %}"{% if !r.decline_error.is_empty() %} aria-invalid="true" autofocus{% endif %}>{{ r.reason }}</textarea>
+        {%- if !r.decline_error.is_empty() %}<p class="fld-error" id="reason-{{ r.id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ r.decline_error }}</p>{% endif %}
+      </div>
+      <div class="pp-actions pp-actions-s">
+        {% call ui::sbtn("Decline", variant = "fill", danger = true) %}
+        {% call ui::sbtn("Cancel", href = crate::admin::agents::approvals::BASE) %}
+      </div>
+    </form>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{% endblock %}

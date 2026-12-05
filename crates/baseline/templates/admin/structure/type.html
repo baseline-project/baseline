@@ -3,7 +3,6 @@
 {% block title %}{{ title }}{% endblock %}
 {% block inert %}{% if dialog.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-{% include "admin/structure/_style.html" %}
 <form method="post" action="{{ action }}" id="type-form" novalidate>
 {% call ui::header_open(title, title_icon) %}
   {% call ui::btn("Cancel", href = "/admin/structure", variant = "outline") %}
@@ -15,7 +14,7 @@
 <div class="st-main">
   <div class="st-grid2">
     {% call ui::fld_inp("label", "Name", value = label_value, error = self.err("label"), autocomplete = "off") %}
-    {% call ui::fld_inp("description", "Description", value = description, error = self.err("description"), autocomplete = "off") %}
+    {% call ui::fld_area("description", "Description", value = description, error = self.err("description"), rows = 2, fit = true) %}
   </div>
   {%- if is_new %}
   {% call ui::fld_inp("machine_name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the name. It cannot change later.", error = self.err("machine_name"), mono = true, autocomplete = "off") %}
@@ -90,13 +89,6 @@
     {%- endif %}
   </section>
 
-  {%- if !is_new %}
-  <section class="st-danger" aria-labelledby="danger-h">
-    <h2 id="danger-h">Delete</h2>
-    <p class="help" style="margin:0">Only a type no item uses can be deleted.</p>
-    {% call ui::sbtn("Delete content type", icon = "trash-2", href = delete_href, danger = true) %}
-  </section>
-  {%- endif %}
 </div>
 
 <div class="st-rail">
@@ -121,6 +113,13 @@
     {%- endif %}
   {% call ui::panel_close() %}
 </div>
+  {%- if !is_new %}
+  <section class="st-danger st-danger-last" aria-labelledby="danger-h">
+    <h2 id="danger-h">Delete</h2>
+    <p class="help" style="margin:0">Only a type no item uses can be deleted.</p>
+    {% call ui::sbtn("Delete content type", icon = "trash-2", href = delete_href, danger = true, extra = "js-dialog") %}
+  </section>
+  {%- endif %}
 </div>
 </form>
 {% endblock %}

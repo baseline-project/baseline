@@ -18,12 +18,14 @@
 use crate::manifest::Routes;
 
 pub mod account;
+pub mod agents;
 pub mod content;
 pub mod editor;
 pub mod gate;
 pub mod home;
 pub mod install;
 pub mod media;
+pub mod people;
 pub mod reports;
 pub mod settings;
 pub mod sso;
@@ -37,6 +39,8 @@ pub fn routes(r: Routes) -> Routes {
     let r = editor::routes(r);
     let r = sso::routes(r);
     let r = media::routes(r);
+    let r = people::routes(r);
+    let r = agents::routes(r);
     let r = home::routes(r);
     let r = settings::routes(r);
     let r = reports::routes(r);

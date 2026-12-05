@@ -335,7 +335,7 @@ async fn sweep_approvals(db: &PgPool) -> anyhow::Result<u64> {
                 } else {
                     format!("{summary}. Waiting for your approval.")
                 },
-                href: format!("/admin/people/waiting-for-approval?request={id}"),
+                href: format!("/admin/people/waiting-for-approval?show={id}#req-{id}"),
                 action: "See changes",
                 actor: Some(*agent),
                 source_key: format!("approval:{id}"),

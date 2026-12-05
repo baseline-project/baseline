@@ -53,6 +53,7 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<Redi
         None
     };
     Ok(Page {
+        first_cursor: None,
         items: rows,
         next_cursor,
     })

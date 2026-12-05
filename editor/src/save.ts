@@ -3,7 +3,7 @@
 // conflict stops and says who changed what. Leaving the page, Send for review, Preview and
 // "Edit as a form" end the session, which makes it one revision.
 
-import { announce, clock, h, icon, shout } from "./dom";
+import { announce, clock, h, shout } from "./dom";
 import { HEAD, S, changed, data, dirty, type Checks, type Section, type Values } from "./model";
 
 export const urls = {
@@ -204,6 +204,7 @@ async function doSave() {
     for (const id of render) S.rerender.delete(id);
     savedAt = new Date(res.saved_at);
     if (res.latest_revision_id !== S.base) noteNewer();
+    if (res.media) Object.assign(data.media, res.media);
     hooks.applyChecks(res.checks);
     hooks.applyHtml(res.html || {});
     updateRevision(res.next_revision);
@@ -273,10 +274,16 @@ function noteNewer() {
 }
 
 /** A message under the band (X06 failures, X05 take-overs, merges). */
-export function notice(title: string, body: string, reload: boolean) {
+export function notice(title: string, body: string, reload: boolean, kind: "problem" | "success" = "problem") {
   const el = document.getElementById("ie-notice")!;
+  // Rule 7: a shape, a colour and words. Success is the green circle, a problem the triangle.
+  const mark =
+    kind === "success"
+      ? h(document, "span", { class: "mark mark-circle mark-green ie-notice-mark", "aria-hidden": "true" })
+      : h(document, "span", { class: "mark mark-triangle mark-red ie-notice-mark", "aria-hidden": "true" });
+  el.dataset.kind = kind;
   el.replaceChildren(
-    h(document, "div", { class: "ie-notice-main" }, icon(document, "triangle-alert"), h(document, "p", {}, h(document, "strong", {}, title), " ", body)),
+    h(document, "div", { class: "ie-notice-main" }, mark, h(document, "p", {}, h(document, "strong", {}, title), " ", body)),
   );
   const actions = h(document, "div", { class: "ie-notice-actions" });
   if (reload) {
@@ -289,7 +296,8 @@ export function notice(title: string, body: string, reload: boolean) {
   actions.append(x);
   el.append(actions);
   el.hidden = false;
-  shout(`${title}. ${body}`);
+  if (kind === "success") announce(`${title}. ${body}`);
+  else shout(`${title}. ${body}`);
 }
 
 // --- Ending the session ---------------------------------------------------------------------

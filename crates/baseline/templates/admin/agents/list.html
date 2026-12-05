@@ -1,0 +1,59 @@
+{#- P07 People › Agents. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}Agents{% endblock %}
+{% block main %}
+{% call ui::header_open("Agents", "users") %}
+  {%- if can_connect %}{% call ui::btn("Connect an agent", href = "/admin/people/agents/new") %}{% endif %}
+{% call ui::header_close() %}
+<div class="pp-intro">
+  <div class="pp-intro-text">
+    <h2 class="pp-h2">Agents can do anything a person can do here, and nothing more.</h2>
+    <p>Each agent gets a role, like a person. You choose whether it can act alone, or whether a person approves first. Everything it does is in the audit log.</p>
+  </div>
+  <section class="panel pp-mcp" aria-labelledby="mcp-label">
+    <h2 class="panel-title" id="mcp-label">MCP address</h2>
+    {% call pp::copy("mcp-url", "the MCP address", mcp_url) %}
+    <p class="help">{{ tools }}</p>
+  </section>
+</div>
+{%- if can_review && waiting_total > 0 %}
+<section class="pp-waiting" aria-labelledby="waiting-title">
+  <h2 class="pp-h2" id="waiting-title">Waiting for your approval <span class="chip-count">{{ waiting_total }}</span></h2>
+  <ul class="pp-wait-list">
+    {%- for w in waiting %}
+    <li class="pp-wait">
+      <p class="pp-wait-text"><strong>{{ w.agent }}</strong> {{ w.verb }} {% if w.target_href.is_empty() %}<span class="pp-wait-target">{{ w.target }}</span>{% else %}<a href="{{ w.target_href }}">{{ w.target }}</a>{% endif %}<span class="pp-sub">{{ w.summary }}</span></p>
+      <a class="btn btn-s btn-outline" href="{{ w.review_href }}"><span class="btn-label">Review</span><span class="sr-only"> what {{ w.agent }} {{ w.verb }}: {{ w.target }}</span></a>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- if waiting_total > waiting.len() as i64 %}<p class="pp-below"><a href="/admin/people/waiting-for-approval">See all {{ waiting_total }} waiting</a></p>{% endif %}
+</section>
+{%- endif %}
+{%- if agents.is_empty() %}
+<div class="pp-empty">
+  <h2 class="h2">No agents yet.</h2>
+  <p>Connect one to let it read and change the site over MCP or the API, within a role you choose.</p>
+  {%- if can_connect %}{% call ui::btn("Connect an agent", href = "/admin/people/agents/new") %}{% endif %}
+</div>
+{%- else %}
+<table class="pp-tbl pp-agents">
+  <caption class="sr-only">Agents, by name</caption>
+  <thead><tr><th scope="col">Agent</th><th scope="col">Role</th><th scope="col">Can act alone?</th><th scope="col">Last action</th><th scope="col">Access</th><th scope="col" class="pp-num">When</th></tr></thead>
+  <tbody>
+  {%- for a in agents %}
+    <tr>
+      <td class="pp-person">{% call pp::avatar("", true) %}<span class="pp-person-text"><a class="row-title" href="{{ a.href }}">{{ a.name }}</a>{% if !a.connects_as.is_empty() %}<span class="pp-sub">{{ a.connects_as }}</span>{% endif %}</span></td>
+      <td class="pp-a-role">{{ a.role }}</td>
+      <td class="pp-a-alone"><span class="pp-m-label">Can act alone: </span>{{ a.alone }}</td>
+      <td class="pp-a-last"><span class="pp-m-label">Last action: </span>{{ a.last }}</td>
+      <td class="pp-a-access">{% call ui::status(a.mark, label = a.access) %}</td>
+      <td class="pp-a-when pp-num pp-muted">{{ a.when }}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endblock %}
