@@ -1095,7 +1095,7 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
 @media (width < 40rem) {
   .ie-wide { display: none; }
   .ie-narrow { display: inline-flex; }
-  .ie-tool-link, .ie-tool-list { display: none; }
+  .ie-tool-link, .ie-tool-list, .ie-bar-problem { display: none; }
 }
 .ie-more { top: calc(100% + 4px); left: auto; right: 6px; }
 .ie-more[hidden] { display: none; }
@@ -1153,7 +1153,8 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
 .ie-add-all[hidden] { display: none; }
 
 /* C11 preview. */
-.pv-band { flex-wrap: wrap; height: auto; min-height: 56px; }
+.pv-band { flex-wrap: wrap; height: auto; min-height: 56px; row-gap: 8px; padding-bottom: 8px; }
+.pv-band .edit-band-left { flex: 1; }
 .pv-widths { display: flex; gap: 8px; margin: 0; padding: 0; border: 0; }
 .pv-w { cursor: pointer; }
 .pv-radio:checked + .pv-w { background: var(--color-white); color: var(--color-black); }
@@ -1175,7 +1176,9 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
   .ie-presence, .ie-notice { flex-direction: row; align-items: center; justify-content: space-between; margin: 16px var(--gutter-lg) 0; padding: 16px 40px; }
   .pv-widths .btn-label { display: inline; }
   .pv-as { order: 0; width: auto; padding: 0; }
-  .pv-band { flex-wrap: nowrap; height: 60px; }
+  .pv-as .pv-select { width: 340px; }
+  .pv-band { flex-wrap: nowrap; height: 60px; padding-bottom: 0; gap: 24px; }
+  .pv-band .edit-band-left { flex: 1 1 0; }
 }
 @media (width < 48rem) {
   .ie-body { padding-bottom: 56px; }

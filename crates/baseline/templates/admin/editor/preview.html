@@ -10,7 +10,8 @@
 </head>
 <body class="pv-body-page">
 <a class="skip" href="#pv-main">Skip to the preview</a>
-<form class="edit-band pv-band on-black" action="" method="get" id="pv-form">
+<form action="" method="get" id="pv-form">
+<header class="edit-band pv-band on-black">
   <div class="edit-band-left">
     <a class="iconbtn" href="{{ edit_href }}" aria-label="Back to the editor">{{ baseline_ui::icon_stroke("arrow-left", 20, "2.2") }}</a>
     <nav class="crumbs-e band-crumbs" aria-label="Breadcrumb">
@@ -39,6 +40,7 @@
       {%- endif %}
     </select>
   </div>
+</header>
   <main class="pv-main" id="pv-main" tabindex="-1">
     <p class="pv-caption" id="pv-caption" aria-live="polite">Desktop, 1280 px wide</p>
     <div class="pv-stage">

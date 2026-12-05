@@ -163,6 +163,25 @@ await saved();
 const stepsCount = await canvas().locator('section.steps li').count();
 ok(stepsCount === 2, `a Steps section was added with two steps (${stepsCount})`);
 
+// 5b. An image: its caption is typed on the page, the rest is in the rail (C07).
+await canvas().locator('bl-ui[data-part=add] .ie-add-btn').click();
+await page.keyboard.type('image');
+await page.keyboard.press('Enter');
+await page.waitForSelector('#ie-p-settings:not([hidden])', { timeout: 8000 });
+ok(await page.locator('#ie-settings-body label', { hasText: 'Image' }).isVisible(), 'image settings are in the rail');
+ok(await page.locator('#ie-p-sections').isHidden(), 'the rail shows the settings in place of the list');
+await page.waitForFunction(() => document.getElementById('ie-frame').contentDocument.activeElement?.tagName === 'FIGCAPTION', null, { timeout: 8000 });
+await page.keyboard.type('The Inspections counter, first floor of Town Hall.');
+await page.locator('#ie-f-image').fill('0190d5a8-0000-7000-8000-0000000000cc');
+await page.locator('#ie-f-image').press('Tab');
+await saved();
+if (SHOTS) {
+  await page.locator('#ie-rail').evaluate((r) => r.scrollTo(0, 0));
+  await page.screenshot({ path: `${SHOTS}/C07_1440.png`, fullPage: true });
+}
+await page.locator('#ie-settings-back').click();
+ok(await page.locator('#ie-p-sections').isVisible(), '"All sections" goes back to the list');
+
 // 6. Accept the suggestion (C08): the session is committed first, then the suggestion.
 await section(secSugg).locator('.text').click();
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/C08_1440.png`, fullPage: true });
@@ -267,6 +286,25 @@ if (SHOTS) {
   await p.screenshot({ path: `${SHOTS}/C05-settings_375.png` });
   await p.goto(`${BASE}/admin/content/${item.id}/preview`);
   await p.screenshot({ path: `${SHOTS}/C11_375.png` });
+  // C16 at 375: a page with a problem.
+  const bad = await api('POST', '/api/v1/content', {
+    type: 'page', path: `/e2e-problem-${stamp}`,
+    values: { title: 'Apply for a building permit', summary: '<p>What you need before you start.</p>' },
+    sections: [
+      { type: 'text', values: { body: '<p>Most work on a building needs a permit.</p>' } },
+      { type: 'steps', values: { heading: 'How to apply', steps: ['Check whether your project needs a permit', 'Gather your plans'] } },
+      { type: 'text', values: { body: '<h4>Fees</h4><p>See the fee schedule.</p>' } },
+    ],
+  });
+  await p.goto(`${BASE}/admin/content/${bad.id}/edit`);
+  await p.waitForSelector('body.ie-ready');
+  await p.screenshot({ path: `${SHOTS}/C16_375.png` });
+  await p.frameLocator('#ie-frame').locator('h4').click();
+  await p.waitForTimeout(300);
+  await p.screenshot({ path: `${SHOTS}/C16-selected_375.png` });
+  await page.goto(`${BASE}/admin/content/${bad.id}/edit`);
+  await page.waitForSelector('body.ie-ready');
+  await page.screenshot({ path: `${SHOTS}/C16-rest_1440.png`, fullPage: true });
 }
 
 ok(errors.length === 0, `no script errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
