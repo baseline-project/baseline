@@ -581,8 +581,9 @@ function bar(id: string): HTMLElement {
     root.append(tb);
     return host;
   }
-  const problem = S.checks.items.find((p) => p.section === id);
-  if (problem) tb.append(h(doc, "span", { class: "ie-bar-problem" }, h(doc, "span", { class: "mark mark-triangle mark-white-tri", "aria-hidden": "true" }), problem.title));
+  // The count only: the foot of the section names each problem.
+  const nProblems = S.checks.items.filter((p) => p.section === id).length;
+  if (nProblems) tb.append(h(doc, "span", { class: "ie-bar-problem" }, h(doc, "span", { class: "mark mark-triangle mark-white-tri", "aria-hidden": "true" }), plural(nProblems, "problem", "problems")));
   const rich = eds.some((e) => e.kind === "formatted");
   if (rich) {
     tb.append(h(doc, "span", { class: "ie-bar-sep", "aria-hidden": "true" }));

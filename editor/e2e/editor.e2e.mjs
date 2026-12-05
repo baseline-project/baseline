@@ -58,12 +58,24 @@ const item = await api('POST', '/api/v1/content', {
   ],
 });
 const [secEdit, secSugg, secBad] = item.latest_revision.sections.map((s) => s.id);
-const sugg = await api('POST', `/api/v1/content/${item.id}/suggestions`, {
+// An agent's suggestion (the seed's "Permit Desk agent", principal kind agent) if the server
+// trusts the dev header; else the signed-in person's.
+const AGENT = process.env.E2E_AGENT;
+const suggestAs = AGENT
+  ? (url, body) =>
+      fetch(BASE + url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-baseline-principal': AGENT }, body: JSON.stringify(body) }).then(async (r) => {
+        if (!r.ok) throw new Error(`suggest as agent: ${r.status} ${await r.text()}`);
+        return r.json();
+      })
+  : (url, body) => api('POST', url, body);
+const sugg = await suggestAs(`/api/v1/content/${item.id}/suggestions`, {
   section_id: secSugg,
   values: { body: '<p>A complete application is reviewed within 21 days.</p>' },
   note: 'to match the fee schedule updated Nov 30',
 });
 console.log(`page ${item.id}, suggestion ${sugg.id}`);
+let imageUpload = null;
+let imageId = null;
 const EDIT = `${BASE}/admin/content/${item.id}/edit`;
 
 const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -88,6 +100,13 @@ const state = () => page.locator('#ie-state .ie-state-long').innerText();
 const saved = async () => {
   await page.waitForFunction(() => /saved \d/.test(document.querySelector('#ie-state .ie-state-long')?.textContent || ''), null, { timeout: 8000 });
 };
+/** A full-page shot, scrolled to the top first: Playwright draws a sticky band where the page
+ *  was scrolled to, which is not where a person sees it. */
+async function full(pg, path) {
+  await pg.evaluate(() => window.scrollTo(0, 0));
+  await pg.waitForTimeout(150);
+  await pg.screenshot({ path, fullPage: true });
+}
 const sendBlocked = () => page.locator('#ie-send').getAttribute('aria-disabled');
 
 await open();
@@ -131,12 +150,12 @@ await saved();
 
 if (SHOTS) {
   mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: `${SHOTS}/C05_1440.png`, fullPage: true });
+  await full(page, `${SHOTS}/editor-C05_1440.png`);
 }
 
 // 4. Fix the problem in place: the foot offers the heading level the checker asks for.
 await section(secBad).locator('h4').click();
-if (SHOTS) await page.screenshot({ path: `${SHOTS}/C16_1440.png`, fullPage: true });
+if (SHOTS) await full(page, `${SHOTS}/editor-C16_1440.png`);
 ok(await section(secBad).locator('bl-ui[data-part=foot] .ie-foot-problem').isVisible(), 'the problem shows at the foot of the selected section');
 ok(await section(secBad).locator('bl-ui[data-part=bar] select[aria-label="Text style"]').isVisible(), 'the bar has a text-style control');
 await section(secBad).locator('bl-ui[data-part=foot] button', { hasText: 'Make it a level 2 heading' }).click();
@@ -157,7 +176,7 @@ await section(secSugg).click();
 const add = canvas().locator('bl-ui[data-part=add] .ie-add-btn');
 await add.click();
 ok(await page.locator('#ie-add-list').isVisible(), 'the add menu opens, over the canvas');
-if (SHOTS) await page.screenshot({ path: `${SHOTS}/C06_1440.png`, fullPage: true });
+if (SHOTS) await full(page, `${SHOTS}/editor-C06_1440.png`);
 await page.keyboard.type('numbered');
 await page.keyboard.press('Enter');
 await page.waitForFunction(() => {
@@ -199,11 +218,12 @@ const png = Buffer.from(
   })).split(',')[1],
   'base64',
 );
-const upload = await api('POST', '/api/v1/media', {
+const upload = (imageUpload = await api('POST', '/api/v1/media', {
   filename: `inspections-counter-${stamp}.png`,
   data: png.toString('base64'),
   alt_text: 'The Inspections counter on the first floor of Town Hall',
-});
+}));
+imageId = upload.id;
 await page.locator('#ie-settings-body a', { hasText: 'Choose an image' }).click();
 await page.waitForURL(/\/admin\/media\/picker/);
 await page.locator('.md-tile', { hasText: upload.filename }).click();
@@ -216,14 +236,14 @@ await page.waitForFunction(() => !!document.getElementById('ie-frame').contentDo
 ok(true, 'the canvas draws the chosen image with the theme');
 if (SHOTS) {
   await page.locator('#ie-rail').evaluate((r) => r.scrollTo(0, 0));
-  await page.screenshot({ path: `${SHOTS}/C07_1440.png`, fullPage: true });
+  await full(page, `${SHOTS}/editor-C07_1440.png`);
 }
 await page.locator('#ie-settings-back').click();
 ok(await page.locator('#ie-p-sections').isVisible(), '"All sections" goes back to the list');
 
 // 6. Accept the suggestion (C08): the session is committed first, then the suggestion.
 await section(secSugg).locator('.text').click();
-if (SHOTS) await page.screenshot({ path: `${SHOTS}/C08_1440.png`, fullPage: true });
+if (SHOTS) await full(page, `${SHOTS}/editor-C08_1440.png`);
 await Promise.all([page.waitForEvent('load'), section(secSugg).locator('bl-ui[data-part=foot] button', { hasText: 'Accept' }).click()]);
 await page.waitForSelector('body.ie-ready');
 const text = await section(secSugg).innerText();
@@ -294,7 +314,11 @@ await force([]);
 
 // --- Screenshots at 375 too, and the preview and presence frames ---------------------------------
 if (SHOTS) {
-  await page.screenshot({ path: `${SHOTS}/C08-after_1440.png`, fullPage: true });
+  await full(page, `${SHOTS}/editor-C08-after_1440.png`);
+  // The same moment as a person sees it, scrolled down: the band stays on top, the notice under it.
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: `${SHOTS}/editor-C08-after-scrolled-viewport_1440.png` });
   // X05: someone else on the Steps section.
   const steps = r2.latest_revision.sections.find((s) => s.type === 'steps').id;
   await fetch(`${BASE}/admin/content/${item.id}/edit/presence`, {
@@ -305,10 +329,10 @@ if (SHOTS) {
   await open();
   await section(steps).click();
   await page.waitForTimeout(400);
-  await page.screenshot({ path: `${SHOTS}/X05_1440.png`, fullPage: true });
+  await full(page, `${SHOTS}/editor-X05_1440.png`);
   await page.goto(`${BASE}/admin/content/${item.id}/preview`);
   await page.locator('label[for=pv-w-tablet]').click();
-  await page.screenshot({ path: `${SHOTS}/C11_1440.png` });
+  await page.screenshot({ path: `${SHOTS}/editor-C11_1440.png` });
   const phone = await browser.newContext({ viewport: { width: 375, height: 1500 }, isMobile: true, hasTouch: true });
   await phone.addCookies([{ name: cname, value: cvalue, url: BASE }]);
   const p = await phone.newPage();
@@ -316,19 +340,19 @@ if (SHOTS) {
   await p.waitForSelector('body.ie-ready');
   await p.frameLocator('#ie-frame').locator(`[data-section="${secSugg}"] .text`).click();
   await p.waitForTimeout(300);
-  await p.screenshot({ path: `${SHOTS}/C05-C08_375.png` });
+  await p.screenshot({ path: `${SHOTS}/editor-C05-C08_375.png` });
   await p.frameLocator('#ie-frame').locator(`[data-section="${secSugg}"] bl-ui[data-part=bar] button[aria-label^="More for"]`).click();
   ok(await p.frameLocator('#ie-frame').locator('bl-ui[data-part=bar] .ie-more button', { hasText: 'Link' }).isVisible(), 'phone: Link is under "…"');
-  await p.screenshot({ path: `${SHOTS}/C05-more_375.png` });
+  await p.screenshot({ path: `${SHOTS}/editor-C05-more_375.png` });
   await p.keyboard.press('Escape');
   await p.frameLocator('#ie-frame').locator('bl-ui[data-part=add] .ie-add-btn').click();
-  await p.screenshot({ path: `${SHOTS}/C06_375.png` });
+  await p.screenshot({ path: `${SHOTS}/editor-C06_375.png` });
   await p.locator('#ie-tabs a[data-tab=sections]').click();
-  await p.screenshot({ path: `${SHOTS}/C05-sections_375.png` });
+  await p.screenshot({ path: `${SHOTS}/editor-C05-sections_375.png` });
   await p.locator('#ie-tabs a[data-tab=settings]').click();
-  await p.screenshot({ path: `${SHOTS}/C05-settings_375.png` });
+  await p.screenshot({ path: `${SHOTS}/editor-C05-settings_375.png` });
   await p.goto(`${BASE}/admin/content/${item.id}/preview`);
-  await p.screenshot({ path: `${SHOTS}/C11_375.png` });
+  await p.screenshot({ path: `${SHOTS}/editor-C11_375.png` });
   // C16 at 375: a page with a problem.
   const bad = await api('POST', '/api/v1/content', {
     type: 'page', path: `/e2e-problem-${stamp}`,
@@ -341,13 +365,46 @@ if (SHOTS) {
   });
   await p.goto(`${BASE}/admin/content/${bad.id}/edit`);
   await p.waitForSelector('body.ie-ready');
-  await p.screenshot({ path: `${SHOTS}/C16_375.png` });
+  await p.screenshot({ path: `${SHOTS}/editor-C16_375.png` });
   await p.frameLocator('#ie-frame').locator('h4').click();
   await p.waitForTimeout(300);
-  await p.screenshot({ path: `${SHOTS}/C16-selected_375.png` });
+  await p.screenshot({ path: `${SHOTS}/editor-C16-selected_375.png` });
   await page.goto(`${BASE}/admin/content/${bad.id}/edit`);
   await page.waitForSelector('body.ie-ready');
-  await page.screenshot({ path: `${SHOTS}/C16-rest_1440.png`, fullPage: true });
+  await full(page, `${SHOTS}/editor-C16-rest_1440.png`);
+}
+
+if (SHOTS) {
+  // Contact details typed on the page.
+  const c = await api('POST', '/api/v1/content', {
+    type: 'page', path: `/e2e-contact-${stamp}`, values: { title: 'Inspections office' },
+    sections: [{ type: 'contact', values: { name: 'Inspections', email: 'inspections@portalder.gov', phone: '207-555-0142', hours: 'Monday to Friday, 8 to 4:30' } }],
+  });
+  await page.goto(`${BASE}/admin/content/${c.id}/edit`);
+  await page.waitForSelector('body.ie-ready');
+  const contact = canvas().locator('[data-section] section.contact');
+  await contact.locator('a[href^="tel:"]').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('207-555-0199');
+  await saved();
+  ok(true, 'contact phone edited on the page');
+  await full(page, `${SHOTS}/editor-contact-inline_1440.png`);
+  // A new item opens in the inline editor.
+  await page.goto(`${BASE}/admin/content/new/page`);
+  await page.locator('form.ed-new [name="v.title"]').fill('Pay a parking ticket');
+  await Promise.all([page.waitForURL(/\/edit\?done=create/), page.getByRole('button', { name: 'Create draft' }).click()]);
+  await page.waitForSelector('body.ie-ready');
+  ok(/\/edit\?done=create$/.test(page.url()) || /\/edit$/.test(page.url()), 'a new item opens in the inline editor');
+  await full(page, `${SHOTS}/editor-new-item-inline_1440.png`);
+  // C09's Lead image card: name, thumbnail, alt text, Change and Remove.
+  const n = await api('POST', '/api/v1/content', {
+    type: 'news', path: `/news/e2e-${stamp}`,
+    values: { title: 'New hours at the Inspections counter', summary: '<p>Open until 4:30 from Monday.</p>', lead_image: imageId },
+  });
+  await page.goto(`${BASE}/admin/content/${n.id}`);
+  await page.locator('.ed-media').scrollIntoViewIfNeeded();
+  ok(await page.locator('.ed-media .media-name').isVisible(), "C09's Lead image shows the file, not an id");
+  await full(page, `${SHOTS}/editor-C09-lead-image_1440.png`);
 }
 
 ok(errors.length === 0, `no script errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
