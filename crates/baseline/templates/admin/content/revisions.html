@@ -3,7 +3,6 @@
 {% block title %}{% if let Some(r) = restore %}Restore revision {{ r.number }}?{% else %}Revisions{% endif %}{% endblock %}
 {% block inert %}{% if restore.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
 {% call ui::header_open("Revisions", "history") %}
   {%- if !restore_href.is_empty() %}{% call ui::btn("Restore revision " ~ from, icon = "history", href = restore_href, variant = "outline", extra = "hide-m-any") %}{% endif %}
   {% call ui::btn("Back to editing", icon = "arrow-left", href = edit_href, variant = "outline", extra = "hide-m-any") %}

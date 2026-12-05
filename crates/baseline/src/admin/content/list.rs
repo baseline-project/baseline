@@ -207,6 +207,8 @@ struct ListPage {
     confirm: Option<Confirm>,
     filtered: bool,
     clear_href: String,
+    can_edit: bool,
+    can_publish: bool,
 }
 
 pub async fn page(
@@ -214,6 +216,7 @@ pub async fn page(
     me: Editor,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
     let p = Params::parse(q.as_deref().unwrap_or(""));
     let site = site(&s.db).await?;
     render(&s, &site, me, &p).await
@@ -232,11 +235,14 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         cursor: (!p.cursor.is_empty()).then(|| p.cursor.clone()),
         limit: Some(PAGE_SIZE),
     };
-    let (list, counts, ctypes) =
-        tokio::try_join!(items::list(&s.db, &query), items::counts(&s.db), async {
+    let (list, counts, ctypes) = tokio::try_join!(
+        items::list(&s.db, &me.actor, &query),
+        items::counts(&s.db, &me.actor),
+        async {
             let mut c = s.db.acquire().await.map_err(Problem::from)?;
             types::content_types(&mut c).await
-        })?;
+        }
+    )?;
     let mut ids: Vec<Uuid> = list.items.iter().map(|r| r.created_by).collect();
     ids.sort();
     ids.dedup();
@@ -474,6 +480,8 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         confirm,
         filtered: p.in_use() > 0,
         clear_href: "/admin/content".into(),
+        can_edit: me.can(crate::auth::permissions::CONTENT_EDIT),
+        can_publish: me.can(crate::auth::permissions::CONTENT_PUBLISH),
     })
 }
 
@@ -586,6 +594,7 @@ fn notice(p: &Params) -> Option<Notice> {
 
 /// Runs a confirmed bulk op, one item at a time, then goes back to the list.
 pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
     let f = Posted::parse(&body);
     let op = f.str("op");
     let ids: Vec<Uuid> = f
@@ -600,7 +609,9 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
     let (mut ok, mut failed) = (0u32, 0u32);
     for id in ids {
         let done = match op {
-            "trash" => items::trash(&s.db, me.id, id).await.map(|(_, purge)| purge),
+            "trash" => items::trash(&s.db, &me.actor, id)
+                .await
+                .map(|(_, purge)| purge),
             _ => {
                 let action = match op {
                     "publish" => Action::Publish,
@@ -609,7 +620,7 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
                 };
                 items::transition(
                     &s.db,
-                    me.id,
+                    &me.actor,
                     id,
                     TransitionInput {
                         action,

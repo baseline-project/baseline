@@ -2,7 +2,6 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}New content{% endblock %}
 {% block main %}
-<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
 {% call ui::header("New content", "file-plus") %}
 <p class="lead">Choose a type. You can change the sections later.</p>
 <ul class="types">

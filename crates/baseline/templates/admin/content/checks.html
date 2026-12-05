@@ -2,7 +2,6 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Accessibility checks{% endblock %}
 {% block main %}
-<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
 {% call ui::header("Accessibility checks", "chart-column") %}
 <p class="r4-sum"><strong>{{ headline }}</strong> <span>{{ pass_line }}</span></p>
 {%- if running || unchecked > 0 %}

@@ -82,6 +82,7 @@ struct Posting {
 
 async fn draw(
     s: &AppState,
+    me: &Editor,
     item: &ItemView,
     posted: Option<Posting>,
     notice: String,
@@ -93,7 +94,7 @@ async fn draw(
         to: Some(item.path.clone()),
         limit: Some(50),
     };
-    let (old, ct) = tokio::try_join!(redirects::list(&s.db, &old_q), async {
+    let (old, ct) = tokio::try_join!(redirects::list(&s.db, &me.actor, &old_q), async {
         let mut c = s.db.acquire().await.map_err(Problem::from)?;
         types::content_type(&mut c, &item.type_name).await
     })?;
@@ -212,22 +213,26 @@ async fn draw(
 
 pub async fn page(
     State(s): State<AppState>,
-    _me: Editor,
+    me: Editor,
     Path(id): Path<Uuid>,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
     let mut c = s.db.acquire().await?;
-    let item = items::view(&mut c, id).await?;
+    let item = items::get(&mut c, &me.actor, id).await?;
     drop(c);
     let notice = if q.as_deref().is_some_and(|q| q.contains("done=")) {
         "Settings saved.".to_string()
     } else {
         String::new()
     };
-    draw(&s, &item, None, notice, StatusCode::OK).await
+    draw(&s, &me, &item, None, notice, StatusCode::OK).await
 }
 
 fn first_error(p: &Problem) -> String {
+    if p.status == StatusCode::FORBIDDEN {
+        return format!("{}. {}", p.title, p.detail.clone().unwrap_or_default());
+    }
     p.errors
         .first()
         .map(|e| e.message.clone())
@@ -241,9 +246,10 @@ pub async fn save(
     Path(id): Path<Uuid>,
     body: String,
 ) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
     let f = Posted::parse(&body);
     let mut c = s.db.acquire().await?;
-    let mut item = items::view(&mut c, id).await?;
+    let mut item = items::get(&mut c, &me.actor, id).await?;
     drop(c);
     let mut p = Posting {
         path: Some(f.str("path").trim().to_string()),
@@ -257,7 +263,7 @@ pub async fn save(
     // 1. The address.
     let new_path = p.path.clone().unwrap_or_default();
     if !new_path.is_empty() && new_path != item.path {
-        match items::set_path(&s.db, me.id, id, &new_path).await {
+        match items::set_path(&s.db, &me.actor, id, &new_path).await {
             Ok((v, purge)) => {
                 purge.send();
                 item = v;
@@ -287,7 +293,7 @@ pub async fn save(
             let sections: Vec<crate::content::validate::Section> = sections;
             match items::save_draft(
                 &s.db,
-                me.id,
+                &me.actor,
                 id,
                 SaveInput {
                     values,
@@ -346,7 +352,7 @@ pub async fn save(
     if let Some((action, publish_at)) = transition {
         match items::transition(
             &s.db,
-            me.id,
+            &me.actor,
             id,
             TransitionInput {
                 action,
@@ -383,6 +389,7 @@ pub async fn save(
     p.action.clear();
     draw(
         &s,
+        &me,
         &item,
         Some(p),
         String::new(),
@@ -396,6 +403,7 @@ pub async fn remove_redirect(
     me: Editor,
     Path((id, rid)): Path<(Uuid, Uuid)>,
 ) -> AdminResult<Response> {
-    redirects::delete(&s.db, me.id, rid).await?;
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    redirects::delete(&s.db, &me.actor, rid).await?;
     Ok(see_other(&format!("/admin/content/{id}/settings?done=1")))
 }

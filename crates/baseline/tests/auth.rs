@@ -132,6 +132,17 @@ impl App {
                 json!({ "name": name, "permissions": perms }),
             )
             .await;
+        if r.status == StatusCode::CONFLICT {
+            // A starting role (migration 0301 seeds Editor and Publisher): use it.
+            let list = self.get("/api/v1/people/roles", Some(admin)).await;
+            let found = list.body["roles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["name"] == name)
+                .expect("the conflicting role");
+            return found["id"].as_str().unwrap().to_string();
+        }
         assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
         r.body["id"].as_str().unwrap().to_string()
     }

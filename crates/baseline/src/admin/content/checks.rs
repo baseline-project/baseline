@@ -285,6 +285,7 @@ pub async fn report(
     me: Editor,
     axum::extract::RawQuery(q): axum::extract::RawQuery,
 ) -> AdminResult<Response> {
+    me.actor.require(crate::auth::permissions::CONTENT_VIEW)?;
     let wanted = super::form::pairs(q.as_deref().unwrap_or(""))
         .into_iter()
         .find(|(k, _)| k == "rule")
@@ -435,7 +436,8 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Checks every published page that has no result for the revision visitors see, in the
 /// background (pages that were published before checking existed, or before an import).
-pub async fn run(State(s): State<AppState>, _me: Editor) -> AdminResult<Response> {
+pub async fn run(State(s): State<AppState>, me: Editor) -> AdminResult<Response> {
+    me.actor.require(crate::auth::permissions::CONTENT_EDIT)?;
     if !RUNNING.swap(true, Ordering::SeqCst) {
         let db = s.db.clone();
         tokio::spawn(async move {

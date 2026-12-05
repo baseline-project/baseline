@@ -504,12 +504,12 @@ struct Loaded {
     sts: HashMap<String, SectionType>,
 }
 
-async fn load(s: &AppState, id: Uuid) -> AdminResult<Loaded> {
+async fn load(s: &AppState, me: &Editor, id: Uuid) -> AdminResult<Loaded> {
     let (site, item, sts) = tokio::try_join!(
         async { site(&s.db).await },
         async {
             let mut c = s.db.acquire().await.map_err(Problem::from)?;
-            Ok::<_, AdminError>(items::view(&mut c, id).await?)
+            Ok::<_, AdminError>(items::get(&mut c, &me.actor, id).await?)
         },
         async {
             let mut c = s.db.acquire().await.map_err(Problem::from)?;
@@ -605,7 +605,7 @@ async fn draw(
     let now = Utc::now();
     let item = &l.item;
     let (report, _) = check_saved(s, l).await?;
-    let revs = items::revisions(&s.db, item.id).await?;
+    let revs = items::revisions(&s.db, &me.actor, item.id).await?;
     let mut ids: Vec<Uuid> = revs.iter().take(3).map(|r| r.author_id).collect();
     ids.sort();
     ids.dedup();
@@ -761,10 +761,15 @@ async fn draw(
         status: fmt::status_kind(&item.status),
         status_label: fmt::status_label(&item.status),
         status_note,
-        can_save: item.trashed_at.is_none() && status.after_save().is_some(),
-        can_submit: allowed.contains(&Action::Submit),
-        can_publish: allowed.contains(&Action::Publish),
-        can_unarchive: allowed.contains(&Action::Unarchive),
+        can_save: item.trashed_at.is_none()
+            && status.after_save().is_some()
+            && me.can(crate::auth::permissions::CONTENT_EDIT),
+        can_submit: allowed.contains(&Action::Submit)
+            && me.can(crate::auth::permissions::CONTENT_EDIT),
+        can_publish: allowed.contains(&Action::Publish)
+            && me.can(crate::auth::permissions::CONTENT_PUBLISH),
+        can_unarchive: allowed.contains(&Action::Unarchive)
+            && me.can(crate::auth::permissions::CONTENT_EDIT),
         trashed: item.trashed_at.is_some(),
         problems,
         fix_words,
@@ -836,7 +841,8 @@ pub async fn page(
     Path(id): Path<Uuid>,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
-    let l = load(&s, id).await?;
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    let l = load(&s, &me, id).await?;
     let p = draw(&s, &me, &l, None, notice_from(q.as_deref().unwrap_or(""))).await?;
     super::render_page(&p)
 }
@@ -882,15 +888,16 @@ pub async fn save(
     Path(id): Path<Uuid>,
     body: String,
 ) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
     let posted = Posted::parse(&body);
     let op = posted.str("op").to_string();
-    let l = load(&s, id).await?;
+    let l = load(&s, &me, id).await?;
     let here = format!("/admin/content/{id}");
 
     if op == "unarchive" {
         let (_, purge) = items::transition(
             &s.db,
-            me.id,
+            &me.actor,
             id,
             TransitionInput {
                 action: Action::Unarchive,
@@ -923,8 +930,9 @@ pub async fn save(
             },
             base_revision_id: base,
         };
-        match items::save_draft(&s.db, me.id, id, input).await {
+        match items::save_draft(&s.db, &me.actor, id, input).await {
             Ok(v) => item = Some(v),
+            Err(p) if p.status == StatusCode::FORBIDDEN => return Err(p.into()),
             Err(p) => {
                 let (errors, msg) = if p.status == StatusCode::UNPROCESSABLE_ENTITY {
                     (
@@ -968,7 +976,7 @@ pub async fn save(
             };
             match items::transition(
                 &s.db,
-                me.id,
+                &me.actor,
                 id,
                 TransitionInput {
                     action,
@@ -982,6 +990,7 @@ pub async fn save(
                     purge.send();
                     Ok(see_other(&format!("{here}?done={verb}")))
                 }
+                Err(p) if p.status == StatusCode::FORBIDDEN => Err(p.into()),
                 Err(p) => {
                     let errors = error_map(&p);
                     let msg = if errors.is_empty() {
@@ -1126,11 +1135,12 @@ async fn section_draw(
 
 pub async fn section_page(
     State(s): State<AppState>,
-    _me: Editor,
+    me: Editor,
     Path((id, sid)): Path<(Uuid, Uuid)>,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
-    let l = load(&s, id).await?;
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    let l = load(&s, &me, id).await?;
     let p = section_draw(&s, &l, sid, None, notice_from(q.as_deref().unwrap_or(""))).await?;
     super::render_page(&p)
 }
@@ -1141,8 +1151,9 @@ pub async fn section_save(
     Path((id, sid)): Path<(Uuid, Uuid)>,
     body: String,
 ) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
     let posted = Posted::parse(&body);
-    let l = load(&s, id).await?;
+    let l = load(&s, &me, id).await?;
     let mut d = Draft::from_saved(&l.item)?;
     let Some(sec) = d.sections.iter_mut().find(|x| x.id == Some(sid)) else {
         return Err(Problem::not_found("Section").into());
@@ -1163,10 +1174,11 @@ pub async fn section_save(
         message: format!("Changed {} settings", st.label),
         base_revision_id: Uuid::parse_str(posted.str("base")).ok(),
     };
-    match items::save_draft(&s.db, me.id, id, input).await {
+    match items::save_draft(&s.db, &me.actor, id, input).await {
         Ok(_) => Ok(see_other(&format!(
             "/admin/content/{id}/sections/{sid}?done=settings"
         ))),
+        Err(p) if p.status == StatusCode::FORBIDDEN => Err(p.into()),
         Err(p) => {
             // Errors come back as `sections[i].values.x`; this page's fields are `f.x`.
             let errors = error_map(&p)

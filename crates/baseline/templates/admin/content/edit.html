@@ -3,7 +3,6 @@
 {%- import "admin/content/fields.html" as fx -%}
 {% block title %}Edit {{ title.value }}{% endblock %}
 {% block main %}
-<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
 <h1 class="sr-only">Edit {% if title.value.is_empty() %}an untitled item{% else %}{{ title.value }}{% endif %}</h1>
 {%- if problems > 0 %}
 <section class="a11y-strip" aria-labelledby="a11y-strip-h">
