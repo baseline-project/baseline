@@ -46,7 +46,7 @@ pub struct Client {
 /// `https://old.portalder.gov/jsonapi/` → `https://old.portalder.gov`. Keeps a sub-folder
 /// (`https://example.org/drupal`). Only http and https.
 pub fn normalise_base(raw: &str) -> Result<String, String> {
-    let msg = || "Enter the Drupal site's address with https://, like https://old.portalder.gov.";
+    let msg = || "Enter the Drupal site address, starting with https://.";
     let mut u = Url::parse(raw.trim()).map_err(|_| msg().to_string())?;
     if !matches!(u.scheme(), "https" | "http") || u.host_str().is_none() {
         return Err(msg().into());

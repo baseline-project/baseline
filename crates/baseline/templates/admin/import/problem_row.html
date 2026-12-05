@@ -1,0 +1,7 @@
+{#- One problem: its words, then Open here and Open in Drupal (right of them on desktop). -#}
+<li class="im-problem">
+  <p class="im-problem-text">{{ p.message }}</p>
+  {%- if !p.here.is_empty() || !p.url.is_empty() %}
+  <p class="im-problem-links">{% if !p.here.is_empty() %}<a class="link" href="{{ p.here }}">Open here<span class="sr-only">: {{ p.message }}</span></a>{% endif %}{% if !p.url.is_empty() %}<a class="link" href="{{ p.url }}">Open in Drupal<span class="sr-only">: {{ p.message }}</span></a>{% endif %}</p>
+  {%- endif %}
+</li>
