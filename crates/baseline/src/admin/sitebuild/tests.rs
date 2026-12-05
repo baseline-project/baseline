@@ -861,6 +861,12 @@ async fn listings_compare_date_fields_with_today() {
     );
     assert!(r.body.contains("Meeting date, soonest first"), "the sort");
     assert!(
+        r.body
+            .contains("date (Kiritimati). The listing updates at midnight."),
+        "whose today"
+    );
+    assert!(!r.body.contains("the status rule"), "no Remove on Status");
+    assert!(
         r.body.contains("Tomorrow") && !r.body.contains(">Yesterday<"),
         "the preview"
     );
@@ -882,7 +888,7 @@ async fn listings_compare_date_fields_with_today() {
 
     // Status: removing its rule means any status; New rule › Status brings it back.
     let r = a
-        .get("/admin/structure/listings/upcoming_meetings?draft=1&label=U&type=meeting&status=published&sort=newest&per_page=10&field=title&field_pos=1&remove_status=1")
+        .get("/admin/structure/listings/upcoming_meetings?draft=1&label=U&type=meeting&status=any&sort=newest&per_page=10&field=title&field_pos=1")
         .await;
     assert!(!r.body.contains("id=\"status\""), "no status row when any");
     assert!(r.body.contains("value=\"status\""), "offered as a new rule");

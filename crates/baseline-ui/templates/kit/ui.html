@@ -77,8 +77,9 @@
 {% endmacro %}
 
 {#- Page title row: section icon, 48px title (36px on phone), actions at the right (below on phone). -#}
-{% macro header_open(title, icon) %}
-<div class="header">
+{#- stack: the actions sit on their own row under the title at every width (long titles). -#}
+{% macro header_open(title, icon, stack = false) %}
+<div class="header{% if stack %} header-stack{% endif %}">
   <div class="header-title">{% if !icon.is_empty() %}{{ baseline_ui::icon_stroke(icon, 38, "2.4") }}{% endif %}<h1>{{ title }}</h1></div>
   <div class="header-actions">
 {% endmacro %}

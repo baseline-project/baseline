@@ -423,6 +423,58 @@ async fn single_sign_on_screens() {
             .await
             .unwrap();
 
+    // A wrong issuer address, by Save or by Test connection, is a form error: the summary links
+    // to the field, the field is marked, and what was typed comes back (not the secret).
+    for action in [
+        "/admin/settings/single-sign-on",
+        "/admin/settings/single-sign-on/test",
+    ] {
+        let p = b
+            .post(
+                action,
+                &[
+                    ("name", "Library staff"),
+                    ("vendor", "Okta"),
+                    ("issuer_url", "login dot example"),
+                    ("client_id", "lib-77"),
+                    ("client_secret", "typed-secret"),
+                    ("email_domains", "library.portalder.gov"),
+                ],
+            )
+            .await;
+        assert!(p.status.is_client_error(), "{action}: {}", p.html);
+        assert!(
+            p.html.contains("href=\"#issuer_url\""),
+            "{action}: summary links to the field"
+        );
+        assert!(
+            between(&p.html, "id=\"issuer_url\"", ">").contains("aria-invalid=\"true\""),
+            "{action}: the field is marked"
+        );
+        for typed in [
+            "Library staff",
+            "Okta",
+            "login dot example",
+            "lib-77",
+            "library.portalder.gov",
+        ] {
+            assert!(
+                p.html.contains(&format!("value=\"{typed}\"")),
+                "{action}: kept {typed}"
+            );
+        }
+        assert!(
+            between(
+                &p.html,
+                "id=\"test-result\" aria-live=\"polite\">",
+                "</div>"
+            )
+            .trim()
+            .is_empty(),
+            "{action}: no connection box"
+        );
+    }
+
     // An email on a claimed domain goes straight to the provider.
     let mut anon = Browser::new(db.clone());
     let p = anon

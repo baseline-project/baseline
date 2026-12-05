@@ -81,7 +81,7 @@ const STEPS: &[(&str, &str)] = &[
                   WHEN 9 THEN (ARRAY['Maribel Pruitt','Omar Haddad','Aisha Osei','Luis Whitlock','Grace Marsh'])[1 + g % 5] || ' cleared the cache: 1,284 pages.'
                   WHEN 10 THEN (ARRAY['Maribel Pruitt','Omar Haddad','Aisha Osei','Luis Whitlock','Grace Marsh'])[1 + g % 5] || ' changed Site basics.'
                   WHEN 11 THEN 'Removed 120 log lines, 40 old notifications, 0 old revisions and 3 items from the trash.'
-                  ELSE 'Job media.derive failed: timeout.' END
+                  ELSE 'Making image sizes failed: it took too long.' END
            FROM generate_series(1, 20000) g",
     ),
     (

@@ -193,6 +193,14 @@ pub fn tz_words(name: &str) -> String {
 }
 
 /// "Los Angeles time", or "UTC": the zone, short, for one line under a page's times.
+/// "Los Angeles" for `America/Los_Angeles`; the name itself for `UTC`.
+pub fn zone_place(name: &str) -> String {
+    match name.rsplit_once('/') {
+        Some((_, city)) => city.replace('_', " "),
+        None => name.to_string(),
+    }
+}
+
 pub fn zone_short(name: &str) -> String {
     match name.rsplit_once('/') {
         Some((_, city)) => format!("{} time", city.replace('_', " ")),

@@ -47,6 +47,7 @@ const SCREENS = [
   ['S12-date-past', `${S}/listings/upcoming_meetings`, async (p) => { await p.selectOption('#rule0', 'before_today'); await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.getByRole('button', { name: 'Update preview' }).click()]); }],
   ['S10-edit-focus', `${S}/menus/main?edit=${process.env.LINK || ''}`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-edit-actions a.btn'); }],
   ['S13-edit-focus', `${S}/page-frame?region=footer&edit=${process.env.BLOCK || ''}`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-edit-actions a.btn'); }],
+  ['S12-remove-focus', `${S}/listings/permit_pages`, async (p) => { await p.keyboard.press('Tab'); await p.focus('button[name=remove_rule]'); }],
   ['S08-edit-focus', `${S}/taxonomies/topics?edit=${process.env.TERM || ''}`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-edit-actions a.btn-danger'); }],
   ['public-home', `/`],
   ['public-sections', `/services/permits`],
@@ -60,10 +61,22 @@ if (process.env.OPS) {
   const submitEmpty = (form) => async (p) => {
     await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.locator(`${form} [type=submit]`).first().click()]);
   };
+  // T12: what a person typed, with a wrong issuer address, by Save and by Test connection.
+  const typed = async (p) => {
+    await p.fill('#name', 'Library staff');
+    await p.fill('#vendor', 'Okta');
+    await p.fill('#issuer_url', 'login dot example');
+    await p.fill('#client_id', 'lib-77');
+    await p.fill('#client_secret', 'typed-secret');
+    await p.fill('#email_domains', 'library.portalder.gov');
+  };
+  const press = (sel) => async (p) => { await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.locator(sel).first().click()]); };
   SCREENS.push(
-    ['T12-error', '/admin/settings/single-sign-on?new=1', submitEmpty('#provider-form')],
+    ['T12-error', '/admin/settings/single-sign-on?new=1', async (p) => { await typed(p); await press('#provider-form button[type=submit]:not([formaction])')(p); }],
+    ['T12-test-error', '/admin/settings/single-sign-on?new=1', async (p) => { await typed(p); await press('#provider-form button[formaction$="/test"]')(p); }],
+    // A short row (few hits), so its bar track shows on the grey edited row.
     ['R05-error', '/admin/reports/not-found', async (p) => {
-      await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.locator('a.nf-act').first().click()]);
+      await press('tbody tr:nth-child(20) a.nf-act')(p);
       await p.locator('#make input[type=text], #make input:not([type])').first().fill('');
       await submitEmpty('#make form')(p);
     }],

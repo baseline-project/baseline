@@ -3,7 +3,7 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Pages with accessibility issues{% endblock %}
 {% block main %}
-{% call ui::header_open("Pages with accessibility issues", "chart-column") %}
+{% call ui::header_open("Pages with accessibility issues", "chart-column", stack = true) %}
 {% call ui::btn("See by problem", href = "/admin/reports/accessibility", variant = "outline") %}
 {% call ui::btn("Export list", icon = "download", href = "/admin/reports/pages-with-accessibility-issues.csv", variant = "outline") %}
 {%- if can_scan %}<form method="post" action="/admin/reports/pages-with-accessibility-issues/scan">{% call ui::btn("Scan in a browser now", icon = "refresh-cw", variant = "outline") %}</form>{% endif %}
