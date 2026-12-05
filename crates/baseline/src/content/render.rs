@@ -292,6 +292,8 @@ pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Optio
         .execute(&mut *conn),
     )
     .await?;
+    crate::admin::content::record_checks(conn, row.site_id, item_id, row.revision_id, &html)
+        .await?;
     Ok(Some(Rendered {
         path: row.path,
         html,
@@ -328,7 +330,8 @@ fn heading(id: Uuid, text: &str) -> (String, String) {
     )
 }
 
-async fn render_section(
+/// One section as visitors see it (also used by the editor's accessibility check, C16).
+pub async fn render_section(
     conn: &mut PgConnection,
     site_id: Uuid,
     s: &Section,

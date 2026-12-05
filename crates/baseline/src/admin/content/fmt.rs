@@ -1,0 +1,180 @@
+//! Words and numbers as the frames write them: "12 min ago", "1,284", "In review".
+
+use chrono::{DateTime, Datelike, Timelike, Utc};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+/// People's and agents' names for one page, fetched together (one query).
+#[derive(Default)]
+pub struct Names(HashMap<Uuid, (String, bool)>);
+
+impl Names {
+    pub async fn load(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<Names, sqlx::Error> {
+        if ids.is_empty() {
+            return Ok(Names::default());
+        }
+        let rows: Vec<(Uuid, String, bool)> = crate::timing::db(
+            sqlx::query_as(
+                "SELECT p.id, COALESCE(NULLIF(pe.name, ''), pe.email, a.name, '') AS name,
+                        p.kind = 'agent' AS agent
+                   FROM principal p
+                   LEFT JOIN person pe ON pe.id = p.id
+                   LEFT JOIN agent a ON a.id = p.id
+                  WHERE p.id = ANY($1)",
+            )
+            .bind(ids)
+            .fetch_all(db),
+        )
+        .await?;
+        Ok(Names(
+            rows.into_iter().map(|(id, n, a)| (id, (n, a))).collect(),
+        ))
+    }
+
+    /// The name, or "Someone" for a principal that no longer exists.
+    pub fn name(&self, id: Uuid) -> String {
+        self.0
+            .get(&id)
+            .map(|(n, _)| n.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "Someone".into())
+    }
+
+    /// Whether the id is an agent (drawn with the bot icon).
+    pub fn agent(&self, id: Uuid) -> bool {
+        self.0.get(&id).is_some_and(|(_, a)| *a)
+    }
+}
+
+/// `1284` → `1,284`.
+pub fn num(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+    if n < 0 {
+        out.push('-');
+    }
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// "1 item", "3 items".
+pub fn count(n: i64, one: &str, many: &str) -> String {
+    format!("{} {}", num(n), if n == 1 { one } else { many })
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// "Dec 1", or "Dec 1, 2025" in another year.
+pub fn day(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let m = MONTHS[at.month0() as usize];
+    if at.year() == now.year() {
+        format!("{m} {}", at.day())
+    } else {
+        format!("{m} {}, {}", at.day(), at.year())
+    }
+}
+
+/// "9:42 am"
+pub fn clock(at: DateTime<Utc>) -> String {
+    let (pm, h) = at.hour12();
+    format!("{h}:{:02} {}", at.minute(), if pm { "pm" } else { "am" })
+}
+
+/// For lists: "Just now", "12 min ago", "3 hr ago", "Yesterday", "Dec 1".
+/// TODO(sites): times are UTC until the site's time zone is applied.
+pub fn ago(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let secs = (now - at).num_seconds();
+    if secs < 60 {
+        "Just now".into()
+    } else if secs < 3600 {
+        format!("{} min ago", secs / 60)
+    } else if secs < 86_400 && at.date_naive() == now.date_naive() {
+        format!("{} hr ago", secs / 3600)
+    } else if now.date_naive().pred_opt() == Some(at.date_naive()) {
+        "Yesterday".into()
+    } else if secs < 86_400 {
+        format!("{} hr ago", secs / 3600)
+    } else {
+        day(at, now)
+    }
+}
+
+/// For revisions: "Today, 9:42 am", "Dec 2, 4:10 pm".
+pub fn when(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    if at.date_naive() == now.date_naive() {
+        format!("Today, {}", clock(at))
+    } else {
+        format!("{}, {}", day(at, now), clock(at))
+    }
+}
+
+/// A status as the kit's mark kind: `in_review` → `in-review`.
+pub fn status_kind(status: &str) -> &'static str {
+    match status {
+        "draft" => "draft",
+        "in_review" => "in-review",
+        "scheduled" => "scheduled",
+        "published" => "published",
+        "archived" => "archived",
+        _ => "draft",
+    }
+}
+
+/// "In review"
+pub fn status_label(status: &str) -> &'static str {
+    match status {
+        "draft" => "Draft",
+        "in_review" => "In review",
+        "scheduled" => "Scheduled",
+        "published" => "Published",
+        "archived" => "Archived",
+        _ => "Draft",
+    }
+}
+
+/// Percent-encodes a query value.
+pub fn q(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn words() {
+        assert_eq!(num(1284), "1,284");
+        assert_eq!(num(12), "12");
+        assert_eq!(num(1_000_000), "1,000,000");
+        assert_eq!(count(1, "item", "items"), "1 item");
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 14, 0, 0).unwrap();
+        assert_eq!(ago(now - chrono::Duration::minutes(12), now), "12 min ago");
+        assert_eq!(ago(now - chrono::Duration::hours(3), now), "3 hr ago");
+        assert_eq!(ago(now - chrono::Duration::hours(20), now), "Yesterday");
+        assert_eq!(ago(now - chrono::Duration::days(3), now), "Dec 1");
+        assert_eq!(
+            when(Utc.with_ymd_and_hms(2026, 12, 2, 16, 10, 0).unwrap(), now),
+            "Dec 2, 4:10 pm"
+        );
+        assert_eq!(when(now, now), "Today, 2:00 pm");
+        assert_eq!(status_kind("in_review"), "in-review");
+        assert_eq!(q("a b/é"), "a%20b%2F%C3%A9");
+    }
+}

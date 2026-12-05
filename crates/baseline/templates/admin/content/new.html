@@ -1,0 +1,19 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}New content{% endblock %}
+{% block main %}
+<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
+{% call ui::header("New content", "file-plus") %}
+<p class="lead">Choose a type. You can change the sections later.</p>
+<ul class="types">
+  {%- for t in types %}
+  <li><a class="type-row" href="{{ t.href }}">
+    <span class="type-icon">{{ baseline_ui::icon_stroke(t.icon, 26, "2") }}</span>
+    <span class="type-text"><span class="type-name">{{ t.label }}</span><span class="type-desc">{{ t.description }}</span></span>
+    <span class="type-count"><span class="hide-m-any">{{ t.count }}</span><span class="hide-d">{{ t.count_short }}<span class="sr-only"> items</span></span></span>
+    {{ baseline_ui::icon_stroke("chevron-right", 20, "2.4") }}
+  </a></li>
+  {%- endfor %}
+</ul>
+<p class="types-foot">Need another type? <a href="/admin/structure">Structure › Content types</a></p>
+{% endblock %}

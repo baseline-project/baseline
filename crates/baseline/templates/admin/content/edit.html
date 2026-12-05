@@ -1,0 +1,147 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/content/fields.html" as fx -%}
+{% block title %}Edit {{ title.value }}{% endblock %}
+{% block main %}
+<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
+{%- if problems > 0 %}
+<section class="a11y-strip" aria-labelledby="a11y-strip-h">
+  <h2 class="a11y-count" id="a11y-strip-h"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ problems }} accessibility {% if problems == 1 %}problem{% else %}problems{% endif %} on this page</h2>
+  <ul class="a11y-links">
+    {%- for l in strip %}<li><a href="{{ l.href }}">{{ l.label }}</a></li>{% endfor %}
+  </ul>
+  <p class="a11y-hint">{{ fix_words }}</p>
+</section>
+{%- endif %}
+{%- if let Some(n) = notice %}
+<div class="ed-notice">{% call ui::alert(n.text, kind = n.kind, live = true) %}</div>
+{%- endif %}
+<div class="ed">
+  {#- First in tree order, so Enter in a field saves (and never moves a section). -#}
+  <button class="sr-only" type="submit" name="op" value="save" form="edit" tabindex="-1">Save draft</button>
+  <section class="ed-status panel" aria-labelledby="ed-status-h">
+    <h2 class="panel-title" id="ed-status-h">Status</h2>
+    <p class="ed-state">{% call ui::status(status, label = status_label) %}</p>
+    <p class="ed-note">{{ status_note }}</p>
+    {%- if trashed %}
+    <p class="ed-note"><strong>This item is in the trash.</strong> <a href="/admin/content/trash">Restore it from Trash</a> to edit it.</p>
+    {%- endif %}
+    <div class="ed-buttons">
+      {%- if can_unarchive %}
+      {% call ui::btn("Unarchive", name = "op", value = "unarchive", extra = "btn-wide", form = "edit") %}
+      <p class="help">Archived items can't be edited. Unarchiving makes it a draft.</p>
+      {%- endif %}
+      {%- if can_submit %}
+      {%- if problems > 0 %}
+      <button class="btn btn-wide btn-blocked" type="button" disabled><span class="btn-label">Send for review: fix {{ problems }} first</span></button>
+      {%- else %}
+      {% call ui::btn("Send for review", name = "op", value = "submit", extra = "btn-wide", form = "edit") %}
+      {%- endif %}
+      {%- endif %}
+      {%- if can_publish %}
+      {%- if problems > 0 %}
+      <button class="btn btn-wide btn-blocked" type="button" disabled><span class="btn-label">Publish: fix {{ problems }} first</span></button>
+      {%- else %}
+      {% call ui::btn("Publish", variant = "outline", name = "op", value = "publish", extra = "btn-wide", form = "edit") %}
+      {%- endif %}
+      {%- endif %}
+      {%- if can_save %}
+      {% call ui::btn("Save draft", variant = "outline", name = "op", value = "save", extra = "btn-wide", form = "edit") %}
+      {%- endif %}
+      {%- if !live_href.is_empty() %}
+      {% call ui::btn("View the live page", icon = "eye", href = live_href, variant = "outline", extra = "btn-wide") %}
+      {%- endif %}
+    </div>
+  </section>
+
+  <form class="ed-form" id="edit" method="post" action="{{ action }}" novalidate>
+    <input type="hidden" name="base" value="{{ base }}">
+    {%- if !form_error.is_empty() %}
+    <div class="ed-notice">{% call ui::alert(form_error, kind = "failed", live = true) %}</div>
+    {%- endif %}
+    <div class="ed-title">
+      <label class="lbl" for="{{ title.id }}"><span class="lbl-text">Title</span>{% if !title.help.is_empty() %}<span class="help" id="{{ title.id }}-help">{{ title.help }}</span>{% endif %}</label>
+      <input class="ed-title-inp" id="{{ title.id }}" name="{{ title.name }}" type="text" value="{{ title.value }}"{% if !title.described.is_empty() %} aria-describedby="{{ title.described }}"{% endif %}{% if !title.error.is_empty() %} aria-invalid="true"{% endif %}>
+      {% call fx::error(title) %}
+    </div>
+    {%- for f in fields %}{% call fx::field(f) %}{% endfor %}
+    {% call fx::problems(head_problems, "head") %}
+
+    <h2 class="ed-h" id="sections-h">Sections</h2>
+    {%- for s in sections %}
+    <section class="sec{% if !s.problems.is_empty() %} sec-problem{% endif %}" id="{{ s.anchor }}" aria-labelledby="{{ s.anchor }}-h">
+      <input type="hidden" name="s.{{ s.idx }}.id" value="{{ s.id }}">
+      <input type="hidden" name="s.{{ s.idx }}.type" value="{{ s.type_name }}">
+      <div class="sec-bar on-black">
+        <h3 class="sec-name" id="{{ s.anchor }}-h">{{ baseline_ui::icon_stroke(s.icon, 18, "2.2") }}{{ s.label }}</h3>
+        {%- if !s.problems.is_empty() %}<a class="sec-tag" href="#a11y-{{ s.anchor }}"><span class="mark mark-triangle mark-white-tri" aria-hidden="true"></span>{{ s.problems.len() }} {% if s.problems.len() == 1 %}problem{% else %}problems{% endif %}<span class="sr-only"> in {{ s.label }}</span></a>{% endif %}
+        <div class="sec-tools">
+          {%- if !s.first %}<button class="iconbtn" type="submit" name="op" value="up:{{ s.idx }}" aria-label="Move {{ s.label }} up">{{ baseline_ui::icon_stroke("arrow-up", 20, "2.2") }}</button>{% else %}<span class="sec-gap"></span>{% endif %}
+          {%- if !s.last %}<button class="iconbtn" type="submit" name="op" value="down:{{ s.idx }}" aria-label="Move {{ s.label }} down">{{ baseline_ui::icon_stroke("arrow-down", 20, "2.2") }}</button>{% else %}<span class="sec-gap"></span>{% endif %}
+          {%- if !s.settings_href.is_empty() %}<a class="iconbtn" href="{{ s.settings_href }}" aria-label="{{ s.label }} settings and preview">{{ baseline_ui::icon_stroke("settings", 20, "2.2") }}</a>{% endif %}
+          <button class="iconbtn" type="submit" name="op" value="remove:{{ s.idx }}" aria-label="Remove {{ s.label }}">{{ baseline_ui::icon_stroke("trash-2", 20, "2.2") }}</button>
+        </div>
+      </div>
+      <div class="sec-body">
+        {%- if !s.error.is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ s.error }}</p>{% endif %}
+        {%- for f in s.fields %}{% call fx::field(f) %}{% endfor %}
+        {%- if s.fields.is_empty() %}<p class="help sec-empty">Shows the title and summary at the top of the page.</p>{% endif %}
+      </div>
+      {% call fx::problems(s.problems, s.anchor) %}
+    </section>
+    {%- endfor %}
+    {%- if sections.is_empty() %}<p class="help">No sections yet. Add one below.</p>{% endif %}
+    {%- if can_save && !add_types.is_empty() %}
+    <details class="dd add-sec">
+      <summary class="btn btn-outline">{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span class="btn-label">Add section</span>{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</summary>
+      <ul class="menu-box add-list">
+        {%- for t in add_types %}
+        <li><button class="menu-row add-row" type="submit" name="op" value="{{ t.value }}">{{ baseline_ui::icon_stroke(t.icon, 22, "2") }}<span class="add-text"><span class="menu-row-label">{{ t.label }}</span><span class="help">{{ t.description }}</span></span></button></li>
+        {%- endfor %}
+      </ul>
+    </details>
+    {%- endif %}
+    {%- if can_save %}
+    <div class="ed-actions">{% call ui::btn("Save draft", variant = "outline", name = "op", value = "save") %}</div>
+    {%- endif %}
+  </form>
+
+  <div class="ed-rail" id="checks" tabindex="-1">
+    <section class="panel" aria-labelledby="rail-sec-h">
+      <h2 class="panel-title" id="rail-sec-h">Sections</h2>
+      <ol class="rail-list">
+        {%- for s in sections %}
+        <li><a class="rail-link" href="#{{ s.anchor }}"><span class="rail-name">{{ s.label }}</span>{% if !s.problems.is_empty() %}<span class="rail-bad"><span class="mark mark-triangle mark-black" aria-hidden="true"></span>{{ s.first_problem }}</span>{% else %}<span class="rail-note">{{ s.note }}</span>{% endif %}</a></li>
+        {%- endfor %}
+      </ol>
+    </section>
+    <section class="panel" aria-labelledby="rail-a11y-h">
+      <h2 class="panel-title" id="rail-a11y-h">Accessibility checks</h2>
+      <ul class="checks">
+        {%- for c in rail_checks %}
+        <li class="check-line">{% if c.passed %}<span class="mark mark-circle mark-green" aria-hidden="true"></span>{% else %}<span class="mark mark-triangle mark-red" aria-hidden="true"></span>{% endif %}<span><span class="check-title{% if !c.passed %} check-bad{% endif %}">{{ c.title }}<span class="sr-only">: {% if c.passed %}passed{% else %}failed{% endif %}</span></span><span class="check-note">{{ c.note }}</span></span></li>
+        {%- endfor %}
+      </ul>
+      <p class="help">Checked on every save. Problems must be fixed before the page can be sent for review or published.</p>
+    </section>
+    <section class="panel" aria-labelledby="rail-addr-h">
+      <h2 class="panel-title" id="rail-addr-h">Address</h2>
+      <p class="mono rail-path">{{ path }}</p>
+      <p><a href="{{ settings_href }}">Page settings</a></p>
+    </section>
+    <section class="panel" aria-labelledby="rail-pub-h">
+      <h2 class="panel-title" id="rail-pub-h">Publish on</h2>
+      <p>{{ scheduled }} <a href="{{ settings_href }}">Set a date</a></p>
+    </section>
+    <section class="panel" aria-labelledby="rail-rev-h">
+      <h2 class="panel-title" id="rail-rev-h">Revisions</h2>
+      <ul class="revs">
+        {%- for r in revisions %}
+        <li><span><strong>{{ r.number }}</strong> {{ r.who }}{% if r.published %}, published{% endif %}</span><span class="help">{{ r.when }}</span></li>
+        {%- endfor %}
+      </ul>
+      <p><a href="{{ revisions_href }}">Compare revisions</a></p>
+    </section>
+  </div>
+</div>
+{% endblock %}

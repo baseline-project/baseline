@@ -7,7 +7,7 @@
 //! | `GET, PUT /api/v1/content-types/{name}` | one, replace |
 //! | `GET, POST /api/v1/section-types` | list, create |
 //! | `GET, PUT /api/v1/section-types/{name}` | one, replace |
-//! | `GET /api/v1/content?status&type&author&cursor&limit` | list, newest change first |
+//! | `GET /api/v1/content?status&type&author&updated_since&cursor&limit` | list, newest change first |
 //! | `GET /api/v1/content/counts` | counts per status, plus `all` and `trash` |
 //! | `POST /api/v1/content` | create (revision 1, draft) |
 //! | `GET /api/v1/content/{id}` | the item with its latest revision |
@@ -23,7 +23,7 @@
 //! | `GET /api/v1/trash` | the trash |
 //! | `GET, POST /api/v1/content/{id}/suggestions` | suggestions on an item |
 //! | `POST /api/v1/suggestions/{id}/accept`, `.../dismiss` | decide |
-//! | `GET, POST /api/v1/redirects`, `DELETE /api/v1/redirects/{id}` | redirects |
+//! | `GET, POST /api/v1/redirects?to&after&limit`, `DELETE /api/v1/redirects/{id}` | redirects |
 //! | `GET /api/v1/redirects/conflicts` | addresses that clash |
 //! | `GET /`, `GET /{*path}` | the public site, from the rendered-page store |
 //!

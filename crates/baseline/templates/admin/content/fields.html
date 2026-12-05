@@ -1,0 +1,51 @@
+{#- Editor fields (admin::content::edit::FieldView): label, help, control, error. -#}
+{% macro error(f) %}{% if !f.error.is_empty() %}<p class="fld-error" id="{{ f.id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ f.error }}</p>{% endif %}{% endmacro %}
+{% macro help(f) %}{% if !f.help.is_empty() %}<span class="help" id="{{ f.id }}-help">{{ f.help }}</span>{% endif %}{% endmacro %}
+
+{% macro field(f) %}
+{%- if f.widget == "check" %}
+<div class="fld">
+  <label class="check" for="{{ f.id }}"><input class="checkbox" type="checkbox" id="{{ f.id }}" name="{{ f.name }}" value="on"{% if f.checked %} checked{% endif %}{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}><span class="check-text"><span>{{ f.label }}</span>{% call help(f) %}</span></label>
+  {% call error(f) %}
+</div>
+{%- else if f.widget == "links" %}
+<fieldset class="fld ed-links"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}>
+  <legend class="lbl"><span class="lbl-text">{{ f.label }}</span>{% call help(f) %}</legend>
+  {%- for l in f.links.iter() %}
+  <div class="ed-link">
+    <div class="fld"><label class="lbl" for="{{ l.title_id }}"><span class="lbl-text ed-sub">Link text{% if f.links.len() > 1 %} {{ l.n }}{% endif %}</span></label><input class="inp" id="{{ l.title_id }}" name="{{ l.title_name }}" type="text" value="{{ l.title }}"></div>
+    <div class="fld"><label class="lbl" for="{{ l.url_id }}"><span class="lbl-text ed-sub">Address{% if f.links.len() > 1 %} {{ l.n }}{% endif %}</span></label><input class="inp inp-mono" id="{{ l.url_id }}" name="{{ l.url_name }}" type="text" value="{{ l.url }}" spellcheck="false" placeholder="/page or https://…"></div>
+  </div>
+  {%- endfor %}
+  {% call error(f) %}
+</fieldset>
+{%- else %}
+<div class="fld">
+  <label class="lbl" for="{{ f.id }}"><span class="lbl-text">{{ f.label }}</span>{% call help(f) %}</label>
+  {%- if f.widget == "area" %}
+  <textarea class="area{% if f.mono %} inp-mono{% endif %}" id="{{ f.id }}" name="{{ f.name }}" rows="{{ f.rows }}"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}{% if !f.error.is_empty() %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+  {%- else if f.widget == "select" %}
+  <select class="sel" id="{{ f.id }}" name="{{ f.name }}"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}{% if !f.error.is_empty() %} aria-invalid="true"{% endif %}>
+    {%- for o in f.options.iter() %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+  </select>
+  {%- else %}
+  <input class="inp{% if f.mono %} inp-mono{% endif %}" id="{{ f.id }}" name="{{ f.name }}" type="{{ f.itype }}" value="{{ f.value }}"{% if !f.step.is_empty() %} step="{{ f.step }}"{% endif %}{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}{% if !f.error.is_empty() %} aria-invalid="true"{% endif %}{% if f.mono %} spellcheck="false"{% endif %}>
+  {%- endif %}
+  {% call error(f) %}
+</div>
+{%- endif %}
+{% endmacro %}
+
+{#- Problems from the accessibility check, at the foot of a section (C16). -#}
+{% macro problems(list, anchor) %}
+{%- if !list.is_empty() %}
+<div class="a11y-foot" id="a11y-{{ anchor }}" tabindex="-1">
+  {%- for p in list.iter() %}
+  <div class="a11y-issue">
+    <span class="mark mark-triangle {% if p.error %}mark-red{% else %}mark-black{% endif %}" aria-hidden="true"></span>
+    <div><p class="a11y-title"><span class="sr-only">{% if p.error %}Accessibility problem{% else %}Accessibility warning{% endif %}: </span>{{ p.title }}</p><p class="a11y-msg">{{ p.message }}</p><p class="a11y-fix"><strong>Fix:</strong> {{ p.fix }}</p></div>
+  </div>
+  {%- endfor %}
+</div>
+{%- endif %}
+{% endmacro %}

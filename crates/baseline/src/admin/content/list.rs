@@ -1,0 +1,660 @@
+//! C01 content list, C02 phone filter sheet, C03 bulk actions and their X04 confirm.
+//!
+//! The list is one GET form: ticking rows shows the bulk bar (CSS `:has`), and a bar button
+//! submits the form back here with `confirm=<op>`, which draws the X04 dialog over the list.
+//! The dialog posts to `/admin/content/bulk`, which runs the op one item at a time through the
+//! transitions API and redirects back with what happened.
+
+use super::form::{Posted, pairs};
+use super::{AdminResult, Editor, Site, fmt, render_page, see_other, shell, site};
+use crate::AppState;
+use crate::content::items::{self, ListQuery, TransitionInput};
+use crate::content::workflow::Action;
+use crate::content::{Problem, types};
+use askama::Template;
+use axum::extract::{RawQuery, State};
+use axum::response::Response;
+use baseline_ui::{Chip, Choice, PageLink, Section, Shell};
+use chrono::{Duration, Utc};
+use serde_json::Value;
+use std::collections::HashMap;
+use uuid::Uuid;
+
+const PAGE_SIZE: i64 = 25;
+
+/// The list's own query: filters, position, and an open confirm.
+#[derive(Default, Clone)]
+struct Params {
+    status: String,
+    type_name: String,
+    /// `me` or empty.
+    author: String,
+    /// `day`, `week`, `month` or empty.
+    updated: String,
+    cursor: String,
+    page: u32,
+    confirm: String,
+    ids: Vec<Uuid>,
+    done: String,
+    ok: u32,
+    failed: u32,
+}
+
+impl Params {
+    fn parse(q: &str) -> Self {
+        let mut p = Params {
+            page: 1,
+            ..Default::default()
+        };
+        for (k, v) in pairs(q) {
+            match k.as_str() {
+                "status" if STATUSES.iter().any(|(s, _)| *s == v) => p.status = v,
+                "type" if crate::content::schema::valid_machine_name(&v) => p.type_name = v,
+                "author" if v == "me" => p.author = v,
+                "updated" if UPDATED.iter().any(|(s, _, _)| *s == v) => p.updated = v,
+                "cursor" => p.cursor = v,
+                "page" => p.page = v.parse().unwrap_or(1).clamp(1, 100_000),
+                "confirm" if OPS.contains(&v.as_str()) => p.confirm = v,
+                "ids" => p.ids.extend(Uuid::parse_str(&v).ok()),
+                "done" if OPS.contains(&v.as_str()) => p.done = v,
+                "ok" => p.ok = v.parse().unwrap_or(0),
+                "failed" => p.failed = v.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        if p.cursor.is_empty() {
+            p.page = 1;
+        }
+        p
+    }
+
+    /// The filters as a query string (no position), with one filter replaced.
+    fn filters_with(&self, key: &str, value: &str) -> String {
+        let mut out = Vec::new();
+        for (k, v) in [
+            ("status", &self.status),
+            ("type", &self.type_name),
+            ("author", &self.author),
+            ("updated", &self.updated),
+        ] {
+            let v = if k == key { value } else { v.as_str() };
+            if !v.is_empty() {
+                out.push(format!("{k}={}", fmt::q(v)));
+            }
+        }
+        out.join("&")
+    }
+
+    fn filters(&self) -> String {
+        self.filters_with("", "")
+    }
+
+    /// Filters plus position: where "back" goes after a confirm.
+    fn here(&self) -> String {
+        let mut s = self.filters();
+        if !self.cursor.is_empty() {
+            if !s.is_empty() {
+                s.push('&');
+            }
+            s.push_str(&format!(
+                "cursor={}&page={}",
+                fmt::q(&self.cursor),
+                self.page
+            ));
+        }
+        s
+    }
+
+    fn in_use(&self) -> usize {
+        [&self.status, &self.type_name, &self.author, &self.updated]
+            .iter()
+            .filter(|v| !v.is_empty())
+            .count()
+    }
+}
+
+fn href(query: &str) -> String {
+    if query.is_empty() {
+        "/admin/content".into()
+    } else {
+        format!("/admin/content?{query}")
+    }
+}
+
+/// Status chips, as the frames draw them (no Published chip).
+const STATUSES: &[(&str, &str)] = &[
+    ("draft", "Drafts"),
+    ("in_review", "In review"),
+    ("scheduled", "Scheduled"),
+    ("published", "Published"),
+    ("archived", "Archived"),
+];
+const CHIP_STATUSES: &[&str] = &["draft", "in_review", "scheduled", "archived"];
+const UPDATED: &[(&str, &str, i64)] = &[
+    ("day", "Last 24 hours", 1),
+    ("week", "Last 7 days", 7),
+    ("month", "Last 30 days", 30),
+];
+const OPS: &[&str] = &["publish", "archive", "assign", "trash"];
+
+pub struct Row {
+    pub id: String,
+    /// The checkbox's id.
+    pub sel: String,
+    pub href: String,
+    pub title: String,
+    pub kind: String,
+    pub status: &'static str,
+    pub status_label: &'static str,
+    pub author: String,
+    pub updated: String,
+    pub checked: bool,
+}
+
+/// A desktop filter dropdown: "Type ▾" opening links.
+pub struct Filter {
+    pub label: &'static str,
+    /// The choice in use, or empty for "any".
+    pub current: String,
+    pub options: Vec<FilterOption>,
+}
+
+pub struct FilterOption {
+    pub label: String,
+    pub href: String,
+    pub current: bool,
+}
+
+pub struct Confirm {
+    pub op: String,
+    pub title: String,
+    pub lead: String,
+    pub titles: Vec<String>,
+    pub after: String,
+    pub button: String,
+    pub danger: bool,
+    pub ids: Vec<String>,
+    pub back: String,
+    pub cancel: String,
+}
+
+pub struct Notice {
+    pub kind: &'static str,
+    pub text: String,
+    pub link: String,
+    pub link_label: &'static str,
+}
+
+#[derive(Template)]
+#[template(path = "admin/content/list.html")]
+struct ListPage {
+    shell: Shell,
+    chips: Vec<Chip>,
+    filters: Vec<Filter>,
+    rows: Vec<Row>,
+    /// Hidden inputs that keep the filters and position in the bulk form.
+    keep: Vec<(&'static str, String)>,
+    summary: String,
+    pages: Vec<PageLink>,
+    next_href: String,
+    in_use: usize,
+    summary_m: String,
+    status_choices: Vec<Choice>,
+    type_choices: Vec<Choice>,
+    author_choices: Vec<Choice>,
+    updated_choices: Vec<Choice>,
+    notice: Option<Notice>,
+    confirm: Option<Confirm>,
+    filtered: bool,
+    clear_href: String,
+}
+
+pub async fn page(
+    State(s): State<AppState>,
+    me: Editor,
+    RawQuery(q): RawQuery,
+) -> AdminResult<Response> {
+    let p = Params::parse(q.as_deref().unwrap_or(""));
+    let site = site(&s.db).await?;
+    render(&s, &site, me, &p).await
+}
+
+async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResult<Response> {
+    let now = Utc::now();
+    let query = ListQuery {
+        status: (!p.status.is_empty()).then(|| p.status.clone()),
+        type_name: (!p.type_name.is_empty()).then(|| p.type_name.clone()),
+        author: (p.author == "me").then_some(me.id),
+        updated_since: UPDATED
+            .iter()
+            .find(|(k, _, _)| *k == p.updated)
+            .map(|(_, _, days)| now - Duration::days(*days)),
+        cursor: (!p.cursor.is_empty()).then(|| p.cursor.clone()),
+        limit: Some(PAGE_SIZE),
+    };
+    let (list, counts, ctypes) =
+        tokio::try_join!(items::list(&s.db, &query), items::counts(&s.db), async {
+            let mut c = s.db.acquire().await.map_err(Problem::from)?;
+            types::content_types(&mut c).await
+        })?;
+    let mut ids: Vec<Uuid> = list.items.iter().map(|r| r.created_by).collect();
+    ids.sort();
+    ids.dedup();
+    let names = fmt::Names::load(&s.db, &ids).await?;
+    let labels: HashMap<&str, &str> = ctypes
+        .iter()
+        .map(|t| (t.ty.machine_name.as_str(), t.ty.label.as_str()))
+        .collect();
+    let n = |k: &str| counts.get(k).and_then(Value::as_i64).unwrap_or(0);
+
+    let selected: Vec<Uuid> = p.ids.clone();
+    let rows: Vec<Row> = list
+        .items
+        .iter()
+        .map(|r| Row {
+            id: r.id.to_string(),
+            sel: format!("sel-{}", r.id),
+            href: format!("/admin/content/{}", r.id),
+            title: if r.title.trim().is_empty() {
+                "Untitled".into()
+            } else {
+                r.title.clone()
+            },
+            kind: labels
+                .get(r.type_name.as_str())
+                .map_or(r.type_name.clone(), |l| (*l).to_string()),
+            status: fmt::status_kind(&r.status),
+            status_label: fmt::status_label(&r.status),
+            author: names.name(r.created_by),
+            updated: fmt::ago(r.updated_at, now),
+            checked: selected.contains(&r.id),
+        })
+        .collect();
+
+    // Chips: All plus the frames' statuses, counts from the maintained counters.
+    let mut chips = vec![Chip::new(
+        "All",
+        &fmt::num(n("all")),
+        &href(&p.filters_with("status", "")),
+        p.status.is_empty(),
+    )];
+    for st in CHIP_STATUSES.iter().chain(
+        // Published only shows as a chip while it is the filter in use.
+        (p.status == "published").then_some(&"published"),
+    ) {
+        let label = STATUSES.iter().find(|(k, _)| k == st).unwrap().1;
+        chips.push(Chip::new(
+            label,
+            &fmt::num(n(st)),
+            &href(&p.filters_with("status", st)),
+            p.status == *st,
+        ));
+    }
+
+    let mut type_opts = vec![FilterOption {
+        label: "Any type".into(),
+        href: href(&p.filters_with("type", "")),
+        current: p.type_name.is_empty(),
+    }];
+    type_opts.extend(ctypes.iter().map(|t| FilterOption {
+        label: t.ty.label.clone(),
+        href: href(&p.filters_with("type", &t.ty.machine_name)),
+        current: p.type_name == t.ty.machine_name,
+    }));
+    let author_opts = vec![
+        FilterOption {
+            label: "Anyone".into(),
+            href: href(&p.filters_with("author", "")),
+            current: p.author.is_empty(),
+        },
+        FilterOption {
+            label: "Me".into(),
+            href: href(&p.filters_with("author", "me")),
+            current: p.author == "me",
+        },
+    ];
+    let mut updated_opts = vec![FilterOption {
+        label: "Any time".into(),
+        href: href(&p.filters_with("updated", "")),
+        current: p.updated.is_empty(),
+    }];
+    updated_opts.extend(UPDATED.iter().map(|(k, l, _)| FilterOption {
+        label: (*l).into(),
+        href: href(&p.filters_with("updated", k)),
+        current: p.updated == *k,
+    }));
+    let current = |opts: &[FilterOption]| {
+        opts.iter()
+            .skip(1)
+            .find(|o| o.current)
+            .map_or(String::new(), |o| o.label.clone())
+    };
+    let filters = vec![
+        Filter {
+            label: "Type",
+            current: current(&type_opts),
+            options: type_opts,
+        },
+        Filter {
+            label: "Author",
+            current: current(&author_opts),
+            options: author_opts,
+        },
+        Filter {
+            label: "Updated",
+            current: current(&updated_opts),
+            options: updated_opts,
+        },
+    ];
+
+    // The total is known from the counters when only the status filters the list.
+    let total =
+        (p.type_name.is_empty() && p.author.is_empty() && p.updated.is_empty()).then(|| {
+            n(if p.status.is_empty() {
+                "all"
+            } else {
+                &p.status
+            })
+        });
+    let start = (i64::from(p.page) - 1) * PAGE_SIZE + 1;
+    let end = start + rows.len() as i64 - 1;
+    let summary = match (rows.is_empty(), total) {
+        (true, _) => String::new(),
+        (false, Some(t)) => format!("{}–{} of {}", fmt::num(start), fmt::num(end), fmt::num(t)),
+        (false, None) => format!("{}–{}", fmt::num(start), fmt::num(end)),
+    };
+    let mut pages = Vec::new();
+    if p.page > 1 {
+        pages.push(PageLink {
+            number: 1,
+            href: href(&p.filters()),
+            current: false,
+            wide_only: false,
+        });
+    }
+    pages.push(PageLink {
+        number: p.page,
+        href: href(&p.here()),
+        current: true,
+        wide_only: false,
+    });
+    let next_href = list.next_cursor.as_ref().map_or(String::new(), |c| {
+        let f = p.filters();
+        href(&format!(
+            "{f}{}cursor={}&page={}",
+            if f.is_empty() { "" } else { "&" },
+            fmt::q(c),
+            p.page + 1
+        ))
+    });
+
+    let what = if p.status.is_empty() {
+        "All content".to_string()
+    } else {
+        STATUSES
+            .iter()
+            .find(|(k, _)| *k == p.status)
+            .map_or("All content".into(), |(_, l)| (*l).to_string())
+    };
+    let summary_m = match total {
+        Some(t) => format!("{what}, {}", fmt::count(t, "item", "items")),
+        None => format!(
+            "{what}, {} in use",
+            fmt::count(p.in_use() as i64, "filter", "filters")
+        ),
+    };
+
+    let mut status_choices = vec![Choice::new(
+        "",
+        "All",
+        &fmt::num(n("all")),
+        p.status.is_empty(),
+    )];
+    status_choices.extend(STATUSES.iter().map(|(k, l)| {
+        let label = if *k == "draft" { "Draft" } else { l };
+        Choice::new(k, label, &fmt::num(n(k)), p.status == *k)
+    }));
+    let mut type_choices = vec![Choice::new("", "Any type", "", p.type_name.is_empty())];
+    type_choices.extend(ctypes.iter().map(|t| {
+        Choice::new(
+            &t.ty.machine_name,
+            &t.ty.label,
+            "",
+            p.type_name == t.ty.machine_name,
+        )
+    }));
+    let author_choices = vec![
+        Choice::new("", "Anyone", "", p.author.is_empty()),
+        Choice::new("me", "Me", "", p.author == "me"),
+    ];
+    let mut updated_choices = vec![Choice::new("", "Any time", "", p.updated.is_empty())];
+    updated_choices.extend(
+        UPDATED
+            .iter()
+            .map(|(k, l, _)| Choice::new(k, l, "", p.updated == *k)),
+    );
+
+    let mut keep = Vec::new();
+    for (k, v) in [
+        ("status", &p.status),
+        ("type", &p.type_name),
+        ("author", &p.author),
+        ("updated", &p.updated),
+        ("cursor", &p.cursor),
+    ] {
+        if !v.is_empty() {
+            keep.push((k, v.clone()));
+        }
+    }
+    if !p.cursor.is_empty() {
+        keep.push(("page", p.page.to_string()));
+    }
+
+    let confirm = (!p.confirm.is_empty() && !p.ids.is_empty())
+        .then(|| confirm(site, p, &rows))
+        .flatten();
+    let notice = notice(p);
+
+    render_page(&ListPage {
+        shell: shell(site, &me, Section::Content, "All content"),
+        chips,
+        filters,
+        rows,
+        keep,
+        summary,
+        pages,
+        next_href,
+        in_use: p.in_use(),
+        summary_m,
+        status_choices,
+        type_choices,
+        author_choices,
+        updated_choices,
+        notice,
+        confirm,
+        filtered: p.in_use() > 0,
+        clear_href: "/admin/content".into(),
+    })
+}
+
+fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
+    let n = p.ids.len() as i64;
+    let items = fmt::count(n, "item", "items");
+    let these = if n == 1 {
+        "This item".to_string()
+    } else {
+        format!("These {n} items")
+    };
+    let titles: Vec<String> = rows
+        .iter()
+        .filter(|r| r.checked)
+        .map(|r| r.title.clone())
+        .collect();
+    let (title, lead, after, button, danger) = match p.confirm.as_str() {
+        "trash" => (
+            format!("Delete {items}?"),
+            format!("{these} leave {} now:", site.host),
+            "You can restore them from Trash for 30 days. After that they are deleted for good, \
+             with all their revisions."
+                .to_string(),
+            format!("Delete {items}"),
+            true,
+        ),
+        "archive" => (
+            format!("Archive {items}?"),
+            format!("{these} leave {} now and move to Archived:", site.host),
+            "Archived items keep every revision. Unarchive one to edit or publish it again."
+                .to_string(),
+            format!("Archive {items}"),
+            true,
+        ),
+        "publish" => (
+            format!("Publish {items}?"),
+            format!("{these} go live on {} now:", site.host),
+            "Visitors see the latest revision of each. Archived items, and items already \
+             published, are left as they are."
+                .to_string(),
+            format!("Publish {items}"),
+            false,
+        ),
+        "assign" => (
+            format!("Send {items} for review?"),
+            format!("{these} go to the review queue:"),
+            "Anyone who reviews content can pick them up there. Only drafts can be sent."
+                .to_string(),
+            format!("Send {items}"),
+            false,
+        ),
+        _ => return None,
+    };
+    let mut cancel = p.here();
+    for id in &p.ids {
+        if !cancel.is_empty() {
+            cancel.push('&');
+        }
+        cancel.push_str(&format!("ids={id}"));
+    }
+    Some(Confirm {
+        op: p.confirm.clone(),
+        title,
+        lead,
+        titles,
+        after,
+        button,
+        danger,
+        ids: p.ids.iter().map(Uuid::to_string).collect(),
+        back: p.here(),
+        cancel: href(&cancel),
+    })
+}
+
+fn notice(p: &Params) -> Option<Notice> {
+    if p.done.is_empty() {
+        return None;
+    }
+    let ok = fmt::count(i64::from(p.ok), "item", "items");
+    let mut text = match p.done.as_str() {
+        "trash" => format!("Moved {ok} to the trash."),
+        "archive" => format!("Archived {ok}."),
+        "publish" => format!("Published {ok}."),
+        _ => format!("Sent {ok} for review."),
+    };
+    if p.failed > 0 {
+        let verb = match p.done.as_str() {
+            "trash" => "moved to the trash",
+            "archive" => "archived",
+            "publish" => "published",
+            _ => "sent for review",
+        };
+        text.push_str(&format!(
+            " {} could not be {verb} from where they are in the workflow.",
+            fmt::count(i64::from(p.failed), "item", "items")
+        ));
+    }
+    let (link, link_label) = if p.done == "trash" && p.ok > 0 {
+        ("/admin/content/trash".to_string(), "Open Trash")
+    } else {
+        (String::new(), "")
+    };
+    Some(Notice {
+        kind: if p.failed > 0 { "warning" } else { "saved" },
+        text,
+        link,
+        link_label,
+    })
+}
+
+/// Runs a confirmed bulk op, one item at a time, then goes back to the list.
+pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminResult<Response> {
+    let f = Posted::parse(&body);
+    let op = f.str("op");
+    let ids: Vec<Uuid> = f
+        .all("ids")
+        .filter_map(|v| Uuid::parse_str(v).ok())
+        .take(500)
+        .collect();
+    let back = Params::parse(f.str("back"));
+    if !OPS.contains(&op) || ids.is_empty() {
+        return Ok(see_other(&href(&back.here())));
+    }
+    let (mut ok, mut failed) = (0u32, 0u32);
+    for id in ids {
+        let done = match op {
+            "trash" => items::trash(&s.db, me.id, id).await.map(|(_, purge)| purge),
+            _ => {
+                let action = match op {
+                    "publish" => Action::Publish,
+                    "archive" => Action::Archive,
+                    _ => Action::Submit,
+                };
+                items::transition(
+                    &s.db,
+                    me.id,
+                    id,
+                    TransitionInput {
+                        action,
+                        publish_at: None,
+                        message: String::new(),
+                    },
+                )
+                .await
+                .map(|(_, purge)| purge)
+            }
+        };
+        match done {
+            Ok(purge) => {
+                purge.send();
+                ok += 1;
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    let here = back.here();
+    let sep = if here.is_empty() { "" } else { "&" };
+    Ok(see_other(&href(&format!(
+        "{here}{sep}done={op}&ok={ok}&failed={failed}"
+    ))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn params_round_trip() {
+        let p = Params::parse("status=draft&type=news&author=me&updated=week&cursor=1_ab&page=3");
+        assert_eq!(p.filters(), "status=draft&type=news&author=me&updated=week");
+        assert_eq!(
+            p.here(),
+            "status=draft&type=news&author=me&updated=week&cursor=1_ab&page=3"
+        );
+        assert_eq!(
+            p.filters_with("status", ""),
+            "type=news&author=me&updated=week"
+        );
+        assert_eq!(p.in_use(), 4);
+        let bad = Params::parse("status=nope&type=Bad%20Type&author=x&page=9");
+        assert_eq!(bad.filters(), "");
+        assert_eq!(bad.page, 1, "no cursor means the first page");
+    }
+}

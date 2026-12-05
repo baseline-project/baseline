@@ -1,0 +1,48 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{% if confirm.is_some() %}Delete for good?{% else %}Trash{% endif %}{% endblock %}
+{% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
+{% call ui::header("Trash", "trash-2") %}
+<p class="lead">Deleted items stay here for {{ days }} days. After that they are deleted for good.</p>
+{%- if !notice.is_empty() %}<div class="ed-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>{% endif %}
+{%- if rows.is_empty() %}
+<div class="cl-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("trash-2", 36) }}</div>
+  <h2 class="h2">Nothing in the trash.</h2>
+  <p class="help">Items you delete from the content list wait here for {{ days }} days, so you can change your mind.</p>
+</div>
+{%- else %}
+{% call ui::table_open("Items in the trash, most recently deleted first") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Item") %}{% call ui::th("Deleted by", class = "hide-m") %}{% call ui::th("Deleted", class = "hide-m") %}{% call ui::th("Time left", class = "hide-m") %}{% call ui::th("Actions", class = "cell-act", hidden = true) %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main">{% call ui::row_title(r.title) %}<span class="row-sub tr-kind">{{ r.kind }}<span class="hide-d tr-who-m">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 16, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 16, "2") }}{% endif %}{{ r.who }}</span></span></td>
+    <td class="hide-m"><span class="tr-who">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 18, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 18, "2") }}{% endif %}{{ r.who }}</span></td>
+    <td class="hide-m">{{ r.deleted }}</td>
+    <td class="hide-m">{{ r.left }}</td>
+    <td class="cell-block hide-d tr-line">Deleted {{ r.deleted }} · {{ r.left_lower }}</td>
+    <td class="cell-act cell-block">{% call ui::actions(r.actions.as_slice(), row = r.title) %}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{%- endif %}
+{% endblock %}
+{% block after %}
+{%- if let Some(c) = confirm %}
+{% call ui::overlay_open() %}
+<form method="post" action="{{ c.action }}">
+{% call ui::dialog_open("x04", "Delete for good?") %}
+  <p class="x04-p"><strong>{{ c.title }}</strong> and every one of its revisions will be deleted for good. This can't be undone.</p>
+  <p class="x04-p">Visitors already can't see it. The audit log keeps a record that it existed.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="/admin/content/trash" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn("Delete for good", danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

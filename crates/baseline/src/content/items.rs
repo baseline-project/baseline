@@ -975,6 +975,8 @@ pub struct ListQuery {
     #[serde(rename = "type")]
     pub type_name: Option<String>,
     pub author: Option<Uuid>,
+    /// Only items changed at or after this time (C01 "Updated").
+    pub updated_since: Option<DateTime<Utc>>,
     pub cursor: Option<String>,
     pub limit: Option<i64>,
 }
@@ -1043,6 +1045,9 @@ pub async fn list(db: &PgPool, q: &ListQuery) -> Result<Page<ListRow>> {
     }
     if let Some(a) = q.author {
         b.push(" AND created_by = ").push_bind(a);
+    }
+    if let Some(t) = q.updated_since {
+        b.push(" AND updated_at >= ").push_bind(t);
     }
     if let Some(c) = &q.cursor {
         let (at, id) = decode_cursor(c)?;

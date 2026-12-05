@@ -30,6 +30,8 @@ pub struct Redirect {
 pub struct ListQuery {
     /// Show redirects older than this id (ids are time-ordered).
     pub after: Option<Uuid>,
+    /// Only redirects to this address (C10 "Addresses that used to point here").
+    pub to: Option<String>,
     pub limit: Option<i64>,
 }
 
@@ -39,7 +41,8 @@ pub async fn list(db: &PgPool, q: &ListQuery) -> Result<Page<Redirect>> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let mut rows = crate::timing::db(sqlx::query_as::<_, Redirect>("SELECT id, from_path, to_path, status_code, item_id, created_by, created_at, hits, last_hit_at
            FROM redirect WHERE site_id = $1 AND ($2::uuid IS NULL OR id < $2)
-          ORDER BY id DESC LIMIT $3").bind(site_id).bind(q.after).bind(limit + 1).fetch_all(&mut *conn)).await?;
+            AND ($4::text IS NULL OR to_path = $4)
+          ORDER BY id DESC LIMIT $3").bind(site_id).bind(q.after).bind(limit + 1).bind(q.to.as_deref()).fetch_all(&mut *conn)).await?;
     let next_cursor = if rows.len() as i64 > limit {
         rows.truncate(limit as usize);
         rows.last().map(|r| r.id.to_string())

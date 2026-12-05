@@ -1,0 +1,104 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{% if let Some(c) = confirm %}{{ c.title }}{% else %}Content{% endif %}{% endblock %}
+{% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
+{% call ui::header_open("Content", "file-text") %}
+  {% call ui::btn("New content", href = "/admin/content/new", extra = "cl-new") %}
+{% call ui::header_close() %}
+{%- if let Some(n) = notice %}
+<div class="cl-notice">{% call ui::alert(n.text, kind = n.kind, action = n.link_label, href = n.link, live = true) %}</div>
+{%- endif %}
+<div class="cl-filters">
+  {% call ui::chips(chips, label = "Filter by status", phone = false) %}
+  <ul class="cl-dds" aria-label="More filters">
+    {%- for f in filters %}
+    <li><details class="dd cl-dd" data-dd>
+      <summary><span class="cl-dd-label">{{ f.label }}{% if !f.current.is_empty() %}: <strong>{{ f.current }}</strong>{% endif %}</span>{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</summary>
+      <ul class="menu-box menu-box-end">
+        {%- for o in f.options %}
+        <li><a class="menu-row" href="{{ o.href }}"{% if o.current %} aria-current="true"{% endif %}><span class="cl-tick" aria-hidden="true">{% if o.current %}{{ baseline_ui::icon_stroke("check", 18, "2.6") }}{% endif %}</span><span class="menu-row-label">{{ o.label }}</span></a></li>
+        {%- endfor %}
+      </ul>
+    </details></li>
+    {%- endfor %}
+  </ul>
+</div>
+{% call ui::filters_m("c02-sheet", active = in_use, summary = summary_m) %}
+{%- if rows.is_empty() %}
+<div class="cl-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("file-text", 36) }}</div>
+  {%- if filtered %}
+  <h2 class="h2">Nothing matches these filters.</h2>
+  {% call ui::btn("Clear filters", href = clear_href, variant = "outline") %}
+  {%- else %}
+  <h2 class="h2">Pages, news and events for your site go here.</h2>
+  {% call ui::btn("New content", icon = "file-plus", href = "/admin/content/new") %}
+  <p class="help">Start from a content type. You can change the sections later.</p>
+  {%- endif %}
+</div>
+{%- else %}
+<form class="bulk" method="get" action="/admin/content">
+  {%- for (k, v) in keep %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  <div class="bulk-bar on-black" role="group" aria-labelledby="bulk-label">
+    <span class="sr-only" id="bulk-label">Selected items</span>
+    <span class="bulk-slot" aria-hidden="true"></span>
+    <div class="bulk-ops">
+      <button class="bulk-op" type="submit" name="confirm" value="publish">{{ baseline_ui::icon_stroke("globe", 18, "2.2") }}<span>Publish</span></button>
+      <button class="bulk-op" type="submit" name="confirm" value="archive">{{ baseline_ui::icon_stroke("archive", 18, "2.2") }}<span>Archive</span></button>
+      <button class="bulk-op" type="submit" name="confirm" value="assign">{{ baseline_ui::icon_stroke("user-plus", 18, "2.2") }}<span>Assign</span></button>
+      <span class="bulk-sep" aria-hidden="true"></span>
+      <button class="bulk-op" type="submit" name="confirm" value="trash">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span>Delete</span></button>
+    </div>
+    <button class="bulk-clear" type="reset">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}<span>Clear</span><span class="sr-only"> selection</span></button>
+  </div>
+  {% call ui::table_open("Content, newest change first", select = true) %}
+  {% call ui::thead_open() %}
+    {% call ui::th("Select", class = "cell-sel", hidden = true) %}{% call ui::th("Title") %}{% call ui::th("Type", class = "hide-m cl-type") %}{% call ui::th("Status", class = "cl-status") %}{% call ui::th("Author", class = "hide-m cl-author") %}{% call ui::th("Updated", class = "cell-end") %}
+  {% call ui::thead_close() %}
+  {%- for r in rows %}
+    <tr>
+      <td class="cell-sel">{% call ui::row_check(r.sel, "ids", r.id, r.title, checked = r.checked) %}</td>
+      <td class="cell-main">{% call ui::row_title(r.title, href = r.href) %}</td>
+      <td class="hide-m">{{ r.kind }}</td>
+      <td>{% call ui::status(r.status, label = r.status_label) %}<span class="cell-muted hide-d cl-kind">{{ r.kind }}</span></td>
+      <td class="hide-m">{{ r.author }}</td>
+      <td class="cell-end cell-muted">{{ r.updated }}</td>
+    </tr>
+  {%- endfor %}
+  {% call ui::table_close() %}
+  <span class="bulk-count" aria-hidden="true"></span>
+</form>
+{% call ui::pager(summary, pages, next_href = next_href, label = "Content pages") %}
+{%- endif %}
+{% call ui::filter_sheet_open("c02-sheet", "/admin/content") %}
+  {% call ui::group_open("Status") %}{% call ui::radio_rows("status", status_choices) %}{% call ui::group_close() %}
+  {% call ui::group_open("Type") %}{% call ui::sel("c02-type", "type", type_choices, label = "Type") %}{% call ui::group_close() %}
+  {% call ui::group_open("Author") %}{% call ui::sel("c02-author", "author", author_choices, label = "Author") %}{% call ui::group_close() %}
+  {% call ui::group_open("Updated") %}{% call ui::sel("c02-updated", "updated", updated_choices, label = "Updated") %}{% call ui::group_close() %}
+{% call ui::filter_sheet_close("Show items", clear_href) %}
+{% endblock %}
+{% block after %}
+{%- if let Some(c) = confirm %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/content/bulk">
+  <input type="hidden" name="op" value="{{ c.op }}">
+  <input type="hidden" name="back" value="{{ c.back }}">
+  {%- for id in c.ids %}<input type="hidden" name="ids" value="{{ id }}">{% endfor %}
+{% call ui::dialog_open("x04", c.title) %}
+  <p class="x04-p">{{ c.lead }}</p>
+  {%- if !c.titles.is_empty() %}
+  <ul>
+    {%- for t in c.titles %}<li>{{ t }}</li>{% endfor %}
+  </ul>
+  {%- endif %}
+  <p class="x04-p">{{ c.after }}</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn(c.button, danger = c.danger) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

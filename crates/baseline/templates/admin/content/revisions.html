@@ -1,0 +1,68 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{% if let Some(r) = restore %}Restore revision {{ r.number }}?{% else %}Revisions{% endif %}{% endblock %}
+{% block inert %}{% if restore.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
+{% call ui::header_open("Revisions", "history") %}
+  {%- if !restore_href.is_empty() %}{% call ui::btn("Restore revision " ~ from, icon = "history", href = restore_href, variant = "outline", extra = "hide-m-any") %}{% endif %}
+  {% call ui::btn("Back to editing", icon = "arrow-left", href = edit_href, variant = "outline", extra = "hide-m-any") %}
+{% call ui::header_close() %}
+<p class="sub">{{ sub }}</p>
+<div class="rv">
+  <section class="rv-list" aria-labelledby="rv-h">
+    <h2 class="rv-h" id="rv-h">Revisions</h2>
+    <ol>
+      {%- for r in rows %}
+      <li><a class="rv-link" href="{{ r.href }}"{% if r.compared %} aria-current="true"{% endif %}>
+        <span class="rv-dot" aria-hidden="true"></span>
+        <span class="rv-main"><span class="rv-n">Revision {{ r.number }}{% if r.compared %}<span class="sr-only"> (compared)</span>{% endif %}</span><span class="rv-who">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 18, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 18, "2") }}{% endif %}{{ r.who }}</span><span class="rv-note{% if r.note_strong %} rv-strong{% endif %}">{{ r.note }}</span></span>
+        <span class="rv-when">{{ r.when }}</span>
+      </a></li>
+      {%- endfor %}
+    </ol>
+    {%- if !single %}<p class="help rv-help">Choose a revision to compare it with revision {{ to }}.</p>{% endif %}
+  </section>
+  <section class="rv-diff" aria-labelledby="cmp-h">
+    {%- if single %}
+    <h2 class="rv-cmp" id="cmp-h">Only one revision so far</h2>
+    <p class="help">Each save makes a new revision. Come back after the next one to compare them.</p>
+    {%- else %}
+    <h2 class="rv-cmp" id="cmp-h">Comparing revision {{ from }} with revision {{ to }}</h2>
+    <p class="rv-key">Removed words are <del>struck through</del>. Added words are <ins>bold and underlined</ins>.</p>
+    {%- for b in blocks %}
+    <div class="rv-block">
+      <h3 class="rv-label">{{ b.label|upper }} · {{ b.changes }}</h3>
+      {%- if b.numbered %}
+      <ol class="rv-steps">
+        {%- for line in b.items %}<li><span class="rv-num" aria-hidden="true">{{ loop.index }}</span><span>{% for p in line %}{% if p.op == "del" %}<del><span class="sr-only">removed: </span>{{ p.text }}</del>{% else if p.op == "ins" %}<ins><span class="sr-only">added: </span>{{ p.text }}</ins>{% else %}{{ p.text }}{% endif %}{% endfor %}</span></li>{% endfor %}
+      </ol>
+      {%- else %}
+      {%- for line in b.items %}<p class="rv-text{% if b.big %} rv-big{% endif %}">{% for p in line %}{% if p.op == "del" %}<del><span class="sr-only">removed: </span>{{ p.text }}</del>{% else if p.op == "ins" %}<ins><span class="sr-only">added: </span>{{ p.text }}</ins>{% else %}{{ p.text }}{% endif %}{% endfor %}</p>{% endfor %}
+      {%- endif %}
+    </div>
+    {%- endfor %}
+    {%- if blocks.is_empty() %}<p>These two revisions are the same.</p>{% endif %}
+    {%- endif %}
+    <div class="rv-foot hide-d">
+      {%- if !restore_href.is_empty() %}{% call ui::btn("Restore revision " ~ from, icon = "history", href = restore_href, variant = "outline", extra = "btn-wide") %}{% endif %}
+      {% call ui::btn("Back to editing", icon = "arrow-left", href = edit_href, variant = "outline", extra = "btn-wide") %}
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block after %}
+{%- if let Some(r) = restore %}
+{% call ui::overlay_open() %}
+<form method="post" action="{{ r.action }}">
+{% call ui::dialog_open("x04", "Restore revision " ~ r.number ~ "?") %}
+  <p class="x04-p">Revision {{ r.number }} is copied as the newest revision, after revision {{ r.latest }}. Nothing is lost: revision {{ r.latest }} stays in the list, and you can restore it the same way.</p>
+  <p class="x04-p">Visitors keep seeing the published page until you publish again.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ r.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn("Restore revision " ~ r.number) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

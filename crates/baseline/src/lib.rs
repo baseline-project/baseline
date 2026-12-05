@@ -4,11 +4,13 @@
 //! - `config`, `db`: core
 //! - `timing`, `manifest`, `routes::health`: performance (Server-Timing, route manifest)
 //! - `routes::install`, `routes::problem`: install and problem pages (G05–G08)
+//! - `admin::content`: the Content admin screens (C01–C16) and the accessibility report (R04)
 //! - `auth` and `routes::auth`: sign-in (passkey, password + TOTP, OIDC), sessions, invitations
 //!
 //! Migrations live in `migrations/` and use number ranges per area:
-//! 0001–0099 core and install, 0100–0199 auth and people, 0200–0299 content.
+//! 0001–0099 core and install, 0100–0199 auth and people, 0200–0299 content, 0300–0319 content admin (accessibility check results).
 
+pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod content;

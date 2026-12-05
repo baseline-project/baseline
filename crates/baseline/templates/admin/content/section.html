@@ -1,0 +1,41 @@
+{% extends "admin/content/band.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/content/fields.html" as fx -%}
+{% block title %}{{ label }} settings{% endblock %}
+{% block here %}{{ label }}{% endblock %}
+{% block band_actions %}<button class="btn btn-white" type="submit" form="sec-form"><span class="btn-label">Save<span class="hide-m-any"> section</span></span></button>{% endblock %}
+{% block main %}
+<div class="cv">
+  <div class="cv-canvas">
+    <p class="sr-only">A preview of the page comes first. It is for sighted editors; everything in it is also in the settings after it.</p>
+    <div class="pv" inert>
+      <p class="pv-site">{{ site_name }}</p>
+      <div class="pv-body">
+        {%- for p in parts %}
+        {%- if p.selected %}
+        <div class="pv-sel">
+          <div class="sec-bar on-black"><strong>{{ p.label }}</strong>{% if !p.problems.is_empty() %}<span class="sec-tag"><span class="mark mark-triangle mark-white-tri"></span>{{ p.first_problem }}</span>{% endif %}</div>
+          <div class="pv-in">{{ p.html|safe }}</div>
+        </div>
+        {%- else %}
+        <div class="pv-part">{{ p.html|safe }}</div>
+        {%- endif %}
+        {%- endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="cv-rail">
+    <p class="cv-back"><a class="link" href="{{ edit_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.2") }}All sections</a></p>
+    {%- if let Some(n) = notice %}{% call ui::alert(n.text, kind = n.kind, live = true) %}{% endif %}
+    {%- if !form_error.is_empty() %}{% call ui::alert(form_error, kind = "failed", live = true) %}{% endif %}
+    <form class="panel cv-form" id="sec-form" method="post" action="{{ action }}" novalidate>
+      <h1 class="panel-title">{{ label }} section settings</h1>
+      <input type="hidden" name="base" value="{{ base }}">
+      {%- for p in parts %}{% if p.selected %}{% call fx::problems(p.problems, p.anchor) %}{% endif %}{% endfor %}
+      {%- for f in fields %}{% call fx::field(f) %}{% endfor %}
+      {%- if fields.is_empty() %}<p class="help">This section shows the page's title and summary. Change them in the editor.</p>{% endif %}
+      <div class="ed-actions">{% call ui::btn("Save section") %}</div>
+    </form>
+  </div>
+</div>
+{% endblock %}
