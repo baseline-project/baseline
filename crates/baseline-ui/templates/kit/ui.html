@@ -269,13 +269,13 @@
   <span class="pager-count">{{ summary }}</span>
   <ol>
     {%- if !prev_href.is_empty() %}
-    <li><a class="pg pg-next pg-prev" href="{{ prev_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Previous</a></li>
+    <li><a class="pg pg-next pg-prev" href="{{ prev_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}<span class="pg-word">Previous</span></a></li>
     {%- endif %}
     {%- for p in pages %}
     <li{% if p.wide_only %} class="pg-wide"{% endif %}><a class="pg" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}><span class="sr-only">Page </span>{{ p.number }}</a></li>
     {%- endfor %}
     {%- if !next_href.is_empty() %}
-    <li><a class="pg pg-next" href="{{ next_href }}">Next{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a></li>
+    <li><a class="pg pg-next" href="{{ next_href }}"><span class="pg-word">Next</span>{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a></li>
     {%- endif %}
   </ol>
 </nav>

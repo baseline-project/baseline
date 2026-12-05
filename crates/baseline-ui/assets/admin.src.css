@@ -372,6 +372,12 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 .pager a.pg[aria-current] { background: var(--color-black); color: var(--color-white); }
 .pager a.pg-next { gap: 6px; padding: 0 12px; }
 .pager .pg-wide { display: none; }
+/* Phones: Previous and Next keep their words for screen readers but show only the arrow,
+   so a full pager (Previous 1 2 3 Next) fits one line at 320px. */
+@media (max-width: 29.99rem) {
+  .pager a.pg-next { padding: 0; }
+  .pager .pg-word { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+}
 
 /* Status: shape + colour + words. */
 .status { display: inline-flex; align-items: center; gap: 10px; font-weight: 500; white-space: nowrap; }

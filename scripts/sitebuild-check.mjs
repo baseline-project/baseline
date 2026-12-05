@@ -38,6 +38,10 @@ const SCREENS = [
   ['S13', `${S}/page-frame?region=footer`],
   ['S13-edit', `${S}/page-frame?region=footer&edit=${process.env.BLOCK || ''}`],
   ['S13-add', `${S}/page-frame?region=side&add=text`],
+  // Third element: a step run before the shot (focus, open a select, add a rule).
+  ['S08-focus', `${S}/taxonomies/topics`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-end a.link'); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab'); }],
+  ['S12-rule-open', `${S}/listings/permits_pages`, async (p) => { await p.evaluate(() => { const s = document.getElementById('new_rule'); s.size = s.options.length; s.style.height = 'auto'; s.style.backgroundImage = 'none'; }); }],
+  ['S12-date', `${S}/listings/permits_pages`, async (p) => { await p.selectOption('#new_rule', 'published_after'); await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.click('button[value=add_rule]')]); }],
   ['public-home', `/`],
   ['public-sections', `/services/permits`],
   ['public-listing', `/news`],
@@ -63,7 +67,7 @@ for (const width of widths) {
     const [name, ...rest] = cookie.split('=');
     await ctx.addCookies([{ name, value: rest.join('='), url: base }]);
   }
-  for (const [code, url] of SCREENS) {
+  for (const [code, url, prep] of SCREENS) {
     if (only && !only.includes(code)) continue;
     const page = await ctx.newPage();
     const res = await page.goto(base + url, { waitUntil: 'networkidle' });
@@ -74,6 +78,7 @@ for (const width of widths) {
       continue;
     }
     await page.evaluate(() => document.fonts.ready);
+    if (prep) await prep(page);
     const name = `${code}_${width}`;
     // A dialog scrolls inside the fixed overlay; grow the window to show all of it.
     const tall = await page.evaluate(() => {

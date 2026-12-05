@@ -382,10 +382,13 @@ pub async fn report(
                         .to_string()
                 }),
             };
-            let sub = meta.map_or("Found by the accessibility checker in a browser".to_string(), |m| {
-                let check = checks.get(m.check.as_str()).copied().unwrap_or("");
-                format!("{check} · WCAG {}", m.wcag)
-            });
+            let sub = meta.map_or(
+                "Found by the accessibility checker in a browser".to_string(),
+                |m| {
+                    let check = checks.get(m.check.as_str()).copied().unwrap_or("");
+                    format!("{check} · WCAG {}", m.wcag)
+                },
+            );
             let is_open = open.as_deref() == Some(rule.as_str());
             let shown: Vec<GroupRow> = if is_open {
                 rows.iter()
