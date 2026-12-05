@@ -597,7 +597,10 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
         ),
         "move" => (
             format!("Move {items}?"),
-            format!("{these} go under a new address:"),
+            format!(
+                "{these} {} under a new address:",
+                if n == 1 { "goes" } else { "go" }
+            ),
             "Each keeps the last part of its address: /news/permit-fees under /services becomes \
              /services/permit-fees. The old addresses send visitors on."
                 .to_string(),

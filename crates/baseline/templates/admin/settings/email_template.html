@@ -13,7 +13,7 @@
       <h4 class="ts-ph-h">Placeholders</h4>
       <dl class="ts-ph-list">
         {%- for p in placeholders %}
-        <div><dt class="mono">{{ "{" }}{{ p.name }}{{ "}" }}</dt><dd>{{ p.means }}{% if p.required %} <strong>Required.</strong>{% endif %}</dd></div>
+        <div><dt class="mono">{{ "{" }}{{ p.name }}{{ "}" }}</dt><dd>{{ p.means }}.{% if p.required %} <strong>Required.</strong>{% endif %}</dd></div>
         {%- endfor %}
       </dl>
     </div>

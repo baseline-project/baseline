@@ -183,7 +183,7 @@ async fn draw(
         .map(|h| {
             let t = NaiveTime::from_hms_opt(h / 2, (h % 2) * 30, 0).unwrap();
             let v = t.format("%H:%M").to_string();
-            let label = t.format("%-I:%M %p").to_string();
+            let label = t.format("%-I:%M %p").to_string().to_lowercase();
             Choice::new(&v, &label, "", v == time)
         })
         .collect();
@@ -213,7 +213,7 @@ async fn draw(
         .map(|h| {
             let t = NaiveTime::from_hms_opt(h / 2, (h % 2) * 30, 0).unwrap();
             let v = t.format("%H:%M").to_string();
-            let label = t.format("%-I:%M %p").to_string();
+            let label = t.format("%-I:%M %p").to_string().to_lowercase();
             Choice::new(&v, &label, "", v == un_time)
         })
         .collect();

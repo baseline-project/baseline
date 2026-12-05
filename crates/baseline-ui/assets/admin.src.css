@@ -2759,3 +2759,5 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 /* C17: the sign-in asked again before a run when it was not kept. */
 .im-signin { display: flex; flex-direction: column; gap: 20px; max-width: 40rem; margin: 0 0 24px; }
 .im-signin .im-actions { margin: 0; }
+.ab-state .status { white-space: normal; align-items: flex-start; }
+.ab-state .status .mark { margin-top: 0.3em; flex: none; }
