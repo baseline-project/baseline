@@ -83,6 +83,7 @@ function setup() {
   drawMarks();
   drawAdd();
 
+  doc.addEventListener("mousedown", onMouseDown, true);
   doc.addEventListener("click", onClick, true);
   doc.addEventListener("focusin", onFocusIn);
   doc.addEventListener("keydown", onKey);
@@ -168,6 +169,8 @@ interface Editable {
 }
 
 let eds: Editable[] = [];
+/** Whether the selected section was typed in (or formatted, or had steps added). */
+let touched = false;
 let snapshot = "";
 let before = "";
 let lastFormatted: HTMLElement | null = null;
@@ -179,21 +182,29 @@ function onClick(e: MouseEvent) {
   if (a && !t.closest("bl-ui")) e.preventDefault(); // links in the page don't navigate while editing
   const w = t.closest<HTMLElement>("[data-section]");
   if (!w || t.closest("bl-ui")) return;
-  if (w.dataset.section !== S.selected) {
-    select(w.dataset.section!);
-    // Put the caret where the click was, if it landed on something editable.
-    const hit = doc.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-    const ed = hit?.closest<HTMLElement>("[contenteditable]");
-    if (ed) {
-      ed.focus();
-      const r = (doc as any).caretRangeFromPoint?.(e.clientX, e.clientY) as Range | null;
-      if (r) {
-        const sel = doc.getSelection()!;
-        sel.removeAllRanges();
-        sel.addRange(r);
-      }
-    }
-  }
+  if (w.dataset.section !== S.selected) select(w.dataset.section!);
+}
+
+/** Selecting a section adds its bar, which moves the text down: so the caret's place is
+ *  read at mousedown, before anything moves, and put back once the text is editable. */
+function onMouseDown(e: MouseEvent) {
+  if (e.button !== 0) return;
+  const t = e.target as Element;
+  if (t.closest("bl-ui")) return;
+  const w = t.closest<HTMLElement>("[data-section]");
+  if (!w || w.dataset.section === S.selected) return;
+  const r = (doc as any).caretRangeFromPoint?.(e.clientX, e.clientY) as Range | null;
+  e.preventDefault(); // the wrapper would take focus and swallow the first key
+  select(w.dataset.section!);
+  const node = r?.startContainer;
+  const el = node ? ((node.nodeType === 1 ? node : node.parentElement) as HTMLElement | null) : null;
+  const ed = el?.closest<HTMLElement>("[contenteditable]:not([contenteditable=false])");
+  if (ed && r) {
+    ed.focus();
+    const sel = doc.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+  } else w.focus();
 }
 
 function onFocusIn(e: FocusEvent) {
@@ -220,6 +231,7 @@ export function select(id: string | null, focus: "none" | "wrapper" | "edit" = "
   const w = wrapperOf(id);
   if (!w) return;
   S.selected = id;
+  touched = false;
   before = JSON.stringify(valuesOf(id));
   clearMarks(w);
   snapshot = w.innerHTML;
@@ -238,7 +250,11 @@ function focusIn(id: string, how: "none" | "wrapper" | "edit") {
   const w = wrapperOf(id);
   if (!w || how === "none") return;
   if (how === "edit" && eds[0]) {
-    const el = eds[0].kind === "steps" ? eds[0].el.querySelector<HTMLElement>("li") ?? eds[0].el : eds[0].el;
+    // The field that needs filling in first (a new section's steps, text…), else the first.
+    const required = (f: string) => fieldsOf(id).some((x) => x.name === f && x.required);
+    const empty = (e: Editable) => !plainText(e.el);
+    const main = eds.find((e) => required(e.field) && empty(e)) ?? eds[0];
+    const el = main.kind === "steps" ? main.el.querySelector<HTMLElement>("li") ?? main.el : main.el;
     el.focus();
     caretEnd(el);
   } else w.focus();
@@ -270,7 +286,7 @@ export function deselect() {
     delete w.dataset.blSelected;
     w.style.removeProperty("--bl-inset");
     const now = JSON.stringify(valuesOf(id));
-    if (now === before) {
+    if (!touched || now === before) {
       w.innerHTML = snapshot; // exactly as the theme drew it
     } else if (id === HEAD || typeOf(id) === "page_head") {
       w.innerHTML = headHtml();
@@ -364,9 +380,10 @@ function makeEditables(id: string, w: HTMLElement): Editable[] {
         msg = h(doc, "div", { "data-bl-field": "message" });
         const hasLink = !!section(id)?.values.link;
         const kids = [...aside.childNodes].filter((n) => {
-          if (!(n instanceof HTMLElement)) return n.textContent?.trim();
-          if (n.matches("p.tone, h2")) return false;
-          if (hasLink && n === aside.lastElementChild && n.matches("p") && n.querySelector("a")) return false;
+          if (n.nodeType !== 1) return n.textContent?.trim();
+          if (!(n as HTMLElement).matches) return false;
+          if ((n as HTMLElement).matches("p.tone, h2")) return false;
+          if (hasLink && n === aside.lastElementChild && (n as HTMLElement).matches("p") && (n as HTMLElement).querySelector("a")) return false;
           return true;
         });
         const h2 = aside.querySelector("h2");
@@ -405,7 +422,9 @@ function stepItem(li: HTMLElement) {
 /** Reads the selected section's editable text into the model. */
 export function sync() {
   const id = S.selected;
-  if (!id || !eds.length) return;
+  // Untouched text is left alone: reading it back could differ by a space and make a
+  // suggestion on it look stale.
+  if (!id || !eds.length || !touched) return;
   const vals: Values = valuesOf(id);
   for (const e of eds) {
     let v: unknown;
@@ -421,6 +440,7 @@ export function sync() {
 function onInput(e: Event) {
   const t = e.target as HTMLElement;
   if (!t.closest?.("[data-bl-selected]") || t.closest("bl-ui")) return;
+  touched = true;
   edited();
 }
 
@@ -483,6 +503,7 @@ function onKey(e: KeyboardEvent) {
       li.after(next);
       stepItem(next);
       next.focus();
+      touched = true;
       edited();
     } else if (e.key === "Backspace" && !plainText(li) && li.parentElement!.children.length > 1) {
       e.preventDefault();
@@ -490,6 +511,7 @@ function onKey(e: KeyboardEvent) {
       li.remove();
       prev.focus();
       caretEnd(prev);
+      touched = true;
       edited();
     }
     return;
@@ -585,6 +607,7 @@ function format(cmd: string) {
   if (!el) return;
   restore(el);
   doc.execCommand(cmd, false);
+  touched = true;
   edited();
   updatePressed();
 }
@@ -657,6 +680,7 @@ function format2(cmd: string, value: string) {
   if (!el) return;
   restore(el);
   doc.execCommand(cmd, false, value);
+  touched = true;
   edited();
 }
 
@@ -691,7 +715,7 @@ function reorderDom() {
   const last = ws[ws.length - 1];
   if (!last) return;
   let anchor: Node | null = last.nextSibling;
-  while (anchor instanceof HTMLElement && anchor.tagName === "BL-UI") anchor = anchor.nextSibling;
+  while (anchor && anchor.nodeType === 1 && (anchor as HTMLElement).tagName === "BL-UI") anchor = anchor.nextSibling;
   const parent = last.parentNode!;
   for (const s of S.sections) {
     const w = wrapperOf(s.id);

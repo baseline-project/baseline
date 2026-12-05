@@ -8,10 +8,20 @@
 
 use crate::content::html::escape;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 enum Tok<'a> {
     Tag(&'a str),
     Text(&'a str),
+}
+
+impl PartialEq for Tok<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Tok::Tag(a), Tok::Tag(b)) => a == b,
+            (Tok::Text(a), Tok::Text(b)) => a.trim_end() == b.trim_end(),
+            _ => false,
+        }
+    }
 }
 
 impl Tok<'_> {
@@ -35,16 +45,17 @@ fn tokens(html: &str) -> Vec<Tok<'_>> {
         let end = rest.find('<').unwrap_or(rest.len());
         let text = &rest[..end];
         rest = &rest[end..];
-        // Words and the spaces between them, each its own token.
+        // A word with the spaces after it: spaces alone would match everywhere and scatter
+        // the diff.
         let mut start = 0;
-        let mut space: Option<bool> = None;
+        let mut in_space = false;
         for (i, c) in text.char_indices() {
             let sp = c.is_whitespace();
-            if space.is_some_and(|s| s != sp) {
+            if !sp && in_space {
                 out.push(Tok::Text(&text[start..i]));
                 start = i;
             }
-            space = Some(sp);
+            in_space = sp;
         }
         if start < text.len() {
             out.push(Tok::Text(&text[start..]));
@@ -139,29 +150,31 @@ pub fn html(before: &str, after: &str) -> String {
             out.push_str(removed.trim());
             out.push_str("</del> ");
         }
-        let mut open = false;
-        for (op, t) in run.iter().filter(|(op, _)| *op == Op::Ins) {
-            let _ = op;
+        // Added words in one <ins>, split only where markup is added too; trailing spaces
+        // stay outside the underline.
+        let mut words = String::new();
+        let flush = |words: &mut String, out: &mut String| {
+            let t = words.trim_end();
+            if !t.trim().is_empty() {
+                out.push_str("<ins data-bl-track=\"\">");
+                out.push_str(t);
+                out.push_str("</ins>");
+                out.push_str(&words[t.len()..]);
+            } else {
+                out.push_str(words);
+            }
+            words.clear();
+        };
+        for (_, t) in run.iter().filter(|(op, _)| *op == Op::Ins) {
             match t {
                 Tok::Tag(tag) => {
-                    if open {
-                        out.push_str("</ins>");
-                        open = false;
-                    }
+                    flush(&mut words, &mut out);
                     out.push_str(tag);
                 }
-                Tok::Text(s) => {
-                    if !open && !s.trim().is_empty() {
-                        out.push_str("<ins data-bl-track=\"\">");
-                        open = true;
-                    }
-                    out.push_str(s);
-                }
+                Tok::Text(s) => words.push_str(s),
             }
         }
-        if open {
-            out.push_str("</ins>");
-        }
+        flush(&mut words, &mut out);
     }
     out
 }

@@ -132,10 +132,12 @@ pub async fn resume(
     Ok(timing::db(
         sqlx::query_as::<_, WorkingCopy>(&format!(
             "SELECT {WC_COLUMNS} FROM editor_working_copy
-              WHERE item_id = $1 AND author_id = $2 ORDER BY updated_at DESC LIMIT 1"
+              WHERE item_id = $1 AND author_id = $2 AND session_id <> $3
+              ORDER BY updated_at DESC LIMIT 1"
         ))
         .bind(item)
         .bind(author)
+        .bind(LOADTEST_SESSION)
         .fetch_optional(&mut *conn),
     )
     .await?)

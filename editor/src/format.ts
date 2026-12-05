@@ -5,11 +5,14 @@
 const BLOCK = new Set(["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "BLOCKQUOTE", "SECTION", "ARTICLE", "HEADER", "FOOTER", "TABLE", "TR", "TD", "TH", "PRE", "FIGURE", "FIGCAPTION"]);
 const DROP = new Set(["SCRIPT", "STYLE", "TEMPLATE", "IMG", "SVG", "IFRAME", "OBJECT", "VIDEO", "AUDIO", "INPUT", "BUTTON", "SELECT", "TEXTAREA", "BL-UI"]);
 
+/** An element, from any window: the canvas's nodes are not this window's `Element`s. */
+const isEl = (n: Node | null | undefined): n is Element => !!n && n.nodeType === 1;
+
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Tracked-change marks are not content: suggested words go, removed words stay. */
 function skip(n: Node): boolean {
-  if (!(n instanceof Element)) return false;
+  if (!isEl(n)) return false;
   if (DROP.has(n.tagName)) return true;
   return n.tagName === "INS" && n.hasAttribute("data-bl-track");
 }
@@ -24,7 +27,7 @@ const trimRun = (s: string) => s.trim().replace(/^(<br>\s*)+|(\s*<br>)+$/g, "").
 
 function inline(n: Node, inA = false): string {
   if (n.nodeType === Node.TEXT_NODE) return esc(n.textContent || "");
-  if (!(n instanceof Element) || skip(n)) return "";
+  if (!isEl(n) || skip(n)) return "";
   const kids = () => [...n.childNodes].map((c) => inline(c, inA || n.tagName === "A")).join("");
   const wrap = (t: string) => {
     const inner = kids();
@@ -70,10 +73,10 @@ function blocks(el: Element, ctx: Ctx): string {
   };
   for (const c of el.childNodes) {
     if (skip(c)) continue;
-    if (c instanceof Element && BLOCK.has(c.tagName)) {
+    if (isEl(c) && BLOCK.has(c.tagName)) {
       flush();
       out += block(c, ctx);
-    } else if (c instanceof Element && hasBlock(c)) {
+    } else if (isEl(c) && hasBlock(c)) {
       flush();
       out += blocks(c, ctx);
     } else run += inline(c);
@@ -107,10 +110,10 @@ function list(el: Element, tag: string): string {
   let items = "";
   for (const c of el.childNodes) {
     if (skip(c)) continue;
-    if (c instanceof Element && c.tagName === "LI") {
+    if (isEl(c) && c.tagName === "LI") {
       const inner = blocks(c, "li");
       if (visible(inner)) items += `<li>${inner}</li>`;
-    } else if (c instanceof Element && (c.tagName === "UL" || c.tagName === "OL")) {
+    } else if (isEl(c) && (c.tagName === "UL" || c.tagName === "OL")) {
       const nested = list(c, c.tagName.toLowerCase());
       if (nested) items += `<li>${nested}</li>`;
     } else {

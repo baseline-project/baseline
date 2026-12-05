@@ -722,7 +722,7 @@ const LOAD_SQL: &str = concat!(
          SELECT w.session_id, w.item_id, w.author_id, w.base_revision_id, w.title, w.field_values,
                 w.sections, w.version, w.updated_at
            FROM editor_working_copy w
-          WHERE w.item_id = $1 AND CASE WHEN $3::uuid IS NULL THEN w.author_id = $2 ELSE w.session_id = $3 END
+          WHERE w.item_id = $1 AND CASE WHEN $3::uuid IS NULL THEN w.author_id = $2 AND w.session_id <> $4 ELSE w.session_id = $3 END
           ORDER BY w.updated_at DESC LIMIT 1) x) AS working,
       (SELECT json_agg(x) FROM (
          SELECT session_id AS session, name, kind, section_id AS section FROM editor_presence
@@ -756,6 +756,7 @@ async fn load(
             .bind(id)
             .bind(me.id)
             .bind(session_hint)
+            .bind(session::LOADTEST_SESSION)
             .fetch_one(&s.db),
     )
     .await?;
