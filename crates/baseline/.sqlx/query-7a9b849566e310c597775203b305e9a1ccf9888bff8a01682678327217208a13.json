@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, a.name, a.status, a.created_at,\n                  COALESCE((SELECT array_agg(r.name ORDER BY r.name) FROM principal_role pr JOIN role r ON r.id = pr.role_id\n                            WHERE pr.principal_id = a.id), '{}') AS \"roles!: Vec<String>\"\n           FROM agent a ORDER BY lower(a.name)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 4,
+        "name": "roles!: Vec<String>",
+        "type_info": "TextArray"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "7a9b849566e310c597775203b305e9a1ccf9888bff8a01682678327217208a13"
+}

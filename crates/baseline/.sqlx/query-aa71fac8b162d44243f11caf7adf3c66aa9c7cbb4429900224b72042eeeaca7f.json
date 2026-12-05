@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oidc_provider SET groups_claim = COALESCE($2, groups_claim), default_role_id = $3,\n            remove_stale_roles = $4, updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aa71fac8b162d44243f11caf7adf3c66aa9c7cbb4429900224b72042eeeaca7f"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO principal (id, kind) VALUES ($1, 'agent')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b9ec7947357d6dc4363b11ea19aad8373667f4891a330657ea57263de4bbf95d"
+}

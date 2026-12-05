@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auth_session (id, principal_id, token_hash, method, user_agent, expires_at)\n         VALUES ($1, $2, $3, 'password', 'baseline session-cookie', $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "51a3b7bb62332ac70fdc48779d7dfd63670d6aaddeb772c7a24d835be8a865ab"
+}

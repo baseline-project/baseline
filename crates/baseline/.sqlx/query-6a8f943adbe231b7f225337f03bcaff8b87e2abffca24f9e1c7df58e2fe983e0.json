@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.name, p.vendor, p.sso_only FROM oidc_domain d\n         JOIN oidc_provider p ON p.id = d.provider_id\n         WHERE d.domain = $1 AND p.enabled",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "vendor",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "sso_only",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6a8f943adbe231b7f225337f03bcaff8b87e2abffca24f9e1c7df58e2fe983e0"
+}

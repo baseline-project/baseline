@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO principal (id, kind) VALUES ($1, 'person') ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "953877f81b0476ed3bf8f7723387d72213ce6714b05e60703032757987c39be2"
+}

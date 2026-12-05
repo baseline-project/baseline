@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE invitation SET accepted_at = now()\n         WHERE id = $1 AND person_id = $2 AND accepted_at IS NULL AND expires_at > now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ac885c6b75874ab5bb32cdf658900437fc2a7a05f99691dbbab561c82cdb7423"
+}

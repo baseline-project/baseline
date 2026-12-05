@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE person SET status = 'active', sso_groups = $2,\n            name = CASE WHEN name = '' THEN $3 ELSE name END, updated_at = now()\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "390ea14b832b2281557e36bb021937a6a5e5658feda3887d4806c9a28a7fca63"
+}

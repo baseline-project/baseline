@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.person_id, pe.email FROM access_reset r JOIN person pe ON pe.id = r.person_id\n         WHERE r.token_hash = $1 AND r.used_at IS NULL AND r.expires_at > now() AND pe.status = 'active'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "person_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "14f55368f30c6dbf923c393dffe58531ced48da9a4f6fa0853db0db08d39118e"
+}

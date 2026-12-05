@@ -20,6 +20,8 @@ steps:
     image: rust:1.93-bookworm
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
+      # sqlx query macros read crates/baseline/.sqlx, not the (empty) database.
+      SQLX_OFFLINE: "true"
     commands:
       - rustup component add rustfmt clippy
       - cargo fmt --all --check
@@ -54,7 +56,11 @@ steps:
   # Gate: every route's p99 server time (Server-Timing app) at or under 15ms.
   - name: loadtest
     image: rust:1.93-bookworm
+    environment:
+      DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
     commands:
+      # A session for the load-test administrator, for auth routes.
+      - export BASELINE_SESSION_COOKIE="$$(./target/release/baseline session-cookie)"
       - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then DURATION=2; else DURATION=5; fi
       - ./target/release/baseline-loadtest run --base-url http://serve:8090 --manifest target/routes.json --concurrency 8 --duration "$${DURATION}" --json target/loadtest.json
 

@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pe.id, pe.name, pe.email, pe.status, pe.emergency_access, pe.sso_groups,\n                  pe.last_sign_in_at, pe.last_sign_in_method, pe.created_at,\n                  op.id AS \"provider_id?\", op.name AS \"provider_name?\", op.vendor AS \"provider_vendor?\",\n                  (pe.password_hash IS NOT NULL) AS \"password!\",\n                  EXISTS(SELECT 1 FROM totp t WHERE t.person_id = pe.id) AS \"totp!\"\n           FROM person pe LEFT JOIN oidc_provider op ON op.id = pe.sso_provider_id\n           WHERE pe.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "emergency_access",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "sso_groups",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 6,
+        "name": "last_sign_in_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "last_sign_in_method",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 9,
+        "name": "provider_id?",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 10,
+        "name": "provider_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "provider_vendor?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "password!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 13,
+        "name": "totp!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "0ca08cfa880ca523a60d9f8d0c34d07b49a9fd21a104f91eda0ca976c09d7629"
+}

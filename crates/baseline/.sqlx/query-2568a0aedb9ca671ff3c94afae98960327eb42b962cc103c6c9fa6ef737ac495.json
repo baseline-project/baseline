@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (pe.password_hash IS NOT NULL) AS \"password!\",\n                  EXISTS(SELECT 1 FROM totp t WHERE t.person_id = pe.id) AS \"totp!\",\n                  (SELECT count(*) FROM recovery_code rc WHERE rc.person_id = pe.id AND rc.used_at IS NULL) AS \"recovery_codes_left!\",\n                  p.name AS \"sso_provider?\", pe.emergency_access\n           FROM person pe LEFT JOIN oidc_provider p ON p.id = pe.sso_provider_id\n           WHERE pe.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "password!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 1,
+        "name": "totp!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "recovery_codes_left!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "sso_provider?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "emergency_access",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "2568a0aedb9ca671ff3c94afae98960327eb42b962cc103c6c9fa6ef737ac495"
+}

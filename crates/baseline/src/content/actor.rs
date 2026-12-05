@@ -1,13 +1,22 @@
 //! Who is acting.
 //!
-//! TODO(auth): replace `Actor` with the real `CurrentPrincipal` extractor from the auth work
-//! when the branches merge. Until then the principal id is read from the
-//! `x-baseline-principal` header, and only in tests or with the `dev-principal` feature
-//! (`cargo run -p baseline --features dev-principal`). Without either, every content API call
-//! is refused, so a production build can never trust a header.
+//! `Actor` is the content module's handle on the signed-in principal: it reads
+//! the session through `crate::auth::CurrentPrincipal`, so the content API works
+//! with a session cookie (or `Authorization: Bearer`). For permission checks,
+//! extract `CurrentPrincipal` directly and call `require`.
+//!
+//! In tests, and with the `dev-principal` feature only, an
+//! `x-baseline-principal: <uuid>` header is accepted instead. A production
+//! build never trusts that header.
 
 use super::error::Problem;
-use axum::{extract::FromRequestParts, http::StatusCode, http::request::Parts};
+use crate::AppState;
+use crate::auth::CurrentPrincipal;
+use axum::{
+    extract::{FromRef, FromRequestParts, OptionalFromRequestParts},
+    http::StatusCode,
+    http::request::Parts,
+};
 use uuid::Uuid;
 
 /// The principal (person or agent) making the request.
@@ -16,34 +25,33 @@ pub struct Actor(pub Uuid);
 
 pub const PRINCIPAL_HEADER: &str = "x-baseline-principal";
 
-impl<S: Send + Sync> FromRequestParts<S> for Actor {
+fn unauthenticated() -> Problem {
+    Problem::new(StatusCode::UNAUTHORIZED, "unauthenticated", "Sign in first")
+}
+
+impl<S> FromRequestParts<S> for Actor
+where
+    AppState: FromRef<S>,
+    S: Send + Sync,
+{
     type Rejection = Problem;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         #[cfg(any(test, feature = "dev-principal"))]
+        if let Some(id) = parts
+            .headers
+            .get(PRINCIPAL_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| Uuid::parse_str(v).ok())
         {
-            // TODO(auth): dev and test only. See the module docs.
-            parts
-                .headers
-                .get(PRINCIPAL_HEADER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| Uuid::parse_str(v).ok())
-                .map(Actor)
-                .ok_or_else(|| {
-                    Problem::new(StatusCode::UNAUTHORIZED, "unauthenticated", "Sign in first")
-                        .detail(format!(
-                            "Send a principal uuid in {PRINCIPAL_HEADER} (dev only)."
-                        ))
-                })
+            return Ok(Actor(id));
         }
-        #[cfg(not(any(test, feature = "dev-principal")))]
+        match <CurrentPrincipal as OptionalFromRequestParts<S>>::from_request_parts(parts, state)
+            .await
         {
-            let _ = parts;
-            Err(
-                Problem::new(StatusCode::UNAUTHORIZED, "unauthenticated", "Sign in first").detail(
-                    "TODO(auth): the content API waits for the CurrentPrincipal extractor.",
-                ),
-            )
+            Ok(Some(p)) => Ok(Actor(p.id)),
+            Ok(None) => Err(unauthenticated()),
+            Err(e) => Err(Problem::new(e.status, e.code, e.message)),
         }
     }
 }

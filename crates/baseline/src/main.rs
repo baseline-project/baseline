@@ -7,6 +7,9 @@ commands:
   serve     run the server (default)
   routes    print the route manifest as JSON (see docs/performance.md)
   version   print version and git sha
+  session-cookie
+            print a session cookie (name=value) for the load-test administrator,
+            for BASELINE_SESSION_COOKIE in the gates; needs DATABASE_URL
 ";
 
 #[tokio::main]
@@ -25,6 +28,16 @@ async fn main() -> anyhow::Result<()> {
                 "baseline {} ({})",
                 baseline::routes::health::VERSION,
                 baseline::routes::health::git_sha()
+            );
+            Ok(())
+        }
+        Some("session-cookie") => {
+            let config = baseline::Config::from_env()?;
+            let db = baseline::db::connect(&config.database_url).await?;
+            baseline::db::migrate(&db).await?;
+            println!(
+                "{}",
+                baseline::auth::dev::loadtest_cookie(&db, &config.origin).await?
             );
             Ok(())
         }
@@ -50,10 +63,13 @@ async fn serve() -> anyhow::Result<()> {
     let app = baseline::app(config).await?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "baseline listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
     Ok(())
 }

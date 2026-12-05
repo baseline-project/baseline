@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oidc_provider SET\n            name = COALESCE($2, name), vendor = COALESCE($3, vendor), issuer_url = COALESCE($4, issuer_url),\n            client_id = COALESCE($5, client_id), redirect_url = COALESCE($6, redirect_url),\n            enabled = COALESCE($7, enabled), sso_only = COALESCE($8, sso_only),\n            jit_create = COALESCE($9, jit_create), single_logout = COALESCE($10, single_logout),\n            scopes = COALESCE($11, scopes), groups_claim = COALESCE($12, groups_claim),\n            last_test_ok = CASE WHEN $4 IS NOT NULL AND $4 <> issuer_url THEN NULL ELSE last_test_ok END,\n            updated_at = now()\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9fc4b9c15ed21eb47cdd5302adf24c30aabca603f212b70c7d31a9d3cc55e128"
+}

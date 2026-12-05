@@ -116,8 +116,9 @@ the tools read that.
 `<kind>` (e.g. `id site 0` is the reference site).
 
 **Auth routes**: the gates send `BASELINE_SESSION_COOKIE` (`name=value`) on
-non-public routes, and fail them if it isn't set. The auth module owns
-providing a way to mint one for a seeded editor in CI.
+non-public routes, and fail them if it isn't set. `baseline session-cookie`
+prints one (`name=value`) for a fixed load-test administrator, creating it if
+needed (`crate::auth::dev`); CI exports it before the load test.
 
 ## Server-Timing
 

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE role SET name = COALESCE($2, name), description = COALESCE($3, description),\n            permissions = COALESCE($4, permissions), updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c87396f59b58399159d74e639f5666e572c87c5263cb371d84716ee908495f5d"
+}

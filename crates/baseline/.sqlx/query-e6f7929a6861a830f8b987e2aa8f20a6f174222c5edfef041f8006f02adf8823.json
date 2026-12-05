@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE person SET last_sign_in_at = now(), last_sign_in_method = $2 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6f7929a6861a830f8b987e2aa8f20a6f174222c5edfef041f8006f02adf8823"
+}

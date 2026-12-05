@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO oidc_provider (id, name, vendor, issuer_url, client_id, client_secret_enc, client_secret_hint,\n            redirect_url, enabled, sso_only, jit_create, single_logout, scopes, groups_claim)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "33ac9e106ba77917f21bdfb3e0016b491d5cb806f634d5ca7db5ace2665bcc36"
+}
