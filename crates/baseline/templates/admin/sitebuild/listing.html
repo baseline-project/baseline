@@ -28,7 +28,6 @@
       <span class="sb-rule-text"><label for="status"><b>Status</b> is</label>
         <select class="sel" id="status" name="status">{% for o in statuses %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
       </span>
-      <button class="sb-linkbtn sb-danger-link" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_status" value="1">Remove<span class="sr-only"> the status rule</span></button>
     </div>
     {%- endif %}
     {%- for r in rules %}
@@ -48,6 +47,7 @@
         {%- endif %}
       </span>
       <button class="sb-linkbtn sb-danger-link" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_rule" value="{{ r.index }}">Remove<span class="sr-only"> the {{ r.subject|lower }} rule</span></button>
+      {%- if !r.note.is_empty() %}<p class="help sb-rule-note">{{ r.note }}</p>{% endif %}
       {%- if !r.error.is_empty() %}<p class="fld-error" id="{{ r.id }}-error" style="flex-basis:100%"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ r.error }}</p>{% endif %}
     </div>
     {%- endfor %}

@@ -289,12 +289,10 @@ fn parse(f: &Form, machine_name: &str, errors: &mut Vec<(String, String)>) -> Dr
     }
 }
 
-/// The status rule: shown only while it is "Published". Removing it means any status (drafts
-/// too, in previews and for agents); New rule › Status adds it back.
+/// The status rule: shown only while it is "Published" (choosing "Any status" leaves it out:
+/// drafts too, in previews and for agents); New rule › Status adds it back.
 fn status_of(f: &Form) -> Status {
-    if f.has("remove_status") {
-        Status::Any
-    } else if (f.get("then") == "add_rule" && f.get("new_rule") == "status")
+    if (f.get("then") == "add_rule" && f.get("new_rule") == "status")
         || f.get("status") == "published"
     {
         Status::Published
@@ -314,6 +312,8 @@ struct RuleRow {
     options: Vec<Choice>,
     /// Options in labelled groups, after `options` (terms, by vocabulary).
     groups: Vec<(String, Vec<Choice>)>,
+    /// A line under the rule (whose "today" a date rule means).
+    note: String,
     value: String,
     error: String,
 }
@@ -452,6 +452,16 @@ async fn render(
         types.push(Choice::new(m, lb, "", ty == Some(m.as_str())));
     }
     let terms = crate::taxonomy::all_terms(c, site).await?;
+    let zone: String = crate::timing::db(
+        sqlx::query_scalar("SELECT time_zone FROM site WHERE id = $1")
+            .bind(site)
+            .fetch_one(&mut *c),
+    )
+    .await?;
+    let today_note = format!(
+        "Today is the site's date ({}). The listing updates at midnight.",
+        crate::admin::content::fmt::zone_place(&zone)
+    );
     let rules = d
         .rules
         .iter()
@@ -515,6 +525,11 @@ async fn render(
                 widget,
                 options,
                 groups,
+                note: if k.starts_with("date_field:") {
+                    today_note.clone()
+                } else {
+                    String::new()
+                },
                 value: v.clone(),
                 error: errors.get(&format!("rule{i}")),
             }

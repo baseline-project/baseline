@@ -705,11 +705,27 @@ async fn test_unsaved(
             .ok()
             .and_then(|id| list.iter().find(|p| p.id == id));
     let mut edit = f.again(&state, saved);
-    edit.test = Some(match result {
-        Ok(axum::Json(t)) => (t.ok, t.message),
-        Err(e) => (false, e.message),
-    });
     let mut r = Render::new();
+    match result {
+        Ok(axum::Json(t)) => edit.test = Some((t.ok, t.message)),
+        // The address itself is wrong (empty, or not a web address): that is a mistake in the
+        // form, so it follows the form rule (summary linking to Issuer address, the mark and
+        // message there, everything typed kept), not a connection result.
+        Err(e) if e.status.is_client_error() => {
+            let mut out = baseline_ui::FormErrors::new();
+            out.add(
+                "issuer_url",
+                if f.issuer_url.trim().is_empty() {
+                    "Enter the issuer address, starting with https://.".to_owned()
+                } else {
+                    e.message
+                },
+            );
+            edit.errors = out.finish();
+            r.status = StatusCode::UNPROCESSABLE_ENTITY;
+        }
+        Err(e) => edit.test = Some((false, e.message)),
+    }
     r.edit = Some(edit);
     render(&state, &me, list, r).await
 }
