@@ -28,3 +28,18 @@ tower-http = { version = "0.6", features = ["compression-br", "compression-gzip"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Image encoding (media derivatives) is far too slow unoptimised: a 400px AVIF takes ~30s in a
+# debug build. Optimise just these crates in dev and test builds.
+[profile.dev.package.rav1e]
+opt-level = 3
+[profile.dev.package.ravif]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3

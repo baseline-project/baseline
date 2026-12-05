@@ -656,10 +656,11 @@ const AGENT_SELECT: &str = "SELECT a.id, a.name, a.description, a.connects_as, a
                       WHERE t.agent_id = a.id AND t.revoked_at IS NULL
                       ORDER BY t.expires_at DESC LIMIT 1) lt ON true
   LEFT JOIN LATERAL (SELECT tool, result, at, target_type, target_id FROM agent_call c
-                      WHERE c.agent_id = a.id ORDER BY c.id DESC LIMIT 1) lc ON true";
+                      WHERE c.agent_id >= a.id AND c.agent_id <= a.id
+                      ORDER BY c.agent_id, c.id DESC LIMIT 1) lc ON true";
 
 /// "What it may do" (P08, P09), from its permissions and policy.
-fn may_do(perms: &[String], policy: Policy) -> Vec<Value> {
+pub(crate) fn may_do(perms: &[String], policy: Policy) -> Vec<Value> {
     let p = CurrentPrincipal {
         id: Uuid::nil(),
         kind: PrincipalKind::Agent,
@@ -766,7 +767,10 @@ async fn load(app: &AppState, id: Uuid) -> ApiResult<AgentRow> {
 
 // --- Handlers -------------------------------------------------------------------------------
 
-async fn list(State(app): State<AppState>, me: CurrentPrincipal) -> ApiResult<Json<Value>> {
+pub(crate) async fn list(
+    State(app): State<AppState>,
+    me: CurrentPrincipal,
+) -> ApiResult<Json<Value>> {
     me.require(PEOPLE_VIEW)?;
     let rows = crate::timing::db(
         sqlx::query_as::<_, AgentRow>(&format!("{AGENT_SELECT} ORDER BY lower(a.name)"))
@@ -782,7 +786,7 @@ async fn list(State(app): State<AppState>, me: CurrentPrincipal) -> ApiResult<Js
     })))
 }
 
-async fn create(
+pub(crate) async fn create(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     ApiJson(input): ApiJson<AgentInput>,
@@ -828,7 +832,7 @@ async fn me(State(app): State<AppState>, me: CurrentPrincipal) -> ApiResult<Json
     Ok(Json(load(&app, me.id).await?.full()))
 }
 
-async fn detail(
+pub(crate) async fn detail(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -839,7 +843,7 @@ async fn detail(
     Ok(Json(load(&app, id).await?.full()))
 }
 
-async fn update(
+pub(crate) async fn update(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -915,12 +919,12 @@ async fn update(
 }
 
 #[derive(Deserialize)]
-struct PageQuery {
-    before: Option<Uuid>,
-    limit: Option<i64>,
-    agent: Option<Uuid>,
-    tool: Option<String>,
-    result: Option<String>,
+pub(crate) struct PageQuery {
+    pub(crate) before: Option<Uuid>,
+    pub(crate) limit: Option<i64>,
+    pub(crate) agent: Option<Uuid>,
+    pub(crate) tool: Option<String>,
+    pub(crate) result: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -973,9 +977,11 @@ async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
     // Only the filters in use, so each list is one index scan on (filter, id).
     let mut filters = Vec::new();
     let mut n = 1;
+    // A range, not `=`, so the planner keeps the (column, id) order and walks that index;
+    // with `=` it may walk the whole table by id looking for a rare value (a generic plan).
     let mut add = |f: &str, on: bool| {
         if on {
-            filters.push(format!("c.{f} = ${n}"));
+            filters.push(format!("c.{f} >= ${n} AND c.{f} <= ${n}"));
             n += 1;
         }
     };
@@ -997,11 +1003,18 @@ async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
            FROM agent_call c
            LEFT JOIN agent a ON a.id = c.agent_id
            LEFT JOIN person pe ON pe.id = c.approved_by
-          {} ORDER BY c.id DESC LIMIT ${n}",
+          {} ORDER BY {}c.id DESC LIMIT ${n}",
         if filters.is_empty() {
             String::new()
         } else {
             format!("WHERE {}", filters.join(" AND "))
+        },
+        // With one filter, order by its index's columns (see `add` above).
+        match (q.agent.is_some(), q.tool.is_some(), q.result.is_some()) {
+            (true, false, false) => "c.agent_id, ",
+            (false, true, false) => "c.tool, ",
+            (false, false, true) => "c.result, ",
+            _ => "",
         }
     );
     let mut query = sqlx::query_as::<_, CallRow>(&sql);
@@ -1030,7 +1043,7 @@ async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
     Ok(json!({"items": items, "next_before": next}))
 }
 
-async fn activity(
+pub(crate) async fn activity(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -1043,7 +1056,7 @@ async fn activity(
     Ok(Json(calls_page(&app, &q).await?))
 }
 
-async fn calls_list(
+pub(crate) async fn calls_list(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Query(q): Query<PageQuery>,
@@ -1052,7 +1065,7 @@ async fn calls_list(
     Ok(Json(calls_page(&app, &q).await?))
 }
 
-async fn calls_summary(
+pub(crate) async fn calls_summary(
     State(app): State<AppState>,
     me: CurrentPrincipal,
 ) -> ApiResult<Json<Value>> {
@@ -1171,7 +1184,7 @@ async fn decline(
     ))
 }
 
-async fn tokens_list(
+pub(crate) async fn tokens_list(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -1220,13 +1233,13 @@ async fn tokens_list(
 }
 
 #[derive(Deserialize, Default)]
-struct RenewInput {
-    days: Option<i64>,
+pub(crate) struct RenewInput {
+    pub(crate) days: Option<i64>,
     #[serde(default)]
-    keep_others: bool,
+    pub(crate) keep_others: bool,
 }
 
-async fn token_create(
+pub(crate) async fn token_create(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -1272,7 +1285,7 @@ async fn token_create(
     ))
 }
 
-async fn token_revoke(
+pub(crate) async fn token_revoke(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path((id, token_id)): Path<(Uuid, Uuid)>,
@@ -1307,7 +1320,7 @@ async fn token_revoke(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn revoke_all(
+pub(crate) async fn revoke_all(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,

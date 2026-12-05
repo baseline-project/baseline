@@ -151,6 +151,8 @@ pub struct Row {
     pub status: &'static str,
     pub status_label: &'static str,
     pub author: String,
+    /// The author is an agent: drawn with the bot mark.
+    pub author_agent: bool,
     pub updated: String,
     pub checked: bool,
 }
@@ -278,6 +280,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
             status: fmt::status_kind(&r.status),
             status_label: fmt::status_label(&r.status),
             author: names.name(r.created_by),
+            author_agent: names.agent(r.created_by),
             updated: fmt::ago(r.updated_at, now),
             checked: selected.contains(&r.id),
         })

@@ -570,6 +570,8 @@ pub struct StripLink {
 pub struct RevLine {
     pub number: i32,
     pub who: String,
+    /// An agent wrote it: drawn with the bot mark.
+    pub agent: bool,
     pub when: String,
     pub published: bool,
 }
@@ -859,6 +861,7 @@ async fn draw(
         .map(|r| RevLine {
             number: r.number,
             who: names.name(r.author_id),
+            agent: names.agent(r.author_id),
             when: fmt::ago(r.created_at, now),
             published: r.was_published,
         })

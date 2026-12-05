@@ -137,7 +137,7 @@
       <h2 class="panel-title" id="rail-rev-h">Revisions</h2>
       <ul class="revs">
         {%- for r in revisions %}
-        <li><span><strong>{{ r.number }}</strong> {{ r.who }}{% if r.published %}, published{% endif %}</span><span class="help">{{ r.when }}</span></li>
+        <li><span><strong>{{ r.number }}</strong> {% if r.agent %}{{ baseline_ui::icon_stroke("bot", 16, "2") }}{% endif %}{{ r.who }}{% if r.agent %}<span class="sr-only"> (agent)</span>{% endif %}{% if r.published %}, published{% endif %}</span><span class="help">{{ r.when }}</span></li>
         {%- endfor %}
       </ul>
       <p><a href="{{ revisions_href }}">Compare revisions</a></p>

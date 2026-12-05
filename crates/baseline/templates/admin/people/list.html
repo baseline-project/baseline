@@ -1,0 +1,48 @@
+{#- P01 People. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}People{% endblock %}
+{% block main %}
+{% call ui::header_open("People", "users") %}
+  {%- if can_invite %}{% call ui::btn("Invite people", icon = "user-plus", href = "/admin/people/invite") %}{% endif %}
+{% call ui::header_close() %}
+<div class="pp-listbar">
+  <div class="pp-chips">{% call ui::chips(chips, label = "Show people") %}</div>
+  <form class="pp-search" method="get" action="{{ crate::admin::people::list::BASE }}" role="search" aria-label="People">
+    {%- if !status.is_empty() %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    {%- if !role.is_empty() %}<input type="hidden" name="role" value="{{ role }}">{% endif %}
+    <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="people-q">Search people</label><input class="inp" id="people-q" name="q" type="search" value="{{ q }}" placeholder="Search people"></div>
+  </form>
+</div>
+{%- if !role_name.is_empty() %}
+<p class="pp-filter-note">Only people with the role <strong>{{ role_name }}</strong>. <a href="{{ crate::admin::people::list::BASE }}">Show everyone</a></p>
+{%- endif %}
+{%- if rows.is_empty() %}
+<div class="pp-empty">
+  <h2 class="h2">Nobody matches.</h2>
+  {% call ui::btn("Show everyone", href = crate::admin::people::list::BASE, variant = "outline") %}
+</div>
+{%- else %}
+<table class="pp-tbl pp-people">
+  <caption class="sr-only">People, by name</caption>
+  <thead><tr><th scope="col">Person</th><th scope="col">Roles</th><th scope="col">Sign-in</th><th scope="col">Last active</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {%- for r in rows %}
+    <tr>
+      <td class="pp-person">{% call pp::avatar(r.initials, false) %}<span class="pp-person-text"><a class="row-title" href="{{ r.href }}">{{ r.name }}</a><span class="pp-sub">{{ r.email }}</span></span></td>
+      <td class="pp-roles">{{ r.roles }}</td>
+      <td class="pp-signin">{{ r.sign_in }}</td>
+      <td class="pp-last pp-muted">{{ r.last_active }}</td>
+      <td class="pp-status">{% call ui::status(r.status, label = r.status_label) %}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- if pages.is_empty() %}
+<p class="pager-count pp-count">{{ summary }}</p>
+{%- else %}
+{% call ui::pager(summary, pages, next_href = next_href, label = "People pages") %}
+{%- endif %}
+{%- endif %}
+{% endblock %}

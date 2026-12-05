@@ -1,0 +1,79 @@
+{#- P09 People › Agents › an agent. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}{{ name }}{% endblock %}
+{% block main %}
+{% call ui::header_open(name, "bot") %}
+  {%- if can_connect %}
+  {% call ui::btn("Change", href = edit_href, variant = "outline") %}
+  <form method="post" action="/admin/people/agents/{{ id }}/status" class="pp-inline">
+    {%- if paused %}<input type="hidden" name="status" value="active">{% call ui::btn("Resume agent", variant = "outline") %}{% else %}<input type="hidden" name="status" value="suspended">{% call ui::btn("Pause agent", variant = "outline") %}{% endif %}
+  </form>
+  {%- endif %}
+{% call ui::header_close() %}
+{% call pp::notice(notice) %}
+{% call pp::notice(error, kind = "failed") %}
+{%- if !new_token.is_empty() %}
+<section class="pp-newtoken" aria-labelledby="newtoken-title">
+  <h2 class="panel-title" id="newtoken-title">New token</h2>
+  {% call pp::copy("token", "the token", new_token) %}
+  <p class="help">Use it with the MCP address <span class="pp-mono">{{ mcp_url }}</span>.</p>
+  <p class="pp-warn">{{ baseline_ui::icon_stroke("triangle-alert", 20, "2.2") }}<strong>This token is shown only now. Copy it before you leave this page.</strong></p>
+</section>
+{%- endif %}
+{%- if !description.is_empty() %}<p class="pp-lead">{{ description }}</p>{% endif %}
+<dl class="pp-factrow">
+  {%- for f in facts %}
+  <div><dt>{{ f.label }}</dt><dd>{% if f.mark.is_empty() %}{{ f.value }}{% else %}{% call ui::status(f.mark, label = f.value) %}{% endif %}</dd></div>
+  {%- endfor %}
+</dl>
+<div class="pp-cols pp-cols-person">
+  <section class="pp-main" aria-labelledby="done-title">
+    <h2 class="pp-h2" id="done-title">Everything it has done</h2>
+    {%- if calls.is_empty() %}
+    <p class="pp-muted pp-rule-top">Nothing yet. Its calls show here as it makes them.</p>
+    {%- else %}
+    <table class="pp-tbl pp-calls pp-calls-one">
+      <caption class="sr-only">Every call this agent made, newest first</caption>
+      <thead><tr><th scope="col">When</th><th scope="col">What it did</th><th scope="col">Item</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+      {%- for c in calls %}
+        <tr>
+          <td class="pp-k-when pp-muted">{{ c.when }}</td>
+          <td class="pp-k-did">{{ c.title }}</td>
+          <td class="pp-k-item">{{ c.item }}</td>
+          <td class="pp-k-res">{% call ui::status(c.mark, label = c.result) %}</td>
+        </tr>
+      {%- endfor %}
+      </tbody>
+    </table>
+    {% call pp::cursor_pager("", first_href, next_href, label = "Older calls") %}
+    {%- endif %}
+    <p class="pp-below"><a href="{{ audit_href }}">See all in the audit log</a></p>
+  </section>
+  <aside class="pp-side" aria-label="What it may do, limits and token">
+    <section class="panel" aria-labelledby="may-title">
+      <h2 class="panel-title" id="may-title">What it may do</h2>
+      <ul class="pp-may">{% for m in may %}<li>{% if m.allowed %}{{ baseline_ui::icon_stroke("check", 18, "2.6") }}{% else %}{{ baseline_ui::icon_stroke("x", 18, "2.6") }}{% endif %}<span>{% if !m.allowed %}<span class="sr-only">Not: </span>{% endif %}{{ m.text }}</span></li>{% endfor %}</ul>
+    </section>
+    <section class="panel" aria-labelledby="limits-title">
+      <h2 class="panel-title" id="limits-title">Limits</h2>
+      <dl class="pp-facts">{% for (k, v) in limits %}<div><dt>{{ k }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl>
+    </section>
+    <section class="panel" aria-labelledby="token-title">
+      <h2 class="panel-title" id="token-title">Token</h2>
+      <dl class="pp-facts">
+        <div><dt>Ends in</dt><dd class="pp-mono">{{ token_hint }}</dd></div>
+        {%- if !token_expires.is_empty() %}<div><dt>Expires</dt><dd>{{ token_expires }}</dd></div>{% endif %}
+      </dl>
+      {%- if can_connect %}
+      <div class="pp-actions pp-actions-s">
+        <form method="post" action="/admin/people/agents/{{ id }}/renew" class="pp-inline">{% call ui::sbtn("Renew") %}</form>
+        <form method="post" action="/admin/people/agents/{{ id }}/revoke" class="pp-inline">{% call ui::sbtn("Revoke", danger = true) %}</form>
+      </div>
+      {%- endif %}
+    </section>
+  </aside>
+</div>
+{% endblock %}
