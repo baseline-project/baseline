@@ -1,0 +1,116 @@
+{#- P08 People › Agents › Connect an agent (and changing an agent). -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}{% if !error.is_empty() || !error_name.is_empty() || !error_role.is_empty() || !error_hour.is_empty() %}Fix: {% endif %}{% if created.is_some() %}Agent connected{% else %}{{ title }}{% endif %}{% endblock %}
+{% block main %}
+{%- match created %}
+{%- when Some with (c) %}
+{% call ui::header("Agent connected", "bot") %}
+<div class="pp-cols pp-cols-invite">
+  <div class="pp-steps">
+    <section class="pp-step" aria-labelledby="step-connect">
+      <h2 class="pp-step-title" id="step-connect"><span class="pp-step-n" aria-hidden="true">5</span>Connect</h2>
+      <div class="pp-step-body">
+        <div class="fld">
+          <span class="lbl"><span class="lbl-text" id="mcp-url-label">MCP address</span><span class="help">Paste this into Claude, or any tool that speaks MCP.</span></span>
+          {% call pp::copy("mcp-url", "the MCP address", mcp_url) %}
+        </div>
+        <div class="fld">
+          <span class="lbl"><span class="lbl-text" id="token-label">Token</span><span class="help">Send it as <span class="pp-mono">Authorization: Bearer …</span>. It expires {{ c.expires }}.</span></span>
+          {% call pp::copy("token", "the token", c.token) %}
+        </div>
+        <p class="pp-warn" role="status">{{ baseline_ui::icon_stroke("triangle-alert", 20, "2.2") }}<strong>This token is shown only now. Copy it before you leave this page.</strong></p>
+      </div>
+    </section>
+    <div class="pp-actions">
+      {% call ui::btn("Go to " ~ name, href = c.agent_href) %}
+      {% call ui::btn("Connect another", href = "/admin/people/agents/new", variant = "outline") %}
+    </div>
+  </div>
+  <aside class="pp-side" aria-labelledby="may-title">
+    <section class="panel">
+      <h2 class="panel-title" id="may-title">What this agent can do</h2>
+      <ul class="pp-may">{% for m in may %}<li>{% if m.allowed %}{{ baseline_ui::icon_stroke("check", 18, "2.6") }}{% else %}{{ baseline_ui::icon_stroke("x", 18, "2.6") }}{% endif %}<span>{% if !m.allowed %}<span class="sr-only">Not: </span>{% endif %}{{ m.text }}</span></li>{% endfor %}</ul>
+    </section>
+  </aside>
+</div>
+{%- when None %}
+{% call ui::header(title, "bot") %}
+{% call pp::notice(error, kind = "failed") %}
+<div class="pp-cols pp-cols-invite">
+  <form class="pp-steps" method="post" action="{{ action }}" novalidate>
+    <section class="pp-step" aria-labelledby="step-name">
+      <h2 class="pp-step-title" id="step-name"><span class="pp-step-n" aria-hidden="true">1</span>Name and what it is for</h2>
+      <div class="pp-step-body">
+        {% call ui::fld_inp("name", "Name", value = name, error = error_name, autocomplete = "off") %}
+        {% call ui::fld_area("description", "What it is for", value = description, rows = 2) %}
+      </div>
+    </section>
+    <section class="pp-step" aria-labelledby="step-role">
+      <h2 class="pp-step-title" id="step-role"><span class="pp-step-n" aria-hidden="true">2</span>Role</h2>
+      <div class="pp-step-body">
+        {% call ui::fld_sel("role", "Role", roles, help = "Agents get a role, like a person.", error = error_role) %}
+      </div>
+    </section>
+    <section class="pp-step" aria-labelledby="step-policy">
+      <h2 class="pp-step-title" id="step-policy"><span class="pp-step-n" aria-hidden="true">3</span>How much it can do alone</h2>
+      <fieldset class="pp-step-body pp-cards">
+        <legend class="sr-only">How much it can do alone</legend>
+        {%- for p in policies %}
+        <label class="pp-card" for="policy-{{ p.value }}">
+          <input class="radio" type="radio" id="policy-{{ p.value }}" name="policy" value="{{ p.value }}"{% if p.checked %} checked{% endif %} aria-describedby="policy-{{ p.value }}-help">
+          <span class="pp-card-text"><span class="pp-card-title">{{ p.label }}</span><span class="help" id="policy-{{ p.value }}-help">{{ p.help }}</span></span>
+        </label>
+        {%- endfor %}
+      </fieldset>
+    </section>
+    <section class="pp-step" aria-labelledby="step-limits">
+      <h2 class="pp-step-title" id="step-limits"><span class="pp-step-n" aria-hidden="true">4</span>Limits</h2>
+      <div class="pp-step-body">
+        {% call ui::fld_inp("departments", "Departments", value = departments, help = "Separate them with commas. Leave empty for every department its role allows.", autocomplete = "off") %}
+        {%- if !types.is_empty() %}
+        <fieldset class="pp-chipset">
+          <legend class="lbl-text">Content types</legend>
+          <p class="help">Tick none for every type its role allows.</p>
+          <div class="pp-boxes">
+            {%- for t in types %}
+            {% call ui::check("type-" ~ t.value, t.label, "type", value = t.value, checked = t.checked) %}
+            {%- endfor %}
+          </div>
+        </fieldset>
+        {%- endif %}
+        <div class="fld pp-narrow">
+          <label class="lbl" for="per_hour"><span class="lbl-text">Actions per hour</span><span class="help" id="per_hour-help">Past this number it stops and a person is told. Leave empty for no limit.</span></label>
+          <input class="inp" id="per_hour" name="per_hour" value="{{ per_hour }}" inputmode="numeric" autocomplete="off" aria-describedby="per_hour-help{% if !error_hour.is_empty() %} per_hour-error{% endif %}"{% if !error_hour.is_empty() %} aria-invalid="true"{% endif %}>
+          {%- if !error_hour.is_empty() %}<p class="fld-error" id="per_hour-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error_hour }}</p>{% endif %}
+        </div>
+      </div>
+    </section>
+    {%- if !editing %}
+    <section class="pp-step" aria-labelledby="step-connect">
+      <h2 class="pp-step-title" id="step-connect"><span class="pp-step-n" aria-hidden="true">5</span>Connect</h2>
+      <div class="pp-step-body">
+        <div class="fld">
+          <span class="lbl"><span class="lbl-text" id="mcp-url-label">MCP address</span><span class="help">Paste this into Claude, or any tool that speaks MCP. MCP clients can also connect by signing in: they open a page here where you approve them.</span></span>
+          {% call pp::copy("mcp-url", "the MCP address", mcp_url) %}
+        </div>
+        <p class="pp-warn">{{ baseline_ui::icon_stroke("triangle-alert", 20, "2.2") }}<strong>Its token is shown once, on the next page. Copy it before you leave.</strong></p>
+      </div>
+    </section>
+    {%- endif %}
+    <div class="pp-actions">
+      {%- if editing %}{% call ui::btn("Save changes") %}{% else %}{% call ui::btn("Create agent", icon = "bot") %}{% endif %}
+      {% call ui::btn("Cancel", href = cancel, variant = "outline") %}
+    </div>
+  </form>
+  <aside class="pp-side" aria-labelledby="may-title">
+    <section class="panel">
+      <h2 class="panel-title" id="may-title">What this agent could do</h2>
+      <ul class="pp-may">{% for m in may %}<li>{% if m.allowed %}{{ baseline_ui::icon_stroke("check", 18, "2.6") }}{% else %}{{ baseline_ui::icon_stroke("x", 18, "2.6") }}{% endif %}<span>{% if !m.allowed %}<span class="sr-only">Not: </span>{% endif %}{{ m.text }}</span></li>{% endfor %}</ul>
+      <p class="help">With the role and choice above. Save to see it change.</p>
+    </section>
+  </aside>
+</div>
+{%- endmatch %}
+{% endblock %}

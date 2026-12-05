@@ -1,0 +1,63 @@
+{#- P05 People › Roles › a role's permissions (and "New role"). -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}{% if !error.is_empty() || !error_name.is_empty() %}Fix the role: {% endif %}{{ title }}{% endblock %}
+{% block main %}
+{% call ui::header_open(title, "users") %}
+  {%- if can_change %}
+  {% call ui::btn("Cancel", href = "/admin/people/roles", variant = "outline") %}
+  {% call ui::btn(button, form = "role-form") %}
+  {%- endif %}
+{% call ui::header_close() %}
+{% call pp::notice(notice) %}
+{% call pp::notice(error, kind = "failed") %}
+{%- if !description.is_empty() && error_name.is_empty() %}<p class="pp-role-lead">{{ description }}</p>{% endif %}
+{%- if everything %}
+<p class="pp-notice">{{ baseline_ui::icon_stroke("info", 20, "2") }}<span>Site administrators can always do everything, so this role's permissions can't be changed.</span></p>
+{%- endif %}
+<div class="pp-cols pp-cols-role">
+  <form class="pp-perms" id="role-form" method="post" action="{{ action }}">
+    {%- if can_change %}
+    <details class="pp-rename"{% if id.is_empty() || !error_name.is_empty() %} open{% endif %}>
+      <summary><span>Name and description</span>{{ baseline_ui::icon_stroke("chevron-down", 18, "2.4") }}</summary>
+      <div class="pp-rename-body">
+        {% call ui::fld_inp("name", "Name", value = name, error = error_name, required = true) %}
+        {% call ui::fld_area("description", "What it can do", value = description, help = "One sentence, shown on the list of roles.", rows = 2) %}
+      </div>
+    </details>
+    {%- else %}
+    <input type="hidden" name="name" value="{{ name }}">
+    {%- endif %}
+    {%- for g in groups %}
+    <fieldset class="pp-group">
+      <legend class="pp-group-title">{{ g.name }}</legend>
+      {%- for p in g.perms %}
+      <label class="pp-perm" for="{{ p.id }}">
+        <input class="checkbox" type="checkbox" id="{{ p.id }}" name="perm" value="{{ p.key }}"{% if p.checked %} checked{% endif %}{% if !can_change %} disabled{% endif %}{% if !p.help.is_empty() %} aria-describedby="{{ p.id }}-help"{% endif %}>
+        <span class="pp-perm-text"><span>{{ p.label }}</span>{% if !p.help.is_empty() %}<span class="help" id="{{ p.id }}-help">{{ p.help }}</span>{% endif %}</span>
+      </label>
+      {%- endfor %}
+    </fieldset>
+    {%- endfor %}
+    {%- if can_change %}
+    <div class="pp-actions pp-actions-end">{% call ui::btn(button) %}</div>
+    {%- endif %}
+  </form>
+  {%- if !id.is_empty() %}
+  <aside class="pp-side" aria-labelledby="holders-title">
+    <section class="panel">
+      <h2 class="panel-title" id="holders-title">Who has this role</h2>
+      <p class="pp-counts"><span><strong>{{ people }}</strong> {% if people == 1 %}person{% else %}people{% endif %}</span><span><strong>{{ agents }}</strong> {% if agents == 1 %}agent{% else %}agents{% endif %}</span></p>
+      {%- if !members.is_empty() %}
+      <ul class="pp-members">
+        {%- for m in members %}<li>{% call pp::who(m.name, m.initials, m.agent, href = m.href) %}</li>{% endfor %}
+      </ul>
+      {%- endif %}
+      {%- if people + agents > 0 %}<a href="{{ see_all }}">See all {{ people + agents }}<span class="sr-only"> with this role</span></a>{% endif %}
+      <a href="{{ example_href }}">{{ example }}</a>
+    </section>
+  </aside>
+  {%- endif %}
+</div>
+{% endblock %}

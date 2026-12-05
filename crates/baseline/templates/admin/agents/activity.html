@@ -1,0 +1,69 @@
+{#- R07 Reports › Agent activity. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}Agent activity{% endblock %}
+{% block main %}
+{% call ui::header("Agent activity", "chart-column") %}
+{%- if summary.is_empty() %}
+<div class="pp-empty"><h2 class="h2">No agents yet.</h2><p>Their calls show here once one is connected.</p></div>
+{%- else %}
+<table class="pp-tbl pp-sum">
+  <caption class="sr-only">Calls today, by agent</caption>
+  <thead><tr><th scope="col">Agent</th><th scope="col" class="pp-num">Calls today</th><th scope="col" class="pp-num">Changes made</th><th scope="col" class="pp-num">Waiting for approval</th><th scope="col" class="pp-num">Declined</th><th scope="col" class="pp-num">Errors</th></tr></thead>
+  <tbody>
+  {%- for a in summary %}
+    <tr>
+      <td class="pp-sum-name"><a class="pp-sum-link" href="{{ a.href }}">{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}<span>{{ a.name }}</span></a><span class="sr-only"> (agent)</span></td>
+      <td class="pp-num{% if a.calls > 0 %} pp-strong{% else %} pp-muted{% endif %}"><span class="pp-m-label">Calls today </span>{{ a.calls }}</td>
+      <td class="pp-num{% if a.changes > 0 %} pp-strong{% else %} pp-muted{% endif %}"><span class="pp-m-label">changes made </span>{{ a.changes }}</td>
+      <td class="pp-num{% if a.waiting > 0 %} pp-strong{% else %} pp-muted{% endif %}"><span class="pp-m-label">waiting for approval </span>{{ a.waiting }}</td>
+      <td class="pp-num{% if a.declined > 0 %} pp-strong{% else %} pp-muted{% endif %}"><span class="pp-m-label">declined </span>{{ a.declined }}</td>
+      <td class="pp-num{% if a.errors > 0 %} pp-strong{% else %} pp-muted{% endif %}"><span class="pp-m-label">errors </span>{{ a.errors }}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+<section class="pp-section" aria-labelledby="calls-title">
+  <h2 class="pp-h2" id="calls-title">Recent calls</h2>
+  <form class="pp-filters pp-filters-r7" method="get" action="{{ crate::admin::agents::activity::BASE }}" aria-label="Filter calls">
+    <div class="pp-filters-d">
+      {% call ui::sel("r7-agent", "agent", agents, label = "Agent") %}
+      {% call ui::sel("r7-result", "result", results, label = "Result") %}
+    </div>
+    {% call ui::sbtn("Show", extra = "pp-filters-go") %}
+  </form>
+  <div class="filters-m">
+    <div class="filters-m-row">
+      <button class="filters-btn" type="button" popovertarget="r7-sheet">{{ baseline_ui::icon_stroke("list-filter", 18, "2.4") }}Filters{% if in_use > 0 %}<span class="badge"><span class="sr-only">, </span>{{ in_use }}<span class="sr-only"> in use</span></span>{% endif %}</button>
+      <span class="filters-summary">{{ filter_summary }}</span>
+    </div>
+  </div>
+  {%- if calls.is_empty() %}
+  <p class="pp-muted pp-rule-top">No calls{% if in_use > 0 %} match these filters{% endif %}.</p>
+  {%- else %}
+  <table class="pp-tbl pp-calls">
+    <caption class="sr-only">Recent calls, newest first. Times in {{ zone }}.</caption>
+    <thead><tr><th scope="col">When</th><th scope="col">Agent</th><th scope="col">Tool</th><th scope="col">Item</th><th scope="col">Result</th></tr></thead>
+    <tbody>
+    {%- for c in calls %}
+      <tr>
+        <td class="pp-k-when pp-mono">{{ c.when }}</td>
+        <td class="pp-k-agent"><a class="link-plain" href="{{ c.agent_href }}">{{ c.agent }}</a></td>
+        <td class="pp-k-tool pp-mono">{{ c.tool }}</td>
+        <td class="pp-k-item">{{ c.item }}</td>
+        <td class="pp-k-res">{% call ui::status(c.mark, label = c.result) %}</td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  <p class="help pp-zone">Times in {{ zone }}.</p>
+  {% call pp::cursor_pager("", first_href, next_href, label = "Older calls") %}
+  {%- endif %}
+</section>
+{% call ui::filter_sheet_open("r7-sheet", crate::admin::agents::activity::BASE) %}
+  {% call ui::group_open("Agent") %}{% call ui::radio_rows("agent", agents) %}{% call ui::group_close() %}
+  {% call ui::group_open("Result") %}{% call ui::radio_rows("result", results) %}{% call ui::group_close() %}
+{% call ui::filter_sheet_close("Show calls", crate::admin::agents::activity::BASE) %}
+{% endblock %}

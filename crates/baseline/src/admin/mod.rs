@@ -12,9 +12,11 @@
 use crate::manifest::Routes;
 
 pub mod account;
+pub mod agents;
 pub mod content;
 pub mod gate;
 pub mod install;
+pub mod people;
 pub mod sso;
 pub mod structure;
 
@@ -24,5 +26,7 @@ pub fn routes(r: Routes) -> Routes {
     let r = install::routes(r);
     let r = content::routes(r);
     let r = sso::routes(r);
+    let r = people::routes(r);
+    let r = agents::routes(r);
     structure::routes(r)
 }

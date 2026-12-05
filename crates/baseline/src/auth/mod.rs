@@ -90,6 +90,8 @@ pub mod permissions {
     pub const CONTENT_DELETE: &str = "content.delete";
     /// Content types, fields, sections, addresses and redirects (the Structure screens).
     pub const STRUCTURE_CHANGE: &str = "structure.change";
+    /// See the audit log (P11): every change by a person or an agent.
+    pub const AUDIT_VIEW: &str = "audit.view";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -121,6 +123,7 @@ pub mod permissions {
             STRUCTURE_CHANGE,
             "Change content types, sections and addresses",
         ),
+        ("Settings", AUDIT_VIEW, "See the audit log"),
     ];
 }
 

@@ -580,7 +580,7 @@ fn connector(me: &CurrentPrincipal) -> ApiResult<()> {
     me.require(AGENTS_CONNECT)
 }
 
-async fn request_get(
+pub(crate) async fn request_get(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -612,7 +612,7 @@ fn open(g: &Grant) -> ApiResult<()> {
     Ok(())
 }
 
-async fn request_approve(
+pub(crate) async fn request_approve(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -722,7 +722,7 @@ async fn request_approve(
     })))
 }
 
-async fn request_deny(
+pub(crate) async fn request_deny(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
