@@ -131,7 +131,11 @@ impl Impact {
         format!(
             "{} {} a value in {}. Editors and visitors stop seeing {} now. Earlier revisions keep {}, but {} cannot come back into the field.",
             self.items,
-            if self.items == 1 { "item has" } else { "items have" },
+            if self.items == 1 {
+                "item has"
+            } else {
+                "items have"
+            },
             self.label,
             if self.items == 1 { "it" } else { "them" },
             if self.items == 1 { "it" } else { "them" },
@@ -168,10 +172,8 @@ pub async fn impact(conn: &mut PgConnection, owner: &Owner, field: &str) -> Resu
 }
 
 fn confirm_needed(what: &str, i: &Impact) -> Problem {
-    Problem::new(StatusCode::CONFLICT, "confirm_needed", what.to_string()).detail(format!(
-        "{} Send confirm=true to go ahead.",
-        i.summary()
-    ))
+    Problem::new(StatusCode::CONFLICT, "confirm_needed", what.to_string())
+        .detail(format!("{} Send confirm=true to go ahead.", i.summary()))
 }
 
 fn not_title(owner: &Owner, name: &str) -> Result<()> {

@@ -96,7 +96,11 @@ mod tests {
     #[test]
     fn searches_and_keeps_the_choice() {
         let p = picker("calendar", "megaphone", false);
-        assert!(p.tiles.iter().all(|t| t.name.contains("calendar") || t.checked));
+        assert!(
+            p.tiles
+                .iter()
+                .all(|t| t.name.contains("calendar") || t.checked)
+        );
         assert_eq!(p.tiles[0].name, "megaphone");
         assert_eq!(p.more, 0);
         let p = picker("", "megaphone", false);

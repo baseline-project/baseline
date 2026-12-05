@@ -19,15 +19,20 @@
 //! (422).
 
 mod addresses;
+pub mod api;
+mod dialog;
 mod fields;
 mod form;
+mod icons;
+mod kinds;
 mod sections;
 mod types;
 
 use crate::AppState;
-use crate::content::{Actor, Problem};
+use crate::auth::CurrentPrincipal;
+use crate::content::Problem;
 use crate::manifest::{Auth, Body, Route, Routes};
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRequestParts, OptionalFromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
@@ -78,45 +83,101 @@ pub fn routes(r: Routes) -> Routes {
     let r = types::routes(r);
     let r = fields::routes(r);
     let r = sections::routes(r);
-    addresses::routes(r)
+    let r = addresses::routes(r);
+    api::routes(r)
 }
 
 // --- Who is acting --------------------------------------------------------------------------
 
-/// The signed-in editor.
-pub struct Editor(pub Uuid);
+/// The signed-in person or agent, allowed to change the site's structure.
+pub struct Editor {
+    pub id: Uuid,
+    pub name: String,
+}
 
-/// TODO(auth): the one place these screens learn who is acting. Until the auth work merges this
-/// is content's placeholder [`Actor`], exactly as `routes::content` uses it (the
-/// `x-baseline-principal` header, in tests and with the `dev-principal` feature only). With
-/// `dev-principal` it also takes the uuid from a `x-baseline-principal` cookie, because the load
-/// test and the browser checks can only send a cookie (`BASELINE_SESSION_COOKIE`). Swap the
-/// body for the `CurrentPrincipal` extractor when it lands.
-async fn editor(parts: &mut Parts) -> Result<Uuid, Problem> {
-    match Actor::from_request_parts(parts, &()).await {
-        Ok(Actor(id)) => Ok(id),
-        #[cfg(feature = "dev-principal")]
-        Err(e) => parts
-            .headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(';'))
-            .filter_map(|c| c.trim().split_once('='))
-            .find(|(k, _)| *k == crate::content::actor::PRINCIPAL_HEADER)
-            .and_then(|(_, v)| Uuid::parse_str(v).ok())
-            .ok_or(e),
-        #[cfg(not(feature = "dev-principal"))]
-        Err(e) => Err(e),
+/// The permission every Structure screen and write needs.
+pub const PERMISSION: &str = crate::auth::permissions::STRUCTURE_CHANGE;
+
+/// Why a request was turned away: signed out, or without [`PERMISSION`].
+pub enum Refused {
+    SignedOut,
+    Forbidden,
+    Error(Problem),
+}
+
+/// The one place these screens learn who is acting: the session's [`CurrentPrincipal`], which
+/// must hold [`PERMISSION`]. In tests and with the `dev-principal` feature, content's
+/// `x-baseline-principal` header is accepted as well (as `content::Actor` does), standing for
+/// an editor with every permission.
+async fn editor(parts: &mut Parts, state: &AppState) -> Result<Editor, Refused> {
+    #[cfg(any(test, feature = "dev-principal"))]
+    if let Some(id) = parts
+        .headers
+        .get(crate::content::actor::PRINCIPAL_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Uuid::parse_str(v).ok())
+    {
+        return Ok(Editor {
+            id,
+            name: "Editor".into(),
+        });
+    }
+    match <CurrentPrincipal as OptionalFromRequestParts<AppState>>::from_request_parts(parts, state)
+        .await
+    {
+        Ok(Some(p)) if p.can(PERMISSION) => Ok(Editor {
+            id: p.id,
+            name: p.name,
+        }),
+        Ok(Some(_)) => Err(Refused::Forbidden),
+        Ok(None) => Err(Refused::SignedOut),
+        Err(e) => Err(Refused::Error(Problem::new(e.status, e.code, e.message))),
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for Editor {
+/// For the screens: signed out goes to sign-in; no permission is a 403.
+impl FromRequestParts<AppState> for Editor {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        match editor(parts, state).await {
+            Ok(e) => Ok(e),
+            Err(Refused::SignedOut) => {
+                let back = parts.uri.path_and_query().map_or("/admin", |p| p.as_str());
+                Err(see_other(&format!("/sign-in?next={}", form::encode(back))))
+            }
+            Err(Refused::Forbidden) => Err(forbidden().into_response()),
+            Err(Refused::Error(p)) => Err(p.into_response()),
+        }
+    }
+}
+
+/// For the JSON API: problems, never redirects.
+pub struct ApiEditor(pub Uuid);
+
+impl FromRequestParts<AppState> for ApiEditor {
     type Rejection = Problem;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Problem> {
-        editor(parts).await.map(Editor)
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Problem> {
+        match editor(parts, state).await {
+            Ok(e) => Ok(ApiEditor(e.id)),
+            Err(Refused::SignedOut) => Err(Problem::new(
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated",
+                "Sign in first",
+            )),
+            Err(Refused::Forbidden) => Err(forbidden()),
+            Err(Refused::Error(p)) => Err(p),
+        }
     }
+}
+
+fn forbidden() -> Problem {
+    Problem::new(
+        StatusCode::FORBIDDEN,
+        "missing_permission",
+        format!("You do not have permission to do this ({PERMISSION})."),
+    )
 }
 
 // --- Shell ---------------------------------------------------------------------------------
@@ -124,6 +185,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Editor {
 /// The admin shell for a Structure page, plus the site's id.
 pub(crate) async fn shell(
     conn: &mut PgConnection,
+    user: &str,
     page: &str,
     crumbs: Vec<Crumb>,
 ) -> Result<(Shell, Uuid), Problem> {
@@ -144,8 +206,7 @@ pub(crate) async fn shell(
         .map_or(origin.as_str(), |(_, h)| h)
         .trim_end_matches('/')
         .to_owned();
-    // TODO(auth): the signed-in person's name. People are not merged yet.
-    let mut s = Shell::new(name, "Editor")
+    let mut s = Shell::new(name, user)
         .site(host, origin)
         .at(Section::Structure, page);
     if !crumbs.is_empty() {
@@ -165,12 +226,16 @@ pub(crate) fn html(status: StatusCode, body: askama::Result<String>) -> PageResu
             "Something went wrong on our side",
         )
     })?;
-    Ok((
-        status,
-        [(header::CACHE_CONTROL, "no-store")],
-        Html(body),
-    )
-        .into_response())
+    Ok((status, [(header::CACHE_CONTROL, "no-store")], Html(body)).into_response())
+}
+
+/// A GET for an HTML page, compressed (the redirect list and icon grids are large).
+pub(crate) fn page_get<H, T>(handler: H) -> axum::routing::MethodRouter<AppState>
+where
+    H: axum::handler::Handler<T, AppState>,
+    T: 'static,
+{
+    axum::routing::get(handler).layer(tower_http::compression::CompressionLayer::new())
 }
 
 pub(crate) fn see_other(to: &str) -> Response {
@@ -191,7 +256,7 @@ pub(crate) fn thousands(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);

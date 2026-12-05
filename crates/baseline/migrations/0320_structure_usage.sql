@@ -17,7 +17,7 @@ CREATE TABLE structure_usage (
 
 -- What each item counts towards right now, so a change applies only the difference. Also
 -- answers "which items have a value here" (X04) through the GIN index. No foreign key: the row
--- has to outlive a deleted item until the deferred trigger has subtracted it.
+-- has to outlive a deleted item until the commit-time sync has subtracted it.
 CREATE TABLE content_item_usage (
     item_id  uuid PRIMARY KEY,
     site_id  uuid NOT NULL,
@@ -54,37 +54,80 @@ CREATE FUNCTION content_item_usage_keys(p_item uuid) RETURNS text[] LANGUAGE sql
      WHERE i.id = p_item AND i.trashed_at IS NULL
 $$;
 
--- Recomputes one item's keys and applies the difference. Runs at commit (deferred), when the
--- item's new revision exists: an item is inserted before its first revision. Running it more
--- than once for the same item is harmless; later runs find nothing to change.
+-- Items changed in this transaction whose counts are not applied yet. Filled per statement
+-- and emptied at commit, so it is always empty between transactions.
+CREATE TABLE content_item_usage_dirty (
+    item_id  uuid NOT NULL
+);
+
+CREATE FUNCTION content_item_usage_mark_ins() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO content_item_usage_dirty (item_id) SELECT id FROM new_rows;
+    RETURN NULL;
+END $$;
+
+CREATE FUNCTION content_item_usage_mark_upd() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO content_item_usage_dirty (item_id)
+    SELECT n.id FROM new_rows n JOIN old_rows o ON o.id = n.id
+     WHERE n.latest_revision_id IS DISTINCT FROM o.latest_revision_id
+        OR n.trashed_at IS DISTINCT FROM o.trashed_at
+        OR n.type IS DISTINCT FROM o.type;
+    RETURN NULL;
+END $$;
+
+CREATE FUNCTION content_item_usage_mark_del() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO content_item_usage_dirty (item_id) SELECT id FROM old_rows;
+    RETURN NULL;
+END $$;
+
+CREATE TRIGGER content_item_usage_ins AFTER INSERT ON content_item
+    REFERENCING NEW TABLE AS new_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION content_item_usage_mark_ins();
+CREATE TRIGGER content_item_usage_upd AFTER UPDATE ON content_item
+    REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION content_item_usage_mark_upd();
+CREATE TRIGGER content_item_usage_del AFTER DELETE ON content_item
+    REFERENCING OLD TABLE AS old_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION content_item_usage_mark_del();
+
+-- At commit (deferred, when every new revision exists: an item is inserted before its first
+-- revision), recomputes the marked items' keys in one pass and applies the difference. The
+-- first run of a transaction does the work; the rest find nothing marked.
 CREATE FUNCTION content_item_usage_sync() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-    v_id   uuid := CASE WHEN TG_OP = 'DELETE' THEN OLD.id ELSE NEW.id END;
-    v_site uuid := CASE WHEN TG_OP = 'DELETE' THEN OLD.site_id ELSE NEW.site_id END;
-    v_new  text[];
-    v_old  text[];
+    v_ids uuid[];
 BEGIN
-    v_new := coalesce(content_item_usage_keys(v_id), '{}');
-    SELECT keys INTO v_old FROM content_item_usage WHERE item_id = v_id FOR UPDATE;
-    v_old := coalesce(v_old, '{}');
-    IF v_old = v_new THEN
+    WITH d AS (DELETE FROM content_item_usage_dirty RETURNING item_id)
+    SELECT array_agg(DISTINCT item_id) INTO v_ids FROM d;
+    IF v_ids IS NULL THEN
         RETURN NULL;
     END IF;
-    -- Lock the counters in key order so concurrent commits cannot deadlock on them.
-    PERFORM 1 FROM structure_usage
-      WHERE site_id = v_site AND key = ANY (v_old || v_new) ORDER BY key FOR UPDATE;
-    UPDATE structure_usage u SET n = u.n - 1
-     WHERE u.site_id = v_site
-       AND u.key IN (SELECT unnest(v_old) EXCEPT SELECT unnest(v_new));
-    INSERT INTO structure_usage AS u (site_id, key, n)
-    SELECT v_site, k, 1 FROM (SELECT unnest(v_new) EXCEPT SELECT unnest(v_old)) x (k)
-    ON CONFLICT (site_id, key) DO UPDATE SET n = u.n + 1;
-    IF v_new = '{}' THEN
-        DELETE FROM content_item_usage WHERE item_id = v_id;
-    ELSE
-        INSERT INTO content_item_usage (item_id, site_id, keys) VALUES (v_id, v_site, v_new)
-        ON CONFLICT (item_id) DO UPDATE SET keys = excluded.keys;
+    IF to_regclass('pg_temp.content_item_usage_new') IS NULL THEN
+        CREATE TEMP TABLE content_item_usage_new (
+            item_id uuid, site_id uuid, keys text[]
+        ) ON COMMIT DELETE ROWS;
     END IF;
+    DELETE FROM content_item_usage_new;
+    INSERT INTO content_item_usage_new
+    SELECT x, i.site_id, coalesce(content_item_usage_keys(x), '{}')
+      FROM unnest(v_ids) x LEFT JOIN content_item i ON i.id = x;
+    -- Counters in key order, so concurrent commits cannot deadlock on them.
+    INSERT INTO structure_usage AS u (site_id, key, n)
+    SELECT site_id, k, sum(d) FROM (
+        SELECT site_id, unnest(keys) AS k, -1 AS d
+          FROM content_item_usage WHERE item_id = ANY (v_ids)
+        UNION ALL
+        SELECT site_id, unnest(keys), 1 FROM content_item_usage_new WHERE site_id IS NOT NULL
+    ) z
+    GROUP BY site_id, k HAVING sum(d) <> 0
+    ORDER BY site_id, k
+    ON CONFLICT (site_id, key) DO UPDATE SET n = u.n + excluded.n;
+    DELETE FROM content_item_usage WHERE item_id = ANY (v_ids);
+    INSERT INTO content_item_usage (item_id, site_id, keys)
+    SELECT item_id, site_id, keys FROM content_item_usage_new
+     WHERE site_id IS NOT NULL AND keys <> '{}';
     RETURN NULL;
 END $$;
 
@@ -97,6 +140,7 @@ CREATE CONSTRAINT TRIGGER content_item_usage_sync
 CREATE FUNCTION content_item_usage_reset() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM content_item_usage;
+    DELETE FROM content_item_usage_dirty;
     DELETE FROM structure_usage;
     RETURN NULL;
 END $$;

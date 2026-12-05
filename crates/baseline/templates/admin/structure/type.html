@@ -1,0 +1,126 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block inert %}{% if dialog.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+{% include "admin/structure/_style.html" %}
+<form method="post" action="{{ action }}" id="type-form" novalidate>
+{% call ui::header_open(title, title_icon) %}
+  {% call ui::btn("Cancel", href = "/admin/structure", variant = "outline") %}
+  {% call ui::btn("Save content type", icon = "check", name = "then", value = "save") %}
+{% call ui::header_close() %}
+{%- if saved %}<div class="st-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
+{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+<div class="st-cols">
+<div class="st-main">
+  <div class="st-grid2">
+    {% call ui::fld_inp("label", "Name", value = label_value, error = self.err("label"), autocomplete = "off") %}
+    {% call ui::fld_inp("description", "Description", value = description, error = self.err("description"), autocomplete = "off") %}
+  </div>
+  {%- if is_new %}
+  {% call ui::fld_inp("machine_name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the name. It cannot change later.", error = self.err("machine_name"), mono = true, autocomplete = "off") %}
+  {%- endif %}
+  <div class="fld">
+    <span class="lbl"><span class="lbl-text" id="icon-lbl">Icon</span><span class="help">Shown beside {% if label_value.is_empty() %}the type{% else %}{{ label_value }}{% endif %} in lists and menus.</span></span>
+    <div class="st-icon-pick">
+      <span class="st-icon-tile" role="img" aria-label="{{ icon }}">{{ baseline_ui::icon(title_icon, 28) }}</span>
+      <input type="hidden" name="icon" value="{{ icon }}">
+      <button class="btn btn-s btn-outline" type="submit" name="then" value="icon" aria-describedby="icon-lbl"><span class="btn-label">Change</span></button>
+    </div>
+    {%- if !self.err("icon").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("icon") }}</p>{% endif %}
+  </div>
+
+  <section class="st-section" aria-labelledby="fields-h">
+    <div class="st-head">
+      <div><h2 id="fields-h">Fields</h2><p class="help">What an editor fills in for every {{ noun }}.</p></div>
+      {% call ui::sbtn("Add field", icon = "plus", name = "then", value = "add_field") %}
+    </div>
+    {%- if !self.err("fields").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("fields") }}</p>{% endif %}
+    {% include "admin/structure/_fields.html" %}
+  </section>
+
+  <section class="st-section" aria-labelledby="sections-h" id="starts-with">
+    <div class="st-head">
+      <div><h2 id="sections-h">Sections</h2><p class="help">Which section types an editor can add to {% if label_value.is_empty() %}this type{% else %}a {{ label_value }}{% endif %}, and what a new one starts with.</p></div>
+      <details class="st-add dd" data-dd>
+        <summary>{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}Add section<span class="sr-only"> to what new items start with</span></summary>
+        <ul class="menu-box menu-box-end">
+          {%- for o in add_options %}
+          <li><button class="menu-row" type="submit" name="add_default" value="{{ o.machine }}">{{ baseline_ui::icon_stroke(o.icon, 20, "2") }}<span><span class="menu-row-label">{{ o.label }}</span><span class="help">{{ o.description }}</span></span></button></li>
+          {%- endfor %}
+        </ul>
+      </details>
+    </div>
+    <input type="hidden" name="sections_shown" value="1">
+    <fieldset class="st-checks" style="margin:16px 0 0;border-left:0;border-right:0;border-bottom:0;padding-left:0;padding-right:0">
+      <legend class="sr-only">Section types editors can add</legend>
+      {%- for c in sections %}
+      {%- if c.everywhere %}
+      {% call ui::check(c.id, c.label, "allowed", value = c.machine, checked = true, help = "Every content type", disabled = true) %}
+      {%- else %}
+      {% call ui::check(c.id, c.label, "allowed", value = c.machine, checked = c.checked) %}
+      {%- endif %}
+      {%- endfor %}
+    </fieldset>
+    {%- if !self.err("allowed_section_types").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("allowed_section_types") }}</p>{% endif %}
+  </section>
+
+  <section class="st-start" aria-labelledby="start-h">
+    <h3 id="start-h">New {{ noun }} items start with</h3>
+    <p class="help" style="margin:2px 0 10px">Choose a position to reorder. Editors can change this on any page.</p>
+    <input type="hidden" name="defaults_shown" value="1">
+    {%- if !self.err("default_sections").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("default_sections") }}</p>{% endif %}
+    {%- if defaults.is_empty() %}
+    <p class="st-note">Nothing yet: new items start empty. Use Add section to choose some.</p>
+    {%- else %}
+    <ul class="st-list" style="border-top:var(--divider)" aria-label="Sections a new item starts with">
+      {%- for d in defaults %}
+      <li class="st-def">
+        <select class="sel" name="default_pos" aria-label="Position of {{ d.label }}">
+          {%- for p in d.positions %}<option value="{{ p.value }}"{% if p.selected %} selected{% endif %}>{{ p.label }}</option>{% endfor -%}
+        </select>
+        {{ baseline_ui::icon_stroke(d.icon, 22, "2") }}
+        <span><span class="st-def-name">{{ d.label }}</span>{% if !d.hint.is_empty() %}<span class="st-sub" style="display:block">{{ d.hint }}</span>{% endif %}</span>
+        <input type="hidden" name="default_type" value="{{ d.machine }}"><input type="hidden" name="default_hint" value="{{ d.hint }}">
+        <button class="iconbtn" type="submit" name="remove_default" value="{{ d.index }}" aria-label="Remove {{ d.label }} from what new items start with">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </section>
+
+  {%- if !is_new %}
+  <section class="st-danger" aria-labelledby="danger-h">
+    <h2 id="danger-h">Delete</h2>
+    <p class="help" style="margin:0">Only a type no item uses can be deleted.</p>
+    {% call ui::sbtn("Delete content type", icon = "trash-2", href = delete_href, danger = true) %}
+  </section>
+  {%- endif %}
+</div>
+
+<div class="st-rail">
+  {% call ui::panel_open("Address pattern") %}
+    <label class="sr-only" for="url_pattern">Address pattern</label>
+    <input class="inp inp-mono" id="url_pattern" name="url_pattern" value="{{ url_pattern }}" placeholder="/{title}" spellcheck="false" autocomplete="off" aria-describedby="url_pattern-help{% if !self.err("url_pattern").is_empty() %} url_pattern-error{% endif %}"{% if !self.err("url_pattern").is_empty() %} aria-invalid="true"{% endif %}>
+    {%- if !self.err("url_pattern").is_empty() %}<p class="fld-error" id="url_pattern-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("url_pattern") }}</p>{% endif %}
+    <p class="help" id="url_pattern-help" style="margin:0">{% if !pattern_example.is_empty() %}Example: {{ pattern_example }}. {% endif %}Use {title} or {id}, with {year}, {month}, {day} and {type}.</p>
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("Workflow") %}
+    <p style="margin:0">Review, then publish</p>
+    <p class="help" style="margin:0">Draft, In review, Published. Every type uses this workflow for now.</p>
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("Who can create") %}
+    <p style="margin:0">Anyone whose role lets them edit content.</p>
+    <p class="help" style="margin:0">Per-type rules come with roles in People.</p>
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("For agents") %}
+    <p style="margin:0">Agents can work with {% if label_value.is_empty() %}this type{% else %}{{ label_value }} items{% endif %} through MCP as soon as you save.</p>
+    {%- if !machine_name.is_empty() %}
+    <ul class="st-tools"><li><code class="st-mono">content.{{ machine_name }}.create</code></li><li><code class="st-mono">content.{{ machine_name }}.update</code></li></ul>
+    {%- endif %}
+  {% call ui::panel_close() %}
+</div>
+</div>
+</form>
+{% endblock %}
+{% block after %}{% include "admin/structure/_dialog.html" %}{% endblock %}

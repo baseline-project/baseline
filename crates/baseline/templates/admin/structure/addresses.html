@@ -1,0 +1,86 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Addresses and redirects{% endblock %}
+{% block inert %}{% if dialog.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+{% include "admin/structure/_style.html" %}
+{% call ui::header_open("Addresses and redirects", "network") %}
+  {% call ui::btn("New redirect", icon = "plus", href = "/admin/structure/addresses/redirects/new") %}
+{% call ui::header_close() %}
+{% call ui::chips(chips, label = "Show") %}
+{%- if saved %}<div class="st-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
+{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+{%- if let Some(c) = first_conflict %}
+{%- if show != "conflicts" %}
+<div class="st-saved">{% call ui::alert(c.detail, kind = "warning", action = "Fix", href = c.fix) %}</div>
+{%- endif %}
+{%- endif %}
+
+{%- if show == "redirects" %}
+{%- if redirects.is_empty() %}
+<div class="st-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("signpost", 36) }}</div>
+  <h2 class="h2">Redirects send visitors from an old address to the right page.</h2>
+  {% call ui::btn("New redirect", icon = "plus", href = "/admin/structure/addresses/redirects/new") %}
+  <p class="help" style="margin:0">Changing a page’s address makes one for you.</p>
+</div>
+{%- else %}
+{% call ui::table_open("Redirects") %}
+{% call ui::thead_open() %}
+  {% call ui::th("From") %}{% call ui::th("To", class = "hide-m") %}{% call ui::th("Kind", class = "hide-m") %}{% call ui::th("Hits", class = "cell-end hide-m") %}{% call ui::th("Added by", class = "hide-m") %}{% call ui::th("Actions", class = "cell-act", hidden = true) %}
+{% call ui::thead_close() %}
+{%- for r in redirects %}
+  <tr>
+    <td class="cell-main st-from">{{ r.from }}<span class="row-sub hide-d st-arrow" style="font-family:var(--font-mono);color:var(--color-black)">{{ baseline_ui::icon_stroke("arrow-right", 16, "2.2") }}{{ r.to }}</span><span class="row-sub hide-d" style="font-family:var(--font-sans)">{{ r.kind }} · {{ r.hits }} hits · {{ r.by }}</span></td>
+    <td class="hide-m st-to">{{ r.to }}</td>
+    <td class="hide-m">{{ r.kind }}</td>
+    <td class="hide-m cell-end">{{ r.hits }}</td>
+    <td class="hide-m"><span class="st-ico" style="gap:6px">{% if r.by_agent %}{{ baseline_ui::icon("bot", 16) }}{% endif %}{{ r.by }}</span></td>
+    <td class="cell-act">{% call ui::actions(r.actions.as_slice(), row = r.from) %}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{% call ui::pager(summary, pages, next_href = next, label = "Redirect pages") %}
+{%- endif %}
+
+{%- else if show == "patterns" %}
+<form method="post" action="/admin/structure/addresses/patterns" novalidate>
+  <p class="help" style="margin:0 0 12px">How each content type’s addresses are made. Use {title} or {id}, with {year}, {month}, {day} and {type}. Existing pages keep their addresses.</p>
+  <div style="border-top:var(--rule)">
+  {%- for p in patterns %}
+  <div class="st-pat">
+    <a class="row-title st-tbl-ico" href="{{ p.href }}">{{ baseline_ui::icon(p.icon, 22) }}{{ p.label }}</a>
+    <div class="fld">
+      <label class="sr-only" for="pattern-{{ p.machine }}">Address pattern for {{ p.label }}</label>
+      <input class="inp inp-mono" id="pattern-{{ p.machine }}" name="pattern.{{ p.machine }}" value="{{ p.pattern }}" placeholder="/{title}" spellcheck="false" autocomplete="off"{% if !p.error.is_empty() %} aria-invalid="true" aria-describedby="pattern-{{ p.machine }}-error"{% endif %}>
+      {%- if !p.error.is_empty() %}<p class="fld-error" id="pattern-{{ p.machine }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ p.error }}</p>{% endif %}
+    </div>
+    <span class="help">{% if p.example.is_empty() %}No example yet{% else %}Example: {{ p.example }}{% endif %}</span>
+  </div>
+  {%- endfor %}
+  </div>
+  <div style="margin-top:24px">{% call ui::btn("Save patterns", icon = "check") %}</div>
+</form>
+
+{%- else %}
+{%- if conflicts.is_empty() %}
+<div class="st-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("shield-check", 36) }}</div>
+  <h2 class="h2">No conflicts. Every address leads to one place.</h2>
+</div>
+{%- else %}
+{% call ui::table_open("Conflicts") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Problem") %}{% call ui::th("Fix", class = "cell-act", hidden = true) %}
+{% call ui::thead_close() %}
+{%- for c in conflicts %}
+  <tr>
+    <td class="cell-main"><span class="status"><span class="mark mark-triangle mark-black" aria-hidden="true"></span>{{ c.detail }}</span></td>
+    <td class="cell-act"><a href="{{ c.fix }}">Fix<span class="sr-only">: {{ c.detail }}</span></a></td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{%- endif %}
+{%- endif %}
+{% endblock %}
+{% block after %}{% include "admin/structure/_dialog.html" %}{% endblock %}

@@ -1,0 +1,14 @@
+{#- Field rows (S02, S06): position select, name, kind, rules, Edit. Expects `fields`. -#}
+<ul class="st-list" aria-label="Fields">
+  {%- for f in fields %}
+  <li class="st-row">
+    <select class="sel" name="pos.{{ f.name }}" aria-label="Position of {{ f.label }}">
+      {%- for p in f.positions %}<option value="{{ p.value }}"{% if p.selected %} selected{% endif %}>{{ p.label }}</option>{% endfor -%}
+    </select>
+    <span class="st-name">{{ f.label }}<span class="st-sub">{{ f.kind }} · {{ f.rules }}</span></span>
+    <span class="st-kind">{{ f.kind }}</span>
+    <span class="st-rules">{{ f.rules }}</span>
+    <a class="link" href="{{ f.href }}">Edit<span class="sr-only"> {{ f.label }}</span></a>
+  </li>
+  {%- endfor %}
+</ul>

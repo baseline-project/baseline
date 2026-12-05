@@ -1,0 +1,70 @@
+{#- A dialog over the page (the page behind is inert): S03 kinds, the icon picker, X04.
+    Expects `dialog: Option<Dialog>` in scope. -#}
+{%- if let Some(d) = dialog %}
+{% call ui::overlay_open() %}
+{%- match d %}
+{%- when Dialog::Kinds with (k) %}
+<form method="get" action="{{ k.continue_action }}" class="dialog st-wide" role="dialog" aria-modal="true" aria-labelledby="st-dialog-title">
+  <button type="submit" formaction="{{ k.search_action }}" formnovalidate hidden tabindex="-1">Search</button>
+  <div class="dialog-head"><h2 id="st-dialog-title">{{ k.title }}</h2></div>
+  <div class="dialog-body">
+    <div class="inp-wrap" role="search">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="st-kind-q">Search field kinds</label><input class="inp" id="st-kind-q" name="q" type="search" value="{{ k.q }}" placeholder="Search field kinds"></div>
+    {%- if !k.error.is_empty() %}<p class="fld-error" role="alert"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ k.error }}</p>{% endif %}
+    <fieldset class="st-kinds">
+      <legend class="sr-only">Kind of field</legend>
+      {%- for r in k.rows %}
+      <label class="st-kind-row"><input type="radio" name="kind" value="{{ r.code }}"{% if r.selected %} checked{% endif %} required>{{ baseline_ui::icon_stroke(r.icon, 22, "2") }}<span><span class="st-kind-label">{{ r.label }}</span> <span class="st-kind-ex">{{ r.example }}</span></span></label>
+      {%- endfor %}
+    </fieldset>
+    {%- if k.rows.is_empty() %}<p class="st-note" role="status">No kind of field matches “{{ k.q }}”.</p>{% endif %}
+    <button class="btn btn-s btn-outline" type="submit" formaction="{{ k.search_action }}" formnovalidate>{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<span class="btn-label">Search</span></button>
+  </div>
+  <div class="dialog-foot">
+    <a class="btn btn-outline" href="{{ k.cancel }}"><span class="btn-label">Cancel</span></a>
+    <button class="btn" type="submit">{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span class="btn-label">{{ k.button }}</span></button>
+  </div>
+</form>
+{%- when Dialog::Icons with (k) %}
+<form method="post" action="{{ k.save_action }}" class="dialog st-wide" role="dialog" aria-modal="true" aria-labelledby="st-dialog-title">
+  <button type="submit" formmethod="get" formaction="{{ k.search_action }}" formnovalidate hidden tabindex="-1">Search</button>
+  <div class="dialog-head"><h2 id="st-dialog-title">{{ k.title }}</h2></div>
+  <div class="dialog-body">
+    <div class="st-search" role="search">
+      <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="st-icon-q">Search {{ k.picker.total }} icons</label><input class="inp" id="st-icon-q" name="q" type="search" value="{{ k.q }}" placeholder="Search {{ k.picker.total }} icons"></div>
+      <button class="btn btn-outline" type="submit" formmethod="get" formaction="{{ k.search_action }}" formnovalidate><span class="btn-label">Search</span></button>
+    </div>
+    <fieldset class="st-icons">
+      <legend class="sr-only">Icon</legend>
+      {%- for t in k.picker.tiles %}
+      <label class="st-tile"><input type="radio" name="icon" value="{{ t.name }}"{% if t.checked %} checked{% endif %} required>{{ baseline_ui::icon_stroke(t.name, 24, "2") }}<span class="sr-only">{{ t.name }}</span></label>
+      {%- endfor %}
+    </fieldset>
+    {%- if k.picker.tiles.is_empty() %}<p class="st-note" role="status">No icon matches “{{ k.q }}”.</p>{% endif %}
+    {%- if k.picker.more > 0 %}<button class="btn btn-s btn-outline" type="submit" formmethod="get" formaction="{{ k.search_action }}" name="all" value="1" formnovalidate><span class="btn-label">Show all {{ k.picker.total }} icons</span></button>{% endif %}
+  </div>
+  <div class="dialog-foot">
+    <a class="btn btn-outline" href="{{ k.cancel }}"><span class="btn-label">Cancel</span></a>
+    <button class="btn" type="submit">{{ baseline_ui::icon_stroke("check", 18, "2.4") }}<span class="btn-label">Use this icon</span></button>
+  </div>
+</form>
+{%- when Dialog::Confirm with (c) %}
+<form method="post" action="{{ c.action }}" class="dialog" role="{% if c.blocked %}dialog{% else %}alertdialog{% endif %}" aria-modal="true" aria-labelledby="st-dialog-title" aria-describedby="st-dialog-lead">
+  <div class="dialog-head"><h2 id="st-dialog-title">{{ c.title }}</h2></div>
+  <div class="dialog-body">
+    <p id="st-dialog-lead" style="margin:0;line-height:26px">{{ c.lead }}</p>
+    {%- if !c.items.is_empty() %}
+    <ul>{% for i in c.items %}<li>{{ i }}</li>{% endfor %}</ul>
+    {%- endif %}
+    {%- for p in c.paragraphs %}<p style="margin:0;line-height:26px">{{ p }}</p>{% endfor %}
+    {%- for (n, v) in c.hidden %}<input type="hidden" name="{{ n }}" value="{{ v }}">{% endfor %}
+  </div>
+  <div class="dialog-foot">
+    <a class="btn btn-outline" href="{{ c.cancel }}"><span class="btn-label">{% if c.blocked %}Close{% else %}Cancel{% endif %}</span></a>
+    {%- if !c.blocked %}
+    <button class="btn btn-danger" type="submit"><span class="btn-label">{{ c.button }}</span></button>
+    {%- endif %}
+  </div>
+</form>
+{%- endmatch %}
+{% call ui::overlay_close() %}
+{%- endif %}

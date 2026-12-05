@@ -1,0 +1,103 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }} · {{ owner_label }}{% endblock %}
+{% block inert %}{% if dialog.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+{% include "admin/structure/_style.html" %}
+<form method="post" action="{{ action }}" novalidate>
+{% call ui::header_open(title, kind.icon) %}
+  {% call ui::btn("Cancel", href = owner_href, variant = "outline") %}
+  {% call ui::btn("Save field", icon = "check") %}
+{% call ui::header_close() %}
+<p style="margin:-8px 0 24px">{% call ui::link(owner_label, owner_href, icon = "arrow-left") %}</p>
+{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+<div class="st-cols">
+<div class="st-main">
+  {% call ui::fld_inp("label", "Label", value = label_value, error = self.err("label"), autocomplete = "off") %}
+  {%- if is_new %}
+  {% call ui::fld_inp("name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the label. It cannot change later.", error = self.err("name"), mono = true, autocomplete = "off") %}
+  {%- endif %}
+  {% call ui::fld_inp("help", "Help text shown to editors", value = help_value, error = self.err("help"), autocomplete = "off") %}
+  <div class="fld">
+    <span class="lbl"><span class="lbl-text">Kind</span><span class="help">{% if is_new %}Set when the field is made.{% else %}Set when the field was made. Changing it says first what would be lost.{% endif %}</span></span>
+    <div class="st-ro">{{ baseline_ui::icon_stroke(kind.icon, 20, "2.2") }}<span class="st-k">{{ kind.label }}</span>{% if !is_new && !is_title %}<a class="link" href="{{ change_kind_href }}">Change kind<span class="sr-only"> of {{ label_value }}</span></a>{% endif %}{% if !machine_name.is_empty() %}<code class="st-mono" style="margin-left:auto">{{ machine_name }}</code>{% endif %}</div>
+  </div>
+
+  {% call ui::panel_open("Rules") %}
+    {%- if is_title %}
+    <p class="help" style="margin:0">The title is always required: lists, search and page headings use it.</p>
+    <input type="hidden" name="required" value="on">
+    {%- else %}
+    {% call ui::switch("required", "Required", "required", checked = required, help = required_help) %}
+    {%- endif %}
+    {%- if !self.err("rules").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("rules") }}</p>{% endif %}
+    {%- if kind.code == "text" %}
+    <div class="st-rules-grid">
+      {% call ui::fld_inp("min_length", "Fewest characters", value = min_length, error = self.err("min_length"), itype = "number") %}
+      {% call ui::fld_inp("max_length", "Most characters", value = max_length, error = self.err("max_length"), itype = "number") %}
+    </div>
+    {%- else if kind.code == "formatted_text" %}
+    <div class="st-rules-grid">
+      {% call ui::fld_inp("max_length", "Most characters", value = max_length, help = "Counts the words people read, not the markup.", error = self.err("max_length"), itype = "number") %}
+    </div>
+    {%- else if kind.code == "number" %}
+    <div class="st-rules-grid">
+      {% call ui::fld_inp("min", "Minimum", value = min, error = self.err("min")) %}
+      {% call ui::fld_inp("max", "Maximum", value = max, error = self.err("max")) %}
+      {% call ui::fld_sel("decimals", "Decimal places", decimals, error = self.err("decimals")) %}
+    </div>
+    {%- else if kind.code == "date" %}
+    {% call ui::switch("with_time", "Include a time", "with_time", checked = with_time, help = "Editors give a time of day as well as the date.") %}
+    {%- else if kind.code == "list" %}
+    {% call ui::fld_area("options", "Choices", value = options, help = "One per line. To store a different value than people see, write value | Label.", error = self.err("options"), rows = 5) %}
+    {%- else if kind.code == "reference_content" %}
+    <fieldset class="st-radios">
+      <legend>Which content types</legend>
+      <p class="help" style="margin:0 0 4px">Leave all unticked to allow any.</p>
+      {%- for t in ref_types %}
+      {% call ui::check(t.count, t.label, "content_types", value = t.value, checked = t.selected) %}
+      {%- endfor %}
+    </fieldset>
+    {%- endif %}
+    {% call ui::fld_sel("cardinality", "How many values", cardinality, error = self.err("cardinality")) %}
+  {% call ui::panel_close() %}
+
+  {%- if kind.code != "media" && kind.code != "reference_content" && kind.code != "reference_term" %}
+  {%- if default_choices.is_empty() %}
+  {% call ui::fld_inp("default", "Default value", value = default, help = "Used when an editor adds a new one. Only for fields that take one value.", error = self.err("default"), placeholder = "Empty") %}
+  {%- else %}
+  {% call ui::fld_sel("default", "Default value", default_choices, help = "Used when an editor adds a new one.", error = self.err("default")) %}
+  {%- endif %}
+  {%- endif %}
+
+  {%- if !is_new && !is_title %}
+  <section class="st-danger" aria-labelledby="danger-h">
+    <h2 id="danger-h">Delete</h2>
+    <p class="help" style="margin:0">You will see what would be lost before anything is deleted.</p>
+    {% call ui::sbtn("Delete field", icon = "trash-2", href = delete_href, danger = true) %}
+  </section>
+  {%- endif %}
+</div>
+
+<div class="st-rail">
+  {% call ui::panel_open("How editors see it") %}
+    <div class="box box-lg st-preview" aria-hidden="true">
+      <span class="lbl-text">{% if label_value.is_empty() %}Label{% else %}{{ label_value }}{% endif %}</span>
+      {%- if !help_value.is_empty() %}<span class="help">{{ help_value }}</span>{% endif %}
+      <span class="st-fake">{{ editor_sample }}</span>
+    </div>
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("How visitors see it") %}
+    <div class="box box-lg" aria-hidden="true">
+      <span class="help">{% if label_value.is_empty() %}Label{% else %}{{ label_value }}{% endif %}</span>
+      <p class="st-big">{{ visitor_sample }}</p>
+    </div>
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("Used by") %}
+    <p style="margin:0">{{ used_by }}</p>
+  {% call ui::panel_close() %}
+</div>
+</div>
+</form>
+{% endblock %}
+{% block after %}{% include "admin/structure/_dialog.html" %}{% endblock %}

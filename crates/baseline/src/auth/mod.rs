@@ -76,6 +76,8 @@ pub mod permissions {
     pub const AGENTS_CONNECT: &str = "agents.connect";
     /// Site settings, including roles and single sign-on.
     pub const SETTINGS_CHANGE: &str = "settings.change";
+    /// Content types, fields, sections, addresses and redirects (the Structure screens).
+    pub const STRUCTURE_CHANGE: &str = "structure.change";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -84,6 +86,11 @@ pub mod permissions {
         ("People", PEOPLE_MANAGE, "Change roles and departments"),
         ("Settings", AGENTS_CONNECT, "Connect agents"),
         ("Settings", SETTINGS_CHANGE, "Change site settings"),
+        (
+            "Structure",
+            STRUCTURE_CHANGE,
+            "Change content types, sections and addresses",
+        ),
     ];
 }
 
