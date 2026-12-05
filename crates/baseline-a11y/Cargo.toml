@@ -8,3 +8,10 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+scraper = { version = "0.27", default-features = false }
+ego-tree = "0.11"
+serde.workspace = true
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+
+[dev-dependencies]
+serde_json.workspace = true
