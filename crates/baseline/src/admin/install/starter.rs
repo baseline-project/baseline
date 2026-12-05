@@ -70,14 +70,16 @@ fn why(what: &str, p: &crate::content::Problem) -> anyhow::Error {
 
 /// Create and publish the starter pages as `owner`.
 pub async fn create(db: &PgPool, owner: Uuid, site_name: &str) -> anyhow::Result<usize> {
+    // The first admin installs the starter, with every permission.
+    let actor = crate::content::actor::Actor::system(owner);
     let mut n = 0;
     for page in pages(site_name) {
         let input: CreateInput = serde_json::from_value(page)?;
-        let item = items::create(db, owner, input)
+        let item = items::create(db, &actor, input)
             .await
             .map_err(|p| why("starter page", &p))?;
         let publish: TransitionInput = serde_json::from_value(json!({ "action": "publish" }))?;
-        let (_, purge) = items::transition(db, owner, item.id, publish)
+        let (_, purge) = items::transition(db, &actor, item.id, publish)
             .await
             .map_err(|p| why("publishing a starter page", &p))?;
         purge.send();

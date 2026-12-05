@@ -11,7 +11,6 @@ use baseline::{
     AppState, Config,
     auth::{AuthConfig, AuthState, ConsoleMailer, dev, totp},
 };
-use serde_json::json;
 use sqlx::PgPool;
 use std::{collections::HashMap, sync::Arc};
 use tower::ServiceExt;
@@ -462,12 +461,12 @@ async fn single_sign_on_screens(db: PgPool) {
     assert!(secret && !sso_only);
 
     // P12: add two rules, move one, save the mapping, check a person.
-    let editor = json!(uuid::Uuid::now_v7()).as_str().unwrap().to_string();
-    sqlx::query("INSERT INTO role (id, slug, name, permissions) VALUES ($1::uuid, 'editor', 'Editor', '{content.edit}')")
-        .bind(&editor)
-        .execute(&db)
+    // The Editor role is seeded by migration 0301.
+    let (editor,): (uuid::Uuid,) = sqlx::query_as("SELECT id FROM role WHERE slug = 'editor'")
+        .fetch_one(&db)
         .await
         .unwrap();
+    let editor = editor.to_string();
     let rules = format!("/admin/people/role-mapping/{provider}/rules");
     let p = b
         .post(
