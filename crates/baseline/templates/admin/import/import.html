@@ -37,7 +37,7 @@
 <div class="im-state"{% if state == "running" %} role="status"{% endif %}>
   <p class="im-headline">{% call ui::status(status_kind, label = status_words.clone()) %}</p>
   {%- if !headline.is_empty() %}<p class="im-sub-head">{{ headline }}</p>{% endif %}
-  {%- if !when.is_empty() && state != "running" %}<p class="help im-when">{% if mode == "plan" %}Plan made{% else %}Finished{% endif %} {{ when }}.</p>{% endif %}
+  {%- if !when.is_empty() && state != "running" %}<p class="help im-when">{% if mode == "plan" %}Plan made{% else %}Finished{% endif %} {{ when }}, {{ zone }}.</p>{% endif %}
 </div>
 
 {%- if !error.is_empty() %}
@@ -48,7 +48,8 @@
 <div class="im-progress">
   <label class="im-progress-label" for="im-bar">{{ progress_words }}</label>
   {%- if progress_max > 0 %}<progress class="im-bar" id="im-bar" max="{{ progress_max }}" value="{{ progress_value }}">{{ progress_words }}</progress>{% else %}<progress class="im-bar" id="im-bar">{{ progress_words }}</progress>{% endif %}
-  <p class="help">This page updates every few seconds. You can leave it: the {% if mode == "plan" %}plan{% else %}import{% endif %} goes on in the background. <a class="link" href="/admin/content/import">Update now</a></p>
+  <p class="help">This page updates every few seconds. You can leave it: the {% if mode == "plan" %}plan{% else %}import{% endif %} goes on in the background.</p>
+  <p class="im-update"><a class="link" href="/admin/content/import">Update now</a></p>
 </div>
 {%- endif %}
 
@@ -135,7 +136,7 @@
   {%- endif %}
   {%- for g in groups %}
   <div class="im-sev">
-    <h3 class="im-sev-h">{% call ui::status(g.mark, label = g.label) %}<span class="im-count">{{ g.count }}</span></h3>
+    <h3 class="im-sev-h">{% if g.mark.is_empty() %}{{ g.label }}{% else %}{% call ui::status(g.mark, label = g.label) %}{% endif %}<span class="im-count">{{ g.count }}</span></h3>
     {%- for k in g.kinds %}
     <div class="im-kind">
       <h4 class="im-kind-h">{{ k.heading }} <span class="im-count">{{ k.count }}</span></h4>
@@ -144,7 +145,7 @@
       <ul class="im-problems">
         {%- for p in rows %}
         <li class="im-problem">
-          <p class="im-problem-subject">{{ p.subject }}</p>
+          {%- if !p.subject.is_empty() %}<p class="im-problem-subject">{{ p.subject }}</p>{% endif %}
           <p class="im-problem-text">{{ p.message }}</p>
           {%- if !p.here.is_empty() || !p.url.is_empty() %}
           <p class="im-problem-links">{% if !p.here.is_empty() %}<a class="link" href="{{ p.here }}">Open here<span class="sr-only">: {{ p.subject }}</span></a>{% endif %}{% if !p.url.is_empty() %}<a class="link" href="{{ p.url }}">Open in Drupal<span class="sr-only">: {{ p.subject }}</span></a>{% endif %}</p>

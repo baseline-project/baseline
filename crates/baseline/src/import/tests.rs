@@ -461,6 +461,7 @@ fn fixture(extra_articles: usize) -> Fx {
                 "node--page",
                 &id(102),
                 json!({"drupal_internal__nid": 2, "title": "Contact", "status": false, "path": {"alias": "/Contact_Us"},
+                       "created": "2019-06-01T10:00:00+00:00", "changed": "2023-11-20T10:00:00+00:00",
                        "body": {"value": "<p>Call us.</p>", "format": "basic_html"}}),
                 json!({"uid": one("user--user", &id(502))}),
             ),
@@ -483,7 +484,7 @@ fn fixture(extra_articles: usize) -> Fx {
                "created": "2024-03-01T09:00:00+00:00", "changed": "2024-03-02T09:00:00+00:00",
                "path": {"alias": "/news/ferry-schedule"},
                "body": {"value": format!("<p>See <a href=\"/about-us\">about us</a>, the <a href=\"/sites/default/files/report.pdf\">report</a> \
-                   and <a href=\"/taxonomy/term/9\">old topic</a>.</p><drupal-media data-entity-type=\"media\" data-entity-uuid=\"{}\" data-caption=\"The harbor\"></drupal-media>", id(601)),
+                   and <a href=\"/taxonomy/term/2\">old topic</a>.</p><drupal-media data-entity-type=\"media\" data-entity-uuid=\"{}\" data-caption=\"The harbor\"></drupal-media>", id(601)),
                    "format": "full_html", "summary": ""},
                "field_event_date": "2026-03-01", "field_fee": "85.50", "field_category": "notice", "field_featured": true,
                "field_contact": "ferry@harbor.example", "field_location": {"country_code": "US", "locality": "Harbor"},
@@ -499,7 +500,9 @@ fn fixture(extra_articles: usize) -> Fx {
             1000 + i as i64,
             10_000 + i as u128,
             &format!("Notice {i}"),
-            &format!("<p>Notice number {i}. <a href=\"/node/1\">About us</a>.</p>"),
+            &format!(
+                "<p>Notice number {i}. <a href=\"/node/1\">About us</a>.</p><table><tr><td>Fee</td><td>$5</td></tr></table>"
+            ),
         ));
     }
     c.insert("/jsonapi/node/article".into(), articles);
@@ -1032,13 +1035,15 @@ async fn plan_then_import_then_import_again() {
         "the PDF link goes to its media file: {body}"
     );
     assert!(
-        body.contains("<a href=\"/taxonomy/term/9\">old topic</a>"),
+        body.contains("<a href=\"/taxonomy/term/2\">old topic</a>"),
         "{body}"
     );
     assert_eq!(art_sections[1]["type"], "image");
     assert_eq!(art_sections[1]["values"]["caption"], "The harbor");
     assert!(
-        probs.iter().any(|p| p.message.contains("/taxonomy/term/9")),
+        probs
+            .iter()
+            .any(|p| p.message.contains("the Permits term page")),
         "unresolved links are noted"
     );
     // Every value passed the same validation an editor's would.
@@ -1440,7 +1445,10 @@ async fn screens_show_each_state() {
     let day = chrono::Utc::now().date_naive();
     let (s, _, list) = get(&format!("/admin/content?imported={day}")).await;
     assert_eq!(s, StatusCode::OK);
-    assert!(list.contains("show all"), "a chip clears the filter");
+    assert!(
+        list.contains("chip-remove") && list.contains("Imported "),
+        "a removable chip names and clears the filter"
+    );
     let (_, _, body) = get("/admin/content/import?edit=1").await;
     assert!(body.contains("Make a plan"));
 }

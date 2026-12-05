@@ -174,6 +174,8 @@ struct ImportPage {
     status_kind: &'static str,
     status_words: String,
     when: String,
+    /// "Los Angeles time": named once, after the run's time.
+    zone: String,
     steps: Vec<StepLine>,
     progress_value: i32,
     progress_max: i32,
@@ -218,6 +220,7 @@ impl ImportPage {
             status_kind: "draft",
             status_words: String::new(),
             when: String::new(),
+            zone: fmt::zone_short(&fmt::site_zone_name()),
             steps: Vec::new(),
             progress_value: 0,
             progress_max: 0,
@@ -241,6 +244,18 @@ impl ImportPage {
             next_href: String::new(),
         }
     }
+}
+
+/// "today at 9:43 pm", "yesterday at 4:10 pm", "on Dec 2 at 4:10 pm" (site's time zone).
+fn at_words(at: chrono::DateTime<Utc>, now: chrono::DateTime<Utc>) -> String {
+    let day = if fmt::is_today(at, now) {
+        "today".to_string()
+    } else if fmt::is_yesterday(at, now) {
+        "yesterday".to_string()
+    } else {
+        format!("on {}", fmt::day(at, now))
+    };
+    format!("{day} at {}", fmt::clock(at))
 }
 
 fn host(url: &str) -> String {
@@ -268,7 +283,7 @@ fn step_label(step: &str, m: Option<&Mapping>) -> String {
                 .map(|v| v.label.clone())
                 .unwrap_or_else(|| crate::import::schema::humanise(v))
         ),
-        ("index", b) => format!("Addresses for {} pages", type_label(b)),
+        ("index", b) => format!("Addresses: {}", type_label(b)),
         ("media", "") => "Media".into(),
         ("media", b) => format!(
             "Media: {}",
@@ -482,10 +497,12 @@ fn plan_rows(run: &RunView, labels: &Labels) -> (Vec<PlanRow>, String) {
             from: "User accounts".into(),
             to: "People, invited".into(),
             detail: format!(
-                "No passwords, and nobody is emailed. {} without a readable email address will be left out.",
-                fmt::count(c.skipped, "account", "accounts")
+                "{} in Drupal. No passwords, and nobody is emailed. {} without a readable email address {} left out.",
+                fmt::count(c.read, "account", "accounts"),
+                fmt::count(c.skipped, "account", "accounts"),
+                if c.skipped == 1 { "is" } else { "are" }
             ),
-            count: fmt::count(c.read, "account", "accounts"),
+            count: fmt::count(people, "person", "people"),
         });
     }
     if m.menu_links.is_some() {
@@ -511,12 +528,22 @@ fn plan_rows(run: &RunView, labels: &Labels) -> (Vec<PlanRow>, String) {
             count: fmt::count(read("redirects"), "redirect", "redirects"),
         });
     }
+    let (links, redirects) = (read("menus"), read("redirects"));
+    // What Drupal lists (the import reads all of it) against what will come across.
+    let listed: i64 = counts
+        .iter()
+        .filter(|(k, _)| !k.starts_with("index:") && k.as_str() != "structure")
+        .map(|(_, c)| c.read)
+        .sum();
+    let coming = pages + terms + media + people + links + redirects;
     let mut size: Vec<String> = Vec::new();
     for (n, one, many) in [
         (pages, "page", "pages"),
         (terms, "term", "terms"),
         (media, "media item", "media items"),
         (people, "person", "people"),
+        (links, "menu link", "menu links"),
+        (redirects, "redirect", "redirects"),
     ] {
         if n > 0 {
             size.push(fmt::count(n, one, many));
@@ -526,6 +553,15 @@ fn plan_rows(run: &RunView, labels: &Labels) -> (Vec<PlanRow>, String) {
         0 => String::new(),
         1 => size[0].clone(),
         k => format!("{} and {}", size[..k - 1].join(", "), size[k - 1]),
+    };
+    let size = if listed > coming && !size.is_empty() {
+        format!(
+            "{size}. Drupal lists {}; the other {} will be left out, as listed below",
+            fmt::num(listed),
+            fmt::num(listed - coming)
+        )
+    } else {
+        size
     };
     (rows, size)
 }
@@ -569,24 +605,31 @@ fn line(p: import::ProblemRow) -> ProblemLine {
 const PER_KIND: i64 = 10;
 
 fn severity_groups(groups: Vec<import::ProblemGroup>) -> Vec<SeverityGroup> {
-    let mut out: Vec<SeverityGroup> = Vec::new();
+    // Not brought across, failed, changed on the way, then notes with nothing to do.
+    let mut out: Vec<SeverityGroup> = [
+        ("unmappable", "Not brought across", "warning"),
+        ("error", "Failed", "failed"),
+        ("warning", "Changed on the way", "warning"),
+        ("note", "Good to know", ""),
+    ]
+    .into_iter()
+    .map(|(id, label, mark)| SeverityGroup {
+        id,
+        label,
+        mark,
+        count: 0,
+        kinds: Vec::new(),
+    })
+    .collect();
     for g in groups {
-        let (id, label, mark) = match g.severity.as_str() {
-            "unmappable" => ("unmappable", "Not brought across", "warning"),
-            "error" => ("error", "Failed", "failed"),
-            _ => ("warning", "Changed on the way", "warning"),
+        let id = match (g.severity.as_str(), g.kind.as_str()) {
+            (_, "type") => "note",
+            ("unmappable", _) => "unmappable",
+            ("error", _) => "error",
+            _ => "warning",
         };
-        if out.last().is_none_or(|s| s.id != id) {
-            out.push(SeverityGroup {
-                id,
-                label,
-                mark,
-                count: 0,
-                kinds: Vec::new(),
-            });
-        }
         let next = import::next_step(&g.kind);
-        let sev = out.last_mut().expect("pushed above");
+        let sev = out.iter_mut().find(|s| s.id == id).expect("listed above");
         sev.count += g.count;
         sev.kinds.push(KindGroup {
             all_href: if g.count > PER_KIND {
@@ -594,15 +637,27 @@ fn severity_groups(groups: Vec<import::ProblemGroup>) -> Vec<SeverityGroup> {
             } else {
                 String::new()
             },
-            kind: g.kind,
             heading: next.heading,
             count: g.count,
             next: next.words,
             next_label: next.label,
             next_href: next.href,
-            rows: g.first.into_iter().map(line).collect(),
+            // A row that only repeats its group's heading ("People" under People) drops it.
+            rows: g
+                .first
+                .into_iter()
+                .map(line)
+                .map(|mut l| {
+                    if l.subject == next.heading {
+                        l.subject.clear();
+                    }
+                    l
+                })
+                .collect(),
+            kind: g.kind,
         });
     }
+    out.retain(|s| !s.kinds.is_empty());
     out
 }
 
@@ -657,7 +712,7 @@ async fn page(
     let source_host = host(&src.base_url);
     let now = Utc::now();
     p.mode = run.mode.clone();
-    p.when = fmt::when(run.finished_at.unwrap_or(run.updated_at), now);
+    p.when = at_words(run.finished_at.unwrap_or(run.updated_at), now);
     p.error = run.error.clone();
     let mapping = run
         .mapping()
@@ -673,16 +728,8 @@ async fn page(
     p.can_import = !active;
     // One line each: the mark and words say where the run is.
     (p.status_kind, p.status_words, p.headline) = match p.state {
-        "running" if run.mode == "plan" => (
-            "scheduled",
-            format!("Making a plan: reading {source_host}"),
-            String::new(),
-        ),
-        "running" => (
-            "scheduled",
-            format!("Importing from {source_host}"),
-            String::new(),
-        ),
+        "running" if run.mode == "plan" => ("scheduled", "Making a plan".into(), String::new()),
+        "running" => ("scheduled", "Importing".into(), String::new()),
         "plan" => (
             "passed",
             "Plan ready".into(),
@@ -701,7 +748,7 @@ async fn page(
         p.progress_max = run.total.max(run.done);
         p.progress_words = if run.total > 0 {
             format!(
-                "{} of about {} items read",
+                "{} of {} Drupal items read",
                 fmt::num(i64::from(run.done)),
                 fmt::num(i64::from(p.progress_max))
             )
@@ -723,7 +770,7 @@ async fn page(
     };
     if let Some(pr) = plan_run {
         (p.plan_rows, p.plan_size) = plan_rows(pr, &labels);
-        p.plan_from = fmt::when(pr.finished_at.unwrap_or(pr.updated_at), now);
+        p.plan_from = at_words(pr.finished_at.unwrap_or(pr.updated_at), now);
     }
     if run.mode == "import" {
         p.report_rows = report_rows(&run);
@@ -785,7 +832,12 @@ async fn page(
         match import::problem_groups(&state.db, &actor, run.id, PER_KIND).await {
             Ok(g) => {
                 p.groups = severity_groups(g);
-                p.problems_total = p.groups.iter().map(|g| g.count).sum();
+                p.problems_total = p
+                    .groups
+                    .iter()
+                    .filter(|g| g.id != "note")
+                    .map(|g| g.count)
+                    .sum();
             }
             Err(e) => return gate::internal(e),
         }
