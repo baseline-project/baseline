@@ -2503,9 +2503,16 @@ impl Ctx<'_> {
             );
         }
         for (menu, n) in deep {
+            let label = self
+                .mapping
+                .menus
+                .iter()
+                .find(|m| m.source == menu)
+                .map(|m| m.label.clone())
+                .unwrap_or_else(|| schema::humanise(&menu));
             self.problem(
                 "warning",
-                format!("Menu {menu}"),
+                format!("Menu {label}"),
                 format!(
                     "{n} {} deeper than two levels; here {} under {} top-level link.",
                     if n == 1 { "link sat" } else { "links sat" },

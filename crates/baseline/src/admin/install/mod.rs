@@ -5,8 +5,9 @@
 //!    administrator with emergency access. The browser that did it keeps the
 //!    invitation token in an HttpOnly cookie, so only it can go on.
 //! 2. Database and checks (G06), each with a fix in plain words.
-//! 3. Starting point (G07): blank, or a starter site. Then on to the owner's
-//!    invitation (G04) to choose a passkey or password.
+//! 3. Starting point (G07): blank, a starter site, or import from Drupal (which saves the
+//!    Drupal address and starts the import's read-only plan; Content › Import takes it from
+//!    there). Then on to the owner's invitation (G04) to choose a passkey or password.
 //!
 //! The installer is open only while no active administrator exists. After
 //! that every step shows "Baseline is installed" (200, so the gates can scan
@@ -348,6 +349,9 @@ struct StartPage {
     site: Site,
     choice: String,
     error: String,
+    drupal_url: String,
+    url_error: String,
+    errors: baseline_ui::FormErrors,
 }
 
 async fn start_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -358,6 +362,9 @@ async fn start_page(State(state): State<AppState>, headers: HeaderMap) -> Respon
             site: gate::site(&state).await,
             choice: "starter".into(),
             error: String::new(),
+            drupal_url: String::new(),
+            url_error: String::new(),
+            errors: baseline_ui::FormErrors::new(),
         }),
         Ok(_) => gate::see_other("/install"),
     }
@@ -367,6 +374,8 @@ async fn start_page(State(state): State<AppState>, headers: HeaderMap) -> Respon
 pub struct StartForm {
     #[serde(default)]
     start: String,
+    #[serde(default)]
+    drupal_url: String,
 }
 
 async fn finish(
@@ -400,6 +409,38 @@ async fn finish(
                     error: format!(
                         "The starter pages could not be made, so nothing was added. Choose Blank site, or try again. ({e})"
                     ),
+                    drupal_url: f.drupal_url,
+                    url_error: String::new(),
+                    errors: baseline_ui::FormErrors::new(),
+                },
+            );
+        }
+    }
+    if f.start == "drupal" {
+        // The plan starts now, as the owner; after signing in, Content › Import shows it.
+        let input = crate::import::SourceInput {
+            url: f.drupal_url.clone(),
+            ..crate::import::SourceInput::default()
+        };
+        let owner_actor = crate::content::Actor::system(owner);
+        if let Err(p) = crate::import::save_source(&state.db, &owner_actor, None, input).await {
+            let message = p
+                .errors
+                .first()
+                .map(|e| e.message.clone())
+                .unwrap_or_else(|| p.title.clone());
+            let mut errors = baseline_ui::FormErrors::new();
+            errors.add("drupal_url", message.clone());
+            return gate::render_status(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &StartPage {
+                    step: 3,
+                    site: gate::site(&state).await,
+                    choice: f.start,
+                    error: String::new(),
+                    drupal_url: f.drupal_url,
+                    url_error: message,
+                    errors: errors.finish(),
                 },
             );
         }

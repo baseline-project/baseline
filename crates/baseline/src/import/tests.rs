@@ -1216,7 +1216,7 @@ async fn anonymous_plan_works_fields_out_from_content(db: PgPool) {
 
 #[sqlx::test]
 async fn credentials_are_stored_encrypted(db: PgPool) {
-    let (_m, _a) = setup(&db, 0, true).await;
+    let (m, _a) = setup(&db, 0, true).await;
     let (kind, user, enc, hint): (String, String, Vec<u8>, String) =
         sqlx::query_as("SELECT auth_kind, username, secret_enc, secret_hint FROM import_source")
             .fetch_one(&db)
@@ -1257,6 +1257,32 @@ async fn credentials_are_stored_encrypted(db: PgPool) {
     .unwrap_err();
     assert_eq!(e.errors[0].path, "url");
     assert_eq!(start(&db, &admin(), "plan").await.unwrap_err().kind, "busy");
+    // The same site again keeps its source (and so its map): only the sign-in changes.
+    let (again, run) = save_source(
+        &db,
+        &admin(),
+        None,
+        SourceInput {
+            url: m.base.clone(),
+            ..SourceInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.auth_kind, "none");
+    assert_eq!(run.mode, "plan");
+    assert_eq!(
+        scalar_i64(&db, "SELECT count(*) FROM import_source").await,
+        1
+    );
+    assert_eq!(
+        scalar_i64(
+            &db,
+            "SELECT count(*) FROM import_run WHERE status IN ('queued', 'running')"
+        )
+        .await,
+        1
+    );
 }
 
 #[sqlx::test]
@@ -1397,5 +1423,28 @@ async fn screens_show_each_state(db: PgPool) {
         "{body}"
     );
     let (_, _, body) = get("/admin/content/import?edit=1").await;
-    assert!(body.contains("Check the site and make a plan"));
+    assert!(body.contains("Make a plan"));
+}
+
+/// Writes the mock Drupal site to `$BASELINE_FIXTURE_OUT` (or the temp directory) as JSON, for
+/// serving by hand when taking screenshots. `corgi test -p baseline dump_fixture -- --ignored`
+#[test]
+#[ignore]
+fn dump_fixture() {
+    use base64::Engine;
+    let fx = fixture(40);
+    let files: HashMap<&String, String> = fx
+        .files
+        .iter()
+        .map(|(k, v)| (k, base64::engine::general_purpose::STANDARD.encode(v)))
+        .collect();
+    let out = std::env::var("BASELINE_FIXTURE_OUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir().join("baseline-drupal-fixture.json"));
+    std::fs::write(
+        &out,
+        json!({"collections": fx.collections, "files": files, "config": CONFIG}).to_string(),
+    )
+    .unwrap();
+    eprintln!("written to {}", out.display());
 }

@@ -274,8 +274,8 @@ pub struct SourceInput {
     pub token: String,
 }
 
-/// Saves the Drupal site to read from (a new source each time: the old map stays with the old
-/// one, so changing the address starts afresh), and starts a plan.
+/// Saves the Drupal site to read from and starts a plan. The same address again updates the
+/// sign-in and keeps what earlier runs made; another address is a new source with its own map.
 pub async fn save_source(
     db: &PgPool,
     actor: &Actor,
@@ -343,7 +343,18 @@ pub async fn save_source(
     )
     .await?;
     let site = crate::content::items::current_site(&mut tx).await?;
-    let id = Uuid::now_v7();
+    // The same site again (say, to sign in this time) keeps its map, so nothing is copied twice.
+    let same: Option<Uuid> = timing::db(
+        sqlx::query_scalar(
+            "SELECT id FROM import_source WHERE site_id = $1 AND base_url = $2
+              ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(site)
+        .bind(&base)
+        .fetch_optional(&mut *tx),
+    )
+    .await?;
+    let id = same.unwrap_or_else(Uuid::now_v7);
     let username = if kind == "basic" {
         input.username.trim().to_string()
     } else {
@@ -353,6 +364,9 @@ pub async fn save_source(
         sqlx::query_as(
             "INSERT INTO import_source (id, site_id, base_url, auth_kind, username, secret_enc, secret_hint, created_by)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (id) DO UPDATE SET auth_kind = excluded.auth_kind, username = excluded.username,
+                secret_enc = excluded.secret_enc, secret_hint = excluded.secret_hint,
+                created_at = now(), updated_at = now()
              RETURNING id, base_url, auth_kind, username, secret_hint, created_at",
         )
         .bind(id)
