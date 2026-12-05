@@ -565,6 +565,8 @@ async fn reset_access_by_form(db: PgPool) {
         .await;
     assert_eq!(p.location(), "/reset?sent=1&what=device");
     assert!(b.get(p.location()).await.html.contains("recovery codes"));
+    // G03 says how long the link lasts: 30 minutes.
+    assert!(b.get("/reset").await.html.contains("works for 30 minutes"));
     let p = b.get("/reset/not-a-token").await;
     assert_eq!(p.status, StatusCode::GONE);
     assert!(p.html.contains("Ask for a new link"));

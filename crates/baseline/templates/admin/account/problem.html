@@ -3,7 +3,6 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}{{ p.title }}{% endblock %}
 {% block main %}
-{% include "admin/account/css.html" %}
 <section class="problem" aria-labelledby="problem-title">
   <h1 class="h-problem" id="problem-title">{{ baseline_ui::icon_stroke(p.icon, 32, "2.2") }}{{ p.title }}</h1>
   <p>{{ p.body }}</p>

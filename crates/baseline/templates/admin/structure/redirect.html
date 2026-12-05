@@ -2,7 +2,6 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}{{ title }}{% endblock %}
 {% block main %}
-{% include "admin/structure/_style.html" %}
 <form method="post" action="{{ action }}" novalidate>
 {% call ui::header_open(title, "network") %}
   {% call ui::btn("Cancel", href = "/admin/structure/addresses", variant = "outline") %}

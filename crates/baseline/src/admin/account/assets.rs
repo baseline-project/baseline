@@ -1,9 +1,7 @@
-//! The stylesheet and script for the sign-in, install, account and SSO screens,
-//! served with content-hashed names under [`PREFIX`] and cached for a year.
+//! The script for the sign-in, install, account and SSO screens, served with a
+//! content-hashed name under [`PREFIX`] and cached for a year. (Their styles are in the
+//! kit's one stylesheet, `admin.css`.)
 //!
-//! - `auth.css` builds on the kit's `admin.css` (its tokens and components) with
-//!   the few layouts these screens need: choice cards, the install stepper,
-//!   two-column account and settings pages.
 //! - `auth.js` is the only script: WebAuthn (passkeys need it), the live
 //!   single sign-on hint on the email field, and the Copy button. Every screen
 //!   works without it except adding or using a passkey.
@@ -36,18 +34,11 @@ fn hashed(name: &str, body: &str) -> String {
 }
 
 static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
-    [
-        (
-            "auth.css",
-            include_str!("assets/auth.css"),
-            "text/css; charset=utf-8",
-        ),
-        (
-            "auth.js",
-            include_str!("assets/auth.js"),
-            "text/javascript; charset=utf-8",
-        ),
-    ]
+    [(
+        "auth.js",
+        include_str!("assets/auth.js"),
+        "text/javascript; charset=utf-8",
+    )]
     .into_iter()
     .map(|(name, body, content_type)| Asset {
         name,
@@ -63,11 +54,6 @@ fn url(name: &str) -> String {
     format!("{PREFIX}{}", a.path)
 }
 
-/// `/static/admin/auth.<hash>.css`.
-pub fn css() -> String {
-    url("auth.css")
-}
-
 /// `/static/admin/auth.<hash>.js`.
 pub fn js() -> String {
     url("auth.js")
@@ -77,7 +63,7 @@ pub fn routes(r: Routes) -> Routes {
     r.add(
         Route {
             path: "/static/admin/{file}",
-            params: &[("file", "auth.css")],
+            params: &[("file", "auth.js")],
             kind: Kind::Asset,
             ..Route::GET
         },
@@ -114,7 +100,7 @@ async fn serve(Path(file): Path<String>) -> Response {
 mod tests {
     #[test]
     fn hashed_names() {
-        assert!(super::css().starts_with("/static/admin/auth."));
+        assert!(super::js().starts_with("/static/admin/auth."));
         assert!(super::js().ends_with(".js"));
     }
 }

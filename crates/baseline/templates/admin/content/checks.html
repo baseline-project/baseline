@@ -33,7 +33,13 @@
       {%- endfor %}
     </ul>
     {%- endif %}
-    {%- if g.more > 0 %}<p class="help r4-more">And {{ g.more }} more like this.</p>{% endif %}
+    {%- if !g.range.is_empty() %}
+    <nav class="r4-more" aria-label="More pages with this problem">
+      {%- if !g.prev_href.is_empty() %}<a class="btn btn-outline btn-s" href="{{ g.prev_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}<span class="btn-label">Previous<span class="sr-only"> 25</span></span></a>{% endif %}
+      <span class="pager-range">{{ g.range }}</span>
+      {%- if !g.next_href.is_empty() %}<a class="btn btn-outline btn-s" href="{{ g.next_href }}"><span class="btn-label">Show 25 more</span>{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a>{% endif %}
+    </nav>
+    {%- endif %}
   </details>
   {%- endfor %}
 </div>

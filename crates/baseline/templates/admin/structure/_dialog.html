@@ -9,7 +9,10 @@
 <div class="dialog st-wide" role="dialog" aria-modal="true" aria-labelledby="st-dialog-title">
   <div class="dialog-head"><h2 id="st-dialog-title">{{ k.title }}</h2></div>
   <div class="dialog-body">
-    <div class="inp-wrap" role="search">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="st-kind-q">Search field kinds</label><input class="inp" id="st-kind-q" name="q" type="search" value="{{ k.q }}" placeholder="Search field kinds" autofocus></div>
+    <div class="st-search" role="search">
+      <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="st-kind-q">Search field kinds</label><input class="inp" id="st-kind-q" name="q" type="search" value="{{ k.q }}" placeholder="Search field kinds" autofocus></div>
+      <button class="btn btn-outline" type="submit" formaction="{{ k.search_action }}" formnovalidate><span class="btn-label">Search</span></button>
+    </div>
     {%- if !k.error.is_empty() %}<p class="fld-error" role="alert"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ k.error }}</p>{% endif %}
     <fieldset class="st-kinds">
       <legend class="sr-only">Kind of field</legend>
@@ -18,7 +21,6 @@
       {%- endfor %}
     </fieldset>
     {%- if k.rows.is_empty() %}<p class="st-note" role="status">No kind of field matches “{{ k.q }}”.</p>{% endif %}
-    <button class="btn btn-s btn-outline" type="submit" formaction="{{ k.search_action }}" formnovalidate>{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<span class="btn-label">Search</span></button>
   </div>
   <div class="dialog-foot">
     <a class="btn btn-outline" href="{{ k.cancel }}"><span class="btn-label">Cancel</span></a>

@@ -2,7 +2,6 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Content types{% endblock %}
 {% block main %}
-{% include "admin/structure/_style.html" %}
 {% call ui::header_open("Content types", "network") %}
   {% call ui::btn("New content type", icon = "plus", href = "/admin/structure/content-types/new") %}
 {% call ui::header_close() %}
