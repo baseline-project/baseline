@@ -52,12 +52,44 @@ pub fn listing_page() -> u32 {
 pub struct Theme {
     pub name: &'static str,
     template_source: &'static str,
+    /// Draws plain HTML with no stylesheet of its own: links and buttons keep the browser's
+    /// sizes (see [`browser_sized_targets`]).
+    pub raw_html: bool,
 }
 
 pub const THEMES: &[Theme] = &[Theme {
     name: "default",
     template_source: include_str!("../../templates/theme/default/page.html"),
+    raw_html: true,
 }];
+
+/// Whether a visitor page's links and buttons have the size the browser gives them: it is
+/// drawn by a raw-HTML theme and carries no CSS at all (no stylesheet link, no `<style>`, no
+/// `style` attribute). WCAG 2.2 SC 2.5.8 (Target Size, Minimum) exempts such targets ("User
+/// agent control"), so the accessibility scan leaves axe's target-size rule out for them
+/// ([`scan_exemptions`]). This is the one place that decides it: once a site adds its own CSS,
+/// its pages carry it and the rule applies to them again.
+pub fn browser_sized_targets(html: &str) -> bool {
+    THEMES[0].raw_html && !carries_css(html)
+}
+
+fn carries_css(html: &str) -> bool {
+    let h = html.to_ascii_lowercase();
+    h.contains("<style")
+        || h.contains(" style=")
+        || h.contains("rel=\"stylesheet\"")
+        || h.contains("rel='stylesheet'")
+        || h.contains("rel=stylesheet")
+}
+
+/// The axe-core rules the accessibility scan leaves out for this visitor page.
+pub fn scan_exemptions(html: &str) -> &'static [&'static str] {
+    if browser_sized_targets(html) {
+        &["target-size"]
+    } else {
+        &[]
+    }
+}
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {

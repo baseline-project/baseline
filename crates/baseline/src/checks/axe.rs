@@ -128,10 +128,11 @@ pub fn handlers(h: Handlers, config: &crate::Config) -> Handlers {
 /// into a `<pre>` that `--dump-dom` carries out.
 const RUNNER: &str = r#"<script>
 (function(){function out(v){var p=document.createElement("pre");p.id="baseline-axe";p.textContent=JSON.stringify(v);document.body.appendChild(p)}
-try{axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]},resultTypes:["violations"]}).then(function(r){out({violations:r.violations.map(function(v){return{id:v.id,impact:v.impact,help:v.help,tags:v.tags,nodes:v.nodes.length}})})},function(e){out({error:String(e)})})}catch(e){out({error:String(e)})}})();
+try{var off={};(window.baselineAxeOff||[]).forEach(function(id){off[id]={enabled:false}});axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]},rules:off,resultTypes:["violations"]}).then(function(r){out({violations:r.violations.map(function(v){return{id:v.id,impact:v.impact,help:v.help,tags:v.tags,nodes:v.nodes.length}})})},function(e){out({error:String(e)})})}catch(e){out({error:String(e)})}})();
 </script>"#;
 
-/// The page as Chrome should load it: `<base>`, then axe and the runner before `</body>`.
+/// The page as Chrome should load it: `<base>`, then axe and the runner before `</body>`, with
+/// the rules [`crate::theme::scan_exemptions`] leaves out for this page.
 pub fn harness(html: &str, base: &str, axe_js: &str) -> String {
     let mut s = String::with_capacity(html.len() + axe_js.len() + 1024);
     let base_tag = format!("<base href=\"{base}\">");
@@ -146,7 +147,14 @@ pub fn harness(html: &str, base: &str, axe_js: &str) -> String {
             s.push_str(html);
         }
     }
-    let tail = format!("<script>{axe_js}</script>{RUNNER}");
+    let off: Vec<String> = crate::theme::scan_exemptions(html)
+        .iter()
+        .map(|r| format!("\"{r}\""))
+        .collect();
+    let tail = format!(
+        "<script>{axe_js}</script><script>window.baselineAxeOff=[{}];</script>{RUNNER}",
+        off.join(",")
+    );
     match s.rfind("</body>") {
         Some(i) => s.insert_str(i, &tail),
         None => s.push_str(&tail),
@@ -443,6 +451,30 @@ mod tests {
         assert!(h.starts_with("<html><head><base href=\"http://127.0.0.1:8090/\">"));
         assert!(h.contains("<script>/*axe*/</script><script>"));
         assert!(h.ends_with("</script></body></html>"));
+        // The raw-HTML theme with no CSS: target-size is left out (WCAG 2.5.8 exempts sizes
+        // the browser sets) …
+        assert!(h.contains("window.baselineAxeOff=[\"target-size\"]"));
+        // … and it comes back as soon as the page carries CSS.
+        for css in [
+            "<link rel=\"stylesheet\" href=\"/site.css\">",
+            "<style>a{padding:4px}</style>",
+        ] {
+            let h = harness(
+                &format!("<html><head>{css}</head><body><p>x</p></body></html>"),
+                "http://127.0.0.1:8090/",
+                "/*axe*/",
+            );
+            assert!(h.contains("window.baselineAxeOff=[]"), "{css}");
+        }
+        let h = harness(
+            "<html><head></head><body><a style=\"padding:2px\" href=\"/\">x</a></body></html>",
+            "http://127.0.0.1:8090/",
+            "/*axe*/",
+        );
+        assert!(
+            h.contains("window.baselineAxeOff=[]"),
+            "a style attribute is CSS too"
+        );
     }
 
     #[test]
