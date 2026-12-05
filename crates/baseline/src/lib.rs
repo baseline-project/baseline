@@ -1,7 +1,8 @@
 //! Baseline server.
 //!
 //! Module ownership (one owner per module, so parallel work doesn't collide):
-//! - `config`, `db`, `timing`: core
+//! - `config`, `db`: core
+//! - `timing`, `manifest`, `routes::health`: performance (Server-Timing, route manifest)
 //! - `routes::install`, `routes::problem`: install and problem pages (G05–G08)
 //! - `auth` and `routes::auth`: sign-in (passkey, password + TOTP, OIDC), sessions, invitations
 //!
@@ -10,6 +11,7 @@
 
 pub mod config;
 pub mod db;
+pub mod manifest;
 pub mod routes;
 pub mod timing;
 
