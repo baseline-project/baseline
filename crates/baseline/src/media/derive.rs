@@ -455,6 +455,8 @@ pub async fn run(db: &PgPool, payload: &Value) -> anyhow::Result<()> {
     .bind(&m.sha256)
     .execute(db)
     .await?;
+    // Pages drawn while the derivatives were on their way show the original.
+    crate::theme::media_changed(db, id).await?;
     Ok(())
 }
 

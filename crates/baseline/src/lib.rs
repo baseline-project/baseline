@@ -14,6 +14,9 @@
 //! - `auth` and `routes::auth`: sign-in (passkey, password + TOTP, OIDC), sessions, invitations
 //! - `agents`, `mcp`: agent tokens and policies, approvals, the call log, the MCP server and
 //!   the operation registry, OAuth for MCP clients
+//! - `admin::home`, `admin::settings`, `admin::reports`, `search`, `notifications`, `checks`:
+//!   Home, search and notifications (H01–H03), Settings (T01–T11), Reports (R01–R09), live
+//!   timing and the TTFB beacon, and the scheduled checks behind them
 //!
 //! Migrations live in `migrations/` and use number ranges per area:
 //! 0001–0099 core and install, 0100–0199 auth and people, 0200–0299 content,
@@ -21,18 +24,30 @@
 //! 0320–0339 structure (`admin::structure`), 0360–0379 MCP and agents, 0400–0419 media and
 //! the job queue, 0420–0439 the inline editor (`admin::editor`), 0440–0459 the People and
 //! Agents screens (`admin::people`, `admin::agents`).
+//! 0500–0539 site building: `taxonomy`, `menus`, `listings`, `theme` (the public theme and the
+//! page frame) and their screens in `admin::sitebuild` (S07–S13).
+//! 0540–0579 home, search, notifications, settings and reports (`checks` and friends).
+//! 0620–0639 import from Drupal (`import`, `admin::import`).
 
 pub mod admin;
 pub mod agents;
 pub mod auth;
+pub mod checks;
 pub mod config;
 pub mod content;
 pub mod db;
+pub mod import;
 pub mod jobs;
+pub mod listings;
 pub mod manifest;
 pub mod mcp;
 pub mod media;
+pub mod menus;
+pub mod notifications;
 pub mod routes;
+pub mod search;
+pub mod taxonomy;
+pub mod theme;
 pub mod timing;
 
 pub use config::Config;
@@ -49,14 +64,19 @@ pub struct AppState {
 pub async fn app(config: Config) -> anyhow::Result<Router> {
     let db = db::connect(&config.database_url).await?;
     db::migrate(&db).await?;
+    theme::forget_stale_pages(&db).await?;
     content::spawn_scheduler(db.clone());
     admin::editor::spawn_sweeper(db.clone());
+    let auth = auth::AuthState::from_env(&config)?;
     jobs::spawn_worker(
         db.clone(),
-        media::handlers(jobs::Handlers::new()),
+        import::handlers(
+            checks::handlers(media::handlers(jobs::Handlers::new()), &config),
+            auth.config.secret_key,
+        ),
         jobs::WorkerConfig::default(),
     );
-    let auth = auth::AuthState::from_env(&config)?;
+    checks::spawn(db.clone());
     let state = AppState {
         db,
         config: std::sync::Arc::new(config),

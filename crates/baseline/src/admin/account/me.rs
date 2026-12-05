@@ -229,6 +229,16 @@ async fn render(
         Ok(v) => v,
         Err(e) => return gate::internal(e.message),
     };
+    // Times read in the site's time zone, named, as C10 does.
+    let zone_name: String = crate::timing::db(
+        sqlx::query_scalar("SELECT time_zone FROM site ORDER BY created_at, id LIMIT 1")
+            .fetch_optional(&state.db),
+    )
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| "UTC".into());
+    let zone_words = crate::admin::content::fmt::tz_words(&zone_name);
     let sessions = match session::list(state, me.id, Some(me.session_id)).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e.message),
@@ -271,10 +281,11 @@ async fn render(
                         .map(|ip| format!("From {ip}. "))
                         .unwrap_or_default();
                 let sub = if s.current {
+                    let at = s.created_at;
                     format!(
-                        "{from}Signed in {}, {} UTC, with {how}.",
-                        super::day(s.created_at),
-                        s.created_at.format("%-I:%M %p")
+                        "{from}Signed in {}, {} {zone_words}, with {how}.",
+                        super::day(at),
+                        crate::admin::content::fmt::clock(at)
                     )
                 } else {
                     format!(

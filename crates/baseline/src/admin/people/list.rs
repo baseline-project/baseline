@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 pub const BASE: &str = "/admin/people";
 const T: &[&str] = &["crates/baseline/templates/admin/people/list.html"];
-const PER_PAGE: i64 = 50;
+/// 25 a page, as C01 and S14: on the phone each person is a block of five lines.
+const PER_PAGE: i64 = 25;
 
 pub fn routes(r: Routes) -> Routes {
     r.add(
@@ -70,6 +71,7 @@ struct ListPage {
     can_invite: bool,
     summary: String,
     pages: Vec<PageLink>,
+    prev_href: String,
     next_href: String,
 }
 
@@ -338,6 +340,11 @@ async fn page(
         can_invite: me.can(permissions::PEOPLE_INVITE),
         summary,
         pages,
+        prev_href: if page_n > 1 {
+            href_page(page_n - 1)
+        } else {
+            String::new()
+        },
         next_href: if page_n < pages_total {
             href_page(page_n + 1)
         } else {

@@ -9,7 +9,7 @@
   {% call ui::btn("Save field", icon = "check") %}
 {% call ui::header_close() %}
 <p style="margin:-8px 0 24px">{% call ui::link(owner_label, owner_href, icon = "arrow-left") %}</p>
-{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors.form()) %}
 <div class="st-cols">
 <div class="st-main">
   {% call ui::fld_inp("label", "Label", value = label_value, error = self.err("label"), autocomplete = "off") %}
@@ -55,6 +55,14 @@
       <p class="help" style="margin:0 0 4px">Leave all unticked to allow any.</p>
       {%- for t in ref_types %}
       {% call ui::check(t.count, t.label, "content_types", value = t.value, checked = t.selected) %}
+      {%- endfor %}
+    </fieldset>
+    {%- else if kind.code == "reference_term" %}
+    <fieldset class="st-radios">
+      <legend>Which taxonomies</legend>
+      <p class="help" style="margin:0 0 4px">Leave all unticked to allow terms from any.</p>
+      {%- for t in ref_vocabularies %}
+      {% call ui::check(t.count, t.label, "vocabularies", value = t.value, checked = t.selected) %}
       {%- endfor %}
     </fieldset>
     {%- endif %}

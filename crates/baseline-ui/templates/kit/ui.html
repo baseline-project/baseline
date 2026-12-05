@@ -390,6 +390,22 @@
 </div>
 {% endmacro %}
 
+{#- The one error pattern: put at the top of the form's page. Each problem links to its field;
+    the field itself shows the triangle, message and red border (fld_* macros, `error = …`). -#}
+{% macro error_summary(errs) %}
+{%- if errs.any() %}
+<div class="err-sum" role="alert" id="error-summary" tabindex="-1">
+  <p class="err-sum-title"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errs.title }}</p>
+  <ul class="err-sum-list">
+    {%- for (field, message) in errs.items.iter() %}
+    <li>{% if field.is_empty() %}{{ message }}{% else %}<a href="#{{ field }}">{{ message }}</a>{% endif %}</li>
+    {%- endfor %}
+  </ul>
+  {%- if !errs.next.is_empty() %}<p class="err-sum-next">{{ errs.next }}{% if !errs.next_href.is_empty() %} <a href="{{ errs.next_href }}">{{ errs.next_label }}</a>{% endif %}</p>{% endif %}
+</div>
+{%- endif %}
+{% endmacro %}
+
 {#- Dialog box: title under a 4px rule, body, actions at the foot. Use inside overlay_open/close
     and render the page behind it with `inert`. -#}
 {% macro dialog_open(id, title) %}

@@ -1,0 +1,25 @@
+{#- H02 Search and commands, as a page (no script, or "Search all content"). -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{% if q.is_empty() %}Search{% else %}Search: {{ q }}{% endif %}{% endblock %}
+{% block main %}
+{% call ui::header("Search", "search") %}
+<form class="sr-form" role="search" method="get" action="/admin/search">
+  {%- if all_content %}<input type="hidden" name="in" value="content">{% endif %}
+  <label class="sr-only" for="sr-q">{% if all_content %}Search all content{% else %}Search content, people, settings and actions{% endif %}</label>
+  <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<input class="inp" id="sr-q" name="q" type="search" value="{{ q }}" placeholder="Search" autocomplete="off"></div>
+  {% call ui::btn("Search") %}
+</form>
+{%- if all_content && !q.is_empty() %}
+<p class="sr-count" role="status">{{ content_total }} “{{ q }}”.</p>
+{%- endif %}
+{%- if q.is_empty() %}
+<p class="hm-none">Type a few words: a page title, a person, a setting, or what you want to do.</p>
+{%- else %}
+{%- if empty %}<p class="hm-none" role="status">Nothing matches “{{ q }}”. Check the spelling, or try fewer words.</p>{% endif %}
+<div class="sr">{{ results|safe }}</div>
+{%- endif %}
+{%- if all_content && !pages.is_empty() && (pages.len() > 1 || !next_href.is_empty()) %}
+{% call ui::pager(range, pages.as_slice(), next_href = next_href, label = "Result pages") %}
+{%- endif %}
+{% endblock %}

@@ -243,6 +243,17 @@ pub fn label_of(perm: &str) -> String {
         .unwrap_or_else(|| perm.to_owned())
 }
 
+/// How far a permission reaches, where it is limited: content changes stay in the departments
+/// set on each person (P02) or agent (P09).
+pub fn limit_of(perm: &str) -> &'static str {
+    match perm {
+        "content.edit" | "content.review" | "content.publish" | "content.delete" => {
+            "Only in their departments"
+        }
+        _ => "",
+    }
+}
+
 /// Whether `perms` (a role's) includes `perm`: exactly, by `area.*`, or by `*`.
 pub fn grants(perms: &[String], perm: &str) -> bool {
     perms.iter().any(|p| {
@@ -359,6 +370,8 @@ pub struct PermLine {
     pub key: &'static str,
     pub label: &'static str,
     pub help: &'static str,
+    /// Where the permission is limited, in words ("In their departments").
+    pub limit: &'static str,
     pub checked: bool,
 }
 
@@ -414,6 +427,7 @@ fn groups(perms: &[String], everything: bool) -> Vec<PermGroup> {
                     key: p.1,
                     label: p.2,
                     help: p.3,
+                    limit: limit_of(p.1),
                     checked: everything || grants(perms, p.1),
                 })
                 .collect(),
@@ -468,14 +482,20 @@ async fn render_role(
         Some(id) => {
             let rows: Vec<(Uuid, String, bool, i64, i64)> = crate::timing::db(
                 sqlx::query_as(
-                    "SELECT p.id, COALESCE(NULLIF(pe.name, ''), pe.email, a.name, '') AS name, p.kind = 'agent',
-                            count(*) FILTER (WHERE p.kind = 'person') OVER (),
-                            count(*) FILTER (WHERE p.kind = 'agent') OVER ()
-                       FROM principal_role pr JOIN principal p ON p.id = pr.principal_id
-                       LEFT JOIN person pe ON pe.id = p.id LEFT JOIN agent a ON a.id = p.id
-                      WHERE pr.role_id = $1
-                      ORDER BY (p.kind = 'agent'), COALESCE(pe.last_sign_in_at, a.updated_at) DESC NULLS LAST
-                      LIMIT 5",
+                    // Up to four people, then up to two agents, so agents always show.
+                    "WITH h AS (
+                       SELECT p.id, COALESCE(NULLIF(pe.name, ''), pe.email, a.name, '') AS name,
+                              p.kind = 'agent' AS agent,
+                              count(*) FILTER (WHERE p.kind = 'person') OVER () AS np,
+                              count(*) FILTER (WHERE p.kind = 'agent') OVER () AS na,
+                              row_number() OVER (PARTITION BY p.kind
+                                  ORDER BY COALESCE(pe.last_sign_in_at, a.updated_at) DESC NULLS LAST) AS k
+                         FROM principal_role pr JOIN principal p ON p.id = pr.principal_id
+                         LEFT JOIN person pe ON pe.id = p.id LEFT JOIN agent a ON a.id = p.id
+                        WHERE pr.role_id = $1)
+                     SELECT id, name, agent, np, na FROM h
+                      WHERE (NOT agent AND k <= 4) OR (agent AND k <= 2)
+                      ORDER BY agent, k",
                 )
                 .bind(id)
                 .fetch_all(&state.db),
@@ -936,6 +956,8 @@ fn action_label(perm: &str, ty: Option<&str>) -> String {
         _ => return label_of(perm),
     };
     match ty {
+        // "Publish a page", not "Publish a Page page".
+        Some(t) if t.eq_ignore_ascii_case("page") => format!("{verb} a page"),
         Some(t) => format!("{verb} {} {t} page", gate::article(t)),
         None => format!("{verb} any content"),
     }

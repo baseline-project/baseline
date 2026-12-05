@@ -308,6 +308,7 @@ struct FieldPage {
     with_time: bool,
     options: String,
     ref_types: Vec<Choice>,
+    ref_vocabularies: Vec<Choice>,
     cardinality: Vec<Choice>,
     default: String,
     default_choices: Vec<Choice>,
@@ -325,12 +326,32 @@ impl FieldPage {
     fn err(&self, key: &str) -> String {
         self.errors.get(key)
     }
+
+    /// After a refused save, every box shows exactly what was typed, even what could not be
+    /// read (a Minimum of "lots"), so the person can see and fix it.
+    fn keep_typed(&mut self, form: &Form) {
+        for (key, slot) in [
+            ("label", &mut self.label_value),
+            ("help", &mut self.help_value),
+            ("min_length", &mut self.min_length),
+            ("max_length", &mut self.max_length),
+            ("min", &mut self.min),
+            ("max", &mut self.max),
+            ("default", &mut self.default),
+            ("options", &mut self.options),
+        ] {
+            if form.has(key) {
+                *slot = form.get(key).to_owned();
+            }
+        }
+    }
 }
 
 struct Ctx {
     shell: Shell,
     def: Def,
     types: Vec<(String, String)>,
+    vocabularies: Vec<(String, String)>,
 }
 
 async fn context(
@@ -357,7 +378,13 @@ async fn context(
             .fetch_all(&mut *c),
     )
     .await?;
-    Ok(Ctx { shell, def, types })
+    let vocabularies = crate::taxonomy::choices(c).await?;
+    Ok(Ctx {
+        shell,
+        def,
+        types,
+        vocabularies,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -426,9 +453,23 @@ fn field_page(
         FieldKind::Reference {
             target: RefTarget::Content,
             content_types,
+            ..
         } => content_types,
         _ => &[],
     };
+    let chosen_vocabularies: &[String] = match &f.kind {
+        FieldKind::Reference {
+            target: RefTarget::Term,
+            vocabularies,
+            ..
+        } => vocabularies,
+        _ => &[],
+    };
+    let ref_vocabularies = ctx
+        .vocabularies
+        .iter()
+        .map(|(m, l)| Choice::new(m, l, &format!("voc-{m}"), chosen_vocabularies.contains(m)))
+        .collect();
     let ref_types = ctx
         .types
         .iter()
@@ -521,6 +562,7 @@ fn field_page(
         },
         options: kinds::options_text(f),
         ref_types,
+        ref_vocabularies,
         cardinality,
         default,
         default_choices,
@@ -630,7 +672,8 @@ async fn create_field(
             let mut c = s.db.acquire().await?;
             let ctx = context(&mut c, of, &ed, &name, "New field").await?;
             let f = refill(&form, &code, f);
-            let page = field_page(of, &name, ctx, &f, true, None, field_errors(&p), None);
+            let mut page = field_page(of, &name, ctx, &f, true, None, field_errors(&p), None);
+            page.keep_typed(&form);
             html(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 crate::timing::render(&page),
@@ -763,7 +806,7 @@ async fn save_field(
             }
             let used = usage(&mut c, &owner, &field).await?;
             let f = refill(&form, code, f);
-            let page = field_page(
+            let mut page = field_page(
                 of,
                 &name,
                 ctx,
@@ -773,6 +816,7 @@ async fn save_field(
                 field_errors(&p),
                 None,
             );
+            page.keep_typed(&form);
             html(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 crate::timing::render(&page),

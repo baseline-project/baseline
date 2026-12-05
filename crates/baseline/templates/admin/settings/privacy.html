@@ -1,0 +1,48 @@
+{#- T11 Settings › Privacy and retention. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block page %}
+<form class="ts-form" method="post" action="/admin/settings/privacy-and-retention">
+  <section class="ts-sec" aria-labelledby="ts-keep">
+    <h3 class="ts-h" id="ts-keep">How long to keep things</h3>
+    <div class="fld"><label class="lbl" for="activity_days"><span class="lbl-text">Activity logs</span><span class="help" id="activity_days-help">System events and errors, and read notifications.</span></label>{% call ui::sel("activity_days", "activity_days", activity.as_slice(), described = "activity_days-help") %}</div>
+    <div class="fld"><label class="lbl" for="audit_days"><span class="lbl-text">Audit log, kept at least</span><span class="help" id="audit_days-help">The record of who did what, people and agents. Never less than 1 year. Baseline keeps every entry at least this long and deletes none: the log is append-only.</span></label>{% call ui::sel("audit_days", "audit_days", audit.as_slice(), described = "audit_days-help") %}</div>
+    <div class="fld"><label class="lbl" for="submissions_days"><span class="lbl-text">Form submissions</span><span class="help" id="submissions_days-help">Answers people sent through forms, when Baseline has forms.</span></label>{% call ui::sel("submissions_days", "submissions_days", submissions.as_slice(), described = "submissions_days-help") %}</div>
+    <div class="fld"><label class="lbl" for="revisions_keep"><span class="lbl-text">Old revisions</span><span class="help" id="revisions_keep-help">Published revisions are always kept.</span></label>{% call ui::sel("revisions_keep", "revisions_keep", revisions.as_slice(), described = "revisions_keep-help") %}</div>
+    <div class="fld"><label class="lbl" for="trash_days"><span class="lbl-text">Trash</span><span class="help" id="trash_days-help">After this, deleted items are gone for good.</span></label>{% call ui::sel("trash_days", "trash_days", trash.as_slice(), described = "trash_days-help") %}</div>
+    <p class="help">Enforced every night at {{ enforced }}.</p>
+    <div class="ts-save">{% call ui::btn("Save") %}</div>
+  </section>
+</form>
+<section class="ts-sec" aria-labelledby="ts-visitors">
+  <h3 class="ts-h" id="ts-visitors">Visitor data</h3>
+  <p>Baseline sets no cookies for visitors. Public pages report how fast they loaded, and each report counts as a visit to that address: no names, IP addresses or other details are kept.</p>
+</section>
+<section class="ts-sec" id="person" aria-labelledby="ts-person">
+  <h3 class="ts-h" id="ts-person">Export or delete a person's data</h3>
+  {%- match confirm_delete %}
+  {%- when Some with (who) %}
+  <div class="box ts-confirm" role="alertdialog" aria-labelledby="ts-confirm-t" aria-describedby="ts-confirm-d">
+    <h4 class="ts-h4" id="ts-confirm-t">Delete the data of {{ who }}?</h4>
+    <p id="ts-confirm-d">Their account is closed, their name and email are removed, and their sign-in methods, sessions and notifications are deleted. Content they wrote stays. The audit log keeps what they did, under their id. This cannot be undone.</p>
+    <form class="nf-btns" method="post" action="/admin/settings/privacy-and-retention/person">
+      <input type="hidden" name="email" value="{{ who }}">
+      {% call ui::btn("Delete their data", icon = "trash-2", danger = true, name = "do", value = "delete-confirmed") %}
+      {% call ui::btn("Cancel", href = "/admin/settings/privacy-and-retention#person", variant = "outline") %}
+    </form>
+  </div>
+  {%- when None %}
+  <form method="post" action="/admin/settings/privacy-and-retention/person" novalidate>
+    <div class="fld">
+      <label class="lbl" for="person-email"><span class="lbl-text">Their email address</span><span class="help" id="person-email-help">Finds everything tied to that address: their account, what they did and what they wrote.</span></label>
+      <div class="inp-wrap">{{ baseline_ui::icon_stroke("mail", 18, "2.4") }}<input class="inp" id="person-email" name="email" type="email" value="{{ email }}" placeholder="name@example.com" aria-describedby="person-email-help{% if !email_error.is_empty() %} person-email-error{% endif %}"{% if !email_error.is_empty() %} aria-invalid="true"{% endif %}></div>
+      {%- if !email_error.is_empty() %}<p class="fld-error" id="person-email-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ email_error }}</p>{% endif %}
+    </div>
+    <div class="nf-btns">
+      {% call ui::sbtn("Export their data", icon = "download", name = "do", value = "export") %}
+      {% call ui::sbtn("Delete their data", icon = "trash-2", danger = true, name = "do", value = "delete") %}
+    </div>
+  </form>
+  {%- endmatch %}
+</section>
+{% endblock %}

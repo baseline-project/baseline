@@ -43,6 +43,7 @@ const SCREENS = [
   ['P01-hover', `${P}`, force('.pp-people tbody tr:first-child a.row-title, .chip:not([aria-current]), .header .btn', ['hover'])],
   ['P01-focus', `${P}`, async (page, cdp) => { await page.focus('#people-q'); await force('#people-q, .pp-people tbody tr:first-child a.row-title', ['focus', 'focus-visible'])(page, cdp); }],
   ['P02', `${P}/${ids.editor1}`],
+  ['P02-focus', `${P}/${ids.editor1}`, async (page, cdp) => { await page.focus('.pp-session .pp-linkbtn'); await force('.pp-session .pp-linkbtn', ['focus', 'focus-visible'])(page, cdp); }],
   ['P03', `${P}/invite`],
   ['P03-hover', `${P}/invite`, force('.pp-actions .btn', ['hover'])],
   ['P03-focus', `${P}/invite`, async (page, cdp) => { await page.focus('#emails'); await force('#emails, .pp-actions .btn:first-child', ['focus', 'focus-visible'])(page, cdp); }],
@@ -57,14 +58,19 @@ const SCREENS = [
   ['P08', `${P}/agents/new`],
   ['P09', `${P}/agents/${ids.agent0}`],
   ['P10', `${P}/waiting-for-approval`],
-  ['P10-open', `${P}/waiting-for-approval?show=${ids.approval0}`, async (page) => { await page.click('.pp-req-open details.actions > summary'); }],
+  // "See changes" is a link: the page comes back with the change open and the menu closed.
+  ['P10-open', `${P}/waiting-for-approval?show=${ids.approval0}`],
+  ['P10-menu', `${P}/waiting-for-approval`, async (page) => { await page.click('.pp-req:nth-child(2) details.actions > summary'); }],
   ['P10-hover', `${P}/waiting-for-approval`, force('details.actions > summary, .chip:not([aria-current])', ['hover'])],
   ['P10-focus', `${P}/waiting-for-approval`, force('details.actions > summary, .pp-req-title a', ['focus', 'focus-visible'])],
   ['P10-error', `${P}/waiting-for-approval?decline=${ids.approval0}`, submit(async () => {}, '.pp-decline button[type=submit]')],
   ['P11', `${P}/audit-log`],
   ['P11-filtered', `${P}/audit-log?who=agents&days=7`],
+  ['P01-page2', `${P}?page=2`],
   ['R07', '/admin/reports/agent-activity'],
   ['consent', `/admin/agents/authorize?request=${ids.consent}`],
+  // The can/cannot list follows the choice without script (CSS :has).
+  ['consent-draft', `/admin/agents/authorize?request=${ids.consent}`, async (page) => { await page.check('#policy-draft'); }],
 ];
 if (process.env.EXTRA) for (const e of process.env.EXTRA.split(',')) SCREENS.push(e.split('='));
 const only = process.env.PAGES ? process.env.PAGES.split(',') : null;
@@ -79,7 +85,7 @@ const CLIPPED = () => {
   const bad = [];
   for (const el of document.querySelectorAll('body *')) {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('.sr-only, [hidden], .pp-default, .band-name')) continue;
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.clipPath.includes('inset(50%)') || el.closest('.sr-only, [hidden], .pp-default, .band-name')) continue;
     if (!el.childNodes.length || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
     const hides = ['hidden', 'clip'].includes(cs.overflowX) || ['hidden', 'clip'].includes(cs.overflowY) || cs.textOverflow === 'ellipsis';
     if (hides && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {

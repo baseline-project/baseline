@@ -785,6 +785,7 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) ->
     )
     .await?;
     tx.commit().await?;
+    crate::theme::media_changed(db, id).await?;
     Ok(after)
 }
 
@@ -883,6 +884,7 @@ pub async fn replace(db: &PgPool, actor: &Actor, id: Uuid, input: ReplaceInput) 
     )
     .await?;
     tx.commit().await?;
+    crate::theme::media_changed(db, id).await?;
     Ok(after)
 }
 
@@ -930,6 +932,7 @@ pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid, confirm: bool) -> Resu
     )
     .await?;
     tx.commit().await?;
+    crate::theme::media_changed(db, id).await?;
     if !shared {
         // After the commit, best effort: a leftover file is harmless (nothing links to it).
         let st = super::store();

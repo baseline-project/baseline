@@ -91,6 +91,13 @@ pub const ROLES: &[(u64, &str, &str, &str, &str)] = &[
         "{content.view,content.review,content.publish,agents.review,people.view,audit.view}",
     ),
     (
+        4,
+        "reader",
+        "Reader",
+        "Can read content and suggest changes. Cannot publish.",
+        "{content.view,content.edit}",
+    ),
+    (
         3,
         "read_only",
         "Read only",
@@ -329,7 +336,9 @@ impl Seeder for People {
             {
                 let id = cx.id("agent", k as u64);
                 sqlx::query(
-                    "INSERT INTO principal (id, kind, created_at) VALUES ($1, 'agent', $2)",
+                    // The editors seeder makes agent 0 too (for content suggestions).
+                    "INSERT INTO principal (id, kind, created_at) VALUES ($1, 'agent', $2)
+                     ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(id)
                 .bind(now - Duration::days(60 - k as i64 * 10))
@@ -338,7 +347,12 @@ impl Seeder for People {
                 sqlx::query(
                     "INSERT INTO agent (id, name, connects_as, description, policy, departments,
                                         content_types, actions_per_hour, created_by, created_at, updated_at)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)",
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+                     ON CONFLICT (id) DO UPDATE SET name = excluded.name, connects_as = excluded.connects_as,
+                        description = excluded.description, policy = excluded.policy,
+                        departments = excluded.departments, content_types = excluded.content_types,
+                        actions_per_hour = excluded.actions_per_hour, created_by = excluded.created_by,
+                        created_at = excluded.created_at, updated_at = excluded.updated_at",
                 )
                 .bind(id)
                 .bind(name)
@@ -352,7 +366,7 @@ impl Seeder for People {
                 .bind(now - Duration::days(60 - k as i64 * 10))
                 .execute(&mut *tx)
                 .await?;
-                sqlx::query("INSERT INTO principal_role (principal_id, role_id, departments) VALUES ($1, $2, $3)")
+                sqlx::query("INSERT INTO principal_role (principal_id, role_id, departments) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
                     .bind(id)
                     .bind(role)
                     .bind(if *role == EDITOR_ROLE_ID { vec!["Services".to_owned()] } else { vec![] })

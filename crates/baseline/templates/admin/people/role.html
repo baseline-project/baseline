@@ -34,8 +34,8 @@
       <legend class="pp-group-title">{{ g.name }}</legend>
       {%- for p in g.perms %}
       <label class="pp-perm" for="{{ p.id }}">
-        <input class="checkbox" type="checkbox" id="{{ p.id }}" name="perm" value="{{ p.key }}"{% if p.checked %} checked{% endif %}{% if !can_change %} disabled{% endif %}{% if !p.help.is_empty() %} aria-describedby="{{ p.id }}-help"{% endif %}>
-        <span class="pp-perm-text"><span>{{ p.label }}</span>{% if !p.help.is_empty() %}<span class="help" id="{{ p.id }}-help">{{ p.help }}</span>{% endif %}</span>
+        <input class="checkbox" type="checkbox" id="{{ p.id }}" name="perm" value="{{ p.key }}"{% if p.checked %} checked{% endif %}{% if !can_change %} disabled{% endif %}{% if !p.help.is_empty() || !p.limit.is_empty() %} aria-describedby="{{ p.id }}-help"{% endif %}>
+        <span class="pp-perm-text"><span>{{ p.label }}</span>{% if !p.help.is_empty() || !p.limit.is_empty() %}<span class="help" id="{{ p.id }}-help">{% if !p.help.is_empty() %}{{ p.help }}{% endif %}{% if !p.help.is_empty() && !p.limit.is_empty() %} {% endif %}{% if !p.limit.is_empty() %}{{ p.limit }}.{% endif %}</span>{% endif %}</span>
       </label>
       {%- endfor %}
     </fieldset>

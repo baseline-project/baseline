@@ -19,7 +19,9 @@
   {% include "admin/account/error.html" %}
   <p class="au-err" role="alert" data-passkey-error hidden><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span data-msg></span></p>
   <form class="au-form" method="post" action="/invite/{{ token }}" data-invite-api="/api/v1/auth/invitations/{{ token }}/accept" data-next="/admin">
-    {% call ui::fld_inp("name", "Your name", value = name, autocomplete = "name", required = true) %}
+{%- let e_name %}{% if error.contains("name") %}{% let e_name = error.as_str() %}{% else %}{% let e_name = "" %}{% endif %}
+{%- let e_pw %}{% if error.contains("assword") %}{% let e_pw = error.as_str() %}{% else %}{% let e_pw = "" %}{% endif %}
+    {% call ui::fld_inp("name", "Your name", value = name, error = e_name, autocomplete = "name", required = true) %}
     <fieldset class="choices">
       <legend>How will you sign in?</legend>
       {%- match inv.sso %}
@@ -34,7 +36,7 @@
     </fieldset>
     {%- if !inv.sso_only %}
     <div class="for-choice for-password au-stack">
-      {% call ui::fld_inp("password", "Password", help = "At least {} characters. You add an authenticator app next."|format(min_len), itype = "password", autocomplete = "new-password") %}
+      {% call ui::fld_inp("password", "Password", help = "At least {} characters. You add an authenticator app next."|format(min_len), itype = "password", error = e_pw, autocomplete = "new-password") %}
     </div>
     {%- endif %}
     {% call ui::btn("Join " ~ site.name, icon = "check", extra = "btn-block") %}

@@ -18,7 +18,6 @@ use axum::{
     routing::{get, post},
 };
 use baseline_ui::{Choice, Crumb, Section, Shell};
-use serde::Deserialize;
 use uuid::Uuid;
 
 pub const BASE: &str = "/admin/people/invite";
@@ -59,12 +58,15 @@ struct InvitePage {
     emails: String,
     roles: Vec<Choice>,
     role_help: String,
-    departments: String,
-    known_departments: Vec<String>,
+    /// Every department to tick: those known on the site, and any typed in.
+    departments: Vec<(String, bool)>,
+    new_department: String,
     note: String,
+    /// (field id, message) for the summary at the top; an empty id has no link.
+    problems: Vec<(String, String)>,
+    problems_title: String,
     error_emails: String,
     error_role: String,
-    error: String,
     send_label: String,
     from: String,
     site: String,
@@ -72,16 +74,50 @@ struct InvitePage {
     days: i64,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Default)]
 pub struct InviteForm {
-    #[serde(default)]
     emails: String,
-    #[serde(default)]
     role: String,
-    #[serde(default)]
-    departments: String,
-    #[serde(default)]
+    /// Ticked departments (`dep`, repeated).
+    departments: Vec<String>,
+    /// "Another department" (`dep_new`), for one the site doesn't know yet.
+    new_department: String,
     note: String,
+}
+
+impl InviteForm {
+    fn from_pairs(pairs: &[(String, String)]) -> InviteForm {
+        let one = |k: &str| {
+            pairs
+                .iter()
+                .find(|(a, _)| a == k)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        InviteForm {
+            emails: one("emails"),
+            role: one("role"),
+            departments: pairs
+                .iter()
+                .filter(|(k, _)| k == "dep")
+                .map(|(_, v)| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .collect(),
+            new_department: one("dep_new").trim().to_owned(),
+            note: one("note"),
+        }
+    }
+
+    /// Ticked and typed departments, without repeats.
+    fn all_departments(&self) -> Vec<String> {
+        let mut out = self.departments.clone();
+        for d in split_list(&self.new_department) {
+            if !out.iter().any(|x| x.eq_ignore_ascii_case(&d)) {
+                out.push(d);
+            }
+        }
+        out
+    }
 }
 
 /// Addresses from a pasted list: commas, semicolons, spaces or new lines between them,
@@ -148,7 +184,7 @@ async fn givable_roles(
         .collect())
 }
 
-async fn known_departments(state: &AppState) -> Vec<String> {
+pub(crate) async fn known_departments(state: &AppState) -> Vec<String> {
     crate::timing::db(
         sqlx::query_scalar(
             "SELECT DISTINCT d FROM (SELECT unnest(departments) AS d FROM principal_role
@@ -198,8 +234,34 @@ async fn render(
         .or_else(|| roles.iter().find(|r| r.name.eq_ignore_ascii_case("editor")))
         .or(roles.first());
     let sel_id = selected.map(|r| r.id.to_string()).unwrap_or_default();
-    let deps = split_list(&f.departments);
-    let count = split_emails(&f.emails).len().max(1);
+    let deps = f.all_departments();
+    // Only addresses that look like addresses count towards the button.
+    let count = split_emails(&f.emails)
+        .iter()
+        .filter(|e| looks_like_email(e))
+        .count()
+        .max(1);
+    let mut problems: Vec<(String, String)> = Vec::new();
+    if !errors.0.is_empty() {
+        problems.push(("emails".into(), errors.0.clone()));
+    }
+    if !errors.1.is_empty() {
+        problems.push(("role".into(), errors.1.clone()));
+    }
+    if !errors.2.is_empty() {
+        problems.push((String::new(), errors.2.clone()));
+    }
+    let problems_title = match problems.len() {
+        0 => String::new(),
+        1 => "Nothing was sent. Fix this:".to_owned(),
+        n => format!("Nothing was sent. Fix these {n} problems:"),
+    };
+    let mut known = known_departments(state).await;
+    for d in &deps {
+        if !known.iter().any(|k| k.eq_ignore_ascii_case(d)) {
+            known.push(d.clone());
+        }
+    }
     let from = if me.name.is_empty() {
         "An administrator".to_owned()
     } else {
@@ -225,12 +287,19 @@ async fn render(
             &deps,
         ),
         emails: f.emails,
-        departments: deps.join(", "),
-        known_departments: known_departments(state).await,
+        departments: known
+            .into_iter()
+            .map(|k| {
+                let on = deps.iter().any(|d| d.eq_ignore_ascii_case(&k));
+                (k, on)
+            })
+            .collect(),
+        new_department: String::new(),
         note: f.note,
+        problems,
+        problems_title,
         error_emails: errors.0,
         error_role: errors.1,
-        error: errors.2,
         send_label: if count > 1 {
             format!("Send {count} invitations")
         } else {
@@ -261,8 +330,9 @@ async fn send(
     State(state): State<AppState>,
     headers: HeaderMap,
     SignedIn(me): SignedIn,
-    Form(f): Form<InviteForm>,
+    Form(pairs): Form<Vec<(String, String)>>,
 ) -> Response {
+    let f = InviteForm::from_pairs(&pairs);
     if let Err(r) = gate::same_origin(&headers, &state) {
         return r;
     }
@@ -309,7 +379,7 @@ async fn send(
     }
     let roles = vec![RoleGrantInput {
         role_id: role.unwrap_or_default(),
-        departments: split_list(&f.departments),
+        departments: f.all_departments(),
     }];
     let note = Some(f.note.trim().to_owned()).filter(|n| !n.is_empty());
     let mut failed: Vec<(String, String)> = Vec::new();

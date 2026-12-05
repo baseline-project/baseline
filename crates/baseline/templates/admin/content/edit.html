@@ -4,6 +4,7 @@
 {% block title %}Edit {{ title.value }}{% endblock %}
 {% block main %}
 <h1 class="sr-only">Edit {% if title.value.is_empty() %}an untitled item{% else %}{{ title.value }}{% endif %}</h1>
+{% call ui::error_summary(errors) %}
 {%- if problems > 0 %}
 <section class="a11y-strip" aria-labelledby="a11y-strip-h">
   <h2 class="a11y-count" id="a11y-strip-h"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ problems }} accessibility {% if problems == 1 %}problem{% else %}problems{% endif %} on this page</h2>
@@ -56,12 +57,9 @@
 
   <form class="ed-form" id="edit" method="post" action="{{ action }}" novalidate>
     <input type="hidden" name="base" value="{{ base }}">
-    {%- if !form_error.is_empty() %}
-    <div class="ed-notice">{% call ui::alert(form_error, kind = "failed", live = true) %}</div>
-    {%- endif %}
     <div class="ed-title">
       <label class="lbl" for="{{ title.id }}"><span class="lbl-text">Title</span>{% if !title.help.is_empty() %}<span class="help" id="{{ title.id }}-help">{{ title.help }}</span>{% endif %}</label>
-      <textarea class="ed-title-inp" id="{{ title.id }}" name="{{ title.name }}" rows="{{ title_rows }}"{% if !title.described.is_empty() %} aria-describedby="{{ title.described }}"{% endif %}{% if !title.error.is_empty() %} aria-invalid="true"{% endif %}>{{ title.value }}</textarea>
+      <textarea class="ed-title-inp" id="{{ title.id }}" name="{{ title.name }}" rows="{{ title_rows }}" placeholder="Add a title"{% if !title.described.is_empty() %} aria-describedby="{{ title.described }}"{% endif %}{% if !title.error.is_empty() %} aria-invalid="true"{% endif %}>{{ title.value }}</textarea>
       {% call fx::error(title) %}
     </div>
     {%- for f in fields %}{% call fx::field(f) %}{% endfor %}

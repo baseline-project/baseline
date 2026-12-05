@@ -7,7 +7,7 @@
 <div class="st">
 {% call ui::header("Page settings", "settings") %}
 {%- if !notice.is_empty() %}<div class="ed-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>{% endif %}
-{%- if !form_error.is_empty() %}<div class="ed-notice">{% call ui::alert(form_error, kind = "failed", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors) %}
 <form class="st-form" id="settings" method="post" action="{{ action }}" novalidate>
   <input type="hidden" name="base" value="{{ base }}">
   <section class="panel" aria-labelledby="st-addr">

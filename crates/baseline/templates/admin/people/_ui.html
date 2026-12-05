@@ -4,7 +4,7 @@
 {#- A person's initials, or the bot mark for an agent, in a black circle. Decorative: the name
     is always written beside it. size: "s" (32px) or "m" (40px). -#}
 {% macro avatar(initials, agent, size = "m") %}
-<span class="pp-av pp-av-{{ size }}" aria-hidden="true">{% if agent %}{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}{% else %}{{ initials }}{% endif %}</span>
+<span class="pp-av pp-av-{{ size }}" aria-hidden="true">{% if agent %}{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}{% else if initials.is_empty() %}{{ baseline_ui::icon_stroke("user", 20, "2.2") }}{% else %}{{ initials }}{% endif %}</span>
 {%- endmacro %}
 
 {#- Name with its avatar; agents get "(agent)" for screen readers. -#}
@@ -20,13 +20,13 @@
 {%- endmacro %}
 
 {#- Previous / Next for cursor pages, with the range ("26–50"). -#}
-{% macro cursor_pager(range, prev_href, next_href, label = "Pages") %}
+{% macro cursor_pager(range, prev_href, next_href, label = "Pages", prev_label = "Previous") %}
 {%- if !prev_href.is_empty() || !next_href.is_empty() || !range.is_empty() %}
 <nav class="pager" aria-label="{{ label }}">
   <span class="pager-count">{% if !range.is_empty() %}Showing {{ range }}{% endif %}</span>
   <ol>
     {%- if !prev_href.is_empty() %}
-    <li><a class="pg pg-next" href="{{ prev_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Previous</a></li>
+    <li><a class="pg pg-next" href="{{ prev_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}{{ prev_label }}</a></li>
     {%- endif %}
     {%- if !next_href.is_empty() %}
     <li><a class="pg pg-next" href="{{ next_href }}">Next{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a></li>
@@ -44,4 +44,39 @@
   <button class="pp-copy-btn" type="button" data-kit-copy="{{ id }}">{{ baseline_ui::icon_stroke("copy", 18, "2.2") }}<span class="pp-copy-word">Copy</span><span class="sr-only"> {{ label }}</span></button>
   <span class="sr-only" id="{{ id }}-live" aria-live="polite"></span>
 </div>
+{%- endmacro %}
+
+{#- The error summary at the top of a form: each problem links to its field, where the message
+    is repeated with the triangle and red border. Same markup and classes as the kit's coming
+    `ui::error_summary` (CHECK-wave2b), so it can switch over without a visible change. -#}
+{% macro error_summary(title, problems) %}
+{%- if !problems.is_empty() %}
+<div class="err-sum" role="alert" id="error-summary" tabindex="-1">
+  <p class="err-sum-title"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ title }}</p>
+  <ul class="err-sum-list">
+    {%- for (field, message) in problems.iter() %}
+    <li>{% if field.is_empty() %}{{ message }}{% else %}<a href="#{{ field }}">{{ message }}</a>{% endif %}</li>
+    {%- endfor %}
+  </ul>
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{#- Numbered pages with Previous and Next, and the range ("26–50 of 51 people"). `pages` is a
+    slice of baseline_ui::PageLink. -#}
+{% macro num_pager(summary, pages, prev_href, next_href, label = "Pages") %}
+<nav class="pager pp-pager" aria-label="{{ label }}">
+  <span class="pager-count">{{ summary }}</span>
+  <ol>
+    {%- if !prev_href.is_empty() %}
+    <li><a class="pg pg-next" href="{{ prev_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Previous</a></li>
+    {%- endif %}
+    {%- for p in pages %}
+    <li{% if p.wide_only %} class="pg-wide"{% endif %}><a class="pg" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}><span class="sr-only">Page </span>{{ p.number }}</a></li>
+    {%- endfor %}
+    {%- if !next_href.is_empty() %}
+    <li><a class="pg pg-next" href="{{ next_href }}">Next{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a></li>
+    {%- endif %}
+  </ol>
+</nav>
 {%- endmacro %}

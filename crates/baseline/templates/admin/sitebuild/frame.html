@@ -1,0 +1,121 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Page frame{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+{% call ui::header_open("Page frame", "network") %}
+  {% call ui::btn("Cancel", href = "/admin/structure", variant = "outline") %}
+  {% call ui::btn("Save frame", icon = "check", form = "frame-order") %}
+{% call ui::header_close() %}
+{%- if saved %}<div class="sb-saved">{% call ui::alert("Saved. Every page using this template is up to date.", kind = "saved", live = true) %}</div>{% endif %}
+{%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+<form class="sb-pickframe" method="get" action="/admin/structure/page-frame" style="margin-bottom:40px">
+  <input type="hidden" name="region" value="{{ region }}">
+  {% call ui::fld_sel("frame", "Template", frames, help = "Pick a region to change what it holds.") %}
+  {% call ui::sbtn("Show") %}
+</form>
+<div class="sb-cols frame">
+<section aria-labelledby="around-h">
+  <h2 class="sb-h2" id="around-h" style="margin-bottom:16px">Around every page</h2>
+  <ul class="sb-regions" aria-label="Regions">
+    {%- for r in regions %}
+    {%- if r.key == "side" %}
+    <li class="sb-mainside">
+      <span class="sb-region tall fixed"><span class="sb-region-top"><b>Main</b></span><span>{{ main_box }}</span></span>
+      <a class="sb-region tall" href="{{ r.href }}"{% if r.current %} aria-current="true"{% endif %}><span class="sb-region-top"><b>{{ r.label }}</b>{% if r.current %}<span class="sb-editing">Editing</span>{% endif %}</span><span>{{ r.sub }}</span></a>
+    </li>
+    {%- else %}
+    <li><a class="sb-region" href="{{ r.href }}"{% if r.current %} aria-current="true"{% endif %}><span class="sb-region-top"><b>{{ r.label }}</b>{% if r.current %}<span class="sb-editing">Editing</span>{% endif %}</span><span>{{ r.sub }}</span></a></li>
+    {%- endif %}
+    {%- endfor %}
+  </ul>
+</section>
+<section class="sb-region-head" id="region" aria-labelledby="region-h">
+  <h2 class="sb-h2" id="region-h">{{ region_label }}</h2>
+  <p>{{ region_help }}</p>
+  <form method="post" action="/admin/structure/page-frame/{{ frame }}" id="frame-order">
+    <input type="hidden" name="region" value="{{ region }}">
+  </form>
+  {%- for r in rows %}
+  <form method="post" action="/admin/structure/page-frame/blocks/{{ r.id }}/delete" id="del-{{ r.id }}"></form>
+  {%- if r.editing %}<form method="post" action="/admin/structure/page-frame/blocks/{{ r.id }}" id="edit-{{ r.id }}" novalidate></form>{% endif %}
+  {%- endfor %}
+  {%- if rows.is_empty() %}
+  <p class="sb-empty" style="border-top:1px solid var(--color-black);padding-top:12px">Nothing here yet. Use Add section to put a menu, some text or a listing here.</p>
+  {%- else %}
+  <ul class="sb-tree" style="border-top:1px solid var(--color-black)" aria-label="Blocks in the {{ region_label|lower }}">
+    {%- for r in rows %}
+    {%- if r.editing %}
+    <li class="sb-edit" id="b-{{ r.id }}">
+      <div class="sb-edit-form">
+        <div class="fld"><label class="lbl" for="heading-{{ r.id }}"><span class="lbl-text">Heading</span>{% if r.kind == "menu" %}<span class="help" id="heading-{{ r.id }}-help">Leave empty to use the menu's name.</span>{% endif %}</label>
+          <input class="inp" id="heading-{{ r.id }}" name="heading" form="edit-{{ r.id }}" value="{{ r.heading }}" autocomplete="off"{% if r.kind == "menu" %} aria-describedby="heading-{{ r.id }}-help"{% endif %}></div>
+        {%- if r.kind == "menu" %}
+        <div class="fld"><label class="lbl" for="menu-{{ r.id }}"><span class="lbl-text">Menu</span></label>
+          <select class="sel" id="menu-{{ r.id }}" name="menu" form="edit-{{ r.id }}">{% for o in r.menus %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
+        {%- else if r.kind == "listing" %}
+        <div class="fld"><label class="lbl" for="listing-{{ r.id }}"><span class="lbl-text">Listing</span></label>
+          <select class="sel" id="listing-{{ r.id }}" name="listing" form="edit-{{ r.id }}">{% for o in r.listings %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
+        {%- else %}
+        <div class="fld"><label class="lbl" for="body-{{ r.id }}"><span class="lbl-text">Text</span><span class="help" id="body-{{ r.id }}-help">{{ text_help }}</span></label>
+          <textarea class="area" id="body-{{ r.id }}" name="body" form="edit-{{ r.id }}" rows="{{ r.body.lines().count().max(4) + 2 }}" aria-describedby="body-{{ r.id }}-help">{{ r.body }}</textarea>
+          {%- if !errors.get("body").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get("body") }}</p>{% endif %}</div>
+        {%- endif %}
+        <div class="fld"><label class="lbl" for="position-{{ r.id }}"><span class="lbl-text">Position</span></label>
+          <select class="sel" id="position-{{ r.id }}" name="position" form="edit-{{ r.id }}" style="max-width:120px">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
+        <div class="sb-edit-actions">
+          <button class="btn btn-s btn-outline" type="submit" form="edit-{{ r.id }}">{{ baseline_ui::icon_stroke("check", 18, "2.4") }}<span class="btn-label">Save</span></button>
+          {% call ui::link("Cancel", here ~ "#b-" ~ r.id) %}
+        </div>
+      </div>
+    </li>
+    {%- else %}
+    <li class="sb-block-row" id="b-{{ r.id }}">
+      <input type="hidden" name="block" value="{{ r.id }}" form="frame-order">
+      <select class="sel sb-pos" name="block_pos" form="frame-order" aria-label="Position of {{ r.title }}">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+      <span><span class="sb-block-title">{{ r.title }}</span><span class="sb-block-sub">{{ r.sub }}</span></span>
+      <span class="sb-row-acts">
+      <details class="actions dd" data-dd>
+        <summary>Actions<span class="sr-only"> for {{ r.title }}</span><span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 16, "2.6") }}</span></summary>
+        <ul class="menu-box menu-box-end">
+          <li><a class="menu-row" href="{{ r.edit_href }}">{{ baseline_ui::icon_stroke("pencil", 18, "2.2") }}<span class="menu-row-label">Edit</span></a></li>
+          <li><button class="menu-row danger" type="submit" form="del-{{ r.id }}">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span class="menu-row-label">Remove</span></button></li>
+        </ul>
+      </details>
+      </span>
+    </li>
+    {%- endif %}
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if !adding.is_empty() %}
+  <form class="sb-edit" style="padding:16px;margin-top:16px;display:grid;gap:12px" method="post" action="/admin/structure/page-frame/{{ frame }}/blocks" id="add-block" novalidate>
+    <input type="hidden" name="region" value="{{ region }}">
+    <input type="hidden" name="kind" value="{{ adding }}">
+    <h3 style="margin:0;font-size:var(--text-lg)">New {% if adding == "menu" %}menu{% else if adding == "listing" %}listing{% else %}text{% endif %} in the {{ region_label|lower }}</h3>
+    {% call ui::fld_inp("heading", "Heading", value = add_heading, error = errors.get("heading"), autocomplete = "off") %}
+    {%- if adding == "menu" %}
+    {% call ui::fld_sel("menu", "Menu", add_menus, error = errors.get("menu")) %}
+    {%- else if adding == "listing" %}
+    {% call ui::fld_sel("listing", "Listing", add_listings, error = errors.get("listing")) %}
+    {%- else %}
+    {% call ui::fld_area("body", "Text", value = add_body, help = text_help, error = errors.get("body"), rows = 6) %}
+    {%- endif %}
+    <div class="sb-edit-actions">
+      {% call ui::sbtn("Add", icon = "plus") %}
+      {% call ui::link("Cancel", here ~ "#region") %}
+    </div>
+  </form>
+  {%- else %}
+  <details class="sb-adddd dd" data-dd style="margin-top:16px">
+    <summary class="btn btn-outline">{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span class="btn-label">Add section<span class="sr-only"> to the {{ region_label|lower }}</span></span></summary>
+    <ul class="menu-box">
+      <li><a class="menu-row" href="{{ here }}&add=menu#region">{{ baseline_ui::icon_stroke("menu", 20, "2") }}<span class="menu-row-label">Menu</span></a></li>
+      <li><a class="menu-row" href="{{ here }}&add=text#region">{{ baseline_ui::icon_stroke("type", 20, "2") }}<span class="menu-row-label">Text</span></a></li>
+      <li><a class="menu-row" href="{{ here }}&add=listing#region">{{ baseline_ui::icon_stroke("layout-list", 20, "2") }}<span class="menu-row-label">Listing</span></a></li>
+    </ul>
+  </details>
+  {%- endif %}
+</section>
+</div>
+{% endblock %}

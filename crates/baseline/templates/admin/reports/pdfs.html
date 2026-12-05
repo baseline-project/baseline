@@ -1,0 +1,35 @@
+{#- R08 Inaccessible PDFs. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Inaccessible PDFs{% endblock %}
+{% block main %}
+{% call ui::header_open("Inaccessible PDFs", "chart-column") %}
+{% call ui::btn("Export list", icon = "download", href = "/admin/reports/inaccessible-pdfs.csv", variant = "outline") %}
+{%- if can_check %}<form method="post" action="/admin/reports/inaccessible-pdfs/check">{% call ui::btn("Check PDFs now", icon = "refresh-cw", variant = "outline") %}</form>{% endif %}
+{% call ui::header_close() %}
+{%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
+<p class="rp-lead"><strong>{{ crate::admin::content::fmt::num(failing.clone()) }} of {{ crate::admin::content::fmt::num(total.clone()) }} PDFs cannot be used by everyone.</strong> {% if busy_pages > 0 %}{{ busy_pages }} of them sit on pages with more than 100 visits a month. {% endif %}Most visited first.</p>
+{% call ui::chips(chips.as_slice(), label = "Show") %}
+{%- if rows.is_empty() %}
+<p class="hm-none">No PDFs here. Every checked PDF can be read, followed and filled in.</p>
+{%- else %}
+<table class="tbl rd-tbl">
+  <caption class="sr-only">Inaccessible PDFs, most visited first</caption>
+  <thead><tr><th scope="col">File</th><th scope="col">What is wrong</th><th scope="col">Result</th><th scope="col">Used on</th><th scope="col">Visits, 30 days</th><th scope="col" class="cell-act"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>
+    {%- for r in rows %}
+    <tr>
+      <td class="cell-main"><a href="{{ r.file_href }}">{{ r.file }}</a><span class="row-sub">{{ r.sub }}</span></td>
+      <td class="cell-block">{{ r.what }}</td>
+      <td>{% if r.severe %}{% call ui::status("failed", label = r.result) %}{% else %}{% call ui::status("warning", label = r.result) %}{% endif %}</td>
+      <td class="cell-block">{% if r.used_href.is_empty() %}<span class="cell-muted">Not used on a page</span>{% else %}<a href="{{ r.used_href }}">{{ r.used_on }}</a>{% endif %}</td>
+      <td><span class="hide-d">Visits, 30 days: </span>{{ r.visits }}</td>
+      <td class="cell-act">{% call ui::actions(r.actions.as_slice(), row = r.file) %}</td>
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- if paging.pages.len() > 1 %}{% call ui::pager(paging.range, paging.pages.as_slice(), next_href = paging.next_href, label = "PDF pages", prev_href = paging.prev_href) %}{% endif %}
+{%- endif %}
+<p class="rp-foot">PDFs are checked when they are uploaded and again every night. The check reads each file's structure: it cannot judge reading order, alt text wording or contrast.</p>
+{% endblock %}

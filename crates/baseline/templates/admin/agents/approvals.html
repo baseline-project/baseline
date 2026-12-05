@@ -4,11 +4,11 @@
 {%- import "admin/people/_ui.html" as pp -%}
 {% block title %}{% for r in requests %}{% if !r.decline_error.is_empty() %}Fix: {% endif %}{% endfor %}Waiting for approval{% endblock %}
 {% block main %}
-{% call ui::header("Waiting for approval", "users") %}
+{% call ui::header("Waiting for approval", "bot") %}
 {% call pp::notice(notice) %}
 {% call pp::notice(error, kind = "failed") %}
 {%- if !requests.is_empty() || filtered %}
-{% call ui::chips(chips, label = "Show requests") %}
+<div class="pp-chips pp-chips-gap">{% call ui::chips(chips, label = "Show requests") %}</div>
 {%- endif %}
 {%- if requests.is_empty() %}
 <div class="pp-empty">
@@ -23,7 +23,7 @@
     <div class="pp-req-head">
       {% call pp::avatar("", true) %}
       <div class="pp-req-text">
-        <p class="pp-req-title"><a class="pp-who-name" href="{{ r.agent_href }}">{{ r.agent }}</a><span class="sr-only"> (agent)</span> {{ r.verb }} {% if r.target_href.is_empty() %}<strong>{{ r.target }}</strong>{% else %}<a href="{{ r.target_href }}">{{ r.target }}</a>{% endif %}</p>
+        <h2 class="pp-req-title"><a class="pp-who-name" href="{{ r.agent_href }}">{{ r.agent }}</a><span class="sr-only"> (agent)</span> {{ r.verb }} {% if r.target_href.is_empty() %}<strong>{{ r.target }}</strong>{% else %}<a href="{{ r.target_href }}">{{ r.target }}</a>{% endif %}</h2>
         <p class="pp-sub">{{ r.summary }}{% if !r.when.is_empty() %} · {{ r.when }}{% endif %}</p>
         {%- if !r.note.is_empty() %}<p class="pp-req-note">{{ r.note }}</p>{% endif %}
       </div>

@@ -27,10 +27,12 @@ pub mod content;
 pub mod copy;
 pub mod editors;
 pub mod media;
+pub mod ops;
 pub mod pending;
 pub mod people;
 pub mod rng;
 pub mod site;
+pub mod sitebuild;
 
 use crate::args::Args;
 pub use copy::CopyWriter;
@@ -88,6 +90,8 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
         Box::new(content::Content),
         Box::new(media::Media),
         Box::new(activity::Activity),
+        Box::new(ops::Ops),
+        Box::new(sitebuild::SiteBuild),
     ]
 }
 

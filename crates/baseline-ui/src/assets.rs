@@ -60,6 +60,12 @@ const OTHER: &[Source] = &[
         bytes: include_bytes!("../assets/editor.js"),
         content_type: "text/javascript; charset=utf-8",
     },
+    // The ⌘K search overlay (H02), on every admin page; the band's search works without it.
+    Source {
+        name: "search.js",
+        bytes: include_bytes!("../assets/search.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
     Source {
         name: "media.js",
         bytes: include_bytes!("../assets/media.js"),

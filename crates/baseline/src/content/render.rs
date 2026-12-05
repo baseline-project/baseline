@@ -117,29 +117,23 @@ pub async fn item_changed(
     item_id: Uuid,
     type_name: &str,
 ) -> Result<Purge> {
-    let purge = invalidate(
+    let mut purge = invalidate(
         conn,
         Some(site_id),
-        &[format!("item:{item_id}"), format!("listing:{type_name}")],
+        &[
+            format!("item:{item_id}"),
+            format!("listing:{type_name}"),
+            "listing:*".to_owned(),
+        ],
     )
     .await?;
+    purge.extend(crate::theme::item_changed(conn, site_id, item_id).await?);
     render_item(conn, item_id).await?;
     Ok(purge)
 }
 
 // ---------------------------------------------------------------------------------------------
 // Rendering
-
-#[derive(askama::Template)]
-#[template(path = "content/page.html")]
-struct PageTemplate<'a> {
-    lang: &'a str,
-    site_name: &'a str,
-    title: &'a str,
-    description: &'a str,
-    path: &'a str,
-    body: &'a str,
-}
 
 /// A stored page.
 #[derive(Debug)]
@@ -160,15 +154,37 @@ struct LiveRow {
     field_values: Value,
     sections: Value,
     site_name: String,
+    origin: String,
 }
 
 /// Renders the published revision of an item and stores it. Returns `None` (and stores
 /// nothing) when the item has nothing visitors can see.
 pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Option<Rendered>> {
+    render_item_inner(conn, item_id, true).await
+}
+
+/// A later page of a page's listings (`?page=2`): drawn on request, never stored, so the store
+/// keeps one copy per address.
+pub async fn render_item_page(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    page: u32,
+) -> Result<Option<Rendered>> {
+    crate::theme::LISTING_PAGE
+        .scope(page, render_item_inner(conn, item_id, false))
+        .await
+}
+
+async fn render_item_inner(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    store: bool,
+) -> Result<Option<Rendered>> {
     let row: Option<LiveRow> = timing::db(
         sqlx::query_as(
             "SELECT i.site_id, i.type AS type_name, i.path, r.id AS revision_id, r.title,
-                    r.field_values, r.sections, s.name AS site_name
+                    r.field_values, r.sections, s.name AS site_name,
+                    s.origin
                FROM content_item i
                JOIN content_revision r ON r.id = i.published_revision_id
                JOIN site s ON s.id = i.site_id
@@ -232,6 +248,16 @@ pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Optio
         .fields
         .iter()
         .filter(|f| f.name != "title" && f.name != "summary")
+        // Terms are for finding pages (listings); there are no term pages to link them to.
+        .filter(|f| {
+            !matches!(
+                f.kind,
+                FieldKind::Reference {
+                    target: RefTarget::Term,
+                    ..
+                }
+            )
+        })
         .filter(|f| values.get(&f.name).is_some_and(|v| !v.is_null()))
         .collect();
     let mut dl = String::new();
@@ -247,27 +273,36 @@ pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Optio
         ));
     }
 
-    let description = super::html::check(summary)
-        .map(|c| c.text.split_whitespace().collect::<Vec<_>>().join(" "))
+    let summary_text = super::html::check(summary)
+        .map(|c| c.text)
         .unwrap_or_default();
-    let html = timing::render(&PageTemplate {
-        lang: "en",
-        site_name: &row.site_name,
-        title: &row.title,
-        description: &description,
-        path: &row.path,
-        body: &body,
-    })
-    .map_err(|e| {
-        tracing::error!(error = %e, "content: template failed");
-        Problem::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "render",
-            "The page could not be rendered",
-        )
-    })?;
+    let description = crate::theme::description(&summary_text, &body, &row.title);
+    let html = crate::theme::render_page(
+        conn,
+        &crate::theme::PageParts {
+            site_id: row.site_id,
+            site_name: &row.site_name,
+            origin: &row.origin,
+            lang: "en",
+            type_name: &row.type_name,
+            title: &row.title,
+            description: &description,
+            path: &row.path,
+            body: &body,
+        },
+        &mut deps,
+    )
+    .await?;
     let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
     let deps: Vec<String> = deps.into_iter().collect();
+    if !store {
+        return Ok(Some(Rendered {
+            path: row.path,
+            html,
+            etag,
+            dependencies: deps,
+        }));
+    }
     timing::db(
         sqlx::query("DELETE FROM rendered_page WHERE item_id = $1 AND path <> $2")
             .bind(item_id)
@@ -324,7 +359,7 @@ fn link_html(v: &Value) -> String {
 }
 
 fn heading(id: Uuid, text: &str) -> (String, String) {
-    let hid = format!("s-{}", &id.simple().to_string()[..12]);
+    let hid = format!("s-{}", &id.simple().to_string()[20..]);
     (
         format!(" aria-labelledby=\"{hid}\""),
         format!("<h2 id=\"{hid}\">{}</h2>\n", escape(text)),
@@ -361,44 +396,7 @@ pub async fn render_section(
             format!("<section class=\"steps\"{labelled}>\n{h2}<ol>\n{items}</ol>\n</section>\n")
         }
         "image" => {
-            let caption = str_of(v, "caption");
-            let id = v
-                .get("image")
-                .and_then(Value::as_str)
-                .and_then(|s| Uuid::parse_str(s).ok());
-            let media: Option<crate::media::Media> = match id {
-                Some(id) => {
-                    deps.insert(format!("media:{id}"));
-                    timing::db(
-                        sqlx::query_as(&format!(
-                            "SELECT {} FROM media WHERE id = $1",
-                            crate::media::COLUMNS
-                        ))
-                        .bind(id)
-                        .fetch_optional(&mut *conn),
-                    )
-                    .await?
-                }
-                None => None,
-            };
-            let figcaption = if caption.is_empty() {
-                String::new()
-            } else {
-                format!("<figcaption>{}</figcaption>", escape(caption))
-            };
-            match media {
-                Some(m) => format!(
-                    "<figure class=\"image\" data-media-id=\"{}\">{}{figcaption}</figure>\n",
-                    m.id,
-                    crate::media::html::picture(
-                        &m,
-                        &crate::media::html::Pic::new("(min-width: 44rem) 44rem, 100vw")
-                    )
-                ),
-                // No file (not chosen, or deleted): the caption alone, or nothing.
-                None if caption.is_empty() => "<!-- image -->\n".to_string(),
-                None => format!("<figure class=\"image\">{figcaption}</figure>\n"),
-            }
+            crate::theme::image_html(conn, str_of(v, "image"), str_of(v, "caption"), deps).await?
         }
         "callout" => {
             let tone = str_of(v, "tone");
@@ -450,6 +448,20 @@ pub async fn render_section(
             lines.push_str("</ul>\n");
             format!("<section class=\"contact\"{labelled}>\n{h2}{lines}</section>\n")
         }
+        "listing" if !str_of(v, "listing").is_empty() => {
+            let hid = format!("s-{}", &s.id.simple().to_string()[20..]);
+            // The listing's own "how many" applies; the section's is for type-only listings.
+            crate::listings::public_html(
+                conn,
+                site_id,
+                str_of(v, "listing"),
+                head,
+                &hid,
+                None,
+                deps,
+            )
+            .await?
+        }
         "listing" => {
             let type_name = str_of(v, "content_type");
             let limit = v
@@ -479,13 +491,13 @@ pub async fn render_section(
                     .iter()
                     .map(|(path, title)| {
                         format!(
-                            "<li><a href=\"{}\">{}</a></li>\n",
+                            "<li><p class=\"listing-title\"><a href=\"{}\">{}</a></p></li>\n",
                             escape(path),
                             escape(title)
                         )
                     })
                     .collect();
-                format!("<ul>\n{li}</ul>\n")
+                format!("<ul class=\"listing-items\">\n{li}</ul>\n")
             };
             format!("<section class=\"listing\"{labelled}>\n{h2}{list}</section>\n")
         }
@@ -597,8 +609,20 @@ async fn render_one(
             row.map(|(path, title)| format!("<a href=\"{}\">{}</a>", escape(&path), escape(&title)))
                 .unwrap_or_default()
         }
-        // TODO(taxonomy, media): render once those tables exist.
-        FieldKind::Reference { .. } | FieldKind::Media => String::new(),
+        FieldKind::Reference {
+            target: RefTarget::Term,
+            ..
+        } => crate::theme::term_html(conn, v.as_str().unwrap_or(""), deps).await?,
+        FieldKind::Reference {
+            target: RefTarget::Media,
+            ..
+        }
+        | FieldKind::Media => match v.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+            Some(id) => {
+                crate::theme::picture(conn, id, "(min-width: 48rem) 22rem, 50vw", deps).await?
+            }
+            None => String::new(),
+        },
     })
 }
 
@@ -624,9 +648,12 @@ fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
     if let Ok(v) = HeaderValue::from_str(etag) {
         h.insert(header::ETAG, v);
     }
+    // Settings › Speed and cache, once saved; until then, revalidate every time.
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=0, must-revalidate"),
+        crate::admin::settings::runtime::page_cache_control().unwrap_or(HeaderValue::from_static(
+            "public, max-age=0, must-revalidate",
+        )),
     );
     res
 }
@@ -667,7 +694,21 @@ pub async fn serve(
     if method != Method::GET && method != Method::HEAD {
         return not_found();
     }
-    match serve_inner(&state, uri.path(), &headers).await {
+    // `?page=N` (N ≥ 2): a later page of the page's listings.
+    let page: u32 = uri
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("page="))
+        .and_then(|n| n.parse().ok())
+        .filter(|n| (2..=10_000).contains(n))
+        .unwrap_or(1);
+    let res = if page > 1 {
+        serve_listing_page(&state, uri.path(), page, &headers).await
+    } else {
+        serve_inner(&state, uri.path(), &headers).await
+    };
+    match res {
         Ok(r) => r,
         Err(p) => {
             tracing::error!(error = %p, path = uri.path(), "content: public page failed");
@@ -675,6 +716,32 @@ pub async fn serve(
             *r.status_mut() = p.status;
             r
         }
+    }
+}
+
+async fn serve_listing_page(
+    state: &AppState,
+    req_path: &str,
+    page: u32,
+    headers: &HeaderMap,
+) -> Result<Response> {
+    let mut conn = state.db.acquire().await?;
+    let item: Option<Uuid> = timing::db(
+        sqlx::query_scalar(
+            "SELECT id FROM content_item
+              WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) AND path = $1
+                AND published_revision_id IS NOT NULL AND trashed_at IS NULL",
+        )
+        .bind(req_path)
+        .fetch_optional(&mut *conn),
+    )
+    .await?;
+    match item {
+        Some(id) => match render_item_page(&mut conn, id, page).await? {
+            Some(p) => Ok(page_response(p.html, &p.etag, headers)),
+            None => Ok(not_found()),
+        },
+        None => Ok(not_found()),
     }
 }
 

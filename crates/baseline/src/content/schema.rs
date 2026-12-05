@@ -163,6 +163,9 @@ pub enum FieldKind {
         /// For content references: which content types may be chosen (empty = any).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         content_types: Vec<String>,
+        /// For term references: which taxonomies the terms may come from (empty = any).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        vocabularies: Vec<String>,
     },
     /// A media uuid string (no foreign key yet).
     Media,

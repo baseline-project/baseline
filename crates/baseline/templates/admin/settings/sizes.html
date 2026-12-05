@@ -1,0 +1,51 @@
+{#- T04 Settings › Image sizes. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- macro err(errors, key) %}{% match errors.get(key) %}{% when Some with (e) %}<p class="fld-error" id="sz-{{ key }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ e }}</p>{% when None %}{% endmatch %}{% endmacro %}
+{%- macro editor(form, errors, label) %}
+<form class="sz-edit" id="edit" method="post" action="/admin/settings/image-sizes" novalidate>
+  <h4 class="ts-h4">{% if label.is_empty() %}New size{% else %}Editing {{ label }}{% endif %}</h4>
+  <input type="hidden" name="original" value="{{ form.original }}">
+  <div class="sz-fields">
+    <div class="fld sz-name"><label class="lbl" for="sz-label"><span class="lbl-text">Name</span></label><input class="inp" id="sz-label" name="label" value="{{ form.label }}"{% if errors.contains_key("label") %} aria-invalid="true" aria-describedby="sz-label-error"{% endif %}>{% call err(errors, "label") %}</div>
+    <div class="fld sz-num"><label class="lbl" for="sz-width"><span class="lbl-text">Width</span></label><input class="inp" id="sz-width" name="width" inputmode="numeric" value="{{ form.width }}"{% if errors.contains_key("width") %} aria-invalid="true" aria-describedby="sz-width-error"{% endif %}>{% call err(errors, "width") %}</div>
+    <div class="fld sz-num"><label class="lbl" for="sz-height"><span class="lbl-text">Height</span></label><input class="inp" id="sz-height" name="height" inputmode="numeric" value="{{ form.height }}"{% if errors.contains_key("height") %} aria-invalid="true" aria-describedby="sz-height-error"{% endif %}>{% call err(errors, "height") %}</div>
+    <div class="fld sz-shape"><label class="lbl" for="sz-shape"><span class="lbl-text">Crop</span></label>{% let shapes = form.shapes() %}{% call ui::sel("sz-shape", "shape", shapes.as_slice()) %}</div>
+  </div>
+  <p class="help">Scale to width keeps the whole image and ignores the height.</p>
+  <div class="sz-btns">{% call ui::sbtn("Save size") %}<a href="/admin/settings/image-sizes">Cancel</a></div>
+</form>
+{%- endmacro %}
+{% block page %}
+<section class="ts-sec" aria-labelledby="ts-sizes">
+  <h3 class="ts-h" id="ts-sizes">Named sizes</h3>
+  <p class="help">Editors pick a size by name. Baseline makes each copy for you, in AVIF and WebP as well as the original format.</p>
+  <table class="tbl sz-tbl">
+    <caption class="sr-only">Image sizes</caption>
+    <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Used by</th><th scope="col" class="cell-act"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+      {%- for r in rows %}
+      {%- if r.editing %}
+      <tr class="row-soft"><td colspan="4" class="sz-edit-cell">{% call editor(form, errors, r.label) %}</td></tr>
+      {%- else %}
+      <tr>
+        <td class="cell-main"><span class="row-title">{{ r.label }}</span></td>
+        <td>{{ r.size }}</td>
+        <td class="cell-block cell-muted">{{ r.used_by }}</td>
+        <td class="cell-act">{% call ui::actions(r.actions.as_slice(), row = r.label) %}</td>
+      </tr>
+      {%- endif %}
+      {%- endfor %}
+      {%- if adding %}
+      <tr class="row-soft"><td colspan="4" class="sz-edit-cell">{% call editor(form, errors, "") %}</td></tr>
+      {%- endif %}
+    </tbody>
+  </table>
+  {%- if !adding %}<div>{% call ui::sbtn("New size", icon = "plus", href = "/admin/settings/image-sizes?edit=new#edit") %}</div>{% endif %}
+</section>
+<section class="ts-sec" aria-labelledby="ts-remake">
+  <h3 class="ts-h" id="ts-remake">Older images</h3>
+  <p class="help">New sizes apply to new uploads. Make copies again to give all {{ crate::admin::content::fmt::num(images.clone()) }} images the sizes above. It runs in the background.</p>
+  <form method="post" action="/admin/settings/image-sizes/remake">{% call ui::sbtn("Make copies again", icon = "refresh-cw") %}</form>
+</section>
+{% endblock %}

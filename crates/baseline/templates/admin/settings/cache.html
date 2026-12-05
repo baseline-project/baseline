@@ -1,0 +1,31 @@
+{#- T06 Settings › Speed and cache. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block page %}
+<form class="ts-form" method="post" action="/admin/settings/speed-and-cache">
+  <section class="ts-sec" aria-labelledby="ts-vis">
+    <h3 class="ts-h" id="ts-vis">Visitors</h3>
+    {% call ui::switch("enabled", "Cache pages for visitors", "enabled", checked = enabled, help = "A cache in front of the site keeps a saved copy, so pages open faster.") %}
+    <div class="fld">
+      <label class="lbl" for="ttl"><span class="lbl-text">Keep saved pages for</span><span class="help" id="ttl-help">Editing a page refreshes its copy straight away.</span></label>
+      {% call ui::sel("ttl", "ttl", ttls.as_slice(), described = "ttl-help") %}
+    </div>
+    <div class="ts-save">{% call ui::btn("Save") %}</div>
+  </section>
+</form>
+<section class="ts-sec" aria-labelledby="ts-clear">
+  <h3 class="ts-h" id="ts-clear">Clear cache</h3>
+  <p class="help">Removes the saved copies of all {{ saved_pages }} saved pages, here and in the cache in front of the site. The next visitor to each page waits a little longer.</p>
+  <form method="post" action="/admin/settings/speed-and-cache/clear">{% call ui::btn("Clear cache", icon = "trash-2", variant = "outline") %}</form>
+</section>
+<section class="ts-sec" aria-labelledby="ts-day">
+  <h3 class="ts-h" id="ts-day">Last 24 hours</h3>
+  <dl class="ts-kv">
+    <div><dt>Median time to first byte for visitors</dt><dd>{{ median }}</dd></div>
+    <div><dt>95 in 100 page views under</dt><dd>{{ p95 }}</dd></div>
+    <div><dt>Saved pages now</dt><dd>{{ saved_pages }}</dd></div>
+    <div><dt>Times the cache was cleared</dt><dd>{{ clears }}</dd></div>
+  </dl>
+  <p class="help"><a href="/admin/reports">Site status</a> shows the slowest pages and routes.</p>
+</section>
+{% endblock %}

@@ -49,7 +49,7 @@ struct SettingsPage {
     summary_help: String,
     summary_error: String,
     notice: String,
-    form_error: String,
+    errors: baseline_ui::FormErrors,
 }
 
 fn action_label(a: Action) -> Option<&'static str> {
@@ -197,7 +197,7 @@ async fn draw(
                 "Leave empty to publish by hand. Times are {zone_words}, the site's time zone."
             ),
             |sc| {
-                let at = fmt::local(sc.publish_at, &zone).and_utc();
+                let at = sc.publish_at;
                 format!(
                     "Scheduled for {}, {} {zone_words}. Clear the date and save to cancel.",
                     fmt::day(at, now),
@@ -213,7 +213,33 @@ async fn draw(
         summary,
         summary_error: err("summary"),
         notice,
-        form_error: p.form_error,
+        errors: {
+            let mut e = baseline_ui::FormErrors::new();
+            if !p.form_error.is_empty() {
+                for (key, label, id) in [
+                    ("path", "Address", "st-path"),
+                    ("status", "Status", "st-status"),
+                    ("publish_at", "Publish on", "st-date"),
+                    ("summary", "Summary", "st-summary"),
+                ] {
+                    let m = err(key);
+                    if !m.is_empty() {
+                        e.add(id, format!("{label}: {m}"));
+                    }
+                }
+                if !e.any() {
+                    e.add("", p.form_error.clone());
+                }
+            }
+            baseline_ui::FormErrors {
+                title: if e.any() {
+                    "Some settings were not saved. Fix these:".into()
+                } else {
+                    String::new()
+                },
+                ..e
+            }
+        },
     };
     page_with(status, &page)
 }

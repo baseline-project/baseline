@@ -1,0 +1,71 @@
+{#- T08 Settings › MCP and API. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block page %}
+<form class="ts-form" method="post" action="/admin/settings/mcp-and-api">
+  <section class="ts-sec" aria-labelledby="ts-conn">
+    <h3 class="ts-h" id="ts-conn">Connection</h3>
+    <div class="fld">
+      <p class="lbl" id="mcp-url-label"><span class="lbl-text">MCP address</span><span class="help">Give this to the agent's tool settings.</span></p>
+      {% call pp::copy("mcp-url", "the MCP address", address) %}
+    </div>
+    {% call ui::switch("enabled", "Allow agents to connect", "enabled", checked = enabled, help = "Turn off to disconnect every agent at once.") %}
+  </section>
+  <section class="ts-sec" aria-labelledby="ts-new">
+    <h3 class="ts-h" id="ts-new">New agents</h3>
+    <fieldset class="ts-radios">
+      <legend class="lbl-text">Default for new agents</legend>
+      {%- for p in policies %}
+      {% call ui::check("policy-" ~ p.value, p.label, "policy", value = p.value, checked = p.selected, kind = "radio", help = p.count) %}
+      {%- endfor %}
+      {%- if errors.contains_key("policy") %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors["policy"] }}</p>{% endif %}
+    </fieldset>
+    <div class="fld">
+      <label class="lbl" for="rate"><span class="lbl-text">Rate limit</span></label>
+      {% call ui::sel("rate", "rate", rates.as_slice()) %}
+    </div>
+    <div class="ts-save">{% call ui::btn("Save") %}</div>
+  </section>
+</form>
+<section class="ts-sec" aria-labelledby="ts-tools">
+  <h3 class="ts-h" id="ts-tools">Tools</h3>
+  <form class="ts-inline" method="get" action="/admin/settings/mcp-and-api#ts-tools" role="search">
+    <div class="inp-wrap ts-grow">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="tools">Search {{ tools_total }} tools</label><input class="inp" id="tools" name="tools" type="search" value="{{ tools_q }}" placeholder="Search {{ tools_total }} tools"></div>
+    {% call ui::sbtn("Search") %}
+  </form>
+  <table class="tbl ts-tools">
+    <caption class="sr-only">Tools agents can call</caption>
+    <thead><tr><th scope="col">Tool</th><th scope="col">What it does</th><th scope="col">Role needed</th></tr></thead>
+    <tbody>
+      {%- for t in tools %}
+      <tr><td class="cell-main"><span class="mono">{{ t.name }}</span></td><td>{{ t.title }}</td><td class="cell-muted">{{ t.role }}</td></tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  <p class="help">Showing {{ tools.len() }} of {{ tools_matching }} tools{% if tools_matching < tools_total %} matching “{{ tools_q }}”{% endif %}.{% if !all_tools && tools.len() < tools_matching %} <a href="/admin/settings/mcp-and-api?all=1&amp;tools={{ crate::admin::gate::enc(tools_q) }}#ts-tools">Show all</a>{% endif %}</p>
+</section>
+<section class="ts-sec" aria-labelledby="ts-tokens">
+  <h3 class="ts-h" id="ts-tokens">API tokens</h3>
+  {%- if tokens.is_empty() %}
+  <p class="help">No agent has a live token.</p>
+  {%- else %}
+  <table class="tbl ts-tokens">
+    <caption class="sr-only">Live agent tokens</caption>
+    <thead><tr><th scope="col">Name</th><th scope="col">Last four</th><th scope="col">Role</th><th scope="col">Expires</th><th scope="col" class="cell-act"><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>
+      {%- for t in tokens %}
+      <tr>
+        <td class="cell-main"><span class="row-title">{{ t.agent }}</span></td>
+        <td><span class="hide-d">Ends in </span><span class="mono">{{ t.hint }}</span></td>
+        <td>{{ t.role }}</td>
+        <td class="cell-muted">{{ t.expires }}</td>
+        <td class="cell-act cell-block ts-revoke"><form method="post" action="/admin/settings/mcp-and-api/tokens/{{ t.id }}/revoke"><button class="linkbtn danger" type="submit">Revoke<span class="sr-only"> {{ t.agent }}'s token ending {{ t.hint }}</span></button></form></td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  <div>{% call ui::sbtn("New token", icon = "plus", href = "/admin/people/agents") %}</div>
+</section>
+{% endblock %}

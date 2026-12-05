@@ -44,7 +44,7 @@
   <p class="pp-muted pp-rule-top">No calls{% if in_use > 0 %} match these filters{% endif %}.</p>
   {%- else %}
   <table class="pp-tbl pp-calls">
-    <caption class="sr-only">Recent calls, newest first. Times in {{ zone }}.</caption>
+    <caption class="sr-only">Recent calls, newest first. Times are in the site's time zone, {{ zone }}.</caption>
     <thead><tr><th scope="col">When</th><th scope="col">Agent</th><th scope="col">Tool</th><th scope="col">Item</th><th scope="col">Result</th></tr></thead>
     <tbody>
     {%- for c in calls %}
@@ -58,8 +58,8 @@
     {%- endfor %}
     </tbody>
   </table>
-  <p class="help pp-zone">Times in {{ zone }}.</p>
-  {% call pp::cursor_pager("", first_href, next_href, label = "Older calls") %}
+  <p class="help pp-zone">Times are in the site's time zone, {{ zone }}.</p>
+  {% call pp::cursor_pager(range, first_href, next_href, label = "Older calls", prev_label = first_label) %}
   {%- endif %}
 </section>
 {% call ui::filter_sheet_open("r7-sheet", crate::admin::agents::activity::BASE) %}

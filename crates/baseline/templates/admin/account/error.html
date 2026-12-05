@@ -1,3 +1,5 @@
+{#- A refused step with no one field to point at, in the kit's error-summary look. Forms with
+    fields use ui::error_summary and mark the field. -#}
 {%- if !error.is_empty() %}
-<p class="au-err" role="alert"><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span>{{ error }}</span></p>
+<div class="err-sum" role="alert"><p class="err-sum-title"><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span>{{ error }}</span></p></div>
 {%- endif %}

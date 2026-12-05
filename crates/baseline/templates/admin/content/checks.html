@@ -2,7 +2,9 @@
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Accessibility checks{% endblock %}
 {% block main %}
-{% call ui::header("Accessibility checks", "chart-column") %}
+{% call ui::header_open("Accessibility checks", "chart-column") %}
+{% call ui::btn("See by page", href = "/admin/reports/pages-with-accessibility-issues", variant = "outline") %}
+{% call ui::header_close() %}
 <p class="r4-sum"><strong>{{ headline }}</strong> <span>{{ pass_line }}</span></p>
 {%- if running || unchecked > 0 %}
 <div class="r4-run">
@@ -29,9 +31,12 @@
     {%- if !g.rows.is_empty() %}
     <ul class="r4-rows">
       {%- for r in g.rows %}
-      <li class="r4-row"><span class="r4-page">{{ r.title }}</span><span class="r4-what">{{ r.what }}</span><a class="r4-fix" href="{{ r.href }}">Fix<span class="sr-only"> {{ r.title }}</span></a></li>
+      <li class="r4-row"><span class="r4-page">{{ r.title }}</span><span class="r4-what">{{ r.what }}</span><a class="btn btn-s btn-outline r4-fix" href="{{ r.href }}"><span class="btn-label">Fix<span class="sr-only"> {{ r.title }}</span></span></a></li>
       {%- endfor %}
     </ul>
+    {%- endif %}
+    {%- if g.past_end %}
+    <p class="r4-load">No more pages with this problem. <a href="{{ g.href }}">Back to the first 25</a></p>
     {%- endif %}
     {%- if !g.range.is_empty() %}
     <nav class="r4-more" aria-label="More pages with this problem">

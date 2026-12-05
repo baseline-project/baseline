@@ -265,18 +265,28 @@ impl Seeder for Content {
                     }
                     if n == 1 {
                         sections.push(json!({"id": section(n, 4), "type": "listing", "values": {
-                            "heading": "Latest news", "content_type": "news", "limit": 5}}));
+                            "heading": "Latest news", "listing": "latest_news", "content_type": "news", "limit": 5}}));
                     }
                     sections.push(
                         json!({"id": section(n, 5), "type": "related_links", "values": {
                         "heading": "Related",
                         "links": [{"url": "/about", "title": "About Port Alder"}]}}),
                     );
-                    let values: Value = if it.type_name == "news" || rng.chance(0.7) {
+                    let mut values: Value = if it.type_name == "news" || rng.chance(0.7) {
                         json!({"title": it.title, "summary": summary})
                     } else {
                         json!({"title": it.title})
                     };
+                    // Topics (the sitebuild seeder makes the terms): by position, not by the
+                    // RNG, so the rest of the site stays as it was.
+                    if n % 3 != 2 {
+                        let mut topics = vec![cx.id("term", n % 10)];
+                        if n.is_multiple_of(4) {
+                            topics.push(cx.id("term", (n * 7 + 3) % 10));
+                        }
+                        topics.dedup();
+                        values["topics"] = json!(topics);
+                    }
                     let at =
                         it.created + (it.updated - it.created) * (k as i32) / (it.revisions as i32);
                     let author = if k == it.revisions {

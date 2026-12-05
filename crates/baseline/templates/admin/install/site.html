@@ -9,10 +9,14 @@
   <p class="au-lead">Tell us about the site and who runs it first.</p>
   {% include "admin/account/error.html" %}
   <form class="au-form" method="post" action="/install">
-    {% call ui::fld_inp("site_name", "Site name", value = site_name, required = true) %}
-    {% call ui::fld_inp("site_address", "Site address", value = site_address, help = "Where visitors will find the site.", itype = "url", mono = true, required = true) %}
-    {% call ui::fld_inp("name", "Your name", value = name, autocomplete = "name", required = true) %}
-    {% call ui::fld_inp("email", "Your email", value = email, help = "You will sign in with this address.", itype = "email", icon = "mail", autocomplete = "email", required = true) %}
+{%- let e_site %}{% if error.contains("site name") || error.contains("Site name") %}{% let e_site = error.as_str() %}{% else %}{% let e_site = "" %}{% endif %}
+{%- let e_addr %}{% if error.contains("address") %}{% let e_addr = error.as_str() %}{% else %}{% let e_addr = "" %}{% endif %}
+{%- let e_email %}{% if error.contains("email") %}{% let e_email = error.as_str() %}{% else %}{% let e_email = "" %}{% endif %}
+{%- let e_name %}{% if error.contains("your name") || error.contains("Your name") %}{% let e_name = error.as_str() %}{% else %}{% let e_name = "" %}{% endif %}
+    {% call ui::fld_inp("site_name", "Site name", value = site_name, error = e_site, required = true) %}
+    {% call ui::fld_inp("site_address", "Site address", value = site_address, error = e_addr, help = "Where visitors will find the site.", itype = "url", mono = true, required = true) %}
+    {% call ui::fld_inp("name", "Your name", value = name, error = e_name, autocomplete = "name", required = true) %}
+    {% call ui::fld_inp("email", "Your email", value = email, error = e_email, help = "You will sign in with this address.", itype = "email", icon = "mail", autocomplete = "email", required = true) %}
     <div>{% call ui::btn("Continue to database", icon = "arrow-right") %}</div>
   </form>
 </div>

@@ -1,0 +1,123 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+<form method="post" action="{{ action }}" id="listing-form" novalidate>
+<input type="hidden" name="draft" value="1">
+{% call ui::header_open(title, "network") %}
+  {% call ui::btn("Cancel", href = "/admin/structure/listings", variant = "outline") %}
+  {%- if is_new %}{% call ui::btn("Create listing", icon = "check") %}{% else %}{% call ui::btn("Save listing", icon = "check") %}{% endif %}
+{% call ui::header_close() %}
+{%- if saved %}<div class="sb-saved">{% call ui::alert("Saved. Pages showing this listing are up to date.", kind = "saved", live = true) %}</div>{% endif %}
+{%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+<div class="sb-cols even">
+<div class="sb-main">
+  {% call ui::fld_inp("label", "Name", value = label_value, error = self.err("label"), autocomplete = "off") %}
+    {%- if is_new %}
+    {% call ui::fld_inp("machine_name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the name.", error = self.err("machine_name"), mono = true, autocomplete = "off") %}
+    {%- endif %}
+  {% call ui::panel_open("Show") %}
+    {% call ui::fld_sel("type", "Content type", types, help = show_help, error = self.err("content_type")) %}
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("Only where") %}
+    <p class="help">Every rule must be true for an item to appear. A term includes the terms under it. Visitors only ever see published items.</p>
+    <div class="sb-rule">
+      <span class="sb-rule-text"><label for="status"><b>Status</b> is</label>
+        <select class="sel" id="status" name="status">{% for o in statuses %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+      </span>
+    </div>
+    {%- for r in rules %}
+    <p class="sb-and">and</p>
+    <div class="sb-rule">
+      <input type="hidden" name="rule_kind" value="{{ r.kind }}">
+      <span class="sb-rule-text"><label for="{{ r.id }}"><b>{{ r.subject }}</b> {{ r.verb }}</label>
+        {%- if r.widget == "date" %}
+        <input class="inp" type="date" id="{{ r.id }}" name="rule_value" value="{{ r.value }}"{% if !r.error.is_empty() %} aria-invalid="true" aria-describedby="{{ r.id }}-error"{% endif %}>
+        {%- else %}
+        <select class="sel" id="{{ r.id }}" name="rule_value"{% if !r.error.is_empty() %} aria-invalid="true" aria-describedby="{{ r.id }}-error"{% endif %}>{% for o in r.options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+        {%- endif %}
+      </span>
+      <button class="sb-linkbtn" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_rule" value="{{ r.index }}">Remove<span class="sr-only"> the {{ r.subject|lower }} rule</span></button>
+      {%- if !r.error.is_empty() %}<p class="fld-error" id="{{ r.id }}-error" style="flex-basis:100%"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ r.error }}</p>{% endif %}
+    </div>
+    {%- endfor %}
+    <div class="sb-add">
+      {% call ui::fld_sel("new_rule", "New rule", new_rules) %}
+      <button class="btn btn-s btn-outline" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="then" value="add_rule">{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span class="btn-label">Add a rule</span></button>
+    </div>
+  {% call ui::panel_close() %}
+</div>
+<div class="sb-main">
+  {% call ui::panel_open("Sort by") %}
+    <label class="sr-only" for="sort">Sort by</label>
+    <select class="sel" id="sort" name="sort">{% for o in sorts %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("Fields to show") %}
+    <p class="help">Choose a position to change the order.</p>
+    {%- if !self.err("fields").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("fields") }}</p>{% endif %}
+    <ul class="sb-fields">
+      {%- for f in fields %}
+      <li class="sb-field">
+        <input type="hidden" name="field" value="{{ f.key }}">
+        <select class="sel" name="field_pos" aria-label="Position of {{ f.label }}">{% for o in f.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+        <span class="sb-field-name">{{ f.label }}</span>
+        <button class="sb-linkbtn" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_field" value="{{ f.index }}">Remove<span class="sr-only"> {{ f.label }}</span></button>
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- if !new_fields.is_empty() %}
+    <div class="sb-add" style="margin-top:0">
+      {% call ui::fld_sel("new_field", "Another field", new_fields) %}
+      <button class="btn btn-s btn-outline" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="then" value="add_field">{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span class="btn-label">Add a field</span></button>
+    </div>
+    {%- endif %}
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("How many") %}
+    <div class="sb-howmany">
+      <label class="sr-only" for="per_page">How many per page</label>
+      <input class="inp" id="per_page" name="per_page" type="number" min="1" max="100" inputmode="numeric" value="{{ per_page }}"{% if !self.err("per_page").is_empty() %} aria-invalid="true" aria-describedby="per_page-error"{% endif %}>
+      <span aria-hidden="true">per page</span>
+    </div>
+    {%- if !self.err("per_page").is_empty() %}<p class="fld-error" id="per_page-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("per_page") }}</p>{% endif %}
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("For agents") %}
+    <p class="sb-agents">Agents can read this listing through MCP. Tool name: <code>listings.read</code>{% if !machine_name.is_empty() %} with <code>name: {{ machine_name }}</code>{% endif %}</p>
+  {% call ui::panel_close() %}
+</div>
+</div>
+<section aria-labelledby="preview-h" style="margin-top:40px">
+  <div class="sb-results-head">
+    <h2 id="preview-h">Preview</h2>
+    <p>{{ result_count }}</p>
+  </div>
+  <p style="margin:12px 0 0"><button class="btn btn-s btn-outline" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="then" value="preview">{{ baseline_ui::icon_stroke("refresh-cw", 18, "2.4") }}<span class="btn-label">Update preview</span></button></p>
+  {%- if columns.is_empty() %}
+  <p class="sb-empty">Fix the settings above to see the results.</p>
+  {%- else if rows.is_empty() %}
+  <p class="sb-empty">Nothing matches every rule yet.</p>
+  {%- else %}
+  <table class="sb-results">
+    <caption class="sr-only">Preview: {{ result_count }}</caption>
+    <thead><tr>{% for c in columns %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {%- for r in rows %}
+      <tr>{% for c in r %}<td>{{ c }}</td>{% endfor %}</tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  <ul class="sb-cards" aria-label="Preview: {{ result_count }}">
+    {%- for c in cards %}
+    <li><b>{{ c.title }}</b>{% for l in c.lines %}<span><i>{{ l.0 }}:</i> {{ l.1 }}</span>{% endfor %}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</section>
+{%- if !is_new %}
+<section class="sb-danger" aria-labelledby="danger-h" style="margin-top:40px">
+  <h2 id="danger-h">Delete</h2>
+  {% call ui::sbtn("Delete listing", icon = "trash-2", href = delete_href, danger = true) %}
+</section>
+{%- endif %}
+</form>
+{% endblock %}

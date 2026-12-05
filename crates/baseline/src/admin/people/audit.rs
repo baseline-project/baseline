@@ -221,12 +221,11 @@ impl Row {
         match &self.label {
             Some(l) if !l.trim().is_empty() => l.clone(),
             _ => match self.target_type.as_str() {
-                "auth_session" => "A session".into(),
+                // Sessions and redirects have no name worth showing.
+                "auth_session" | "redirect" | "passkey" => "—".into(),
                 "content_item" => "A deleted item".into(),
                 "person" | "principal" => "A removed person".into(),
                 "agent" => "A removed agent".into(),
-                "passkey" => "A passkey".into(),
-                "redirect" => "A redirect".into(),
                 _ => self.target_id.clone(),
             },
         }
@@ -309,6 +308,12 @@ pub fn words(action: &str, after: Option<&Value>) -> String {
             _ => "Changed the details of",
         },
         "person.remove" => "Removed",
+        "person.import" => "Added from Drupal:",
+        "import.run" => "Imported from Drupal",
+        "import.start" => "Started an import from Drupal",
+        "import.plan" => "Planned an import from Drupal",
+        "import.source" => "Set the Drupal site to import from",
+        "import.cancel" => "Stopped the Drupal import",
         "person.roles" => "Changed the roles of",
         "person.emergency_access" => "Changed emergency access for",
         "person.second_step_reset" => "Reset the second step of",
@@ -692,7 +697,11 @@ pub fn lines(rows: &[Row], clock: &Clock) -> Vec<Line> {
             let who = r.who();
             Line {
                 when: clock.stamp(r.local_at),
-                initials: fmt::initials(&who),
+                initials: if r.actor_name.is_empty() {
+                    String::new()
+                } else {
+                    fmt::initials(&who)
+                },
                 who_href: if r.actor_name.is_empty() {
                     String::new()
                 } else if r.actor_agent {

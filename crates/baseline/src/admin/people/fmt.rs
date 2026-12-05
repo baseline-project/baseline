@@ -83,10 +83,10 @@ impl Clock {
         }
     }
 
-    /// "Today, 08:52", "Yesterday, 17:40", "Nov 21, 17:40" (P02, P09).
+    /// "Today, 8:52 am", "Yesterday, 5:40 pm", "Nov 21, 5:40 pm" (P02, P09).
     pub fn when(&self, at: DateTime<Utc>) -> String {
         let (l, t) = (self.local(at), self.today());
-        let hm = format!("{:02}:{:02}", l.hour(), l.minute());
+        let hm = clock12(l);
         if l.date() == t.date() {
             format!("Today, {hm}")
         } else if t.date().pred_opt() == Some(l.date()) {
@@ -96,22 +96,20 @@ impl Clock {
         }
     }
 
-    /// "Dec 4, 09:41" from a row's own local time (P11).
+    /// "Dec 4, 9:41 am" from a row's own local time (P11).
     pub fn stamp(&self, local: NaiveDateTime) -> String {
         format!(
-            "{} {}, {:02}:{:02}",
+            "{} {}, {}",
             MONTHS[local.month0() as usize],
             local.day(),
-            local.hour(),
-            local.minute()
+            clock12(local)
         )
     }
 
     /// "Today 9:38 am", "Yesterday 4:15 pm", "Dec 2 9:38 am" from a row's local time (R07).
     pub fn call_time(&self, local: NaiveDateTime) -> String {
         let t = self.today();
-        let (pm, h) = local.hour12();
-        let clock = format!("{h}:{:02} {}", local.minute(), if pm { "pm" } else { "am" });
+        let clock = clock12(local);
         if local.date() == t.date() {
             format!("Today {clock}")
         } else if t.date().pred_opt() == Some(local.date()) {
@@ -120,6 +118,12 @@ impl Clock {
             format!("{} {clock}", day_of(local, t))
         }
     }
+}
+
+/// "9:41 am", as C10 writes times.
+fn clock12(l: NaiveDateTime) -> String {
+    let (pm, h) = l.hour12();
+    format!("{h}:{:02} {}", l.minute(), if pm { "pm" } else { "am" })
 }
 
 fn day_of(l: NaiveDateTime, today: NaiveDateTime) -> String {
@@ -202,9 +206,9 @@ mod tests {
         assert_eq!(c.ago(now - chrono::Duration::hours(3)), "3 hr ago");
         assert_eq!(c.ago(now - chrono::Duration::hours(20)), "Yesterday");
         assert_eq!(c.ago(now - chrono::Duration::days(3)), "Dec 1");
-        assert_eq!(c.when(now), "Today, 14:00");
+        assert_eq!(c.when(now), "Today, 2:00 pm");
         assert_eq!(c.date(now), "Dec 4 2026");
-        assert_eq!(c.stamp(now.naive_utc()), "Dec 4, 14:00");
+        assert_eq!(c.stamp(now.naive_utc()), "Dec 4, 2:00 pm");
         assert_eq!(c.call_time(now.naive_utc()), "Today 2:00 pm");
     }
 }

@@ -2,10 +2,10 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {%- import "admin/people/_ui.html" as pp -%}
-{% block title %}{% if !error_emails.is_empty() || !error_role.is_empty() || !error.is_empty() %}Fix the invitation: {% endif %}Invite people{% endblock %}
+{% block title %}{% if !problems.is_empty() %}Fix the invitation: {% endif %}Invite people{% endblock %}
 {% block main %}
 {% call ui::header("Invite people", "user-plus") %}
-{% call pp::notice(error, kind = "failed") %}
+{% call pp::error_summary(problems_title, problems) %}
 <div class="pp-cols pp-cols-invite">
   <form class="pp-form" method="post" action="{{ crate::admin::people::invite::BASE }}" novalidate>
     <div class="fld">
@@ -21,11 +21,21 @@
       {%- if !role_help.is_empty() %}<p class="pp-info" id="role-help">{{ baseline_ui::icon_stroke("info", 20, "2") }}<span>{{ role_help }}</span></p>{% else %}<span id="role-help" hidden></span>{% endif %}
       {%- if !error_role.is_empty() %}<p class="fld-error" id="role-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error_role }}</p>{% endif %}
     </div>
-    <div class="fld">
-      <label class="lbl" for="departments"><span class="lbl-text">Departments</span><span class="help" id="departments-help">Where they can edit. Separate them with commas; leave empty for every department.</span></label>
-      <input class="inp" id="departments" name="departments" value="{{ departments }}" list="departments-list" autocomplete="off" aria-describedby="departments-help">
-      <datalist id="departments-list">{% for d in known_departments %}<option value="{{ d }}">{% endfor %}</datalist>
-    </div>
+    <fieldset class="pp-chipset">
+      <legend class="lbl-text">Departments</legend>
+      <p class="help" id="dep-help">Where they can edit. Tick none for every department.</p>
+      {%- if !departments.is_empty() %}
+      <div class="pp-boxes">
+        {%- for (d, on) in departments %}
+        <label class="check" for="dep-{{ loop.index }}"><input class="checkbox" type="checkbox" id="dep-{{ loop.index }}" name="dep" value="{{ d }}"{% if on %} checked{% endif %}><span class="check-text"><span>{{ d }}</span></span></label>
+        {%- endfor %}
+      </div>
+      {%- endif %}
+      <div class="fld pp-narrow-wide">
+        <label class="lbl" for="dep_new"><span class="lbl-text pp-lbl-light">{% if departments.is_empty() %}A department{% else %}Another department{% endif %}</span><span class="help" id="dep_new-help">Only if it is not in the list.</span></label>
+        <input class="inp" id="dep_new" name="dep_new" value="{{ new_department }}" autocomplete="off" aria-describedby="dep_new-help">
+      </div>
+    </fieldset>
     <div class="fld">
       <label class="lbl" for="note"><span class="lbl-text">A personal note (optional)</span><span class="help" id="note-help">Shown at the top of the email.</span></label>
       <textarea class="area" id="note" name="note" rows="3" aria-describedby="note-help">{{ note }}</textarea>

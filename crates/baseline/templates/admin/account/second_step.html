@@ -12,7 +12,8 @@
     {%- if next != crate::admin::gate::DEFAULT_NEXT %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <div class="fld">
       <label class="lbl" for="code"><span class="lbl-text">Code</span></label>
-      <input class="inp inp-code" id="code" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" spellcheck="false">
+      <input class="inp inp-code" id="code" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" spellcheck="false"{% if !error.is_empty() && !recovery %} aria-invalid="true" aria-describedby="code-error"{% endif %}>
+      {%- if !error.is_empty() && !recovery %}<p class="fld-error" id="code-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
     </div>
     <details class="au-more"{% if recovery %} open{% endif %}>
       <summary class="au-disclose"><span class="au-disclose-text">Lost your phone? Use a recovery code</span>{{ baseline_ui::icon_stroke("chevron-down", 18, "2.6") }}</summary>

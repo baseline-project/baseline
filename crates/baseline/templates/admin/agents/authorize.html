@@ -13,22 +13,25 @@
   <p class="pp-notice">{% call ui::status("expired", label = closed) %}</p>
   {% call ui::btn("Go to Agents", href = "/admin/people/agents", variant = "outline") %}
   {%- else %}
-  <p class="pp-lead">{{ client }} wants to work on this site as an agent{% if !me.is_empty() %}, and you, {{ me }}, decide what it may do{% endif %}.</p>
+  <p class="pp-lead pp-consent-lead">{{ client }} wants to work on <strong>{{ site_name }}</strong>{% if !site_host.is_empty() %} ({{ site_host }}){% endif %} as an agent.{% if !me.is_empty() %} You are signed in as <strong>{{ me }}</strong>, and you decide what it may do.{% endif %}</p>
   {% call pp::notice(error, kind = "failed") %}
-  <dl class="pp-facts pp-consent-facts">
-    <div><dt>Client</dt><dd>{{ client }}{% if !client_host.is_empty() %}<span class="pp-sub">{{ client_host }}</span>{% endif %}</dd></div>
-    <div><dt>Sends you back to</dt><dd class="pp-mono">{{ return_host }}</dd></div>
-    <div><dt>It asks for</dt><dd>The {{ tools }} tools on this site's MCP server, as the agent you pick. It can only use what that agent's role and policy allow.</dd></div>
+  <dl class="pp-facts pp-consent-facts pp-facts-stack">
+    <div><dt>App</dt><dd>{{ client }}<span class="pp-sub">This name comes from the app. Baseline cannot check it.</span></dd></div>
+    <div><dt>Where it runs</dt><dd>{% if !return_words.is_empty() %}{{ return_words }}<span class="pp-sub pp-mono">{{ return_host }}</span>{% else %}It sends you back to <span class="pp-mono">{{ return_host }}</span>{% endif %}</dd></div>
+    <div><dt>Access lasts</dt><dd>{{ access }}<span class="pp-sub">{{ access_note }}</span></dd></div>
   </dl>
-  <form class="pp-steps" method="post" action="{{ crate::admin::agents::authorize::PAGE }}">
+  <form class="pp-consent-form" method="post" action="{{ crate::admin::agents::authorize::PAGE }}">
     <input type="hidden" name="request" value="{{ request }}">
-    <fieldset class="pp-step">
+    <fieldset class="pp-step pp-consent-as">
       <legend class="pp-step-title">Connect it as</legend>
       <div class="pp-step-body">
         <label class="check" for="connect-new"><input class="radio" type="radio" id="connect-new" name="connect" value="new"{% if connect_new %} checked{% endif %}><span class="check-text"><span>A new agent</span></span></label>
         <div class="pp-indent">
           {% call ui::fld_inp("name", "Name", value = new_name, autocomplete = "off") %}
-          {% call ui::fld_sel("role", "Role to grant", roles, help = "Agents get a role, like a person.") %}
+          <div class="fld">
+            <label class="lbl" for="role"><span class="lbl-text">Role</span><span class="help" id="role-help">Agents get a role, like a person.{% if !least.is_empty() %} {{ least }} is the least.{% endif %}</span></label>
+            {% call ui::sel("role", "role", roles, described = "role-help") %}
+          </div>
           <fieldset class="pp-cards">
             <legend class="lbl-text">How much it can do alone</legend>
             {%- for p in policies %}
@@ -40,20 +43,30 @@
           </fieldset>
         </div>
         {%- if !agents.is_empty() %}
-        <label class="check" for="connect-existing"><input class="radio" type="radio" id="connect-existing" name="connect" value="existing"{% if !connect_new %} checked{% endif %}><span class="check-text"><span>An agent that already exists</span><span class="help">It keeps its own role and policy.</span></span></label>
-        <div class="pp-indent">
+        <div class="pp-consent-existing">
+          <label class="check" for="connect-existing"><input class="radio" type="radio" id="connect-existing" name="connect" value="existing"{% if !connect_new %} checked{% endif %}><span class="check-text"><span>An agent that already exists</span><span class="help">It keeps its own role and limits.</span></span></label>
           <label class="sr-only" for="agent">Agent</label>
           {% call ui::sel("agent", "agent", agents) %}
         </div>
         {%- endif %}
       </div>
     </fieldset>
-    <div class="pp-actions">
+    <section class="panel pp-consent-may" aria-label="What it could do">
+      {%- for m in may_sets %}
+      <div class="pp-may-set" data-k="{{ m.key }}">
+        <h2 class="panel-title">{{ m.heading }}</h2>
+        <ul class="pp-may">{% for l in m.lines %}<li>{% if l.allowed %}{{ baseline_ui::icon_stroke("check", 18, "2.6") }}{% else %}{{ baseline_ui::icon_stroke("x", 18, "2.6") }}{% endif %}<span>{% if !l.allowed %}<span class="sr-only">Not: </span>{% endif %}{{ l.text }}</span></li>{% endfor %}</ul>
+      </div>
+      {%- endfor %}
+      <p class="help">This list follows the role and choice you pick. For an agent that already exists, its own role and choice apply.</p>
+    </section>
+    <div class="pp-actions pp-actions-eq pp-consent-btns">
       {% call ui::btn("Approve", icon = "check", name = "decision", value = "approve") %}
       {% call ui::btn("Deny", variant = "outline", name = "decision", value = "deny") %}
     </div>
-    <p class="help">Everything it does is in the audit log. You can pause it or revoke its access on its page in People › Agents.</p>
+    <p class="help pp-consent-foot">Everything it does is in the audit log. You can pause it or revoke its access on its page in People › Agents.</p>
   </form>
+  <style>{{ may_css|safe }}</style>
   {%- endif %}
 </div>
 {% endblock %}

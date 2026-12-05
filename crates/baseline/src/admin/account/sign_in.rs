@@ -312,7 +312,8 @@ struct LocalPage {
     site: Site,
     email: String,
     next: String,
-    error: String,
+    /// A refused password: the summary at the top and the marked field.
+    errors: baseline_ui::FormErrors,
     open_password: bool,
     providers: Vec<ProviderButton>,
     change_href: String,
@@ -330,12 +331,27 @@ async fn render_local(
     } else {
         gate::sign_in_url(&next)
     };
+    let mut errors = baseline_ui::FormErrors::new();
+    if !error.is_empty() {
+        // Throttling and the like are about the attempt, not a field.
+        let field = if error.contains("password") {
+            "password"
+        } else {
+            ""
+        };
+        errors.add(field, error);
+    }
+    let errors = baseline_ui::FormErrors {
+        title: "You are not signed in.".into(),
+        ..errors
+    }
+    .then("Try again, or", "reset access", "/reset");
     let page = LocalPage {
         site: gate::site(state).await,
         providers: provider_buttons(state, &next).await,
         email,
         next,
-        error,
+        errors,
         open_password,
         change_href,
     };

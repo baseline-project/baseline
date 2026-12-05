@@ -100,6 +100,8 @@ pub mod permissions {
     pub const MEDIA_DELETE: &str = "media.delete";
     /// See the audit log (P11): every change by a person or an agent.
     pub const AUDIT_VIEW: &str = "audit.view";
+    /// See the reports: site status, activity, broken links, not found, accessibility (R01–R09).
+    pub const REPORTS_VIEW: &str = "reports.view";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -135,9 +137,14 @@ pub mod permissions {
         ("Settings", SETTINGS_CHANGE, "Change site settings"),
         ("Settings", AGENTS_REVIEW, "Review what agents ask to do"),
         (
+            "Reports",
+            REPORTS_VIEW,
+            "See site status, activity and the reports",
+        ),
+        (
             "Structure",
             STRUCTURE_CHANGE,
-            "Change content types, sections and addresses",
+            "Change content types, sections, taxonomies, menus, listings, the page frame and addresses",
         ),
         ("Settings", AUDIT_VIEW, "See the audit log"),
     ];

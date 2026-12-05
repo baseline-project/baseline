@@ -796,7 +796,9 @@ pub(crate) async fn create(
         ApiError::bad_request("role_required", "Agents get a role, like a person.")
     })?;
     check_role(&app, &me, role_id).await?;
-    let policy = policy_of(input.policy.as_deref())?.unwrap_or(Policy::Suggest);
+    // Settings › MCP and API: "Default for new agents".
+    let policy = policy_of(input.policy.as_deref())?
+        .unwrap_or_else(crate::admin::settings::runtime::default_agent_policy);
     let ttl = days(input.token_days)?;
     let mut tx = crate::timing::db(app.db.begin()).await?;
     let id = insert_agent(&mut tx, me.id, &input, role_id, policy).await?;
