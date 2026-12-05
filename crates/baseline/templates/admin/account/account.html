@@ -1,0 +1,120 @@
+{#- H04 My account. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}My account{% endblock %}
+{%- macro note(panel) %}
+{%- match self.notice_for(panel) %}
+{%- when Some with (n) %}
+{%- if n.ok %}
+<p class="au-ok" role="status"><span class="mark mark-circle mark-green" aria-hidden="true"></span><span>{{ n.text }}</span></p>
+{%- else %}
+<p class="au-err" role="alert"><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span>{{ n.text }}</span></p>
+{%- endif %}
+{%- when None %}
+{%- endmatch %}
+{%- endmacro %}
+{% block main %}
+{% include "admin/account/css.html" %}
+{% call ui::header("My account", "user") %}
+<div class="cols cols-account">
+  <div class="col">
+    {% call ui::panel_open("Profile") %}
+      {% call note("profile") %}
+      <form class="panel-form" method="post" action="/admin/account/profile">
+        {% call ui::fld_inp("name", "Name", value = name, autocomplete = "name", required = true) %}
+        {%- if sso_provider.is_empty() %}
+        {% call ui::fld_inp("email", "Email", value = email, help = "We send review requests and sign-in codes here.", itype = "email", autocomplete = "email", required = true) %}
+        {%- else %}
+        <div class="fld">
+          <label class="lbl" for="email"><span class="lbl-text">Email</span><span class="help" id="email-help">Comes from {{ sso_provider }}. Change it there.</span></label>
+          <input class="inp" id="email" type="email" value="{{ email }}" readonly aria-describedby="email-help">
+        </div>
+        {%- endif %}
+        <div>{% call ui::btn("Save changes") %}</div>
+      </form>
+    {% call ui::panel_close() %}
+
+    {% call ui::panel_open("Sign-in methods") %}
+      {% call note("methods") %}
+      <div data-passkey-scope class="au-stack" style="gap:14px">
+      <ul class="items">
+        {%- if !sso_provider.is_empty() %}
+        <li class="item">{{ baseline_ui::icon_stroke("building-2", 24, "2") }}<span class="item-text"><span class="item-title">{{ sso_provider }}</span><span class="item-sub">Single sign-on through your organization.</span></span></li>
+        {%- endif %}
+        {%- for p in passkeys %}
+        <li class="item">{{ baseline_ui::icon_stroke(p.icon, 24, "2") }}<span class="item-text"><span class="item-title">{{ p.title }}</span><span class="item-sub">{{ p.sub }}</span></span>
+          <div class="item-act"><form method="post" action="/admin/account/passkeys/{{ p.id }}/remove"><button class="btn btn-s btn-outline" type="submit"><span class="btn-label">Remove</span><span class="sr-only"> {{ p.title }}</span></button></form></div>
+        </li>
+        {%- endfor %}
+        {%- match totp %}
+        {%- when Some with (t) %}
+        <li class="item">{{ baseline_ui::icon_stroke(t.icon, 24, "2") }}<span class="item-text"><span class="item-title">{{ t.title }}</span><span class="item-sub">{{ t.sub }}</span></span>
+          <div class="item-act"><form method="post" action="/admin/account/totp/remove"><button class="btn btn-s btn-outline" type="submit"><span class="btn-label">Remove</span><span class="sr-only"> the authenticator app</span></button></form></div>
+        </li>
+        <li class="item">{{ baseline_ui::icon_stroke("list-checks", 24, "2") }}<span class="item-text"><span class="item-title">Recovery codes</span><span class="item-sub">{{ codes_left }} of 10 left. Each works once if you lose your phone.</span></span>
+          <div class="item-act"><form method="post" action="/admin/account/recovery-codes"><button class="btn btn-s btn-outline" type="submit"><span class="btn-label">Make new codes</span></button></form></div>
+        </li>
+        {%- when None %}
+        <li class="item">{{ baseline_ui::icon_stroke("smartphone", 24, "2") }}<span class="item-text"><span class="item-title">Authenticator app</span><span class="item-sub">Not set up.{% if has_password %} Your password needs it.{% endif %}</span></span>
+          <div class="item-act">{% call ui::sbtn("Set up", href = "/admin/account/second-step") %}</div>
+        </li>
+        {%- endmatch %}
+        {%- if sso_provider.is_empty() %}
+        <li class="item">{{ baseline_ui::icon_stroke("lock", 24, "2") }}<span class="item-text"><span class="item-title">Password</span><span class="item-sub">{% if has_password %}Set. Always followed by a code from your app.{% else %}Not set. You sign in with a passkey.{% endif %}</span></span>
+          <details class="item-act wide"{% if open_password %} open{% endif %}>
+            <summary class="btn btn-s btn-outline"><span class="btn-label">{% if has_password %}Change password{% else %}Set a password{% endif %}</span></summary>
+            <form class="inline-form" method="post" action="/admin/account/password">
+              {%- if has_password %}
+              {% call ui::fld_inp("current_password", "Current password", itype = "password", autocomplete = "current-password", required = true) %}
+              {%- endif %}
+              {% call ui::fld_inp("new_password", "New password", help = "At least 12 characters.", itype = "password", autocomplete = "new-password", required = true) %}
+              <div>{% call ui::sbtn("Save password", variant = "fill") %}</div>
+            </form>
+          </details>
+        </li>
+        {%- endif %}
+      </ul>
+      <p class="au-err" role="alert" data-passkey-error hidden><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span data-msg></span></p>
+      <div class="au-row">
+        <button class="btn btn-s btn-outline" type="button" data-passkey-add data-needs-passkeys data-done="/admin/account?done=passkey" hidden>{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span class="btn-label">Add a passkey</span></button>
+        <a class="btn btn-s btn-outline" href="/admin/account/second-step" data-no-passkeys>{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span class="btn-label">Add a passkey</span></a>
+      </div>
+      </div>
+    {% call ui::panel_close() %}
+
+    {% call ui::panel_open("Active sessions") %}
+      {% call note("sessions") %}
+      <ul class="items">
+        {%- for s in sessions %}
+        <li class="item">{{ baseline_ui::icon_stroke(s.icon, 24, "2") }}<span class="item-text"><span class="item-title">{{ s.title }}</span><span class="item-sub">{{ s.sub }}</span></span>
+          <div class="item-act"><form method="post" action="/admin/account/sessions/{{ s.id }}/sign-out"><button class="btn btn-s btn-outline" type="submit"><span class="btn-label">Sign out</span><span class="sr-only"> {{ s.title }}</span></button></form></div>
+        </li>
+        {%- endfor %}
+      </ul>
+      <form method="post" action="/admin/account/sign-out-everywhere"><button class="btn btn-s btn-outline btn-danger" type="submit">{{ baseline_ui::icon_stroke("log-out", 18, "2.4") }}<span class="btn-label">Sign out everywhere</span></button></form>
+    {% call ui::panel_close() %}
+  </div>
+
+  <form class="col" method="post" action="/admin/account/preferences">
+    {% call ui::panel_open("Theme") %}
+      {% call note("prefs") %}
+      <fieldset class="choices" style="gap:0">
+        <legend class="sr-only">Theme</legend>
+        {% call ui::check("theme-light", "Light", "theme", value = "light", checked = theme == "light", kind = "radio") %}
+        {% call ui::check("theme-dark", "Dark", "theme", value = "dark", checked = theme == "dark", kind = "radio") %}
+        {% call ui::check("theme-system", "Match system", "theme", value = "system", checked = theme == "system", kind = "radio") %}
+      </fieldset>
+    {% call ui::panel_close() %}
+    {% call ui::panel_open("Email me when") %}
+      <div class="prefs">
+        {% call ui::switch("email-review", "Someone asks me to review", "email_review", checked = email_review) %}
+        {% call ui::switch("email-mention", "Someone mentions me", "email_mention", checked = email_mention) %}
+        {% call ui::switch("email-agent", "An agent needs my approval", "email_agent", checked = email_agent) %}
+        {% call ui::switch("email-checks", "A site check fails", "email_checks", checked = email_checks) %}
+      </div>
+      <div>{% call ui::sbtn("Save preferences", variant = "fill") %}</div>
+    {% call ui::panel_close() %}
+  </form>
+</div>
+{% include "admin/account/js.html" %}
+{% endblock %}

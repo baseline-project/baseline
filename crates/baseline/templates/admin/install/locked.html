@@ -1,0 +1,16 @@
+{#- The installer once it is closed. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Install Baseline{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<section class="problem" aria-labelledby="locked-title">
+  <h1 class="h-problem" id="locked-title">{{ baseline_ui::icon_stroke("lock", 32, "2.2") }}{% if elsewhere %}Someone is installing Baseline{% else %}Baseline is installed{% endif %}</h1>
+  {%- if elsewhere %}
+  <p>The install was started in another browser. Finish it there. If that browser is lost, clear the database and start again.</p>
+  {%- else %}
+  <p>This site already has an administrator, so the installer is closed. Sign in to change the site's settings.</p>
+  {%- endif %}
+  {% call ui::sbtn("Go to sign in", icon = "log-in", href = "/sign-in") %}
+</section>
+{% endblock %}

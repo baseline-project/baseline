@@ -1,0 +1,9 @@
+{#- "Sign in with <provider>" buttons, under an "or" rule. Needs `providers`. -#}
+{%- if !providers.is_empty() %}
+<p class="or" aria-hidden="true">or</p>
+<ul class="au-stack" aria-label="Sign in through your organization" style="margin:0;padding:0;list-style:none">
+  {%- for p in providers %}
+  <li><a class="btn btn-outline btn-block" href="{{ p.href }}">{{ baseline_ui::icon_stroke("building-2", 18, "2.4") }}<span class="btn-label">Sign in with {{ p.name }}</span></a></li>
+  {%- endfor %}
+</ul>
+{%- endif %}

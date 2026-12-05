@@ -1,0 +1,18 @@
+{#- G02 Recovery codes: shown once, after adding an authenticator app (or making new ones). -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Your recovery codes{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col">
+  {% call ui::header("Your recovery codes", "key-round") %}
+  <p class="au-ok" role="status"><span class="mark mark-circle mark-green" aria-hidden="true"></span><span>{% if replaced %}New recovery codes made. The old ones no longer work.{% else %}Your authenticator app is set up.{% endif %}</span></p>
+  <p class="au-lead">If you lose your phone, sign in with your password and one of these codes. Each works once. Save them somewhere safe now: Baseline does not show them again.</p>
+  <ul class="codes" aria-label="Recovery codes">
+    {%- for c in codes %}
+    <li>{{ c }}</li>
+    {%- endfor %}
+  </ul>
+  {% call ui::btn("I have saved them", icon = "arrow-right", href = continue_href, extra = "btn-block") %}
+</div>
+{% endblock %}

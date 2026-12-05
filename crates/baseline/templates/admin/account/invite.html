@@ -1,0 +1,47 @@
+{#- G04 Accept an invitation: name, sign-in method, done. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Join {{ site.name }}{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col" data-passkey-scope>
+  {% call ui::header("Join " ~ site.name, "mail-open") %}
+  {%- match inv %}
+  {%- when None %}
+  {% include "admin/account/error.html" %}
+  <p class="au-lead">Ask the person who invited you to send a new invitation.</p>
+  <a class="au-link" href="/sign-in">Go to sign in</a>
+  {%- when Some with (inv) %}
+  <div class="au-panel" style="flex-direction:row;align-items:center;gap:16px">
+    {%- if !inv.inviter.is_empty() %}<span class="inviter-av" aria-hidden="true">{{ inv.inviter_initials }}</span>{% endif %}
+    <p class="au-lead" style="margin:0">{% if !inv.inviter.is_empty() %}<strong>{{ inv.inviter }}</strong> invited you{% else %}You are invited{% endif %} to {{ site.name }}{% if !inv.role.is_empty() %} as {{ inv.role }}{% endif %}.</p>
+  </div>
+  {%- if !inv.role_help.is_empty() %}<p class="au-muted" style="font-size:var(--text-base);line-height:26px">{{ inv.role_help }}</p>{% endif %}
+  {% include "admin/account/error.html" %}
+  <p class="au-err" role="alert" data-passkey-error hidden><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span data-msg></span></p>
+  <form class="au-form" method="post" action="/invite/{{ token }}" data-invite-api="/api/v1/auth/invitations/{{ token }}/accept" data-next="/admin">
+    {% call ui::fld_inp("name", "Your name", value = name, autocomplete = "name", required = true) %}
+    <fieldset class="choices">
+      <legend>How will you sign in?</legend>
+      {%- match inv.sso %}
+      {%- when Some with (provider) %}
+      <label class="choice" for="m-sso"><input class="radio" type="radio" id="m-sso" name="method" value="sso"{% if method == "sso" %} checked{% endif %} aria-describedby="m-sso-help">{{ baseline_ui::icon_stroke("building-2", 24, "2") }}<span class="choice-text"><span class="choice-title">{{ provider }}</span><span class="choice-help" id="m-sso-help">Your organization's sign-in. No separate password.</span></span></label>
+      {%- when None %}
+      {%- endmatch %}
+      {%- if !inv.sso_only %}
+      <label class="choice" for="m-passkey"><input class="radio" type="radio" id="m-passkey" name="method" value="passkey"{% if method == "passkey" %} checked{% endif %} aria-describedby="m-passkey-help">{{ baseline_ui::icon_stroke("fingerprint", 24, "2") }}<span class="choice-text"><span class="choice-title">Passkey (recommended)</span><span class="choice-help" id="m-passkey-help">Fingerprint, face or device PIN.</span></span></label>
+      <label class="choice" for="m-password"><input class="radio" type="radio" id="m-password" name="method" value="password"{% if method == "password" %} checked{% endif %} aria-describedby="m-password-help">{{ baseline_ui::icon_stroke("lock", 24, "2") }}<span class="choice-text"><span class="choice-title">Password</span><span class="choice-help" id="m-password-help">Choose one with at least {{ min_len }} characters.</span></span></label>
+      {%- endif %}
+    </fieldset>
+    {%- if !inv.sso_only %}
+    <div class="for-choice for-password au-stack">
+      {% call ui::fld_inp("password", "Password", help = "At least {} characters. You add an authenticator app next."|format(min_len), itype = "password", autocomplete = "new-password") %}
+    </div>
+    {%- endif %}
+    {% call ui::btn("Join " ~ site.name, icon = "check", extra = "btn-block") %}
+  </form>
+  <p class="au-muted">Invitation sent to {{ inv.email }}.{% if !inv.expires.is_empty() %} Expires {{ inv.expires }}.{% endif %}</p>
+  {%- endmatch %}
+</div>
+{% include "admin/account/js.html" %}
+{% endblock %}

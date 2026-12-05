@@ -13,7 +13,7 @@ pub fn register(r: Routes) -> Routes {
     let r = health::routes(r);
     let r = kit::routes(r);
     let r = auth::routes(r);
-    let r = crate::admin::content::routes(r);
+    let r = crate::admin::routes(r);
     content::routes(r)
 }
 

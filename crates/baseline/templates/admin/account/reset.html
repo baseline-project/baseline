@@ -1,0 +1,48 @@
+{#- G03 Reset access: lost password or lost device. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Reset access{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col">
+  {% call ui::header("Reset access", "key-round") %}
+  {%- if sent %}
+  <p class="au-ok" role="status"><span class="mark mark-circle mark-green" aria-hidden="true"></span><span>Check your email. If an account uses that address, a link is on its way. It works once, for {{ minutes }} minutes.</span></p>
+  <div class="au-panel">
+    <h2>What happens next</h2>
+    <ol class="next-list">
+      <li>1. Open the link in the email.</li>
+      <li>2. Choose a new password.</li>
+      {%- if lost_device %}
+      <li>3. Sign in with one of your recovery codes, then add your new device from My account.</li>
+      {%- else %}
+      <li>3. Every other session is signed out.</li>
+      {%- endif %}
+    </ol>
+  </div>
+  <p class="au-muted">No email after a few minutes? Check spam, or ask an administrator to reset your access from People.</p>
+  <a class="au-link" href="/sign-in">Back to sign in</a>
+  {%- else %}
+  {% include "admin/account/error.html" %}
+  <form class="au-form" method="post" action="/reset">
+    <fieldset class="choices">
+      <legend class="sr-only">What did you lose?</legend>
+      <label class="choice" for="m-password"><input class="radio" type="radio" id="m-password" name="what" value="password"{% if !lost_device %} checked{% endif %} aria-describedby="m-password-help">{{ baseline_ui::icon_stroke("lock", 24, "2") }}<span class="choice-text"><span class="choice-title">I lost my password</span><span class="choice-help" id="m-password-help">We email you a link that works for {{ minutes }} minutes.</span></span></label>
+      <label class="choice" for="m-device"><input class="radio" type="radio" id="m-device" name="what" value="device"{% if lost_device %} checked{% endif %} aria-describedby="m-device-help">{{ baseline_ui::icon_stroke("smartphone", 24, "2") }}<span class="choice-text"><span class="choice-title">I lost my device or passkey</span><span class="choice-help" id="m-device-help">We email a link to set a new password. Then sign in with a recovery code and add your new device.</span></span></label>
+    </fieldset>
+    {% call ui::fld_inp("email", "Email", value = email, itype = "email", icon = "mail", autocomplete = "username", required = true) %}
+    <div class="au-panel">
+      <h2>What happens next</h2>
+      <ol class="next-list">
+        <li>1. We send a link to this address.</li>
+        <li>2. You open it and choose a new password.</li>
+        <li>3. Every other session is signed out.</li>
+      </ol>
+    </div>
+    <p class="au-muted">No email? An administrator can also reset your access from People.</p>
+    {% call ui::btn("Send reset link", icon = "mail", extra = "btn-block") %}
+  </form>
+  <a class="au-link" href="/sign-in">Back to sign in</a>
+  {%- endif %}
+</div>
+{% endblock %}
