@@ -2561,8 +2561,11 @@ kbd.key { display: inline-grid; place-items: center; min-width: 30px; height: 30
 .im-form-wrap { max-width: 40rem; display: flex; flex-direction: column; gap: 24px; }
 .im-form-wrap .err-sum { margin: 0; }
 .im-form { display: flex; flex-direction: column; gap: 24px; max-width: 40rem; margin: 0 0 8px; }
-.im-fs { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-.im-legend { padding: 0; margin-bottom: 4px; font-weight: 800; font-size: var(--text-lg); }
+.im-fs { margin: 0; padding: 20px 0 0; border: 0; border-top: var(--rule); min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.im-legend { float: left; width: 100%; padding: 0; margin: 0 0 -8px; font-weight: 800; font-size: var(--text-lg); }
+.im-legend .im-opt { color: inherit; font-weight: 800; }
+.im-fs-help { clear: both; }
+.im-foot { margin: 0; }
 .im-opt { font-weight: 400; color: var(--color-ink-2); }
 .im-fs-help { margin: 0; }
 .im-pair { display: grid; gap: 16px; align-items: start; }
@@ -2585,9 +2588,9 @@ kbd.key { display: inline-grid; place-items: center; min-width: 30px; height: 30
 .im-bar::-webkit-progress-bar { background: var(--color-white); }
 .im-bar::-webkit-progress-value { background: var(--color-black); }
 .im-bar::-moz-progress-bar { background: var(--color-black); }
-/* Not known yet how far: a black stripe at the start, never a full bar. */
-.im-bar:indeterminate { background: linear-gradient(to right, var(--color-black) 12%, var(--color-white) 12%); }
-.im-bar:indeterminate::-webkit-progress-bar { background: linear-gradient(to right, var(--color-black) 12%, var(--color-white) 12%); }
+/* Not known yet how far (a plan): empty, never a full bar; the words say what was read. */
+.im-bar:indeterminate, .im-bar:indeterminate::-webkit-progress-bar { background: var(--color-white); }
+.im-bar:indeterminate::-moz-progress-bar { background: transparent; }
 .im-steps { list-style: none; margin: 0 0 24px; padding: 0; }
 .im-step { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--color-hair); }
 .im-step-label { overflow-wrap: anywhere; }
@@ -2629,3 +2632,33 @@ kbd.key { display: inline-grid; place-items: center; min-width: 30px; height: 30
 /* G07: the Drupal address and its footnote only while "Import from Drupal" is chosen (CSS, no script). */
 .au-col:has(#m-drupal:not(:checked)) .g07-drupal,
 .au-col:has(#m-drupal:not(:checked)) .g07-drupal-note { display: none; }
+.im-update { margin: 0; }
+.im-update .link { display: inline-flex; align-items: center; min-height: 44px; }
+/* C01: a filter set from elsewhere (the Drupal import), outlined, with × to clear it. */
+.cl-active { margin: 0 0 16px; }
+.chip.chip-remove { gap: 8px; }
+.chip.chip-remove .icon { flex: none; }
+
+/* C17: problems sit indented under their group; on desktop the links sit right of the words. */
+.im-kind { margin: 0 0 20px; padding-left: 0; }
+.im-problem { display: flex; flex-direction: column; }
+.im-problem-text { margin: 0; }
+.im-plan-more { border-top: 1px solid var(--color-black); border-bottom: 1px solid var(--color-black); margin-top: 32px; }
+.im-plan-more > summary { display: flex; gap: 10px; align-items: center; min-height: 52px; }
+.im-plan-more[open] > summary .icon { transform: rotate(90deg); }
+.im-plan-title { font-size: var(--text-md); font-weight: 800; }
+.im-plan-more > .im-tbl { margin-bottom: 16px; }
+@media (min-width: 48rem) {
+  .im-kind { padding-left: 25px; }
+  .im-problem { flex-direction: row; align-items: center; gap: 24px; }
+  .im-problem-text { flex: 1; }
+  .im-problem-links { margin: 0; flex: none; }
+}
+.im-next .link { display: inline-flex; align-items: center; min-height: 44px; }
+@media (min-width: 48rem) { .im-problem .im-problem-text { max-width: none; } }
+/* C17 at 375: the run's buttons stack full width, the primary first. */
+@media (width < 48rem) {
+  .im-actions { flex-direction: column; align-items: stretch; }
+  .im-actions > form, .im-actions .btn { width: 100%; }
+  .im-actions .btn { justify-content: center; }
+}

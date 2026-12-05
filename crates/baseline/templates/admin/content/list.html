@@ -25,6 +25,9 @@
   </ul>
 </div>
 {% call ui::filters_m("c02-sheet", active = in_use, summary = summary_m) %}
+{%- if !imported_label.is_empty() %}
+<p class="cl-active"><a class="chip chip-remove" href="{{ imported_clear }}"><span class="chip-label">{{ imported_label }}</span>{{ baseline_ui::icon_stroke("x", 16, "2.6") }}<span class="sr-only">: show all content instead</span></a></p>
+{%- endif %}
 {%- if rows.is_empty() %}
 <div class="cl-empty">
   <div class="empty-tile">{{ baseline_ui::icon("file-text", 36) }}</div>

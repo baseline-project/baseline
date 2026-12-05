@@ -970,7 +970,7 @@ pub fn map(schema: &Schema, ex: &Existing) -> Mapping {
         if let Some(c) = existing {
             if !tm.ours {
                 tm.notes.push(format!(
-                    "{} already exists here, so Drupal's {} pages join it.",
+                    "{} already exists here, so Drupal's {} content joins it.",
                     c.label, t.label
                 ));
             }

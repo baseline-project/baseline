@@ -336,7 +336,7 @@ pub fn problem_kind(severity: &str, subject: &str, message: &str) -> &'static st
         _ if severity == "unmappable" && m.contains("paragraph") => "paragraph",
         _ if m.contains("alt text") => "alt",
         _ if m.starts_with("Links to") => "links",
-        _ if m.contains("A table becomes") => "table",
+        _ if m.contains("A table becomes") => "format",
         _ if m.contains("embedded") => "embed",
         _ if m.contains("script or form") => "script",
         _ if m.contains("formatting is lost") => "format",
@@ -380,23 +380,18 @@ pub fn next_step(kind: &str) -> NextStep {
             "/admin/content/import?edit=1",
         ),
         "people" => n(
-            "People",
-            "Sign in to Drupal as an administrator and import again, or invite them yourself.",
-            "People",
-            "/admin/people",
+            "Accounts with no email address",
+            "Invite the person by hand once you have an address, or sign in to Drupal as an administrator and import again.",
+            "Invite people",
+            "/admin/people/invite",
         ),
         "field" => n(
             "Fields with no place here",
-            "If you need one, add a field to the content type by hand after the import.",
+            "If you need it, add a field to the content type by hand after the import.",
             "Content types",
             "/admin/structure",
         ),
-        "media_type" => n(
-            "Media",
-            "Link to these from the pages that used them.",
-            "",
-            "",
-        ),
+        "media_type" => n("Remote video", "Link to the video from the page.", "", ""),
         "paragraph" => n(
             "Paragraphs",
             "Add a section by hand where the paragraph was.",
@@ -404,22 +399,16 @@ pub fn next_step(kind: &str) -> NextStep {
             "",
         ),
         "alt" => n(
-            "Alt text",
-            "Write alt text for each image in the media library.",
-            "Media",
-            "/admin/media",
+            "Images with no alt text",
+            "Write alt text for each, or mark it decorative.",
+            "Media without alt text",
+            "/admin/media?use=no_alt",
         ),
         "links" => n(
             "Links to pages not imported",
             "Add a redirect for each old address, or change the links.",
             "Addresses",
             "/admin/structure/addresses",
-        ),
-        "table" => n(
-            "Tables",
-            "Open the page and set the rows out as a list or under headings.",
-            "",
-            "",
         ),
         "embed" => n(
             "Embedded videos and frames",
@@ -434,8 +423,8 @@ pub fn next_step(kind: &str) -> NextStep {
             "",
         ),
         "format" => n(
-            "Formatting",
-            "Open the page and check its formatting.",
+            "Formatting made plain",
+            "Open each page and check how it reads.",
             "",
             "",
         ),
@@ -549,7 +538,7 @@ pub async fn save_source(
             errors.push(FieldError::new(
                 "password",
                 "required",
-                "Enter the Drupal account's password, or leave the username empty.",
+                "Enter the password, or clear the username.",
             ));
             ("none", String::new())
         }
