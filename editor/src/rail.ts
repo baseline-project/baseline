@@ -6,7 +6,7 @@ import { events, moveTo, scrollToSection, select, wrapperOf } from "./canvas";
 import { announce, h, icon, plural } from "./dom";
 import { paragraphs, unparagraph } from "./format";
 import { HEAD, S, data, fieldsOf, label, section, typeOf, type Checks, type Field, type Values } from "./model";
-import { edited } from "./save";
+import { edited, flush, leave } from "./save";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -17,7 +17,7 @@ const INLINE: Record<string, string[]> = {
   steps: ["heading", "steps"],
   callout: ["heading", "message"],
   image: ["caption"],
-  contact: ["name"],
+  contact: ["name", "email", "phone", "hours"],
   related_links: ["heading"],
   listing: ["heading"],
 };
@@ -192,6 +192,8 @@ function control(id: string, f: Field): HTMLElement {
       return wrap;
     case "link":
       return links(id, f, wrap);
+    case "media":
+      return mediaCard(id, f, wrap);
     case "formatted": {
       // Never markup: paragraphs with a blank line between, in a box that grows.
       const ta = h(document, "textarea", { class: "area ie-grow", id: fid, rows: "4", "aria-describedby": described }) as HTMLTextAreaElement;
@@ -211,11 +213,79 @@ function control(id: string, f: Field): HTMLElement {
         wrap.append(lbl, h(document, "p", { class: "help", id: `${fid}-many` }, help || "One per line."), ta);
         return wrap;
       }
-      const placeholder = f.kind === "media" ? "Media id, until the media library is ready" : "";
-      wrap.append(lbl, helpEl ?? "", input("text", String(v ?? ""), placeholder ? { placeholder } : {}));
+      wrap.append(lbl, helpEl ?? "", input("text", String(v ?? "")));
       return wrap;
     }
   }
+}
+
+/** The media picker (M06), coming back to this editor with the chosen file. */
+function pickerHref(field: string, imagesOnly: boolean) {
+  const back = `/admin/content/${data.item.id}/edit`;
+  return `/admin/media/picker?return_to=${encodeURIComponent(back)}&field=${encodeURIComponent(field)}${imagesOnly ? "&kind=image" : ""}`;
+}
+
+/** A chosen file: thumbnail, name, alt text, Change and Remove. Never its id. */
+function mediaCard(id: string, f: Field, wrap: HTMLElement): HTMLElement {
+  const v = String(section(id)?.values[f.name] ?? "");
+  const m = v ? data.media[v] : undefined;
+  const images = f.name.includes("image") || typeOf(id) === "image";
+  const fs = h(document, "fieldset", { class: "ed-media" }, h(document, "legend", { class: "lbl-text" }, f.label));
+  const go = (e: Event) => {
+    e.preventDefault();
+    leave(pickerHref(`${id}.${f.name}`, images));
+  };
+  if (!v) {
+    const choose = h(document, "a", { class: "btn btn-s btn-outline", href: pickerHref(`${id}.${f.name}`, images) }, icon(document, "image"), h(document, "span", { class: "btn-label" }, images ? "Choose an image" : "Choose a file"));
+    choose.addEventListener("click", go);
+    fs.append(h(document, "div", { class: "media-card media-empty" }, h(document, "span", { class: "media-thumb" }, icon(document, "image")), h(document, "p", { class: "media-name" }, images ? "No image chosen yet" : "No file chosen yet")), choose);
+  } else {
+    const thumb = h(document, "span", { class: "media-thumb" }, m?.thumb ? h(document, "img", { src: m.thumb, alt: "", width: "96", height: "72" }) : icon(document, "image"));
+    const alt = !m
+      ? h(document, "p", { class: "media-alt" }, "This file was deleted.")
+      : m.decorative
+        ? h(document, "p", { class: "media-alt" }, "Decorative: no description needed")
+        : m.alt.trim()
+          ? h(document, "p", { class: "media-alt" }, `Alt text: ${m.alt}`)
+          : h(document, "p", { class: "media-alt media-no-alt" }, h(document, "span", { class: "mark mark-triangle mark-red", "aria-hidden": "true" }), "No alt text");
+    const change = h(document, "a", { class: "btn btn-s btn-outline", href: pickerHref(`${id}.${f.name}`, images) }, h(document, "span", { class: "btn-label" }, "Change", h(document, "span", { class: "sr-only" }, ` ${f.label}`)));
+    change.addEventListener("click", go);
+    const rm = h(document, "button", { class: "btn btn-s btn-outline btn-danger", type: "button" }, h(document, "span", { class: "btn-label" }, "Remove", h(document, "span", { class: "sr-only" }, ` ${f.label}`)));
+    rm.addEventListener("click", () => {
+      setValue(id, f.name, null);
+      drawSettings(id);
+      announce(`${f.label} removed.`);
+      document.querySelector<HTMLElement>("#ie-settings-body .ed-media a")?.focus();
+    });
+    fs.append(
+      h(document, "div", { class: "media-card" }, thumb,
+        h(document, "div", { class: "media-meta" }, h(document, "p", { class: "media-name" }, m?.name ?? "Missing file"), alt,
+          h(document, "div", { class: "media-actions" }, change, rm))),
+    );
+  }
+  if (f.help) fs.append(h(document, "p", { class: "help" }, f.help));
+  wrap.append(fs);
+  return wrap;
+}
+
+/** Back from the picker: `?pick=<section id>.<field>&media=<id>` fills the field. */
+export function applyPick() {
+  const p = data.pick;
+  if (!p) return;
+  const [field, media] = p;
+  history.replaceState(null, "", location.pathname);
+  const dot = field.lastIndexOf(".");
+  const [sid, name] = [field.slice(0, dot), field.slice(dot + 1)];
+  const sec = section(sid);
+  if (!sec) return;
+  sec.values[name] = media;
+  S.rerender.add(sid);
+  edited();
+  flush().then(() => {
+    select(sid, "wrapper");
+    scrollToSection(sid);
+    announce(`${data.media[media]?.name ?? "The file"} chosen for ${label(sid)}.`);
+  });
 }
 
 function grow(ta: HTMLTextAreaElement) {

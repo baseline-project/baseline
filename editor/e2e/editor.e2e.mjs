@@ -134,21 +134,29 @@ if (SHOTS) {
   await page.screenshot({ path: `${SHOTS}/C05_1440.png`, fullPage: true });
 }
 
-// 4. Fix the problem: delete the section with the skipped heading. The strip updates.
+// 4. Fix the problem in place: the foot offers the heading level the checker asks for.
 await section(secBad).locator('h4').click();
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/C16_1440.png`, fullPage: true });
 ok(await section(secBad).locator('bl-ui[data-part=foot] .ie-foot-problem').isVisible(), 'the problem shows at the foot of the selected section');
-await section(secBad).locator('bl-ui[data-part=bar] button[aria-label="Delete Text"]').click();
+ok(await section(secBad).locator('bl-ui[data-part=bar] select[aria-label="Text style"]').isVisible(), 'the bar has a text-style control');
+await section(secBad).locator('bl-ui[data-part=foot] button', { hasText: 'Make it a level 2 heading' }).click();
 await saved();
 await page.waitForFunction(() => document.getElementById('ie-strip').hidden, null, { timeout: 8000 });
-ok(await page.locator('#ie-strip').isHidden(), 'the strip clears once the problem is gone');
+ok(await page.locator('#ie-strip').isHidden(), 'the strip clears once the problem is fixed');
 ok((await sendBlocked()) === null, 'Send for review is unblocked');
+ok((await section(secBad).locator('h2').innerText()) === 'Costs', 'the heading is level 2 now');
+// The text-style control: the caret's paragraph becomes a level 3 heading, then back.
+await section(secBad).locator('.text p').last().click();
+await section(secBad).locator('bl-ui[data-part=bar] select[aria-label="Text style"]').selectOption('h3');
+ok((await section(secBad).locator('.text h3').count()) === 1, 'Text style makes a heading');
+await section(secBad).locator('bl-ui[data-part=bar] select[aria-label="Text style"]').selectOption('p');
+await saved();
 
 // 5. Add a section from the menu (C06).
 await section(secSugg).click();
 const add = canvas().locator('bl-ui[data-part=add] .ie-add-btn');
 await add.click();
-ok(await canvas().locator('bl-ui[data-part=add] [role=listbox]').isVisible(), 'the add menu opens');
+ok(await page.locator('#ie-add-list').isVisible(), 'the add menu opens, over the canvas');
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/C06_1440.png`, fullPage: true });
 await page.keyboard.type('numbered');
 await page.keyboard.press('Enter');
@@ -168,13 +176,44 @@ await canvas().locator('bl-ui[data-part=add] .ie-add-btn').click();
 await page.keyboard.type('image');
 await page.keyboard.press('Enter');
 await page.waitForSelector('#ie-p-settings:not([hidden])', { timeout: 8000 });
-ok(await page.locator('#ie-settings-body label', { hasText: 'Image' }).isVisible(), 'image settings are in the rail');
+ok(await page.locator('#ie-settings-body legend', { hasText: 'Image' }).isVisible(), 'image settings are in the rail');
 ok(await page.locator('#ie-p-sections').isHidden(), 'the rail shows the settings in place of the list');
+ok(await canvas().locator('[data-bl-empty-image]').last().isVisible(), 'an empty Image section shows the placeholder');
 await page.waitForFunction(() => document.getElementById('ie-frame').contentDocument.activeElement?.tagName === 'FIGCAPTION', null, { timeout: 8000 });
 await page.keyboard.type('The Inspections counter, first floor of Town Hall.');
-await page.locator('#ie-f-image').fill('0190d5a8-0000-7000-8000-0000000000cc');
-await page.locator('#ie-f-image').press('Tab');
 await saved();
+// Choose the file with the media picker (M06), as an editor does: it comes back to the editor.
+const png = Buffer.from(
+  (await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [1200, 800];
+    const g = c.getContext('2d');
+    g.fillStyle = '#c9d3dc';
+    g.fillRect(0, 0, 1200, 800);
+    g.fillStyle = '#1b2b45';
+    g.fillRect(0, 520, 1200, 280);
+    g.fillStyle = '#ffffff';
+    g.fillRect(140, 240, 380, 280);
+    g.fillRect(680, 240, 380, 280);
+    return c.toDataURL('image/png');
+  })).split(',')[1],
+  'base64',
+);
+const upload = await api('POST', '/api/v1/media', {
+  filename: `inspections-counter-${stamp}.png`,
+  data: png.toString('base64'),
+  alt_text: 'The Inspections counter on the first floor of Town Hall',
+});
+await page.locator('#ie-settings-body a', { hasText: 'Choose an image' }).click();
+await page.waitForURL(/\/admin\/media\/picker/);
+await page.locator('.md-tile', { hasText: upload.filename }).click();
+await page.locator('.md-use-btn').click();
+await page.waitForSelector('body.ie-ready');
+await page.waitForFunction((n) => !!document.querySelector('#ie-settings-body .media-name') && document.querySelector('#ie-settings-body .media-name').textContent === n, upload.filename, { timeout: 8000 });
+ok(await page.locator('#ie-settings-body .media-alt', { hasText: 'Alt text: The Inspections counter' }).isVisible(), 'the rail shows the file name and its alt text, not an id');
+ok(await page.locator('#ie-settings-body button', { hasText: 'Remove' }).isVisible(), 'Change and Remove are there');
+await page.waitForFunction(() => !!document.getElementById('ie-frame').contentDocument.querySelector('figure.image img'), null, { timeout: 8000 });
+ok(true, 'the canvas draws the chosen image with the theme');
 if (SHOTS) {
   await page.locator('#ie-rail').evaluate((r) => r.scrollTo(0, 0));
   await page.screenshot({ path: `${SHOTS}/C07_1440.png`, fullPage: true });
@@ -191,7 +230,7 @@ const text = await section(secSugg).innerText();
 ok(/21 days/.test(text) && !/30 days/.test(text), 'the accepted suggestion is the text now');
 ok((await section(secSugg).locator('del, ins').count()) === 0, 'no tracked marks after accepting');
 const r2 = await api('GET', `/api/v1/content/${item.id}`);
-ok(r2.latest_revision.number === 3, `one revision for the session and one for the suggestion (latest is ${r2.latest_revision.number})`);
+ok(r2.latest_revision.number === 4, `one revision per session (two: the picker ended one) and one for the suggestion (latest is ${r2.latest_revision.number})`);
 const body0 = r2.latest_revision.sections.find((s) => s.id === secEdit)?.values.body || '';
 ok(/<strong>/.test(body0) && /Painting does <strong>not\.<\/strong>/.test(body0) && !/<b>|style=/.test(body0), `the edit and the bold were kept, as the allowed subset: ${body0}`);
 ok(r2.latest_revision.sections.some((s) => s.type === 'steps'), 'the added section was kept');
@@ -278,6 +317,10 @@ if (SHOTS) {
   await p.frameLocator('#ie-frame').locator(`[data-section="${secSugg}"] .text`).click();
   await p.waitForTimeout(300);
   await p.screenshot({ path: `${SHOTS}/C05-C08_375.png` });
+  await p.frameLocator('#ie-frame').locator(`[data-section="${secSugg}"] bl-ui[data-part=bar] button[aria-label^="More for"]`).click();
+  ok(await p.frameLocator('#ie-frame').locator('bl-ui[data-part=bar] .ie-more button', { hasText: 'Link' }).isVisible(), 'phone: Link is under "…"');
+  await p.screenshot({ path: `${SHOTS}/C05-more_375.png` });
+  await p.keyboard.press('Escape');
   await p.frameLocator('#ie-frame').locator('bl-ui[data-part=add] .ie-add-btn').click();
   await p.screenshot({ path: `${SHOTS}/C06_375.png` });
   await p.locator('#ie-tabs a[data-tab=sections]').click();

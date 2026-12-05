@@ -139,14 +139,17 @@ async fn create_edit_check_and_publish(db: PgPool) {
         )
         .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
+    // New items open in the inline editor (inline by default); the form is the fallback.
     let id = loc
         .trim_start_matches("/admin/content/")
-        .split('?')
+        .split(['?', '/'])
         .next()
         .unwrap()
         .to_string();
+    assert_eq!(loc, format!("/admin/content/{id}/edit?done=create"));
     let html = a.get(&loc).await;
     assert!(html.contains("Created as a draft."));
+    let html = a.get(&format!("/admin/content/{id}")).await;
     assert!(html.contains("Page head") && html.contains("name=\"s.1.type\" value=\"text\""));
 
     // A title is required even in a draft: the form comes back with the message beside it.
@@ -294,7 +297,7 @@ async fn bulk_trash_restore_and_delete(db: PgPool) {
             .await;
         ids.push(
             loc.trim_start_matches("/admin/content/")
-                .split('?')
+                .split(['?', '/'])
                 .next()
                 .unwrap()
                 .to_string(),
@@ -355,7 +358,7 @@ async fn missing_permissions_show_x03(db: PgPool) {
         .await;
     let id = loc
         .trim_start_matches("/admin/content/")
-        .split('?')
+        .split(['?', '/'])
         .next()
         .unwrap()
         .to_string();

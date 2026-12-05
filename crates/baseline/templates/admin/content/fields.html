@@ -19,6 +19,33 @@
   {%- endfor %}
   {% call error(f) %}
 </fieldset>
+{%- else if f.widget == "media" %}
+<fieldset class="fld ed-media"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}>
+  <legend class="lbl"><span class="lbl-text">{{ f.label }}</span>{% call help(f) %}</legend>
+  {%- if f.value.is_empty() %}
+  <div class="media-card media-empty"><span class="media-thumb">{{ baseline_ui::icon_stroke("image", 28, "2") }}</span><p class="media-name">No image chosen yet</p></div>
+  <a class="btn btn-s btn-outline" href="{{ f.pick_href }}">{{ baseline_ui::icon_stroke("image", 18, "2.4") }}<span class="btn-label">Choose from the library<span class="sr-only"> for {{ f.label }}</span></span></a>
+  {%- else %}
+  {#- Remove comes first in tree order, so clicking it sends the empty value before the kept one. -#}
+  <div class="media-card">
+    <span class="media-thumb">{% if f.media_thumb.is_empty() %}{{ baseline_ui::icon_stroke("image", 28, "2") }}{% else %}<img src="{{ f.media_thumb }}" alt="" width="96" height="72">{% endif %}</span>
+    <div class="media-meta">
+      <p class="media-name">{{ f.media_name }}</p>
+      {%- if f.media_alt.is_empty() %}
+      <p class="media-alt media-no-alt"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>No alt text</p>
+      {%- else %}
+      <p class="media-alt">Alt text: {{ f.media_alt }}</p>
+      {%- endif %}
+      <div class="media-actions">
+        <a class="btn btn-s btn-outline" href="{{ f.pick_href }}"><span class="btn-label">Change<span class="sr-only"> {{ f.label }}</span></span></a>
+        <button class="btn btn-s btn-outline btn-danger" type="submit" name="{{ f.name }}" value=""><span class="btn-label">Remove<span class="sr-only"> {{ f.label }}</span></span></button>
+      </div>
+    </div>
+  </div>
+  {%- endif %}
+  <input type="hidden" name="{{ f.name }}" value="{{ f.value }}">
+  {% call error(f) %}
+</fieldset>
 {%- else %}
 <div class="fld">
   <label class="lbl" for="{{ f.id }}"><span class="lbl-text">{{ f.label }}</span>{% call help(f) %}</label>
