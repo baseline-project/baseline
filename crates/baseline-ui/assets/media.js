@@ -27,8 +27,15 @@
       const status = document.createElement('span');
       status.className = 'md-row-status';
       status.innerHTML = '<span class="status"><span class="mark mark-circle mark-white mark-ring" aria-hidden="true"></span>Waiting</span>';
-      li.append(document.createElement('span'), name, status);
-      li.firstChild.className = 'md-row-icon';
+      const icon = document.createElement('span');
+      icon.className = 'md-row-icon';
+      if (file.type.startsWith('image/')) {
+        const img = new Image(64, 64);
+        img.alt = '';
+        img.src = URL.createObjectURL(file);
+        icon.append(img);
+      }
+      li.append(icon, name, status);
       rows.append(li);
       return status;
     };
@@ -52,6 +59,11 @@
       const none = document.getElementById('m02-none');
       if (none) none.hidden = true;
       const list = [...files].map((f) => [f, row(f)]);
+      const title = document.getElementById('m02-queue');
+      if (title) {
+        const n = rows.children.length;
+        title.textContent = 'Queue · ' + n + (n === 1 ? ' file' : ' files');
+      }
       for (const [f, s] of list) await one(f, s);
       location.replace(drop.action);
     };
@@ -84,17 +96,18 @@
     fy.addEventListener('input', show);
   }
 
-  // ---- M04 replace preview ----
-  const file = document.getElementById('m04-file');
-  const preview = document.getElementById('m04-preview');
-  if (file && preview) {
-    file.addEventListener('change', () => {
-      const f = file.files[0];
-      if (!f || !f.type.startsWith('image/')) return;
-      const img = new Image();
-      img.alt = '';
-      img.src = URL.createObjectURL(f);
-      preview.replaceChildren(img);
-    });
-  }
+  // ---- M04 replace preview (also when kit.js opens the dialog over the live page) ----
+  document.addEventListener('change', (e) => {
+    const file = e.target;
+    if (!(file instanceof HTMLInputElement) || file.id !== 'm04-file') return;
+    const f = file.files[0];
+    const name = document.getElementById('m04-name');
+    if (name && f) name.textContent = f.name + ' · ' + kb(f.size);
+    const preview = document.getElementById('m04-preview');
+    if (!preview || !f || !f.type.startsWith('image/')) return;
+    const img = new Image();
+    img.alt = '';
+    img.src = URL.createObjectURL(f);
+    preview.replaceChildren(img);
+  });
 })();

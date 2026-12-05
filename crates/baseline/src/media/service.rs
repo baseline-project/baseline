@@ -674,7 +674,8 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) ->
         m.decorative = v && m.is_image();
     }
     if let Some(v) = &input.alt_text {
-        m.alt_text = v.trim().to_string();
+        // One line: the M03 field wraps, but alt text has no line breaks.
+        m.alt_text = v.split_whitespace().collect::<Vec<_>>().join(" ");
     }
     if m.decorative {
         m.alt_text.clear();

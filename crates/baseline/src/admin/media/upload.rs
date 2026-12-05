@@ -37,6 +37,8 @@ pub struct Params {
 
 pub struct QueueView {
     pub id: String,
+    /// A ready thumbnail, or "".
+    pub thumb: String,
     pub filename: String,
     pub meta: String,
     pub icon: &'static str,
@@ -93,7 +95,18 @@ async fn draw(
         shell(s, me, vec![Crumb::here("Upload")]),
         media::batch(&s.db, &me.actor, batch)
     );
-    let rows: Vec<QueueView> = rows?
+    let rows = rows?;
+    let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.media_id).collect();
+    let thumbs: HashMap<Uuid, String> = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        media::get_many(&s.db, &me.actor, &ids)
+            .await?
+            .iter()
+            .filter_map(|m| crate::media::html::thumb(m).map(|d| (m.id, d.url())))
+            .collect()
+    };
+    let rows: Vec<QueueView> = rows
         .into_iter()
         .map(|r| {
             let kind = Kind::parse(&r.kind).unwrap_or(Kind::Document);
@@ -123,6 +136,10 @@ async fn draw(
                 k => k.label(),
             };
             QueueView {
+                thumb: r
+                    .media_id
+                    .and_then(|u| thumbs.get(&u).cloned())
+                    .unwrap_or_default(),
                 id,
                 filename: r.filename,
                 meta: format!("{label} · {}", media::human_size(r.size)),

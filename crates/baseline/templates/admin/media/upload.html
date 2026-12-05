@@ -27,7 +27,7 @@
     <ul class="md-rows" id="m02-rows" aria-live="polite">
       {%- for r in rows %}
       <li class="md-row">
-        <span class="md-row-icon">{{ baseline_ui::icon(r.icon, 20) }}</span>
+        <span class="md-row-icon">{% if r.thumb.is_empty() %}{{ baseline_ui::icon(r.icon, 20) }}{% else %}<img src="{{ r.thumb }}" alt="" width="64" height="64" loading="lazy">{% endif %}</span>
         <span class="md-row-name"><strong>{{ r.filename }}</strong><span class="md-meta">{{ r.meta }}</span></span>
         <span class="md-row-status{% if r.failed %} md-bad{% endif %}">{% call ui::status(r.status, label = r.status_label) %}</span>
         {%- if r.is_image %}

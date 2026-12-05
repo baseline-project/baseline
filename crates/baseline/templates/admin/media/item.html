@@ -53,7 +53,7 @@
     {%- if is_image %}
     <section class="panel">
       <h2 class="panel-title"><label for="m03-alt">Alt text</label></h2>
-      <input class="inp" id="m03-alt" name="alt_text" type="text" value="{{ alt }}" aria-describedby="m03-alt-help{% if !alt_error.is_empty() %} m03-alt-error{% endif %}"{% if !alt_error.is_empty() %} aria-invalid="true"{% endif %}{% if !can_edit %} disabled{% endif %}>
+      <textarea class="area md-alt" id="m03-alt" name="alt_text" rows="2" aria-describedby="m03-alt-help{% if !alt_error.is_empty() %} m03-alt-error{% endif %}"{% if !alt_error.is_empty() %} aria-invalid="true"{% endif %}{% if !can_edit %} disabled{% endif %}>{{ alt }}</textarea>
       <p class="help" id="m03-alt-help">What the image shows, for people who cannot see it.</p>
       {%- if !alt_error.is_empty() %}<p class="fld-error" id="m03-alt-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ alt_error }}</p>{% endif %}
       {% call ui::check("m03-deco", "Decorative: it adds nothing to the text", "decorative", checked = decorative, disabled = !can_edit) %}
@@ -87,13 +87,13 @@
     {%- endif %}
     {% call ui::panel_close() %}
     <div class="md-acts">
-      {%- if can_edit %}{% call ui::btn("Replace file", icon = "replace", href = replace_href, variant = "outline") %}{% endif %}
-      {%- if can_delete %}{% call ui::btn("Delete", icon = "trash-2", href = delete_href, variant = "outline", danger = true) %}{% endif %}
+      {%- if can_edit %}{% call ui::btn("Replace file", icon = "replace", href = replace_href, variant = "outline", extra = "js-dialog") %}{% endif %}
+      {%- if can_delete %}{% call ui::btn("Delete", icon = "trash-2", href = delete_href, variant = "outline", danger = true, extra = "js-dialog") %}{% endif %}
     </div>
   </div>
 </div>
 </form>
-{%- if can_edit && is_image %}<script src="{{ baseline_ui::assets::url("media.js") }}" defer></script>{% endif %}
+{%- if can_edit %}<script src="{{ baseline_ui::assets::url("media.js") }}" defer></script>{% endif %}
 {% endblock %}
 {% block after %}
 {%- if dialog == "replace" %}
@@ -111,9 +111,11 @@
         <p class="md-meta">{% if !dims.is_empty() %}{{ dims }}<br>{% endif %}{{ size }}</p>
       </div>
       <div>
-        <p class="md-swap-h"><label for="m04-file">New file</label></p>
+        <p class="md-swap-h">New file</p>
         <span class="md-thumb md-thumb-l" id="m04-preview">{{ baseline_ui::icon(icon, 24) }}</span>
-        <input class="md-file-inp" id="m04-file" name="file" type="file" accept="{{ accept }}" required>
+        <input class="md-file" id="m04-file" name="file" type="file" accept="{{ accept }}" required>
+        <label class="btn btn-outline btn-s md-pick-file" for="m04-file">{{ baseline_ui::icon_stroke("folder-open", 18, "2.4") }}<span class="btn-label">Choose file</span></label>
+        <p class="md-meta md-file-name" id="m04-name"><span class="md-none-chosen">No file chosen</span><span class="md-some-chosen">File chosen</span></p>
       </div>
     </div>
     <p class="box md-pages">{{ baseline_ui::icon_stroke("files", 20, "2.2") }}<strong>{{ usage_words }}</strong></p>
@@ -132,11 +134,12 @@
 </div>
 </form>
 {% call ui::overlay_close() %}
-<script src="{{ baseline_ui::assets::url("media.js") }}" defer></script>
 {%- else if dialog == "delete" %}
 {% call ui::overlay_open() %}
 <form method="post" action="/admin/media/{{ id }}/delete">
-{% call ui::dialog_open("x04", delete_title) %}
+<div class="dialog md-dialog md-dialog-s" role="dialog" aria-modal="true" aria-labelledby="x04-title">
+  <div class="dialog-head"><h2 id="x04-title">{{ delete_title }}</h2></div>
+  <div class="dialog-body">
   {%- if used.is_empty() %}
   <p>Nothing uses it. You cannot undo this.</p>
   {%- else %}
@@ -144,10 +147,12 @@
   <ul>{% for u in used %}<li>{{ u.title }}</li>{% endfor %}</ul>
   <p>Those pages will lose it. You cannot undo this.</p>
   {%- endif %}
-{% call ui::dialog_foot() %}
+  </div>
+  <div class="dialog-foot">
   <a class="btn btn-outline" href="/admin/media/{{ id }}" autofocus><span class="btn-label">Cancel</span></a>
   {% call ui::btn("Delete", danger = true) %}
-{% call ui::dialog_close() %}
+  </div>
+</div>
 </form>
 {% call ui::overlay_close() %}
 {%- endif %}

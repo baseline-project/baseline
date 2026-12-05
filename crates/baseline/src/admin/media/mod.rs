@@ -393,9 +393,22 @@ pub struct Tile {
     pub size: String,
     pub used: String,
     pub uploaded: String,
+    /// The phone's one line in the list view: "Image · 1.6 MB · Not used · Dec 5, 2026".
+    pub line: String,
 }
 
 pub(crate) fn tile(m: &Media, href: String) -> Tile {
+    let mut t = tile_parts(m, href);
+    let used = if m.usage_count == 0 {
+        t.used.clone()
+    } else {
+        format!("Used on {}", t.used)
+    };
+    t.line = format!("{} · {used} · {}", t.meta, t.uploaded);
+    t
+}
+
+fn tile_parts(m: &Media, href: String) -> Tile {
     let thumb = media::html::thumb(m);
     Tile {
         id: m.id.to_string(),
@@ -415,6 +428,7 @@ pub(crate) fn tile(m: &Media, href: String) -> Tile {
             n => count(n.into(), "page", "pages"),
         },
         uploaded: m.created_at.format("%b %-d, %Y").to_string(),
+        line: String::new(),
     }
 }
 

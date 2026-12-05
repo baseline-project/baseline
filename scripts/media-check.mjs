@@ -27,6 +27,7 @@ const SCREENS = [
   ['M01', `${M}`],
   ['M01-list', `${M}?view=list`],
   ['M02', `${M}/upload${process.env.BATCH ? '?batch=' + process.env.BATCH : ''}`],
+  ['M02-progress', `${M}/upload?batch=${process.env.BATCH || ''}`],
   ['M03', `${M}/${ITEM}`],
   ['M04', `${M}/${ITEM}/replace`],
   ['X04', `${M}/${ITEM}/delete`],
@@ -62,6 +63,14 @@ for (const width of widths) {
       continue;
     }
     await page.evaluate(() => document.fonts.ready);
+    if (code === 'M02-progress' && process.env.UPLOADS) {
+      // Slow the network so the first file is part-way and the rest are waiting.
+      const net = await ctx.newCDPSession(page);
+      await net.send('Network.enable');
+      await net.send('Network.emulateNetworkConditions', { offline: false, latency: 20, downloadThroughput: 1e7, uploadThroughput: 150 * 1024 });
+      await page.setInputFiles('#m02-files', process.env.UPLOADS.split(','));
+      await page.waitForTimeout(900);
+    }
     const name = `${code}_${width}`;
     // A dialog scrolls inside the fixed overlay; grow the window to show all of it.
     const tall = await page.evaluate(() => {

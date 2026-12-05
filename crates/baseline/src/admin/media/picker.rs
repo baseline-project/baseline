@@ -104,15 +104,22 @@ async fn draw(
     let page = page?;
     let chosen = chosen?.into_iter().next();
     let sel = chosen.as_ref().map_or(String::new(), |m| m.id.to_string());
-    let tiles = page
-        .items
-        .iter()
-        .map(|m| {
-            let mut t = tile(m, href(&p, page.page, &m.id.to_string()));
-            t.selected = t.id == sel;
-            t
-        })
-        .collect();
+    // The chosen file comes first, on every page, so it is always in view beside its alt text.
+    let mut tiles: Vec<Tile> = Vec::with_capacity(page.items.len() + 1);
+    if let Some(m) = &chosen
+        && kind.is_none_or(|k| k == m.kind())
+    {
+        let mut t = tile(m, href(&p, page.page, &sel));
+        t.selected = true;
+        tiles.push(t);
+    }
+    tiles.extend(
+        page.items
+            .iter()
+            .filter(|m| m.id.to_string() != sel)
+            .map(|m| tile(m, href(&p, page.page, &m.id.to_string()))),
+    );
+    tiles.truncate(page.per_page as usize);
     let per = i64::from(page.per_page);
     let last = ((page.total + per - 1) / per).max(1) as u32;
     let cur = page.page.min(last);
