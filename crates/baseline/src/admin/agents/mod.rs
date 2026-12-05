@@ -5,7 +5,6 @@
 //! They sit on the agents JSON API (`crate::agents::api`) and call its handlers directly, so a
 //! screen and its MCP tool check the same permissions and show the same data.
 use crate::admin::people::fmt::{self, Clock};
-use crate::mcp::registry::registry;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
@@ -91,13 +90,57 @@ pub(crate) fn access_mark(status: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// "Saved a draft of Transfer station hours".
-pub(crate) fn did(tool: &str, target: &str) -> String {
-    let title = registry().get(tool).map(|o| o.title).unwrap_or(tool);
-    if target.is_empty() {
-        title.to_owned()
+/// What a call did, in the audit log's words: "Suggested a change to", "Edited", "Read".
+/// A call that waits for a person "Asked to …".
+pub(crate) fn call_words(tool: &str, result: &str) -> String {
+    let done = match tool {
+        "content.list" | "content.counts" => "Listed content",
+        "content.get" => "Read",
+        "content.revisions.list" | "content.revisions.get" => "Read the revisions of",
+        "content.compare" => "Compared revisions of",
+        "content.create" => "Created",
+        "content.draft.save" => "Edited",
+        "content.transition" => "Moved through the workflow:",
+        "content.path.set" => "Changed the address of",
+        "content.trash" => "Moved to the trash",
+        "content.untrash" => "Took out of the trash",
+        "content.delete" => "Deleted for good",
+        "content.revisions.restore" => "Restored an earlier revision of",
+        "content.suggestions.list" => "Read the suggestions on",
+        "content.suggestions.create" => "Suggested a change to",
+        "agents.me" | "agents.tools" => "Checked what it may do",
+        t if t.ends_with(".list") || t.ends_with(".get") => "Read",
+        _ => "",
+    };
+    let done = if done.is_empty() {
+        crate::admin::people::audit::words(tool, None)
     } else {
-        format!("{title}: {target}")
+        done.to_owned()
+    };
+    match result {
+        "waiting" => {
+            let mut c = done.chars();
+            match c.next() {
+                Some(f) => format!("Asked to {}{}", f.to_lowercase(), c.as_str())
+                    .replace("Asked to edited", "Asked to edit")
+                    .replace("Asked to created", "Asked to create")
+                    .replace("Asked to moved", "Asked to move")
+                    .replace("Asked to deleted", "Asked to delete")
+                    .replace("Asked to changed", "Asked to change"),
+                None => "Asked".into(),
+            }
+        }
+        _ => done,
+    }
+}
+
+/// "Suggested a change to Transfer station hours" (P07's last action).
+pub(crate) fn did(tool: &str, result: &str, target: &str) -> String {
+    let words = call_words(tool, result);
+    if target.is_empty() {
+        words
+    } else {
+        format!("{words} {target}")
     }
 }
 
@@ -108,6 +151,8 @@ pub struct CallLine {
     pub agent_href: String,
     pub tool: String,
     pub title: String,
+    /// The audit log's words for it: "Suggested a change to".
+    pub words: String,
     pub item: String,
     pub mark: &'static str,
     pub result: String,
@@ -131,13 +176,12 @@ pub(crate) fn call_lines(items: &Value, clock: &Clock) -> Vec<CallLine> {
                         agent: s(&c["agent"]["name"]),
                         agent_href: format!("{BASE}/{}", s(&c["agent"]["id"])),
                         title: s(&c["title"]),
-                        item: if label.is_empty() {
-                            match c["target"]["type"].as_str() {
-                                Some("content_item") => "A deleted item".into(),
-                                _ => String::from("—"),
-                            }
-                        } else {
-                            label
+                        words: call_words(&tool, c["result"].as_str().unwrap_or("")),
+                        // A list or a check has no item: a dash, not "a deleted item".
+                        item: match (label.is_empty(), c["target"]["id"].as_str()) {
+                            (false, _) => label,
+                            (true, Some(id)) if !id.is_empty() => "A deleted item".into(),
+                            _ => "—".into(),
                         },
                         tool,
                         mark,
@@ -165,5 +209,11 @@ mod tests {
             "Accepted by Dana"
         );
         assert_eq!(result_mark("declined", None).0, "archived");
+        assert_eq!(
+            call_words("content.suggestions.create", "done"),
+            "Suggested a change to"
+        );
+        assert_eq!(call_words("content.draft.save", "waiting"), "Asked to edit");
+        assert_eq!(did("content.list", "done", ""), "Listed content");
     }
 }

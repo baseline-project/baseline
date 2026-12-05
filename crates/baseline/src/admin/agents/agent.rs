@@ -80,6 +80,8 @@ struct AgentPage {
     calls: Vec<super::CallLine>,
     next_href: String,
     first_href: String,
+    first_label: &'static str,
+    range: String,
     may: Vec<MayLine>,
     limits: Vec<(&'static str, String)>,
     token_hint: String,
@@ -97,6 +99,9 @@ struct AgentPage {
 struct PageQuery {
     #[serde(default)]
     before: Option<Uuid>,
+    /// The page number, for the range ("21–40").
+    #[serde(default)]
+    p: Option<i64>,
     #[serde(default)]
     done: Option<String>,
 }
@@ -116,6 +121,7 @@ struct Extra {
     error: String,
     new_token: String,
     before: Option<Uuid>,
+    page: i64,
 }
 
 async fn render(
@@ -221,16 +227,27 @@ async fn render(
                 mark: "",
             },
         ],
+        range: {
+            let n = calls["items"].as_array().map_or(0, |a| a.len()) as i64;
+            let start = (x.page - 1) * PER_PAGE + 1;
+            if n == 0 {
+                String::new()
+            } else {
+                format!("{}–{}", fmt::num(start), fmt::num(start + n - 1))
+            }
+        },
         calls: call_lines(&calls["items"], &clock),
         next_href: calls["next_before"]
             .as_str()
-            .map(|b| format!("{BASE}/{id}?before={b}#done-title"))
+            .map(|b| format!("{BASE}/{id}?before={b}&p={}#done-title", x.page + 1))
             .unwrap_or_default(),
         first_href: if x.before.is_some() {
             format!("{BASE}/{id}#done-title")
         } else {
             String::new()
         },
+        // Pages go back by id, so the way back is to the newest page.
+        first_label: if x.page > 2 { "Newest" } else { "Previous" },
         may: v["may"]
             .as_array()
             .map(|a| {
@@ -285,6 +302,11 @@ async fn page(
             error: String::new(),
             new_token: String::new(),
             before: q.before,
+            page: if q.before.is_some() {
+                q.p.unwrap_or(2).max(2)
+            } else {
+                1
+            },
         },
         StatusCode::OK,
     )
@@ -319,6 +341,7 @@ async fn failed(
             error: e.message,
             new_token: String::new(),
             before: None,
+            page: 1,
         },
         status,
     )
@@ -391,6 +414,7 @@ async fn renew(
                     error: String::new(),
                     new_token: s(&v["token"]),
                     before: None,
+                    page: 1,
                 },
                 StatusCode::CREATED,
             )

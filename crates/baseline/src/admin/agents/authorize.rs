@@ -9,7 +9,7 @@ use crate::admin::people::roles::can_give;
 use crate::agents::Policy;
 use crate::auth::{CurrentPrincipal, PrincipalKind, permissions};
 use crate::manifest::{Auth, Body, Kind, Route, Routes};
-use crate::mcp::{oauth, registry::registry};
+use crate::mcp::oauth;
 use askama::Template;
 use axum::{
     Form,
@@ -71,7 +71,10 @@ struct ConsentPage {
     client: String,
     client_host: String,
     return_host: String,
-    tools: usize,
+    /// "This app runs on this computer" for a loopback address; empty otherwise.
+    return_words: String,
+    access: String,
+    may: Vec<MayLine>,
     open: bool,
     closed: String,
     me: String,
@@ -103,7 +106,12 @@ fn host(u: &str) -> String {
         .unwrap_or_else(|| u.to_owned())
 }
 
+/// Least to most.
 const POLICIES: &[(&str, &str)] = &[
+    (
+        "read_only",
+        "It can read what its role allows, and change nothing.",
+    ),
     (
         "suggest",
         "It proposes changes. A person approves each one.",
@@ -113,11 +121,22 @@ const POLICIES: &[(&str, &str)] = &[
         "act_alone",
         "It can publish and change content in its role without asking.",
     ),
-    (
-        "read_only",
-        "It can read what its role allows, and change nothing.",
-    ),
 ];
+
+/// Whether a redirect address is this computer (a desktop app's loopback listener).
+fn loopback(u: &str) -> bool {
+    url::Url::parse(u).ok().is_some_and(|x| {
+        matches!(
+            x.host_str(),
+            Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
+        )
+    })
+}
+
+pub struct MayLine {
+    pub allowed: bool,
+    pub text: String,
+}
 
 #[derive(Default)]
 struct Picked {
@@ -181,15 +200,42 @@ async fn render(
     let role_sel = givable
         .iter()
         .find(|r| r.0.to_string() == p.role)
-        .or_else(|| givable.iter().find(|r| r.1.eq_ignore_ascii_case("editor")))
+        // Otherwise the least: the role with the fewest permissions.
+        .or_else(|| {
+            givable
+                .iter()
+                .filter(|r| !r.2.is_empty())
+                .min_by_key(|r| (r.2.iter().any(|p| p == "*" || p.ends_with(".*")), r.2.len()))
+        })
         .or(givable.first())
-        .map(|r| r.0);
+        .copied();
     let policy = Policy::parse(&p.policy).unwrap_or(Policy::Suggest);
+    let redirect = g["redirect_uri"].as_str().unwrap_or("").to_owned();
+    let may = role_sel
+        .map(|r| crate::agents::api::may_do(&r.2, policy))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| MayLine {
+            allowed: v["allowed"].as_bool().unwrap_or(false),
+            text: v["text"].as_str().unwrap_or("").to_owned(),
+        })
+        .collect();
+    let role_sel = role_sel.map(|r| r.0);
     let page = ConsentPage {
         request: id.to_string(),
         client_host: host(g["client"]["uri"].as_str().unwrap_or("")),
-        return_host: host(g["redirect_uri"].as_str().unwrap_or("")),
-        tools: registry().len(),
+        return_host: host(&redirect),
+        return_words: if loopback(&redirect) {
+            "This app runs on this computer".into()
+        } else {
+            String::new()
+        },
+        access: format!(
+            "Until you revoke it on the agent's page. It renews its access each hour, and has to \
+             ask again if it goes {} days without connecting.",
+            oauth::REFRESH_TTL.num_days()
+        ),
+        may,
         open: closed.is_empty(),
         closed,
         me: me.name.clone(),

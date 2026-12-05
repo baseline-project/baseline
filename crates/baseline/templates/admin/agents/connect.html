@@ -108,7 +108,7 @@
     <section class="panel">
       <h2 class="panel-title" id="may-title">What this agent could do</h2>
       <ul class="pp-may">{% for m in may %}<li>{% if m.allowed %}{{ baseline_ui::icon_stroke("check", 18, "2.6") }}{% else %}{{ baseline_ui::icon_stroke("x", 18, "2.6") }}{% endif %}<span>{% if !m.allowed %}<span class="sr-only">Not: </span>{% endif %}{{ m.text }}</span></li>{% endfor %}</ul>
-      <p class="help">For the role and choice as this page opened.</p>
+      <p class="help">Updates when you save.</p>
     </section>
   </aside>
 </div>

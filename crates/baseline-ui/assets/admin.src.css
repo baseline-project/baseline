@@ -1857,19 +1857,13 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-tbl td { padding: 0; }
 .pp-tbl .pp-d { display: none; }
 
-/* P11 */
-.pp-audit .pp-cell-who { margin-bottom: 8px; }
-.pp-audit .pp-act, .pp-audit .pp-item { display: inline; line-height: 1.45; }
-.pp-audit .pp-item { font-weight: 700; }
-.pp-audit .pp-when, .pp-audit .pp-from { display: inline-block; margin-top: 6px; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink-2); }
-.pp-audit .pp-when { display: block; float: none; }
-.pp-audit tr { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
-.pp-audit .pp-cell-who { flex-basis: 100%; order: 1; }
-.pp-audit .pp-act { order: 2; }
-.pp-audit .pp-item { order: 3; }
-.pp-audit .pp-when { order: 4; flex-basis: auto; }
-.pp-audit .pp-from { order: 5; }
-.pp-audit .pp-from::before { content: "· "; }
+/* P11: on the phone every row stacks who, action, item, then the date line. */
+.pp-audit tr { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.pp-audit .pp-cell-who { order: 1; margin-bottom: 4px; }
+.pp-audit .pp-act { order: 2; line-height: 1.45; }
+.pp-audit .pp-item { order: 3; font-weight: 700; line-height: 1.45; }
+.pp-audit td.pp-when, .pp-audit td.pp-from { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pp-audit .pp-m-date { order: 4; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink-2); }
 
 /* Copy field (P07, P08). */
 .pp-copy {
@@ -1882,11 +1876,18 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
   background: transparent; border: 0; font: inherit; font-size: var(--text-sm); font-weight: 700; color: var(--color-black); cursor: pointer;
   user-select: none; -webkit-user-select: none;
 }
+.pp-copy { flex-direction: column; }
+.pp-copy-btn { justify-content: flex-start; border-top: 1px solid var(--color-black); padding: 0 14px; }
+.pp-copy-val { word-break: normal; }
 .pp-copy-btn:hover .pp-copy-word { text-decoration: underline 3px; text-underline-offset: 4px; }
 
 /* P01 */
 .pp-listbar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
 .pp-chips .chips, .pp-chips .show-m { margin: 0; }
+/* Chips: a thicker border on hover, never an underline (CHECK-wave3-people). */
+.pp-chips a.chip:hover .chip-label { text-decoration: none; }
+.pp-chips a.chip:hover { box-shadow: inset 0 0 0 1px var(--color-black); }
+.pp-chips-gap { margin-bottom: 22px; }
 .pp-filter-note { margin: 0 0 18px; }
 .pp-count { margin: 18px 0 0; }
 .pp-people tr, .pp-agents tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; padding: 16px 0 16px 54px; }
@@ -1919,18 +1920,19 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-info .icon { margin-top: 1px; }
 .pp-warn { display: flex; gap: 12px; align-items: flex-start; margin: 0; padding: 12px 16px; border: var(--border); line-height: 1.45; }
 .pp-warn .icon { margin-top: 1px; }
-.pp-narrow { max-width: 12.5rem; }
+.pp-narrow .inp { max-width: 12.5rem; }
 .pp-emails { min-height: calc(26px * 4 + 26px); }
 .pp-lines { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .pp-lines > li { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; padding: 8px 0; border-bottom: var(--divider); }
 .pp-activity { align-items: baseline !important; }
 .pp-activity .pp-sub { flex-shrink: 0; }
-.pp-linkbtn { min-height: var(--target); padding: 0; background: none; border: 0; font: inherit; color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; flex-shrink: 0; }
+.pp-linkbtn { display: inline-flex; align-items: center; min-height: var(--target); padding: 0; background: none; border: 0; font: inherit; color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; flex-shrink: 0; }
 .pp-linkbtn:hover { text-decoration-thickness: 3px; }
 .pp-facts { display: flex; flex-direction: column; margin: 0; }
 .pp-facts > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; min-height: 44px; padding: 10px 0; }
 .pp-facts dt { color: var(--color-ink-2); flex-shrink: 0; }
 .pp-facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.pp-facts dd.pp-mono { white-space: pre-line; overflow-wrap: normal; }
 .pp-facts-plain > div { justify-content: flex-start; }
 .pp-facts-plain dt { width: 8rem; }
 .pp-facts-plain dd { text-align: left; }
@@ -1951,6 +1953,16 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-add-body .sel, .pp-add-body .inp { width: 16rem; max-width: 100%; }
 .pp-add-body .btn { height: var(--control); }
 .pp-boxes { display: flex; flex-wrap: wrap; column-gap: 28px; }
+.pp-lbl-light { font-weight: 700; }
+.pp-narrow-wide { max-width: 26rem; margin-top: 8px; }
+/* The error summary (same as the kit's err-sum, CHECK-wave2b). */
+.err-sum { display: flex; flex-direction: column; gap: 10px; margin: 0 0 24px; padding: 16px 18px; border: 2px solid var(--color-red); scroll-margin-top: 16px; }
+.err-sum:focus { outline: 3px solid var(--color-link); outline-offset: 2px; }
+.err-sum-title { display: flex; align-items: flex-start; gap: 12px; margin: 0; font-weight: 800; font-size: var(--text-md); line-height: 24px; }
+.err-sum-title .mark { margin-top: 5px; flex-shrink: 0; }
+.err-sum-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 0 0 30px; list-style: none; }
+.err-sum-list a { color: var(--color-red); font-weight: 700; }
+.err-sum-list li { line-height: 24px; }
 
 /* P02 content table */
 .pp-content tr { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; }
@@ -1978,6 +1990,7 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-perm { display: flex; align-items: flex-start; gap: 12px; min-height: 52px; padding: 13px 0; border-bottom: var(--divider); cursor: pointer; }
 .pp-perm .checkbox { margin-top: 1px; }
 .pp-perm-text { display: flex; flex-direction: column; gap: 2px; }
+.pp-perm-limit { font-size: var(--text-sm); font-weight: 700; }
 .pp-rename { border: var(--border); }
 .pp-rename > summary { display: flex; align-items: center; justify-content: space-between; min-height: var(--control); padding: 0 16px; font-weight: 700; }
 .pp-rename[open] > summary .icon { rotate: 180deg; }
@@ -2043,11 +2056,11 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 /* P10 */
 .pp-reqs { margin: 0; padding: 0; list-style: none; border-top: var(--rule); }
 .pp-req { padding: 20px 0; border-bottom: 1px solid var(--color-black); scroll-margin-top: 16px; }
-.pp-req-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.pp-req-head > .pp-av { display: none; }
+.pp-req-head { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px 14px; align-items: start; }
+.pp-req-act { grid-column: 2; }
 .pp-req-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pp-req-text p { margin: 0; line-height: 1.45; }
-.pp-req-title { font-size: var(--text-lg); }
+.pp-req-title { margin: 0; font-size: var(--text-lg); font-weight: 400; line-height: 1.45; }
 .pp-req-title .pp-who-name { font-weight: 800; }
 .pp-req-note { margin-top: 6px !important; max-width: 46rem; }
 .pp-diff { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; padding: 18px 16px; background: var(--color-soft); }
@@ -2074,11 +2087,16 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-consent-title { margin: 0; font-size: var(--text-2xl); line-height: 1.1; font-weight: 800; letter-spacing: var(--tracking-title); }
 .pp-consent-facts { border-top: var(--rule); }
 .pp-consent-facts > div { border-bottom: var(--divider); }
+.pp-facts-stack > div { flex-direction: column; align-items: flex-start; gap: 2px; }
+.pp-facts-stack dd { text-align: left; }
+.pp-actions-eq .btn { flex: 1 1 0; max-width: 12rem; }
 .pp-indent { display: flex; flex-direction: column; gap: 18px; padding: 4px 0 16px 34px; }
 .pp-confirm { display: flex; flex-direction: column; gap: 14px; max-width: 40rem; }
 .pp-confirm p { margin: 0; line-height: 1.6; }
 
 @media (width >= 48rem) {
+  .pp-copy { flex-direction: row; }
+  .pp-copy-btn { border-top: 0; padding: 0 16px; }
   .pp-filters { flex-direction: row; align-items: stretch; gap: 12px; margin-bottom: 24px; }
   .pp-filters-d { display: flex; gap: 12px; }
   .pp-filters-d .sel { width: 12.5rem; }
@@ -2097,7 +2115,9 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
   .pp-tbl td { height: 56px; padding: 8px 16px 8px 0; vertical-align: middle; border-bottom: var(--divider); }
   .pp-tbl th:last-child, .pp-tbl td:last-child { padding-right: 0; }
   .pp-tbl .pp-num { text-align: right; }
-  .pp-audit .pp-cell-who, .pp-audit .pp-act, .pp-audit .pp-item, .pp-audit .pp-when, .pp-audit .pp-from { display: table-cell; margin: 0; }
+  .pp-audit .pp-cell-who, .pp-audit .pp-act, .pp-audit .pp-item, .pp-audit td.pp-when, .pp-audit td.pp-from { display: table-cell; margin: 0; position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .pp-audit .pp-m-date { display: none; }
+  .pp-audit td.pp-when { font-family: var(--font-mono); font-size: var(--text-sm); }
   .pp-audit .pp-when { width: 170px; white-space: nowrap; color: var(--color-black); }
   .pp-audit .pp-cell-who { width: 250px; }
   .pp-audit .pp-act { width: 310px; }
@@ -2145,7 +2165,8 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
   .pp-calls:not(.pp-calls-one) .pp-k-when { width: 190px; }
   .pp-calls .pp-k-agent { color: var(--color-black); width: 190px; }
   .pp-req-head { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 32px; align-items: start; }
-  .pp-req-head > .pp-av { display: inline-flex; width: 44px; height: 44px; }
+  .pp-req-head > .pp-av { width: 44px; height: 44px; }
+  .pp-req-act { grid-column: auto; }
   .pp-req-act { padding-top: 2px; }
   .pp-diff { margin-left: 0; padding: 22px 20px; }
   .pp-decline { margin-left: 76px; }
@@ -2156,4 +2177,6 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
   .pp-filters-r7 { display: flex; }
   .pp-filters-r7 .pp-filters-d .sel { width: 13.75rem; }
   .pp-consent-title { font-size: var(--text-3xl); }
+  .pp-facts-stack > div { flex-direction: row; align-items: baseline; }
+  .pp-facts-stack dt { width: 11rem; }
 }
