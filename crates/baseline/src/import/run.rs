@@ -291,14 +291,6 @@ fn is_file_path(p: &str) -> bool {
     (p.contains("/sites/") && p.contains("/files/")) || p.starts_with("/system/files/")
 }
 
-/// The checker's message up to its first full stop (its advice is the kind's next step).
-fn first_sentence(s: &str) -> String {
-    match s.find(". ") {
-        Some(i) => s[..=i].to_string(),
-        None => s.to_string(),
-    }
-}
-
 fn capitalise(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -1458,16 +1450,15 @@ impl Ctx<'_> {
         }
         match up {
             Ok(m) => {
-                if let Some(why) = refused {
+                if refused.is_some() {
                     let before =
                         std::mem::replace(&mut self.here, format!("/admin/media/{}", m.id));
                     self.problem(
                         "warning",
-                        format!("Image {filename}"),
+                        filename.clone(),
                         format!(
-                            "Its Drupal alt text “{}” was not used: {}",
-                            alt.trim(),
-                            first_sentence(&why)
+                            "Its Drupal alt text “{}” does not describe the image, so it was not used.",
+                            alt.trim()
                         ),
                         url.as_str(),
                     );
@@ -1579,16 +1570,15 @@ impl Ctx<'_> {
         if not_here > 0 {
             self.problem(
                 "unmappable",
-                format!("{} media", mm.label),
+                mm.label.clone(),
                 format!(
-                    "{not_here} {} {}. {}",
+                    "{not_here} {} {}.",
                     if not_here == 1 { "item" } else { "items" },
                     if self.dry {
                         "will not come across"
                     } else {
                         "did not come across"
-                    },
-                    mm.unmappable.clone().unwrap_or_default()
+                    }
                 ),
                 "",
             );

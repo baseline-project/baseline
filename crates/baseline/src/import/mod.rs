@@ -332,9 +332,13 @@ pub fn problem_kind(severity: &str, subject: &str, message: &str) -> &'static st
         _ if subject == "Field settings" => "field_settings",
         _ if subject == "People" => "people",
         _ if severity == "unmappable" && subject.contains(" field on ") => "field",
-        _ if severity == "unmappable" && subject.ends_with(" media") => "media_type",
+        _ if severity == "unmappable"
+            && (subject.ends_with(" media") || m.ends_with("come across.")) =>
+        {
+            "media_type"
+        }
         _ if severity == "unmappable" && m.contains("paragraph") => "paragraph",
-        _ if m.contains("alt text") => "alt",
+        _ if m.contains("alt text") || m.contains("does not describe the image") => "alt",
         _ if m.starts_with("Links to") => "links",
         _ if m.contains("A table becomes") => "format",
         _ if m.contains("embedded") => "embed",
@@ -424,7 +428,7 @@ pub fn next_step(kind: &str) -> NextStep {
         ),
         "format" => n(
             "Formatting made plain",
-            "Open each page and check how it reads.",
+            "Baseline has no tables yet, so each table becomes paragraphs, one per row. Open each page and check how it reads.",
             "",
             "",
         ),

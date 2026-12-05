@@ -48,6 +48,7 @@
 {%- if state == "running" %}
 <div class="im-progress">
   <label class="im-progress-label" for="im-bar">{{ progress_words }}</label>
+  {%- if !progress_note.is_empty() %}<p class="help im-progress-note">{{ progress_note }}</p>{% endif %}
   {%- if progress_max > 0 %}<progress class="im-bar" id="im-bar" max="{{ progress_max }}" value="{{ progress_value }}">{{ progress_words }}</progress>{% else %}<progress class="im-bar" id="im-bar">{{ progress_words }}</progress>{% endif %}
   <p class="help">This page updates every few seconds. You can leave it: the {% if mode == "plan" %}plan{% else %}import{% endif %} goes on in the background.</p>
   <p class="im-update"><a class="link" href="/admin/content/import">Update now</a></p>
@@ -125,7 +126,7 @@
 <section class="im-section" id="problems" aria-labelledby="im-problems-h">
   <p class="im-back"><a class="link" href="/admin/content/import#problems">All problems</a></p>
   <h2 class="h2 im-h" id="im-problems-h">{{ kind_heading }} <span class="im-count">{{ problems_total }}</span></h2>
-  <p class="im-next">{{ kind_next }}</p>
+  <p class="help im-next">{{ kind_next }}</p>
   {% include "admin/import/problem_list.html" %}
   {%- if !pages.is_empty() %}{% call ui::pager(problems_summary, pages.as_slice(), next_href = next_href, label = "Problem pages", prev_href = prev_href) %}{% endif %}
 </section>
@@ -137,11 +138,11 @@
   {%- endif %}
   {%- for g in groups %}
   <div class="im-sev">
-    <h3 class="im-sev-h">{% if g.mark.is_empty() %}{{ g.label }}{% else %}{% call ui::status(g.mark, label = g.label) %}{% endif %}<span class="im-count">{{ g.count }}</span></h3>
+    <h3 class="im-sev-h">{% if g.mark.is_empty() %}<span class="im-note-h">{{ baseline_ui::icon_stroke("info", 18, "2.2") }}{{ g.label }}</span>{% else %}{% call ui::status(g.mark, label = g.label) %}{% endif %}<span class="im-count">{{ g.count }}</span></h3>
     {%- for k in g.kinds %}
     <div class="im-kind">
       <h4 class="im-kind-h">{{ k.heading }} <span class="im-count">{{ k.count }}</span></h4>
-      <p class="im-next">{{ k.next }}{% if !k.next_label.is_empty() %} <a class="link" href="{{ k.next_href }}">{{ k.next_label }}</a>{% endif %}</p>
+      <p class="help im-next">{{ k.next }}{% if !k.next_label.is_empty() %}&nbsp;<a class="link im-next-link" href="{{ k.next_href }}">{{ k.next_label }}</a>{% endif %}</p>
       {%- let rows = k.rows.as_slice() %}
       <ul class="im-problems">
         {%- for p in rows %}
