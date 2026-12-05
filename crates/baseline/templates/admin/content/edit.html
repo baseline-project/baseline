@@ -61,7 +61,7 @@
     {%- endif %}
     <div class="ed-title">
       <label class="lbl" for="{{ title.id }}"><span class="lbl-text">Title</span>{% if !title.help.is_empty() %}<span class="help" id="{{ title.id }}-help">{{ title.help }}</span>{% endif %}</label>
-      <input class="ed-title-inp" id="{{ title.id }}" name="{{ title.name }}" type="text" value="{{ title.value }}"{% if !title.described.is_empty() %} aria-describedby="{{ title.described }}"{% endif %}{% if !title.error.is_empty() %} aria-invalid="true"{% endif %}>
+      <textarea class="ed-title-inp" id="{{ title.id }}" name="{{ title.name }}" rows="{{ title_rows }}"{% if !title.described.is_empty() %} aria-describedby="{{ title.described }}"{% endif %}{% if !title.error.is_empty() %} aria-invalid="true"{% endif %}>{{ title.value }}</textarea>
       {% call fx::error(title) %}
     </div>
     {%- for f in fields %}{% call fx::field(f) %}{% endfor %}
@@ -111,7 +111,7 @@
       <h2 class="panel-title" id="rail-sec-h">Sections</h2>
       <ol class="rail-list">
         {%- for s in sections %}
-        <li><a class="rail-link" href="#{{ s.anchor }}"><span class="rail-name">{{ s.label }}</span>{% if !s.problems.is_empty() %}<span class="rail-bad"><span class="mark mark-triangle mark-black" aria-hidden="true"></span>{{ s.first_problem }}</span>{% else %}<span class="rail-note">{{ s.note }}</span>{% endif %}</a></li>
+        <li><a class="rail-link" href="#{{ s.anchor }}"><span class="rail-name">{{ s.label }}</span>{% if !s.problems.is_empty() %}<span class="rail-bad"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{% if s.problems.len() > 1 %}{{ s.problems.len() }} problems{% else %}{{ s.first_problem }}{% endif %}</span>{% else %}<span class="rail-note">{{ s.note }}</span>{% endif %}</a></li>
         {%- endfor %}
       </ol>
     </section>

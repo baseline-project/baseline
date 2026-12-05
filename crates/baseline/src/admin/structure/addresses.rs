@@ -26,18 +26,17 @@ use uuid::Uuid;
 const LIST: &[&str] = &[
     "crates/baseline/templates/admin/structure/addresses.html",
     "crates/baseline/templates/admin/structure/_dialog.html",
-    "crates/baseline/templates/admin/structure/_style.html",
     "crates/baseline-ui/templates/kit/layout.html",
     "crates/baseline-ui/templates/kit/ui.html",
 ];
 const FORM: &[&str] = &[
     "crates/baseline/templates/admin/structure/redirect.html",
-    "crates/baseline/templates/admin/structure/_style.html",
     "crates/baseline-ui/templates/kit/layout.html",
     "crates/baseline-ui/templates/kit/ui.html",
 ];
 
-const PER_PAGE: i64 = 50;
+/// 25 a page, as C01: a phone shows each redirect as a block of four lines.
+const PER_PAGE: i64 = 25;
 
 /// id, from, to, status code, hits, item, principal kind, principal name.
 type RedirectDbRow = (
@@ -161,6 +160,7 @@ struct ListPage {
     summary: String,
     pages: Vec<PageLink>,
     next: String,
+    prev: String,
     patterns: Vec<PatternRow>,
     conflicts: Vec<ConflictRow>,
     errors: Errors,
@@ -315,6 +315,7 @@ async fn render(
     let mut summary = String::new();
     let mut pages = Vec::new();
     let mut next = String::new();
+    let mut prev = String::new();
     if show == "redirects" {
         let rows: Vec<RedirectDbRow> = crate::timing::db(
             sqlx::query_as(
@@ -358,6 +359,9 @@ async fn render(
             }
             if page_no < pages_total {
                 next = format!("{here}?show=redirects&page={}", page_no + 1);
+            }
+            if page_no > 1 {
+                prev = format!("{here}?show=redirects&page={}", page_no - 1);
             }
         }
         redirects = rows
@@ -404,6 +408,7 @@ async fn render(
         summary,
         pages,
         next,
+        prev,
         patterns,
         conflicts: if show == "conflicts" {
             conflicts

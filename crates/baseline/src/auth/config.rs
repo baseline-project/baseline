@@ -99,7 +99,7 @@ impl AuthConfig {
             throttle_per_ip: 100,
             throttle_window: Duration::minutes(15),
             invitation_ttl: Duration::days(7),
-            reset_ttl: Duration::hours(1),
+            reset_ttl: Duration::minutes(30),
             smtp_url: None,
             mail_from: "Baseline <noreply@localhost>".into(),
         })

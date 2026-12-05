@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 baseline-ui = { path = "../baseline-ui" }
 baseline-a11y = { path = "../baseline-a11y" }
+scraper = { version = "0.27", default-features = false }
 axum = { workspace = true, features = ["multipart"] }
 askama.workspace = true
 tokio.workspace = true
@@ -36,6 +37,7 @@ url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1-rustls-tls"] }
+jiff = "1.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "avif"] }
 hmac = "0.12"
 

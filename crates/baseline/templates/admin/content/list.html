@@ -45,13 +45,13 @@
     <span class="bulk-slot" aria-hidden="true"></span>
     <div class="bulk-ops">
       {%- if can_publish %}
-      <button class="bulk-op" type="submit" name="confirm" value="publish">{{ baseline_ui::icon_stroke("globe", 18, "2.2") }}<span>Publish</span></button>
-      <button class="bulk-op" type="submit" name="confirm" value="archive">{{ baseline_ui::icon_stroke("archive", 18, "2.2") }}<span>Archive</span></button>
+      <button class="bulk-op js-dialog" type="submit" name="confirm" value="publish">{{ baseline_ui::icon_stroke("globe", 18, "2.2") }}<span>Publish</span></button>
+      <button class="bulk-op js-dialog" type="submit" name="confirm" value="archive">{{ baseline_ui::icon_stroke("archive", 18, "2.2") }}<span>Archive</span></button>
       {%- endif %}
       {%- if can_edit %}
-      <button class="bulk-op" type="submit" name="confirm" value="assign">{{ baseline_ui::icon_stroke("user-plus", 18, "2.2") }}<span>Assign</span></button>
+      <button class="bulk-op js-dialog" type="submit" name="confirm" value="assign">{{ baseline_ui::icon_stroke("send", 18, "2.2") }}<span>Send for review</span></button>
       <span class="bulk-sep" aria-hidden="true"></span>
-      <button class="bulk-op" type="submit" name="confirm" value="trash">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span>Delete</span></button>
+      <button class="bulk-op js-dialog" type="submit" name="confirm" value="trash">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span>Delete</span></button>
       {%- endif %}
     </div>
     <button class="bulk-clear" type="reset">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}<span>Clear</span><span class="sr-only"> selection</span></button>
@@ -73,7 +73,7 @@
   {% call ui::table_close() %}
   <span class="bulk-count" aria-hidden="true"></span>
 </form>
-{% call ui::pager(summary, pages, next_href = next_href, label = "Content pages") %}
+{% call ui::pager(summary, pages, next_href = next_href, label = "Content pages", prev_href = prev_href) %}
 {%- endif %}
 {% call ui::filter_sheet_open("c02-sheet", "/admin/content") %}
   {% call ui::group_open("Status") %}{% call ui::radio_rows("status", status_choices) %}{% call ui::group_close() %}

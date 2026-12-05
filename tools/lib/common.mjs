@@ -135,3 +135,51 @@ export function percentile(values, p) {
   const s = [...values].sort((a, b) => a - b);
   return s[Math.min(s.length, Math.max(1, Math.ceil((p / 100) * s.length))) - 1];
 }
+
+/**
+ * Text cut off by overflow, in the page as rendered (run with `page.evaluate(clippedText)`).
+ * Fails on: a text field or text area whose words don't fit (`scrollWidth`/`scrollHeight`
+ * beyond its box), and any element with text whose overflow is hidden or clipped and whose
+ * content is wider or taller than the box. Skipped: hidden and visually hidden (`sr-only`,
+ * 1px) elements, and deliberate `text-overflow: ellipsis`. Returns one line per problem.
+ */
+export function clippedText() {
+  const out = [];
+  const name = (el) => {
+    let s = el.tagName.toLowerCase();
+    if (el.id) s += `#${el.id}`;
+    else if (el.className && typeof el.className === 'string') s += '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.');
+    const t = (el.value ?? el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    return `${s} "${t}"`;
+  };
+  const visible = (el, cs) => {
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1) return false;
+    if (el.closest('.sr-only, [hidden], [inert] .sr-only')) return false;
+    return true;
+  };
+  const TEXT_INPUTS = new Set(['text', 'email', 'url', 'search', 'tel', 'number', '']);
+  for (const el of document.querySelectorAll('body *')) {
+    const cs = getComputedStyle(el);
+    if (!visible(el, cs)) continue;
+    if (el instanceof HTMLInputElement) {
+      if (TEXT_INPUTS.has(el.type) && el.value && el.scrollWidth > el.clientWidth + 1) out.push(`${name(el)}: the text is wider than the field`);
+      continue;
+    }
+    if (el instanceof HTMLTextAreaElement) {
+      if (el.value && el.scrollHeight > el.clientHeight + 1) out.push(`${name(el)}: ${el.scrollHeight - el.clientHeight}px of text below the box`);
+      continue;
+    }
+    if (cs.textOverflow === 'ellipsis') continue;
+    const clipsX = ['hidden', 'clip'].includes(cs.overflowX);
+    const clipsY = ['hidden', 'clip'].includes(cs.overflowY);
+    if (!clipsX && !clipsY) continue;
+    const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || (el.innerText || '').trim();
+    if (!hasText) continue;
+    if ((clipsX && el.scrollWidth > el.clientWidth + 1) || (clipsY && el.scrollHeight > el.clientHeight + 1)) {
+      out.push(`${name(el)}: overflow ${cs.overflowX}/${cs.overflowY} cuts ${el.scrollWidth - el.clientWidth}px × ${el.scrollHeight - el.clientHeight}px`);
+    }
+  }
+  return out;
+}

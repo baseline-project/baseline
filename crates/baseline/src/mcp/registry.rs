@@ -301,6 +301,7 @@ pub const SOURCES: &[&[Op]] = &[
     crate::agents::api::OPS,
     super::oauth::OPS,
     crate::media::ops::OPS,
+    crate::admin::editor::OPS,
     crate::admin::people::audit::OPS,
     crate::admin::people::roles::OPS,
 ];

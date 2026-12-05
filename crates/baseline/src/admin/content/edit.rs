@@ -46,11 +46,17 @@ pub struct FieldView {
     pub links: Vec<LinkRow>,
     pub rows: u32,
     pub mono: bool,
+    /// Formatted text: the box grows with its content.
+    pub grow: bool,
     pub step: String,
     /// `aria-describedby`: help and error ids.
     pub described: String,
     /// Media fields: the picker (M06), returning here with the chosen id. Set by `with_return`.
     pub pick_href: String,
+    /// Media fields: the chosen file as people see it (never its id). Set by `fill_media`.
+    pub media_name: String,
+    pub media_thumb: String,
+    pub media_alt: String,
 }
 
 pub struct LinkRow {
@@ -95,6 +101,50 @@ fn pick_href(name: &str, field: &str) -> String {
         ""
     };
     format!("/admin/media/picker?field={}{kind}", super::fmt::q(name))
+}
+
+/// Names, thumbnails and alt text for the files media fields point at (one query).
+pub async fn fill_media<'a>(
+    db: &sqlx::PgPool,
+    fields: impl IntoIterator<Item = &'a mut FieldView>,
+) -> Result<(), Problem> {
+    let mut fields: Vec<&mut FieldView> = fields
+        .into_iter()
+        .filter(|f| f.widget == "media" && !f.value.is_empty())
+        .collect();
+    let ids: Vec<Uuid> = fields
+        .iter()
+        .filter_map(|f| Uuid::parse_str(&f.value).ok())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<crate::media::Media> = crate::timing::db(
+        sqlx::query_as(&format!(
+            "SELECT {} FROM media WHERE id = ANY($1)",
+            crate::media::COLUMNS
+        ))
+        .bind(&ids)
+        .fetch_all(db),
+    )
+    .await?;
+    for f in fields.iter_mut() {
+        match rows.iter().find(|m| m.id.to_string() == f.value) {
+            Some(m) => {
+                f.media_name = m.filename.clone();
+                f.media_thumb = crate::media::html::thumb(m).map_or(String::new(), |d| d.url());
+                f.media_alt = if m.decorative {
+                    "Decorative: no description needed".into()
+                } else if m.alt_text.trim().is_empty() {
+                    String::new()
+                } else {
+                    m.alt_text.clone()
+                };
+            }
+            None => f.media_name = "This file was deleted".into(),
+        }
+    }
+    Ok(())
 }
 
 /// Point every media field's picker back at `to` (this page).
@@ -185,9 +235,13 @@ pub fn field_view(
         links: Vec::new(),
         rows: 3,
         mono: false,
+        grow: false,
         step: String::new(),
         described: String::new(),
         pick_href: String::new(),
+        media_name: String::new(),
+        media_thumb: String::new(),
+        media_alt: String::new(),
     };
     match &f.kind {
         FieldKind::Link => {
@@ -242,7 +296,13 @@ pub fn field_view(
                     .join("\n"),
                 other => text_of(other),
             };
-            v.rows = (v.value.lines().count() as u32 + 1).clamp(3, 12);
+            v.rows = (v
+                .value
+                .lines()
+                .map(|l| l.chars().count() as u32 / 30 + 1)
+                .sum::<u32>()
+                + 1)
+            .clamp(3, 40);
             v.mono = matches!(kind, FieldKind::Reference { .. } | FieldKind::Media);
             if matches!(kind, FieldKind::Media) {
                 v.pick_href = pick_href(&name, &f.name);
@@ -258,15 +318,27 @@ pub fn field_view(
         }
         FieldKind::FormattedText { .. } => {
             v.widget = "area";
-            v.value = plain_paragraphs(&text_of(value));
-            v.rows = (v.value.len() as u32 / 70 + 3).clamp(4, 14);
+            v.value = crate::content::plain::to_text(&text_of(value));
+            v.grow = true;
+            // One row per line, plus wrapped lines at about 60 characters; CSS field-sizing
+            // grows it further where browsers support it.
+            v.rows = (v
+                .value
+                .lines()
+                .map(|l| l.chars().count() as u32 / 60 + 1)
+                .sum::<u32>()
+                + 1)
+            .clamp(4, 40);
             add_help(
                 &mut help,
-                "Leave a blank line between paragraphs. You can also write HTML: p, h2 to h4, \
-                 ul, ol, li, a, strong, em, blockquote.",
+                "Leave a blank line between paragraphs. Start a line with ## for a heading, \
+                 - for a list item or 1. for a numbered one. **Bold**, _italic_, \
+                 [link words](/address).",
             );
         }
-        FieldKind::Number { decimals, min, max } => {
+        FieldKind::Number {
+            decimals, min, max, ..
+        } => {
             v.itype = "number";
             v.value = text_of(value);
             v.step = if *decimals == 0 {
@@ -314,13 +386,9 @@ pub fn field_view(
             add_help(&mut help, &format!("The {what}'s id."));
         }
         FieldKind::Media => {
-            v.mono = true;
+            v.widget = "media";
             v.value = text_of(value);
             v.pick_href = pick_href(&name, &f.name);
-            add_help(
-                &mut help,
-                "The media item's id. Choose it from the library, or paste it.",
-            );
         }
         FieldKind::List { options } => {
             v.widget = "select";
@@ -349,32 +417,6 @@ pub fn field_view(
     v.described = d.join(" ");
     v.help = help;
     v
-}
-
-/// Formatted text that is only paragraphs is shown as plain text, a blank line between
-/// paragraphs (the form turns it back into paragraphs on save). Anything richer stays HTML.
-fn plain_paragraphs(html: &str) -> String {
-    let t = html.trim();
-    let Some(inner) = t.strip_prefix("<p>").and_then(|x| x.strip_suffix("</p>")) else {
-        return t.to_string();
-    };
-    let paras: Vec<&str> = inner.split("</p><p>").collect();
-    if paras.iter().any(|p| p.replace("<br>", "").contains('<')) {
-        return t.to_string();
-    }
-    paras
-        .iter()
-        .map(|p| {
-            p.replace("<br>", "\n")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
-                .replace("&nbsp;", "\u{a0}")
-                .replace("&amp;", "&")
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
 }
 
 /// The item's title field, and the rest.
@@ -559,6 +601,9 @@ struct EditPage {
     can_unarchive: bool,
     trashed: bool,
     problems: usize,
+    /// The title box's rows before CSS sizes it to the words (about 18 characters a row at
+    /// 36px on a phone).
+    title_rows: usize,
     fix_words: String,
     strip: Vec<StripLink>,
     rail_checks: Vec<RailCheck>,
@@ -692,6 +737,7 @@ async fn draw(
         None => (Draft::from_saved(item)?, HashMap::new(), String::new()),
     };
     let (mut title, mut fields) = field_views(&l.ct.fields, &d.values, "v.", &errors, true);
+    let title_rows = (title.value.chars().count() / 18 + 1).clamp(1, 8);
 
     let head_id = d
         .sections
@@ -798,11 +844,15 @@ async fn draw(
         None => format!("Not published yet. Your changes are saved as revision {latest}."),
     };
     let scheduled = match &item.scheduled {
-        Some(sc) => format!(
-            "Publishes {}, {} UTC.",
-            fmt::day(sc.publish_at, now),
-            fmt::clock(sc.publish_at)
-        ),
+        Some(sc) => {
+            let at = fmt::local(sc.publish_at, &fmt::tz(&l.site.time_zone)).and_utc();
+            format!(
+                "Publishes {}, {} {}.",
+                fmt::day(at, now),
+                fmt::clock(at),
+                fmt::tz_words(&l.site.time_zone)
+            )
+        }
         None => "Not scheduled.".into(),
     };
     let revisions = revs
@@ -832,6 +882,13 @@ async fn draw(
     for x in sections.iter_mut() {
         with_return(x.fields.iter_mut(), &here);
     }
+    fill_media(
+        &s.db,
+        fields
+            .iter_mut()
+            .chain(sections.iter_mut().flat_map(|x| x.fields.iter_mut())),
+    )
+    .await?;
     Ok(EditPage {
         shell: sh,
         action: format!("/admin/content/{}", item.id),
@@ -855,6 +912,7 @@ async fn draw(
             && me.can(crate::auth::permissions::CONTENT_EDIT),
         trashed: item.trashed_at.is_some(),
         problems,
+        title_rows,
         fix_words,
         strip,
         rail_checks: checks::rail(&report),
@@ -917,6 +975,7 @@ fn notice_from(q: &str) -> Option<Notice> {
         "up" | "down" => "Section moved.",
         "remove" => "Section removed. Its content is still in the earlier revision.",
         "settings" => "Section saved.",
+        "duplicate" => "Section duplicated. This is the copy.",
         _ => return None,
     };
     Some(Notice {
@@ -967,14 +1026,20 @@ pub async fn page(
     super::render_page(&p)
 }
 
-/// Applies a section op from the form: `up:2`, `down:2`, `remove:2`, `add:text`.
+/// Applies a section op from the form: `up:2`, `down:2`, `remove:2`, `duplicate:2`, `add:text`.
 fn apply_op(op: &str, d: &mut Draft, sts: &HashMap<String, SectionType>) -> Option<usize> {
     let (verb, arg) = op.split_once(':')?;
     let n = d.sections.len();
     match verb {
-        "up" | "down" | "remove" => {
+        "up" | "down" | "remove" | "duplicate" => {
             let i: usize = arg.parse().ok().filter(|i| *i < n)?;
             match verb {
+                "duplicate" => {
+                    let mut copy = d.sections[i].clone();
+                    copy.id = None;
+                    d.sections.insert(i + 1, copy);
+                    Some(i + 1)
+                }
                 "up" if i > 0 => {
                     d.sections.swap(i, i - 1);
                     Some(i - 1)
@@ -1165,7 +1230,12 @@ struct SectionPage {
     status: &'static str,
     status_label: &'static str,
     parts: Vec<PreviewPart>,
+    /// Settings, in the rail.
     fields: Vec<FieldView>,
+    /// The section's formatted text, edited in the section on the page.
+    text_fields: Vec<FieldView>,
+    first: bool,
+    last: bool,
     notice: Option<Notice>,
     form_error: String,
 }
@@ -1210,6 +1280,10 @@ async fn section_draw(
         fields.iter_mut(),
         &format!("/admin/content/{}/sections/{sid}", l.item.id),
     );
+    fill_media(&s.db, fields.iter_mut()).await?;
+    // TODO(inline editor): the text moves into the rendered section, edited in place.
+    let (text_fields, fields): (Vec<FieldView>, Vec<FieldView>) =
+        fields.into_iter().partition(|v| v.grow);
     let mut parts = Vec::new();
     if !d.sections.iter().any(|x| x.section_type == "page_head") {
         parts.push(PreviewPart {
@@ -1260,6 +1334,9 @@ async fn section_draw(
         status_label: fmt::status_label(&l.item.status),
         parts,
         fields,
+        text_fields,
+        first: idx == 0,
+        last: idx + 1 == d.sections.len(),
         notice,
         form_error,
     })
@@ -1301,16 +1378,43 @@ pub async fn section_save(
         .iter()
         .position(|x| x.id == Some(sid))
         .unwrap_or(0);
+    // The black bar's buttons: move, duplicate or delete this section (saving the text too).
+    let op = posted.str("op");
+    let label = st.label.clone();
+    let moved = match op {
+        "up" | "down" | "duplicate" | "remove" => apply_op(&format!("{op}:{idx}"), &mut d, &l.sts),
+        _ => None,
+    };
+    let message = match (op, moved) {
+        ("up" | "down", Some(_)) => "Moved a section".into(),
+        ("duplicate", Some(_)) => "Duplicated a section".into(),
+        ("remove", Some(_)) => "Removed a section".into(),
+        _ => format!("Changed {label} settings"),
+    };
     let input = SaveInput {
         values: d.values,
         sections: d.sections,
-        message: format!("Changed {} settings", st.label),
+        message,
         base_revision_id: Uuid::parse_str(posted.str("base")).ok(),
     };
     match items::save_draft(&s.db, &me.actor, id, input).await {
-        Ok(_) => Ok(see_other(&format!(
-            "/admin/content/{id}/sections/{sid}?done=settings"
-        ))),
+        Ok(v) => Ok(see_other(&match (op, moved) {
+            ("remove", Some(_)) => format!("/admin/content/{id}?done=remove"),
+            ("duplicate", Some(i)) => {
+                let new_sid = v
+                    .latest_revision
+                    .sections
+                    .get(i)
+                    .and_then(|x| x.get("id"))
+                    .and_then(Value::as_str)
+                    .map_or(sid.to_string(), str::to_string);
+                format!("/admin/content/{id}/sections/{new_sid}?done=duplicate")
+            }
+            ("up" | "down", Some(_)) => {
+                format!("/admin/content/{id}/sections/{sid}?done={op}")
+            }
+            _ => format!("/admin/content/{id}/sections/{sid}?done=settings"),
+        })),
         Err(p) if p.status == StatusCode::FORBIDDEN => Err(p.into()),
         Err(p) => {
             // Errors come back as `sections[i].values.x`; this page's fields are `f.x`.
@@ -1334,14 +1438,11 @@ mod tests {
     use crate::content::error::FieldError;
 
     #[test]
-    fn plain_paragraphs_round_trip() {
+    fn formatted_text_shows_as_text() {
         assert_eq!(
-            plain_paragraphs("<p>One &amp; two</p><p>Three<br>four</p>"),
-            "One & two\n\nThree\nfour"
+            crate::content::plain::to_text("<p>One &amp; two</p><h4>Fees</h4><p>Three<br>four</p>"),
+            "One & two\n\n#### Fees\n\nThree\nfour"
         );
-        let rich = "<p>A <a href=\"/x\">link</a></p>";
-        assert_eq!(plain_paragraphs(rich), rich);
-        assert_eq!(plain_paragraphs("<h2>Hi</h2>"), "<h2>Hi</h2>");
     }
 
     #[test]

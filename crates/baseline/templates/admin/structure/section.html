@@ -3,7 +3,6 @@
 {% block title %}{{ title }}{% endblock %}
 {% block inert %}{% if dialog.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-{% include "admin/structure/_style.html" %}
 <form method="post" action="{{ action }}" novalidate>
 {#- Enter in a text box searches icons (a GET of the whole form, so nothing typed is lost). -#}
 <button type="submit" formmethod="get" formaction="{% if is_new %}/admin/structure/sections/new{% else %}{{ action }}{% endif %}" formnovalidate hidden tabindex="-1">Search icons</button>
@@ -19,7 +18,7 @@
 <div class="st-main">
   <div class="st-grid2">
     {% call ui::fld_inp("label", "Name", value = label_value, error = self.err("label"), autocomplete = "off") %}
-    {% call ui::fld_inp("description", "Description", value = description, error = self.err("description"), autocomplete = "off") %}
+    {% call ui::fld_area("description", "Description", value = description, error = self.err("description"), rows = 2, fit = true) %}
   </div>
   {%- if is_new %}
   {% call ui::fld_inp("machine_name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the name. It cannot change later.", error = self.err("machine_name"), mono = true, autocomplete = "off") %}
@@ -29,7 +28,7 @@
     <p class="help" id="icon-help" style="margin:-4px 0 12px">Shown beside the name wherever people add or reorder sections.</p>
     <div class="st-icon-pick" style="align-items:flex-start">
       <span class="st-icon-tile st-icon-tile-lg" role="img" aria-label="Chosen icon: {{ icon }}">{{ baseline_ui::icon(icon, 48) }}</span>
-      <div style="display:flex;flex-direction:column;gap:12px;flex:1;min-width:0">
+      <div class="st-icon-col">
         <div class="st-search" role="search">
           <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="icon_q">Search {{ picker.total }} icons</label><input class="inp" id="icon_q" name="icon_q" type="search" value="{{ icon_q }}" placeholder="Search {{ picker.total }} icons"></div>
           <button class="btn btn-outline" type="submit" formmethod="get" formaction="{% if is_new %}/admin/structure/sections/new{% else %}{{ action }}{% endif %}" formnovalidate>{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<span class="btn-label">Search</span></button>
@@ -49,7 +48,7 @@
   <section aria-labelledby="fields-h">
     <div class="st-head">
       <div><h2 id="fields-h">Fields</h2><p class="help">What an editor fills in for this section.{% if is_new %} Save to add fields.{% endif %}</p></div>
-      {% call ui::sbtn("Add field", icon = "plus", name = "then", value = "add_field") %}
+      {%- if !is_new %}{% call ui::sbtn("Add field", icon = "plus", name = "then", value = "add_field") %}{% endif %}
     </div>
     {%- if !self.err("fields").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("fields") }}</p>{% endif %}
     {%- if fields.is_empty() %}
@@ -59,13 +58,6 @@
     {%- endif %}
   </section>
 
-  {%- if !is_new %}
-  <section class="st-danger" aria-labelledby="danger-h">
-    <h2 id="danger-h">Delete</h2>
-    <p class="help" style="margin:0">Only a section no page uses can be deleted.</p>
-    {% call ui::sbtn("Delete section", icon = "trash-2", href = delete_href, danger = true) %}
-  </section>
-  {%- endif %}
 </div>
 
 <div class="st-rail">
@@ -85,6 +77,13 @@
     <p style="margin:0">Agents can add this section through MCP as soon as you save.{% if !machine_name.is_empty() %} Tool name: <code class="st-mono">section.{{ machine_name }}.add</code>{% endif %}</p>
   {% call ui::panel_close() %}
 </div>
+  {%- if !is_new %}
+  <section class="st-danger st-danger-last" aria-labelledby="danger-h">
+    <h2 id="danger-h">Delete</h2>
+    <p class="help" style="margin:0">Only a section no page uses can be deleted.</p>
+    {% call ui::sbtn("Delete section", icon = "trash-2", href = delete_href, danger = true, extra = "js-dialog") %}
+  </section>
+  {%- endif %}
 </div>
 </form>
 {% endblock %}

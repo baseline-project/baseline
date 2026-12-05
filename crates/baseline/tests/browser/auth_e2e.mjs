@@ -8,7 +8,7 @@
 //   → sign in through the provider in a fresh browser → 403 for that editor (G08)
 //
 // Every screen on the way is screenshotted at 375 and 1440, checked for sideways scroll at
-// 320, 375 and 1440, and run through axe (WCAG 2.2 AA + best practice) as rendered and with
+// 320, 375 and 1440 and for text clipped by overflow, and run through axe (WCAG 2.2 AA + best practice) as rendered and with
 // :hover and :focus/:focus-visible forced on every interactive element.
 //
 // Usage: node crates/baseline/tests/browser/auth_e2e.mjs --base-url http://localhost:8391 --shots DIR
@@ -20,7 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { launchChromium, parseArgs, resolvePackageFile } from '../../../../tools/lib/common.mjs';
+import { clippedText, launchChromium, parseArgs, resolvePackageFile } from '../../../../tools/lib/common.mjs';
 import { startMockIdp } from './mock_idp.mjs';
 
 const args = parseArgs(process.argv.slice(2));
@@ -69,6 +69,8 @@ async function audit(page, code) {
     if (width !== 320) await page.screenshot({ path: path.join(SHOTS, `${code}_${width}.png`), fullPage: true });
     const sw = await page.evaluate(() => document.documentElement.scrollWidth);
     if (sw > width) fail(`${code} @${width} scrolls sideways (${sw}px)`);
+    const clipped = await page.evaluate(clippedText);
+    if (clipped.length) fail(`${code} @${width} clips text:\n    ${clipped.join('\n    ')}`);
     const cdp = await ctx.newCDPSession(page);
     await cdp.send('DOM.enable');
     await cdp.send('CSS.enable');
@@ -92,7 +94,7 @@ async function audit(page, code) {
     await cdp.detach();
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  ok(`${code}: shots, no sideways scroll check, axe`);
+  ok(`${code}: shots, no sideways scroll or clipped text, axe`);
 }
 
 const at = (page, p) => new URL(page.url()).pathname === p;
@@ -173,7 +175,7 @@ try {
   await n.fill('#email', 'dana.okafor@portalder.test');
   await clickText(n, 'button', 'Continue');
   expect(at(n, '/sign-in/local'), 'an email with no provider goes to passkey or password');
-  await n.locator('summary', { hasText: 'Use a password instead' }).click();
+  expect(!(await n.locator('summary', { hasText: 'Use a password instead' }).isVisible()), 'without script the password form is open, with no button above it');
   await n.fill('#password', 'wrong password!!');
   await clickText(n, 'button', 'Sign in');
   expect((await n.locator('.au-err').first().textContent()).includes('do not match'), 'wrong password is refused');
@@ -188,7 +190,6 @@ try {
   await n.evaluate(() => document.querySelector('form[action="/sign-out"]').submit());
   await n.waitForURL(/\/sign-in/);
   await n.goto(`${B}/sign-in/local?email=dana.okafor%40portalder.test`);
-  await n.locator('summary', { hasText: 'Use a password instead' }).click();
   await n.fill('#password', PASSWORD);
   await clickText(n, 'button', 'Sign in');
   await n.locator('summary', { hasText: 'Use a recovery code' }).click();
@@ -214,8 +215,12 @@ try {
   await p.goto(`${B}/sign-in?next=/admin/settings/single-sign-on`);
   await audit(p, 'G01');
   await p.goto(`${B}/sign-in/local?email=dana.okafor%40portalder.test&next=/admin/settings/single-sign-on`);
-  await p.locator('summary', { hasText: 'Use a password instead' }).click();
+  // With passkeys the password form waits behind an outlined button, which goes once it opens.
   await audit(p, 'G01-local');
+  await p.locator('summary', { hasText: 'Use a password instead' }).click();
+  expect(!(await p.locator('summary', { hasText: 'Use a password instead' }).isVisible()), 'the open password form has no button above it');
+  expect(await p.waitForFunction(() => document.activeElement?.id === 'email', null, { timeout: 2000 }).then(() => true, () => false), 'opening the password form moves focus to it');
+  await audit(p, 'G01-local-open');
   await p.fill('#password', PASSWORD);
   await clickText(p, 'button', 'Sign in');
   await audit(p, 'G01-second-step');
@@ -253,7 +258,11 @@ try {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'Editor', description: 'Editors write and change pages, news and events.', permissions: ['content.edit'] }),
     });
-    return (await res.json()).id;
+    const made = await res.json();
+    if (made.id) return made.id;
+    // The install may already have made an Editor role.
+    const all = await (await fetch('/api/v1/people/roles')).json();
+    return (all.roles || all.items || all).find((r) => r.name === "Editor").id;
   });
   await p.goto(`${B}/admin/people/role-mapping`);
   await p.getByRole('link', { name: 'Add a rule' }).click();
