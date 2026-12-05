@@ -236,9 +236,14 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let sid: Uuid = sqlx::query_scalar("SELECT id FROM form_submission")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    let reference = crate::forms::reference(sid);
     assert_eq!(
         r.location,
-        format!("/report?sent={fid}#form-{}", fid.simple())
+        format!("/report?sent={fid}&ref={reference}#form-{}", fid.simple())
     );
     assert_eq!(a.count().await, 1);
     let answers: Value = sqlx::query_scalar("SELECT answers FROM form_submission")
@@ -248,9 +253,12 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
     assert_eq!(answers, json!({"where": "Main St", "blocking": "No"}));
 
     // The confirmation, in the form's place.
-    let r = a.visit(&format!("/report?sent={fid}")).await;
+    let r = a
+        .visit(&format!("/report?sent={fid}&ref={reference}"))
+        .await;
     assert_eq!(r.status, StatusCode::OK);
     assert!(r.body.contains("A crew checks every weekday."));
+    assert!(r.body.contains(&format!("<strong>{reference}</strong>")));
     assert!(!r.body.contains("name=\"_t\""));
     assert!(r.body.contains("noindex"));
     assert_eq!(r.headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
@@ -283,10 +291,20 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
         .await;
     assert_eq!(answers.status, StatusCode::OK);
     assert!(answers.body.contains("Main St"));
-    let sid: Uuid = sqlx::query_scalar("SELECT id FROM form_submission")
-        .fetch_one(&a.db)
-        .await
-        .unwrap();
+    // Found by search: a word, and the reference.
+    for q in ["main", reference.as_str()] {
+        let found = a
+            .get(&format!(
+                "/admin/structure/forms/report_a_pothole/answers?q={}",
+                enc(q)
+            ))
+            .await;
+        assert!(found.body.contains(&format!("Ref. {reference}")), "{q}");
+    }
+    let none = a
+        .get("/admin/structure/forms/report_a_pothole/answers?q=nobody&show=read")
+        .await;
+    assert!(none.body.contains("No answers match"));
     let one = a
         .get(&format!(
             "/admin/structure/forms/report_a_pothole/answers/{sid}"
@@ -308,7 +326,14 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
     assert!(csv.body.contains("\"Where is it?\""));
     assert!(csv.body.contains("\"Main St\""));
 
-    // Deleting it.
+    // Deleting: the confirm first, then the post.
+    let confirm = a
+        .get(&format!(
+            "/admin/structure/forms/report_a_pothole/answers/{sid}?delete=1"
+        ))
+        .await;
+    assert!(confirm.body.contains("Delete this answer?"));
+    assert_eq!(a.count().await, 1);
     let r = a
         .post(
             &format!("/admin/structure/forms/report_a_pothole/answers/{sid}/delete"),
@@ -317,6 +342,33 @@ async fn a_form_on_a_page_is_sent_and_read(db: PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
     assert_eq!(a.count().await, 0);
+
+    // Several at once.
+    for _ in 0..3 {
+        a.send_form(&id, &format!("{base}&where=Elm+St&blocking=No&email="))
+            .await;
+    }
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM form_submission ORDER BY id")
+        .fetch_all(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 3);
+    let picked = format!("id={}&id={}", ids[0], ids[1]);
+    let confirm = a
+        .get(&format!(
+            "/admin/structure/forms/report_a_pothole/answers?confirm=bulk&{picked}"
+        ))
+        .await;
+    assert!(confirm.body.contains("2 answers"));
+    let r = a
+        .post(
+            "/admin/structure/forms/report_a_pothole/answers/delete",
+            &picked,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(r.location.contains("deleted=2"));
+    assert_eq!(a.count().await, 1);
 }
 
 #[sqlx::test]

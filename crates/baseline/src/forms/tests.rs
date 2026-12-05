@@ -128,6 +128,17 @@ fn definitions_are_checked() {
 }
 
 #[test]
+fn references_round_trip() {
+    let id = Uuid::parse_str("01938a00-0000-7000-8000-00007f3a2c9d").unwrap();
+    assert_eq!(reference(id), "7F3A-2C9D");
+    assert_eq!(reference_hex("7f3a-2c9d").as_deref(), Some("7f3a2c9d"));
+    assert_eq!(reference_hex("7F3A2C9D").as_deref(), Some("7f3a2c9d"));
+    assert_eq!(reference_hex("pothole"), None);
+    assert_eq!(days_words(730), "2 years");
+    assert_eq!(days_words(90), "90 days");
+}
+
+#[test]
 fn destinations_read_well() {
     let mut f = Form::default();
     assert_eq!(f.destination(), "Saved here only");

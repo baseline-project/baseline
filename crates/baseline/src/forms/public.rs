@@ -114,6 +114,8 @@ struct SectionView<'a> {
     error_title: String,
     errors: Vec<(String, String)>,
     questions: Vec<QView>,
+    /// Some questions are optional, so say once that the rest must be answered.
+    say_required: bool,
 }
 
 #[derive(Template)]
@@ -124,6 +126,7 @@ struct SentView<'a> {
     heading_id: &'a str,
     message: Vec<&'a str>,
     again: String,
+    reference: &'a str,
 }
 
 /// What the form shows besides its questions: the visitor's answers and what to fix.
@@ -295,6 +298,7 @@ pub fn form_html(
             .iter()
             .map(|q| question_view(f, q, st))
             .collect(),
+        say_required: f.questions.iter().any(|q| q.required),
     };
     timing::render(&v).unwrap_or_else(|e| {
         tracing::error!(error = %e, "forms: section template failed");
@@ -516,12 +520,20 @@ pub async fn sent(state: &AppState, uri: &Uri) -> Option<Response> {
     let f = row.form();
     let page = page_html(&state.db, uri.path()).await.ok()??;
     let (heading, hid) = heading_of(&page, f.id);
-    let section = sent_html(&f, &heading, &hid, uri.path());
+    // The reference, shown back only in its own shape (it is the visitor's own URL).
+    let reference = q
+        .split('&')
+        .find_map(|p| p.strip_prefix("ref="))
+        .and_then(super::reference_hex)
+        .filter(|_| f.store)
+        .map(|h| format!("{}-{}", h[..4].to_uppercase(), h[4..].to_uppercase()))
+        .unwrap_or_default();
+    let section = sent_html(&f, &heading, &hid, uri.path(), &reference);
     let html = splice(&page, f.id, &section, "Sent: ")?;
     Some(html_response(StatusCode::OK, html))
 }
 
-fn sent_html(f: &Form, heading: &str, heading_id: &str, page: &str) -> String {
+fn sent_html(f: &Form, heading: &str, heading_id: &str, page: &str, reference: &str) -> String {
     let heading = if heading.is_empty() {
         f.label.as_str()
     } else {
@@ -543,6 +555,7 @@ fn sent_html(f: &Form, heading: &str, heading_id: &str, page: &str) -> String {
             .filter(|p| !p.is_empty())
             .collect(),
         again: format!("{}#form-{}", escape(page), f.id.simple()),
+        reference,
     })
     .unwrap_or_default()
 }
@@ -643,10 +656,15 @@ fn back(page: &str, id: Uuid) -> Response {
     crate::admin::gate::see_other(&format!("{to}#form-{}", id.simple()))
 }
 
-fn thanks(page: &str, id: Uuid) -> Response {
+/// To the page with the confirmation; `stored` gives the visitor its reference. A robot gets a
+/// made-up one, so a dropped post looks like any other.
+fn thanks(page: &str, id: Uuid, stored: Option<Uuid>) -> Response {
     let to = crate::admin::gate::safe_next(page).unwrap_or_else(|| "/".into());
     let path = to.split(['?', '#']).next().unwrap_or("/");
-    crate::admin::gate::see_other(&format!("{path}?sent={id}#form-{}", id.simple()))
+    let r = stored
+        .map(|s| format!("&ref={}", super::reference(s)))
+        .unwrap_or_default();
+    crate::admin::gate::see_other(&format!("{path}?sent={id}{r}#form-{}", id.simple()))
 }
 
 fn client_ip(state: &AppState, headers: &HeaderMap, req: &Request) -> String {
@@ -731,7 +749,7 @@ async fn submit(State(state): State<AppState>, Path(id): Path<String>, req: Requ
         token::Check::Fresh(age) => {
             if f.spam_check && (age < token::MIN_AGE || !entry.get("website").is_empty()) {
                 tracing::info!(form = %f.machine_name, age, "forms: a robot's post was dropped");
-                return thanks(&page, f.id);
+                return thanks(&page, f.id, f.store.then(Uuid::now_v7));
             }
             token::issued(t).unwrap_or(now)
         }
@@ -778,7 +796,7 @@ async fn submit(State(state): State<AppState>, Path(id): Path<String>, req: Requ
         .map(|p| p.split(['?', '#']).next().unwrap_or("").to_owned())
         .unwrap_or_default();
     match super::work::accept(&state.db, &f, checked, &page_path).await {
-        Ok(()) => thanks(&page, f.id),
+        Ok(stored) => thanks(&page, f.id, stored),
         Err(e) => crate::admin::gate::internal(e),
     }
 }

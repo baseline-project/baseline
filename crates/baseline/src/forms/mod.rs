@@ -991,5 +991,31 @@ pub fn answer_text(q: &Question, v: Option<&Value>) -> String {
     }
 }
 
+/// A submission's reference, for the sender and for staff: the last eight hex digits of its
+/// id (random in a v7 uuid), as `7F3A-2C9D`.
+pub fn reference(id: Uuid) -> String {
+    let h = id.simple().to_string().to_uppercase();
+    format!("{}-{}", &h[24..28], &h[28..32])
+}
+
+/// The lower-case hex of something typed as a reference (`7f3a-2c9d`, `7F3A2C9D`), if it is one.
+pub fn reference_hex(q: &str) -> Option<String> {
+    let h: String = q.trim().chars().filter(|c| *c != '-').collect();
+    (h.len() == 8 && h.chars().all(|c| c.is_ascii_hexdigit()) && q.trim().len() <= 9)
+        .then(|| h.to_lowercase())
+}
+
+/// `365` → "1 year", `730` → "2 years", `90` → "90 days".
+pub fn days_words(days: i64) -> String {
+    match days {
+        d if d % 365 == 0 && d >= 365 => {
+            let y = d / 365;
+            format!("{y} year{}", if y == 1 { "" } else { "s" })
+        }
+        180 => "6 months".into(),
+        d => format!("{d} days"),
+    }
+}
+
 #[cfg(test)]
 mod tests;

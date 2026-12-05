@@ -31,7 +31,8 @@ fn file_key(ext: &str) -> String {
 }
 
 /// Stores a checked submission (and its files), and queues its emails, in one transaction.
-pub async fn accept(db: &PgPool, f: &Form, c: Checked, page: &str) -> Result<()> {
+/// Returns the new submission's id when the form keeps answers.
+pub async fn accept(db: &PgPool, f: &Form, c: Checked, page: &str) -> Result<Option<Uuid>> {
     let Checked { mut answers, files } = c;
     let mut keys = Vec::new();
     for (qid, up, t) in files {
@@ -76,7 +77,7 @@ pub async fn accept(db: &PgPool, f: &Form, c: Checked, page: &str) -> Result<()>
     if f.email_to.is_empty() {
         // The common case is one statement: one round trip, one commit.
         timing::db(insert(INSERT).execute(db)).await?;
-        return Ok(());
+        return Ok(Some(id));
     }
     let mut tx = timing::db(db.begin()).await?;
     if f.store {
@@ -99,7 +100,7 @@ pub async fn accept(db: &PgPool, f: &Form, c: Checked, page: &str) -> Result<()>
         .await?;
     }
     timing::db(tx.commit()).await?;
-    Ok(())
+    Ok(f.store.then_some(id))
 }
 
 /// Queues the removal of files from the media store (after the rows that name them are gone).
@@ -151,7 +152,7 @@ pub fn compose(f: &Form, answers: &Value, link: Option<String>, to: &str) -> Ema
         text.push_str("Files are not sent by email.\n");
     }
     match link {
-        Some(l) => text.push_str(&format!("Read it, and any files, here:\n{l}\n")),
+        Some(l) => text.push_str(&format!("{l}\n")),
         None => text.push_str("This form does not keep answers, so this email is the only copy.\n"),
     }
     Email {
@@ -193,7 +194,8 @@ async fn email(db: &PgPool, mailer: &dyn Mailer, origin: &str, p: &Value) -> any
             (
                 a,
                 Some(format!(
-                    "{}/admin/structure/forms/{}/answers/{id}",
+                    "Reference {}. Read it, and any files, here:\n{}/admin/structure/forms/{}/answers/{id}",
+                    super::reference(id),
                     origin.trim_end_matches('/'),
                     f.machine_name
                 )),

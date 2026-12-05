@@ -298,6 +298,40 @@ pub async fn delete_one(
     .await
 }
 
+/// Deletes the listed submissions of `form` (their files go by a job). Returns how many.
+pub async fn delete_many(
+    conn: &mut sqlx::PgConnection,
+    actor: &Actor,
+    form: &Form,
+    ids: &[Uuid],
+) -> Result<u64, Problem> {
+    actor.require(super::FORMS_SUBMISSIONS_VIEW)?;
+    let keys: Vec<Vec<String>> = timing::db(
+        sqlx::query_scalar(
+            "DELETE FROM form_submission WHERE id = ANY ($1) AND form_id = $2 RETURNING file_keys",
+        )
+        .bind(ids)
+        .bind(form.id)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
+    let n = keys.len() as u64;
+    super::work::forget_files(&mut *conn, keys.into_iter().flatten().collect()).await?;
+    if n > 0 {
+        crate::content::audit::record(
+            conn,
+            actor.id,
+            "form.submission.delete",
+            "form",
+            &form.machine_name,
+            Some(json!({"submissions": n})),
+            None,
+        )
+        .await?;
+    }
+    Ok(n)
+}
+
 async fn one_submission(
     State(s): State<AppState>,
     a: Actor,
