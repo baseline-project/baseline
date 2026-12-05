@@ -111,7 +111,7 @@ struct ListPage {
 async fn list(State(s): State<AppState>, ed: Editor) -> PageResult {
     let mut c = s.db.acquire().await?;
     let (shell, site) = shell(&mut c, &ed, "Listings", vec![Crumb::here("Listings")]).await?;
-    let all = svc::list(&mut c, site).await?;
+    let all = svc::list(&s.db, site).await?;
     let total = count(all.len() as i64, "listing", "listings");
     let rows = all
         .into_iter()
@@ -124,7 +124,11 @@ async fn list(State(s): State<AppState>, ed: Editor) -> PageResult {
             } else {
                 l.used_on.join(", ")
             },
-            items: crate::admin::structure::thousands(l.items_now),
+            items: if l.items_now >= svc::ITEMS_CAP {
+                format!("{}+", crate::admin::structure::thousands(svc::ITEMS_CAP))
+            } else {
+                crate::admin::structure::thousands(l.items_now)
+            },
         })
         .collect();
     html(

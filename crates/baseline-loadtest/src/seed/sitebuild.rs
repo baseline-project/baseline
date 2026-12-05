@@ -440,8 +440,8 @@ impl Seeder for SiteBuild {
 
             // Which live items carry which topic (the content seeder wrote the ids).
             let n = sqlx::query(
-                "INSERT INTO content_item_term (term_id, item_id, published_at)
-                 SELECT term_id, item_id, published_at
+                "INSERT INTO content_item_term (term_id, item_id, type, published_at)
+                 SELECT term_id, item_id, type, published_at
                    FROM content_item_term_refs(ARRAY(SELECT id FROM content_item))
                  ON CONFLICT DO NOTHING",
             )

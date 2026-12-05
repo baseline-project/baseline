@@ -34,17 +34,20 @@ CREATE INDEX term_parent ON term (parent_id) WHERE parent_id IS NOT NULL;
 CREATE TABLE content_item_term (
     term_id       uuid NOT NULL REFERENCES term (id) ON DELETE CASCADE,
     item_id       uuid NOT NULL REFERENCES content_item (id) ON DELETE CASCADE,
+    -- Copied from the item, so "how many live News carry this term" never reads content_item.
+    type          text NOT NULL,
     published_at  timestamptz,
     PRIMARY KEY (term_id, item_id)
 );
 CREATE INDEX content_item_term_item ON content_item_term (item_id);
 CREATE INDEX content_item_term_newest ON content_item_term (term_id, published_at DESC);
+CREATE INDEX content_item_term_type ON content_item_term (term_id, type, item_id);
 
 CREATE FUNCTION content_item_term_refs(p_items uuid[])
-RETURNS TABLE (term_id uuid, item_id uuid, published_at timestamptz)
+RETURNS TABLE (term_id uuid, item_id uuid, type text, published_at timestamptz)
 LANGUAGE sql STABLE AS $$
     WITH vals AS (
-        SELECT i.id AS item_id, i.published_at, r.field_values -> (f ->> 'name') AS v
+        SELECT i.id AS item_id, i.type, i.published_at, r.field_values -> (f ->> 'name') AS v
           FROM content_item i
           JOIN content_revision r ON r.id = i.published_revision_id
           JOIN content_type ct ON ct.machine_name = i.type
@@ -53,7 +56,7 @@ LANGUAGE sql STABLE AS $$
            AND f ->> 'kind' = 'reference' AND f ->> 'target' = 'term'
     ),
     ids AS (
-        SELECT vals.item_id, vals.published_at, lower(x) AS id
+        SELECT vals.item_id, vals.type, vals.published_at, lower(x) AS id
           FROM vals
           CROSS JOIN LATERAL jsonb_array_elements_text(
               CASE jsonb_typeof(vals.v)
@@ -62,7 +65,7 @@ LANGUAGE sql STABLE AS $$
                   ELSE '[]'::jsonb
               END) x
     )
-    SELECT DISTINCT t.id, ids.item_id, ids.published_at
+    SELECT DISTINCT t.id, ids.item_id, ids.type, ids.published_at
       FROM ids
       JOIN term t ON t.id = ids.id::uuid
      WHERE ids.id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -107,8 +110,8 @@ BEGIN
         RETURN NULL;
     END IF;
     DELETE FROM content_item_term WHERE item_id = ANY (v_ids);
-    INSERT INTO content_item_term (term_id, item_id, published_at)
-    SELECT term_id, item_id, published_at FROM content_item_term_refs(v_ids)
+    INSERT INTO content_item_term (term_id, item_id, type, published_at)
+    SELECT term_id, item_id, type, published_at FROM content_item_term_refs(v_ids)
     ON CONFLICT DO NOTHING;
     RETURN NULL;
 END $$;

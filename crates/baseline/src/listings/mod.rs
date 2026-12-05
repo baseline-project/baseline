@@ -184,6 +184,9 @@ pub async fn find(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<Opt
     Ok(row.map(Listing::from))
 }
 
+/// S11 counts up to this many items in a listing, then says "1,000+".
+pub const ITEMS_CAP: i64 = 1000;
+
 /// A row of S11.
 #[derive(Clone, Debug, Serialize)]
 pub struct ListingSummary {
@@ -193,10 +196,15 @@ pub struct ListingSummary {
     pub shows: String,
     /// Pages (and frames) that show it.
     pub used_on: Vec<String>,
+    /// At most [`ITEMS_CAP`].
     pub items_now: i64,
 }
 
-pub async fn list(conn: &mut PgConnection, site: Uuid) -> Result<Vec<ListingSummary>> {
+/// Every listing with what it shows, where it is used and how many items it holds now. The
+/// counts run side by side on their own connections, so the screen waits for the slowest one,
+/// not for their sum.
+pub async fn list(db: &sqlx::PgPool, site: Uuid) -> Result<Vec<ListingSummary>> {
+    let mut conn = db.acquire().await?;
     let rows: Vec<Row> = timing::db(
         sqlx::query_as(&format!(
             "SELECT {COLUMNS} FROM listing WHERE site_id = $1 ORDER BY label"
@@ -205,20 +213,41 @@ pub async fn list(conn: &mut PgConnection, site: Uuid) -> Result<Vec<ListingSumm
         .fetch_all(&mut *conn),
     )
     .await?;
-    let ctx = Context::load(conn, site).await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
+    let ctx = Context::load(&mut conn, site).await?;
+    drop(conn);
+    let mut tasks = tokio::task::JoinSet::new();
+    for (k, r) in rows.into_iter().enumerate() {
         let l = Listing::from(r);
-        let used_on = used_on(conn, site, &l.machine_name).await?;
-        let items_now = count(conn, site, &l, l.filters.status).await?;
-        out.push(ListingSummary {
+        let db = db.clone();
+        tasks.spawn(async move {
+            let mut c = db.acquire().await?;
+            let used_on = used_on(&mut c, site, &l.machine_name).await?;
+            let items_now = count_upto(&mut c, site, &l, l.filters.status, ITEMS_CAP).await?;
+            Ok::<_, Problem>((k, l, used_on, items_now))
+        });
+    }
+    let mut done = Vec::new();
+    while let Some(r) = tasks.join_next().await {
+        let r = r.map_err(|e| {
+            tracing::error!(error = %e, "listings: a count failed");
+            Problem::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Something went wrong on our side",
+            )
+        })?;
+        done.push(r?);
+    }
+    done.sort_by_key(|d| d.0);
+    Ok(done
+        .into_iter()
+        .map(|(_, l, used_on, items_now)| ListingSummary {
             shows: describe(&l, &ctx),
             used_on,
             items_now,
             listing: l,
-        });
-    }
-    Ok(out)
+        })
+        .collect())
 }
 
 /// Where a listing shows: pages built with it (from the rendered store's keys, one GIN
@@ -650,6 +679,71 @@ async fn push_where(
     Ok(())
 }
 
+/// How many items the listing holds now, counting no further than `cap` (S11 shows "1,000+").
+pub async fn count_upto(
+    conn: &mut PgConnection,
+    site: Uuid,
+    l: &Listing,
+    status: Status,
+    cap: i64,
+) -> Result<i64> {
+    let mut q = match term_sets(conn, l, status).await? {
+        Some(sets) => terms_only(sets, l, " LIMIT "),
+        None => {
+            let mut q = QueryBuilder::new("SELECT count(*) FROM (SELECT 1");
+            push_where(conn, &mut q, site, l, status).await?;
+            q.push(" LIMIT ");
+            q
+        }
+    };
+    q.push_bind(cap).push(") capped");
+    Ok(timing::db(q.build_query_scalar().fetch_one(&mut *conn)).await?)
+}
+
+/// For a listing of live items whose only rules are terms: each rule's term and the terms
+/// under it. Such a listing is counted from `content_item_term` alone.
+async fn term_sets(
+    conn: &mut PgConnection,
+    l: &Listing,
+    status: Status,
+) -> Result<Option<Vec<Vec<Uuid>>>> {
+    if status != Status::Published
+        || l.filters.rules.is_empty()
+        || !l
+            .filters
+            .rules
+            .iter()
+            .all(|r| matches!(r, Rule::Term { .. }))
+    {
+        return Ok(None);
+    }
+    let mut sets = Vec::new();
+    for r in &l.filters.rules {
+        if let Rule::Term { term } = r {
+            sets.push(taxonomy::with_descendants(conn, &[*term]).await?);
+        }
+    }
+    Ok(Some(sets))
+}
+
+/// `SELECT count(*) FROM (<items in every set> <tail>`: the caller closes it.
+fn terms_only(sets: Vec<Vec<Uuid>>, l: &Listing, tail: &str) -> QueryBuilder<'static, Postgres> {
+    let mut q = QueryBuilder::new("SELECT count(*) FROM (");
+    for (k, ids) in sets.into_iter().enumerate() {
+        if k > 0 {
+            q.push(" INTERSECT ");
+        }
+        q.push("SELECT item_id FROM content_item_term WHERE term_id = ANY (")
+            .push_bind(ids)
+            .push(")");
+        if let Some(t) = &l.content_type {
+            q.push(" AND type = ").push_bind(t.clone());
+        }
+    }
+    q.push(tail);
+    q
+}
+
 /// How many items the listing holds now.
 pub async fn count(
     conn: &mut PgConnection,
@@ -657,6 +751,10 @@ pub async fn count(
     l: &Listing,
     status: Status,
 ) -> Result<i64> {
+    if let Some(sets) = term_sets(conn, l, status).await? {
+        let mut q = terms_only(sets, l, ") all_items");
+        return Ok(timing::db(q.build_query_scalar().fetch_one(&mut *conn)).await?);
+    }
     let mut q = QueryBuilder::new("SELECT count(*)");
     push_where(conn, &mut q, site, l, status).await?;
     Ok(timing::db(q.build_query_scalar().fetch_one(&mut *conn)).await?)
@@ -672,7 +770,11 @@ pub async fn run(
     limit: i64,
     offset: i64,
 ) -> Result<Results> {
-    let nulls = if status == Status::Any { " NULLS LAST" } else { "" };
+    let nulls = if status == Status::Any {
+        " NULLS LAST"
+    } else {
+        ""
+    };
     let order = match l.sort.as_str() {
         "oldest" => format!(" ORDER BY i.published_at ASC{nulls}, i.id"),
         "title" => " ORDER BY i.title, i.id".to_owned(),

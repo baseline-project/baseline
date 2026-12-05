@@ -721,5 +721,8 @@ async fn image_sections_use_the_media_library(db: PgPool) {
             .unwrap();
     assert!(deps.contains(&format!("media:{id}")));
     assert!(deps.contains(&"frame:default".to_owned()));
+    // New derivatives or alt text rebuild the page.
+    crate::theme::media_changed(&db, id).await.unwrap();
+    assert!(!a.stored("/ferry").await);
     assert!(deps.contains(&crate::theme::fingerprint_key()));
 }

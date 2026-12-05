@@ -90,7 +90,7 @@ async fn list(State(s): State<AppState>, ApiEditor(a): ApiEditor) -> ApiResult {
     a.require(super::PERMISSION)?;
     let mut c = s.db.acquire().await?;
     let site = crate::theme::site_id(&mut c).await?;
-    let items = super::list(&mut c, site).await?;
+    let items = super::list(&s.db, site).await?;
     Ok(Json(json!({ "items": items })).into_response())
 }
 

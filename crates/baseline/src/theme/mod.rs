@@ -396,6 +396,16 @@ pub async fn item_changed(conn: &mut PgConnection, site: Uuid, item: Uuid) -> Re
     crate::menus::item_changed(conn, site, item).await
 }
 
+/// After a file changes (new alt text, a new file, its derivatives made, deleted): rebuild the
+/// pages that show it and tell the edge.
+pub async fn media_changed(db: &sqlx::PgPool, id: Uuid) -> Result<()> {
+    let mut c = db.acquire().await?;
+    crate::content::render::invalidate(&mut c, None, &[format!("media:{id}")])
+        .await?
+        .send();
+    Ok(())
+}
+
 /// The site the admin and API work on (one per install for now).
 pub async fn site_id(conn: &mut PgConnection) -> Result<Uuid> {
     crate::content::items::current_site(conn).await
