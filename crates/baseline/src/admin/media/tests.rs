@@ -1,6 +1,7 @@
 //! Media screens through the router, as a browser without script would use them.
 
 use crate::content::seed;
+use crate::media::tests::test_db;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -90,8 +91,9 @@ fn multipart(files: &[(&str, &[u8])]) -> (String, Vec<u8>) {
     (format!("multipart/form-data; boundary={b}"), out)
 }
 
-#[sqlx::test]
-async fn upload_queue_alt_text_and_library(db: PgPool) {
+#[tokio::test]
+async fn upload_queue_alt_text_and_library() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let app = router(&db);
     let me = Uuid::now_v7();
@@ -184,8 +186,9 @@ async fn upload_queue_alt_text_and_library(db: PgPool) {
     assert!(r.location.starts_with("/admin/media?done=delete"));
 }
 
-#[sqlx::test]
-async fn picker_fills_a_content_field(db: PgPool) {
+#[tokio::test]
+async fn picker_fills_a_content_field() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let app = router(&db);
     let me = Uuid::now_v7();
@@ -261,8 +264,9 @@ async fn picker_fills_a_content_field(db: PgPool) {
     assert!(r.body.contains("File chosen. Save to keep it."));
 }
 
-#[sqlx::test]
-async fn permissions_and_forms_from_elsewhere(db: PgPool) {
+#[tokio::test]
+async fn permissions_and_forms_from_elsewhere() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let app = router(&db);
     let me = Uuid::now_v7();

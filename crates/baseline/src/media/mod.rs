@@ -38,7 +38,7 @@ pub mod sniff;
 pub mod store;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use crate::content::Actor;
 pub use service::*;
