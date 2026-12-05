@@ -18,6 +18,7 @@ pub fn register(r: Routes) -> Routes {
     let r = crate::theme::site_building_routes(r);
     let r = content::routes(r);
     let r = crate::agents::api::routes(r);
+    let r = crate::checks::traffic::routes(r);
     crate::mcp::routes(r)
 }
 
@@ -28,8 +29,13 @@ pub fn manifest() -> Vec<Route> {
 
 pub fn router(state: AppState) -> Router {
     // The agent gate on every route, and in-process dispatch for MCP (see crate::mcp).
-    crate::mcp::wire(register(Routes::new()).into_router(), state)
-        .layer(middleware::from_fn(crate::timing::server_timing))
+    let routes = register(Routes::new())
+        .into_router()
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::checks::traffic::record,
+        ));
+    crate::mcp::wire(routes, state).layer(middleware::from_fn(crate::timing::server_timing))
 }
 
 #[cfg(test)]

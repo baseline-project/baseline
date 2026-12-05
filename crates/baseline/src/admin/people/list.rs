@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 pub const BASE: &str = "/admin/people";
 const T: &[&str] = &["crates/baseline/templates/admin/people/list.html"];
-const PER_PAGE: i64 = 50;
+/// 25 a page, as C01 and S14: on the phone each person is a block of five lines.
+const PER_PAGE: i64 = 25;
 
 pub fn routes(r: Routes) -> Routes {
     r.add(

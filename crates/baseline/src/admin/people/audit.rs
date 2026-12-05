@@ -692,7 +692,11 @@ pub fn lines(rows: &[Row], clock: &Clock) -> Vec<Line> {
             let who = r.who();
             Line {
                 when: clock.stamp(r.local_at),
-                initials: fmt::initials(&who),
+                initials: if r.actor_name.is_empty() {
+                    String::new()
+                } else {
+                    fmt::initials(&who)
+                },
                 who_href: if r.actor_name.is_empty() {
                     String::new()
                 } else if r.actor_agent {

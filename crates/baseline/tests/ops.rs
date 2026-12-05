@@ -1,0 +1,758 @@
+//! Home, search, notifications, settings and reports through the real router, against a
+//! throwaway database per test (`#[sqlx::test]`), signed in as the load-test administrator.
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use baseline::{
+    AppState, Config,
+    auth::{AuthState, dev},
+    checks, notifications, search,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::sync::Arc;
+use tower::ServiceExt;
+
+const ORIGIN: &str = "http://localhost:8090";
+
+struct App {
+    router: Router,
+    cookie: String,
+    db: PgPool,
+}
+
+struct Res {
+    status: StatusCode,
+    location: String,
+    headers: axum::http::HeaderMap,
+    body: String,
+}
+
+impl Res {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+async fn app(db: PgPool) -> App {
+    baseline::content::seed::ensure_site(&db).await.unwrap();
+    let state = AppState {
+        db: db.clone(),
+        config: Arc::new(Config {
+            bind: "127.0.0.1:0".into(),
+            database_url: String::new(),
+            origin: ORIGIN.into(),
+        }),
+        auth: AuthState::for_tests(ORIGIN),
+    };
+    let cookie = dev::loadtest_cookie(&db, ORIGIN).await.unwrap();
+    App {
+        router: baseline::routes::router(state),
+        cookie,
+        db,
+    }
+}
+
+impl App {
+    async fn send(&self, method: &str, uri: &str, ctype: &str, body: String) -> Res {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::COOKIE, &self.cookie);
+        if !ctype.is_empty() {
+            req = req.header(header::CONTENT_TYPE, ctype);
+        }
+        let res = self
+            .router
+            .clone()
+            .oneshot(req.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let headers = res.headers().clone();
+        let location = headers
+            .get(header::LOCATION)
+            .map(|v| v.to_str().unwrap().to_string())
+            .unwrap_or_default();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 24)
+            .await
+            .unwrap();
+        Res {
+            status,
+            location,
+            headers,
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
+    async fn get(&self, uri: &str) -> Res {
+        self.send("GET", uri, "", String::new()).await
+    }
+    async fn form(&self, uri: &str, form: &[(&str, &str)]) -> Res {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(form)
+            .finish();
+        self.send("POST", uri, "application/x-www-form-urlencoded", body)
+            .await
+    }
+    async fn api(&self, method: &str, uri: &str, body: Value) -> Res {
+        self.send(method, uri, "application/json", body.to_string())
+            .await
+    }
+    /// A published page with this title and text, through the JSON API. Returns its id.
+    async fn page(&self, title: &str, html: &str, path: &str) -> String {
+        let r = self
+            .api(
+                "POST",
+                "/api/v1/content",
+                json!({"type": "page", "path": path, "values": {"title": title},
+                       "sections": [{"type": "text", "values": {"body": html}}]}),
+            )
+            .await;
+        assert!(r.status.is_success(), "{} {}", r.status, r.body);
+        let id = r.json()["id"].as_str().unwrap().to_string();
+        let p = self
+            .api(
+                "POST",
+                &format!("/api/v1/content/{id}/transitions"),
+                json!({"action": "publish"}),
+            )
+            .await;
+        assert!(p.status.is_success(), "{} {}", p.status, p.body);
+        id
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn every_screen_renders(db: PgPool) {
+    let a = app(db).await;
+    for path in [
+        "/admin",
+        "/admin/search?q=port",
+        "/admin/search?q=port&fragment=1",
+        "/admin/search?in=content&q=port",
+        "/admin/notifications",
+        "/admin/reports",
+        "/admin/reports/activity-log?level=failed&when=7",
+        "/admin/reports/broken-links",
+        "/admin/reports/broken-links?show=fixed",
+        "/admin/reports/not-found",
+        "/admin/reports/inaccessible-pdfs?show=cannot_read",
+        "/admin/reports/pages-with-accessibility-issues?show=blocks",
+        "/admin/settings",
+        "/admin/settings/text-formats",
+        "/admin/settings/image-sizes?edit=crop:card",
+        "/admin/settings/image-sizes?edit=new",
+        "/admin/settings/search",
+        "/admin/settings/speed-and-cache",
+        "/admin/settings/email?template=invitation",
+        "/admin/settings/mcp-and-api?tools=content",
+        "/admin/settings/privacy-and-retention",
+    ] {
+        let r = a.get(path).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}: {}", r.body);
+        assert!(r.headers.contains_key("server-timing"), "{path}");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn search_finds_by_prefix_typo_synonym_and_pin(db: PgPool) {
+    let a = app(db).await;
+    let permit = a
+        .page(
+            "Apply for a building permit",
+            "<p>Fees and forms.</p>",
+            "/permits",
+        )
+        .await;
+    let transfer = a
+        .page(
+            "Transfer station hours",
+            "<p>Open on Saturdays.</p>",
+            "/transfer",
+        )
+        .await;
+    a.page("Dog licenses", "<p>Every dog needs one.</p>", "/dogs")
+        .await;
+    search::sync(&a.db).await.unwrap();
+
+    let hits = |q: &'static str| {
+        let db = a.db.clone();
+        async move {
+            search::content(
+                &db,
+                &search::ContentQuery {
+                    q,
+                    published_only: false,
+                    limit: 5,
+                    offset: 0,
+                },
+            )
+            .await
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|h| h.title)
+            .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(
+        hits("perm").await.first().map(String::as_str),
+        Some("Apply for a building permit")
+    );
+    assert_eq!(
+        hits("permt").await.first().map(String::as_str),
+        Some("Apply for a building permit"),
+        "typo"
+    );
+    assert_eq!(
+        hits("saturdays").await,
+        vec!["Transfer station hours"],
+        "body words"
+    );
+    assert!(hits("dump").await.is_empty());
+
+    // T05: a synonym and a pin, through the settings forms.
+    let r = a
+        .form(
+            "/admin/settings/search/synonyms",
+            &[("term", "Dump"), ("also", "transfer station")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(hits("dump").await, vec!["Transfer station hours"]);
+    let r = a
+        .form(
+            "/admin/settings/search/pins",
+            &[("term", "dogs"), ("page", "/permits")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(
+        hits("dogs").await.first().map(String::as_str),
+        Some("Apply for a building permit")
+    );
+    let r = a
+        .form(
+            "/admin/settings/search/pins",
+            &[("term", "x"), ("page", "/nowhere")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("No page has that address"), "{}", r.body);
+
+    // The page, the overlay fragment and the API agree.
+    let page = a.get("/admin/search?q=perm").await;
+    assert!(page.body.contains("Apply for a building permit"));
+    assert!(page.body.contains(&format!("/admin/content/{permit}")));
+    let frag = a.get("/admin/search?q=perm&fragment=1").await;
+    assert!(frag.body.contains("role=\"option\"") && !frag.body.contains("<html"));
+    let api = a.get("/api/v1/search?q=transfer").await.json();
+    assert_eq!(
+        api["content"][0]["href"],
+        format!("/admin/content/{transfer}")
+    );
+    assert!(
+        api["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["method"] == "POST")
+    );
+    let settings = a.get("/admin/search?q=smtp").await;
+    assert!(
+        settings.body.contains("/admin/settings/email"),
+        "places by their words"
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn notifications_come_from_events(db: PgPool) {
+    let a = app(db).await;
+    // A second person who can review, and a submit by the administrator naming them.
+    let reviewer = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'person')")
+        .bind(reviewer)
+        .execute(&a.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO person (id, name, email, status) VALUES ($1, 'Priya Raman', 'priya@example.test', 'active')")
+        .bind(reviewer).execute(&a.db).await.unwrap();
+    sqlx::query("INSERT INTO principal_role (principal_id, role_id) SELECT $1, id FROM role WHERE slug = 'editor'")
+        .bind(reviewer).execute(&a.db).await.unwrap();
+    notifications::sweep(&a.db).await.unwrap(); // sets the cursor
+    let r = a
+        .api(
+            "POST",
+            "/api/v1/content",
+            json!({"type": "page", "values": {"title": "Dog licenses"},
+              "sections": [{"type": "text", "values": {"body": "<p>x</p>"}}]}),
+        )
+        .await;
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    let r = a
+        .api(
+            "POST",
+            &format!("/api/v1/content/{id}/transitions"),
+            json!({"action": "submit", "message": "@Priya can you check the fee?"}),
+        )
+        .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let n = notifications::sweep(&a.db).await.unwrap();
+    assert_eq!(n, 2, "a review request and a mention");
+    assert_eq!(notifications::sweep(&a.db).await.unwrap(), 0, "idempotent");
+    let mine = notifications::list(&a.db, reviewer, 10).await.unwrap();
+    let kinds: Vec<&str> = mine.iter().map(|n| n.kind.as_str()).collect();
+    assert!(
+        kinds.contains(&"review") && kinds.contains(&"mention"),
+        "{kinds:?}"
+    );
+    assert!(
+        mine.iter()
+            .any(|n| n.title.contains("asked you to review Dog licenses"))
+    );
+
+    // The administrator's own inbox: a check notification, opened from H03.
+    checks::activity::log(&a.db, checks::activity::Level::Info, "Jobs", "x").await;
+    notifications::notify_permission(
+        &a.db,
+        "content.edit",
+        &notifications::New {
+            kind: "check",
+            title: "Check failed: Link checker found 2 broken links".into(),
+            body: "On Dog licenses.".into(),
+            href: "/admin/reports/broken-links".into(),
+            action: "See links",
+            actor: None,
+            source_key: "links:test".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let page = a.get("/admin/notifications").await;
+    assert!(
+        page.body
+            .contains("Check failed: Link checker found 2 broken links")
+    );
+    assert!(page.body.contains("Unread"));
+    let nid: uuid::Uuid = sqlx::query_scalar("SELECT id FROM notification WHERE principal_id = $1")
+        .bind(dev::LOADTEST_ADMIN_ID)
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    let r = a
+        .form(&format!("/admin/notifications/{nid}/open"), &[])
+        .await;
+    assert_eq!(
+        (r.status, r.location.as_str()),
+        (StatusCode::SEE_OTHER, "/admin/reports/broken-links")
+    );
+    assert_eq!(
+        notifications::unread(&a.db, dev::LOADTEST_ADMIN_ID)
+            .await
+            .unwrap(),
+        0
+    );
+    let r = a.form("/admin/notifications/read", &[]).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn live_timing_beacon_and_not_found(db: PgPool) {
+    let a = app(db).await;
+    a.page(
+        "Snow emergency routes",
+        "<p>Park off the street.</p>",
+        "/snow",
+    )
+    .await;
+    // A public page carries the beacon; the beacon is accepted without cookies.
+    let public = a.send("GET", "/snow", "", String::new()).await;
+    assert_eq!(public.status, StatusCode::OK);
+    assert!(public.body.contains("fetch(\"/beacon\""), "beacon added");
+    assert!(public.body.contains("credentials:\"omit\""));
+    let b = a
+        .send(
+            "POST",
+            "/beacon",
+            "text/plain",
+            r#"{"p":"/snow","t":23.5}"#.into(),
+        )
+        .await;
+    assert_eq!(b.status, StatusCode::NO_CONTENT);
+    assert!(!b.headers.contains_key(header::SET_COOKIE));
+    // Junk is ignored, still 204.
+    let b = a
+        .send("POST", "/beacon", "text/plain", "nonsense".into())
+        .await;
+    assert_eq!(b.status, StatusCode::NO_CONTENT);
+    // A 404 on the public site counts; an admin one does not.
+    let miss = a.send("GET", "/parking-permits", "", String::new()).await;
+    assert_eq!(miss.status, StatusCode::NOT_FOUND);
+    a.get("/admin/no-such-thing").await;
+    checks::traffic::flush(&a.db).await.unwrap();
+    checks::traffic::rollup(&a.db).await.unwrap();
+    let ttfb: (i64, i64) = sqlx::query_as(
+        "SELECT n, total_us FROM traffic_hour WHERE kind = 'ttfb' AND key = '/snow'",
+    )
+    .fetch_one(&a.db)
+    .await
+    .unwrap();
+    assert!(ttfb.0 >= 1 && ttfb.1 >= 23_000, "{ttfb:?}");
+    let server: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM traffic_hour WHERE kind = 'server' AND key = 'GET /{*path}'",
+    )
+    .fetch_one(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(server, 1, "per route template, not per path");
+    let nf: Vec<String> = sqlx::query_scalar("SELECT path FROM not_found_30d")
+        .fetch_all(&a.db)
+        .await
+        .unwrap();
+    assert!(nf.contains(&"/parking-permits".to_string()), "{nf:?}");
+    assert!(!nf.iter().any(|p| p.starts_with("/admin")), "{nf:?}");
+    let visits: i64 = sqlx::query_scalar("SELECT visits_30d FROM page_visits WHERE path = '/snow'")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert!(visits >= 1);
+    let status = a.get("/admin/reports").await;
+    assert!(
+        status.body.contains("Speed for visitors"),
+        "{}",
+        status.body
+    );
+    assert!(status.body.contains("GET /admin/{*rest}") || status.body.contains("Slowest routes"));
+
+    // R05: make a redirect, first with a mistake.
+    let page = a
+        .get("/admin/reports/not-found?redirect=%2Fparking-permits")
+        .await;
+    assert!(page.body.contains("Make a redirect from"));
+    let bad = a
+        .form(
+            "/admin/reports/not-found/redirect",
+            &[("from", "/parking-permits"), ("to", "")],
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(bad.body.contains("aria-invalid=\"true\""));
+    let ok = a
+        .form(
+            "/admin/reports/not-found/redirect",
+            &[("from", "/parking-permits"), ("to", "/snow")],
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    let after = a.get("/admin/reports/not-found").await;
+    assert!(
+        !after
+            .body
+            .contains("<span class=\"mono nf-path\">/parking-permits</span>"),
+        "redirected addresses leave the list"
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn link_checker_finds_and_clears_broken_links(db: PgPool) {
+    let a = app(db).await;
+    let id = a
+        .page(
+            "Harbormaster",
+            "<p>See <a href=\"/no-such-page\">the old fees</a> and <a href=\"/harbor\">us</a>.</p>",
+            "/harbor",
+        )
+        .await;
+    let (checked, problems) = checks::links::check_all(&a.db).await.unwrap();
+    assert_eq!((checked, problems), (2, 1));
+    let page = a.get("/admin/reports/broken-links").await;
+    assert!(
+        page.body.contains("the old fees") && page.body.contains("Page not found"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("Fix in place"));
+    assert!(page.body.contains(&format!("/admin/content/{id}/edit")));
+    // Fixing the page clears it at the next check.
+    let rev = a
+        .api(
+            "PUT",
+            &format!("/api/v1/content/{id}/draft"),
+            json!({"values": {"title": "Harbormaster"},
+        "sections": [{"type": "text", "values": {"body": "<p>No links now.</p>"}}]}),
+        )
+        .await;
+    assert!(rev.status.is_success(), "{}", rev.body);
+    a.api(
+        "POST",
+        &format!("/api/v1/content/{id}/transitions"),
+        json!({"action": "publish"}),
+    )
+    .await;
+    checks::links::check_all(&a.db).await.unwrap();
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM link_problem WHERE fixed_at IS NULL")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(open, 0);
+    assert!(
+        a.get("/admin/reports/broken-links?show=fixed")
+            .await
+            .body
+            .contains("the old fees")
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn settings_take_effect(db: PgPool) {
+    let a = app(db).await;
+    // T01: errors beside the fields, then a save.
+    let bad = a
+        .form(
+            "/admin/settings",
+            &[
+                ("name", ""),
+                ("origin", "portalder"),
+                ("time_zone", "Mars/Base"),
+                ("language", "en"),
+            ],
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(bad.body.contains("Enter the full address") && bad.body.contains("Choose a time zone"));
+    let ok = a
+        .form(
+            "/admin/settings",
+            &[
+                ("name", "Port Alder"),
+                ("origin", "https://portalder.gov"),
+                ("time_zone", "America/Los_Angeles"),
+                ("language", "en"),
+                ("visibility", "open"),
+            ],
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    let site: (String, String) = sqlx::query_as("SELECT name, time_zone FROM site")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(site, ("Port Alder".into(), "America/Los_Angeles".into()));
+
+    // T06: the cache rule reaches public pages.
+    a.page("Library hours", "<p>Open daily.</p>", "/library")
+        .await;
+    let r = a
+        .form(
+            "/admin/settings/speed-and-cache",
+            &[("enabled", "on"), ("ttl", "3600")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let page = a.send("GET", "/library", "", String::new()).await;
+    assert_eq!(
+        page.headers[header::CACHE_CONTROL],
+        "public, max-age=0, s-maxage=3600, must-revalidate"
+    );
+    let r = a.form("/admin/settings/speed-and-cache/clear", &[]).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM rendered_page")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(saved, 0);
+
+    // T04: a new crop is made for every image.
+    let bad = a
+        .form(
+            "/admin/settings/image-sizes",
+            &[
+                ("label", "Hero"),
+                ("width", "9"),
+                ("height", "500"),
+                ("shape", "crop"),
+            ],
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let ok = a
+        .form(
+            "/admin/settings/image-sizes",
+            &[
+                ("label", "Hero"),
+                ("width", "1600"),
+                ("height", "500"),
+                ("shape", "crop"),
+            ],
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    let crop: (i32, i32, String) = sqlx::query_as(
+        "SELECT width, height, ratio_label FROM media_crop_style WHERE name = 'hero'",
+    )
+    .fetch_one(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(crop, (1600, 500, "16:5".into()));
+
+    // T07: a bad address, then a test that goes through the mailer.
+    let bad = a
+        .form("/admin/settings/email/test", &[("to", "dana")])
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(bad.body.contains("Enter an email address"));
+    let ok = a
+        .form(
+            "/admin/settings/email/test",
+            &[("to", "dana@portalder.gov")],
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER);
+    assert!(
+        a.get("/admin/settings/email")
+            .await
+            .body
+            .contains("Test email sent to dana@portalder.gov")
+    );
+
+    // T08: agents off refuses agent tokens at the gate; on again.
+    let r = a
+        .form(
+            "/admin/settings/mcp-and-api",
+            &[("policy", "draft"), ("rate", "60")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(!baseline::admin::settings::runtime::agents_on());
+    let r = a
+        .form(
+            "/admin/settings/mcp-and-api",
+            &[("enabled", "on"), ("policy", "suggest"), ("rate", "0")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(baseline::admin::settings::runtime::agents_on());
+
+    // T11: the audit log cannot go under a year; retention removes old log lines.
+    let bad = a
+        .form(
+            "/admin/settings/privacy-and-retention",
+            &[
+                ("activity_days", "30"),
+                ("audit_days", "30"),
+                ("submissions_days", "365"),
+                ("revisions_keep", "50"),
+                ("trash_days", "30"),
+            ],
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(bad.body.contains("cannot be kept for less than a year"));
+    let ok = a
+        .form(
+            "/admin/settings/privacy-and-retention",
+            &[
+                ("activity_days", "30"),
+                ("audit_days", "365"),
+                ("submissions_days", "365"),
+                ("revisions_keep", "50"),
+                ("trash_days", "30"),
+            ],
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER);
+    sqlx::query("INSERT INTO activity_log (at, level, source, message) VALUES (now() - interval '40 days', 'info', 'Jobs', 'old')")
+        .execute(&a.db).await.unwrap();
+    let removed = checks::retention::enforce(&a.db).await.unwrap();
+    assert!(removed.activity >= 1);
+    let export = a
+        .form(
+            "/admin/settings/privacy-and-retention/person",
+            &[("email", dev::LOADTEST_ADMIN_EMAIL), ("do", "export")],
+        )
+        .await;
+    assert_eq!(export.status, StatusCode::OK);
+    assert_eq!(export.json()["person"]["email"], dev::LOADTEST_ADMIN_EMAIL);
+    let none = a
+        .form(
+            "/admin/settings/privacy-and-retention/person",
+            &[("email", "nobody@example.test"), ("do", "export")],
+        )
+        .await;
+    assert_eq!(none.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The settings API: read, change, refuse what the page would refuse.
+    let all = a.get("/api/v1/settings").await.json();
+    assert_eq!(all["cache"]["ttl_secs"], 3600);
+    let r = a
+        .api(
+            "PATCH",
+            "/api/v1/settings/privacy",
+            json!({"audit_days": 30}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = a
+        .api("PATCH", "/api/v1/settings/cache", json!({"ttl_secs": 900}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn reports_and_their_api(db: PgPool) {
+    let a = app(db).await;
+    checks::activity::log(
+        &a.db,
+        checks::activity::Level::Failed,
+        "Email",
+        "Email could not be sent: mailbox is full.",
+    )
+    .await;
+    checks::activity::log(
+        &a.db,
+        checks::activity::Level::Info,
+        "Search",
+        "Search index rebuilt.",
+    )
+    .await;
+    let log = a.get("/admin/reports/activity-log?level=failed").await;
+    assert!(log.body.contains("mailbox is full") && !log.body.contains("Search index rebuilt"));
+    let log = a.get("/admin/reports/activity-log?q=rebuilt").await;
+    assert!(log.body.contains("Search index rebuilt") && !log.body.contains("mailbox is full"));
+    let api = a.get("/api/v1/reports/activity?level=failed").await.json();
+    assert_eq!(api["items"][0]["source"], "Email");
+    let status = a.get("/api/v1/reports/status").await.json();
+    assert!(
+        status["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "Broken links")
+    );
+    let r = a
+        .api("POST", "/api/v1/reports/run", json!({"check": "links"}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM job WHERE kind = 'links.check_all'")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+    let csv = a.get("/admin/reports/inaccessible-pdfs.csv").await;
+    assert!(csv.body.starts_with("File,Pages,Result"));
+    assert_eq!(csv.headers[header::CONTENT_TYPE], "text/csv; charset=utf-8");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_scheduler_enqueues_due_work_once(db: PgPool) {
+    let first = checks::tick(&db).await.unwrap();
+    assert!(first.contains(&baseline::search::SYNC_JOB), "{first:?}");
+    assert!(
+        !first.contains(&checks::links::JOB_ALL),
+        "nightly work waits for the night"
+    );
+    let again = checks::tick(&db).await.unwrap();
+    assert!(again.is_empty(), "{again:?}");
+}

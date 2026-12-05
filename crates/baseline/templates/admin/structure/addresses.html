@@ -8,7 +8,7 @@
 {% call ui::header_close() %}
 {% call ui::chips(chips, label = "Show") %}
 {%- if saved %}<div class="st-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
-{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors.form()) %}
 {%- if let Some(c) = first_conflict %}
 {%- if show != "conflicts" %}
 <div class="st-saved">{% call ui::alert(c.detail, kind = "warning", action = "Fix", href = c.fix) %}</div>

@@ -41,14 +41,14 @@
       {%- for c in calls %}
         <tr>
           <td class="pp-k-when pp-muted">{{ c.when }}</td>
-          <td class="pp-k-did">{{ c.title }}</td>
+          <td class="pp-k-did">{{ c.words }}</td>
           <td class="pp-k-item">{{ c.item }}</td>
           <td class="pp-k-res">{% call ui::status(c.mark, label = c.result) %}</td>
         </tr>
       {%- endfor %}
       </tbody>
     </table>
-    {% call pp::cursor_pager("", first_href, next_href, label = "Older calls") %}
+    {% call pp::cursor_pager(range, first_href, next_href, label = "Older calls", prev_label = first_label) %}
     {%- endif %}
     <p class="pp-below"><a href="{{ audit_href }}">See all in the audit log</a></p>
   </section>

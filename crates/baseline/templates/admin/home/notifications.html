@@ -1,0 +1,29 @@
+{#- H03 Notifications. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Notifications{% endblock %}
+{% block main %}
+{% call ui::header_open("Notifications", "bell") %}
+{%- if unread > 0 %}<form method="post" action="/admin/notifications/read">{% call ui::btn("Mark all read", variant = "outline") %}</form>{% endif %}
+{% call ui::header_close() %}
+{%- if done %}<p class="nt-done" role="status">{% call ui::status("passed", label = "Every notification is marked read.") %}</p>{% endif %}
+{%- if days.is_empty() %}
+<p class="hm-none">No notifications yet. Reviews, mentions, agent requests and failed checks show here.</p>
+{%- endif %}
+{%- for d in days %}
+<section class="hm-sec nt-day" aria-labelledby="nt-{{ loop.index }}">
+  <h2 class="hm-h" id="nt-{{ loop.index }}">{{ d.label }}</h2>
+  <ul class="hm-list">
+    {%- for n in d.items %}
+    <li class="nt{% if n.unread %} nt-unread{% endif %}">
+      <span class="nt-dot" aria-hidden="true"></span>
+      <span class="nt-icon" aria-hidden="true">{{ baseline_ui::icon_stroke(n.icon, 22, "2.2") }}</span>
+      <span class="nt-text"><span class="nt-title">{{ n.title }}</span>{% if !n.body.is_empty() %}<span class="hm-sub nt-body">{{ n.body }}</span>{% endif %}</span>
+      <span class="nt-when">{{ n.when }}</span>
+      <form class="nt-act" method="post" action="/admin/notifications/{{ n.id }}/open"><button class="btn btn-s btn-outline" type="submit"><span class="btn-label">{{ n.action }}</span><span class="sr-only">: {{ n.title }}</span></button></form>
+    </li>
+    {%- endfor %}
+  </ul>
+</section>
+{%- endfor %}
+{% endblock %}

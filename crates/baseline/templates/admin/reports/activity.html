@@ -1,0 +1,36 @@
+{#- R02 Activity log. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Activity log{% endblock %}
+{% block main %}
+{% call ui::header("Activity log", "chart-column") %}
+<form class="ra-filters" method="get" action="/admin/reports/activity-log">
+  <div class="inp-wrap ra-q">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="ra-q">Search messages</label><input class="inp" id="ra-q" name="q" type="search" value="{{ q }}" placeholder="Search messages"></div>
+  <div class="ra-sels">
+    {% call ui::sel("ra-level", "level", levels.as_slice(), label = "Level") %}
+    {% call ui::sel("ra-source", "source", sources.as_slice(), label = "Source") %}
+    {% call ui::sel("ra-when", "when", whens.as_slice(), label = "When") %}
+  </div>
+  {% call ui::btn("Filter", variant = "outline") %}
+</form>
+<p class="ra-summary">{% if active > 0 %}Showing: {{ summary }}. <a href="/admin/reports/activity-log">Clear filters</a>{% else %}{{ summary }}{% endif %}</p>
+{%- if rows.is_empty() %}
+<p class="hm-none">Nothing in the log{% if active > 0 || !q.is_empty() %} matches{% endif %}.</p>
+{%- else %}
+<table class="tbl ra-tbl">
+  <caption class="sr-only">Activity log, newest first</caption>
+  <thead><tr><th scope="col">When</th><th scope="col">Level</th><th scope="col">Source</th><th scope="col">Message</th></tr></thead>
+  <tbody>
+    {%- for r in rows %}
+    <tr>
+      <td class="ra-when"><span class="mono">{{ r.when }}</span></td>
+      <td class="ra-level">{% call ui::status(r.kind, label = r.word) %}</td>
+      <td class="ra-source">{{ r.source }}</td>
+      <td class="cell-block ra-msg">{{ r.message }}</td>
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{% call ui::pager(range, pages.as_slice(), next_href = next_href, label = "Log pages") %}
+{%- endif %}
+{% endblock %}

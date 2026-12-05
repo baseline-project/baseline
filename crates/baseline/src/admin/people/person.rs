@@ -386,10 +386,11 @@ async fn render(
     if p.provider_name.is_some() || !p.sso_groups.is_empty() {
         facts.push(Fact {
             label: "Groups",
+            // One group per line: names never break in the middle.
             value: if p.sso_groups.is_empty() {
                 "None".into()
             } else {
-                p.sso_groups.join(", ")
+                p.sso_groups.join("\n")
             },
             mono: !p.sso_groups.is_empty(),
         });

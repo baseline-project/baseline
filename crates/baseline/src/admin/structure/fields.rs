@@ -326,6 +326,25 @@ impl FieldPage {
     fn err(&self, key: &str) -> String {
         self.errors.get(key)
     }
+
+    /// After a refused save, every box shows exactly what was typed, even what could not be
+    /// read (a Minimum of "lots"), so the person can see and fix it.
+    fn keep_typed(&mut self, form: &Form) {
+        for (key, slot) in [
+            ("label", &mut self.label_value),
+            ("help", &mut self.help_value),
+            ("min_length", &mut self.min_length),
+            ("max_length", &mut self.max_length),
+            ("min", &mut self.min),
+            ("max", &mut self.max),
+            ("default", &mut self.default),
+            ("options", &mut self.options),
+        ] {
+            if form.has(key) {
+                *slot = form.get(key).to_owned();
+            }
+        }
+    }
 }
 
 struct Ctx {
@@ -653,7 +672,8 @@ async fn create_field(
             let mut c = s.db.acquire().await?;
             let ctx = context(&mut c, of, &ed, &name, "New field").await?;
             let f = refill(&form, &code, f);
-            let page = field_page(of, &name, ctx, &f, true, None, field_errors(&p), None);
+            let mut page = field_page(of, &name, ctx, &f, true, None, field_errors(&p), None);
+            page.keep_typed(&form);
             html(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 crate::timing::render(&page),
@@ -786,7 +806,7 @@ async fn save_field(
             }
             let used = usage(&mut c, &owner, &field).await?;
             let f = refill(&form, code, f);
-            let page = field_page(
+            let mut page = field_page(
                 of,
                 &name,
                 ctx,
@@ -796,6 +816,7 @@ async fn save_field(
                 field_errors(&p),
                 None,
             );
+            page.keep_typed(&form);
             html(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 crate::timing::render(&page),

@@ -32,7 +32,7 @@
     <tr>
       <td class="pp-person">{% call pp::avatar(r.initials, false) %}<span class="pp-person-text"><a class="row-title" href="{{ r.href }}">{{ r.name }}</a><span class="pp-sub">{{ r.email }}</span></span></td>
       <td class="pp-roles">{{ r.roles }}</td>
-      <td class="pp-signin">{{ r.sign_in }}</td>
+      <td class="pp-signin">{% if r.status == "scheduled" %}<span class="hide-d">Has not signed in yet</span><span class="hide-m-any">{{ r.sign_in }}</span>{% else %}<span class="pp-m-label">Signs in with: </span>{{ r.sign_in }}{% endif %}</td>
       <td class="pp-last pp-muted">{{ r.last_active }}</td>
       <td class="pp-status">{% call ui::status(r.status, label = r.status_label) %}</td>
     </tr>

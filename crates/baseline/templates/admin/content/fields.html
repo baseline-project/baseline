@@ -1,6 +1,6 @@
 {#- Editor fields (admin::content::edit::FieldView): label, help, control, error. -#}
 {% macro error(f) %}{% if !f.error.is_empty() %}<p class="fld-error" id="{{ f.id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ f.error }}</p>{% endif %}{% endmacro %}
-{% macro help(f) %}{% if !f.help.is_empty() %}<span class="help" id="{{ f.id }}-help">{{ f.help }}</span>{% endif %}{% endmacro %}
+{% macro help(f) %}{% if !f.help.is_empty() %}<span class="help help-lines" id="{{ f.id }}-help">{{ f.help }}</span>{% endif %}{% endmacro %}
 
 {% macro field(f) %}
 {%- if f.widget == "check" %}

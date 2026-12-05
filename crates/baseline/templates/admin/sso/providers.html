@@ -63,13 +63,14 @@
     <section class="au-sec" id="edit" aria-labelledby="edit-title">
       <h3 id="edit-title">{% if e.id.is_some() %}Editing: {{ e.name }}{% else %}Add a provider{% endif %}</h3>
       {% include "admin/account/error.html" %}
+      {% call ui::error_summary(e.errors) %}
       <form class="panel-form" id="provider-form" method="post" action="{{ e.action() }}">
         {%- match e.id %}{% when Some with (id) %}<input type="hidden" name="id" value="{{ id }}">{% when None %}{% endmatch %}
-        {% call ui::fld_inp("name", "Name", value = e.name, help = "Shown on the sign-in button.", required = true) %}
+        {% call ui::fld_inp("name", "Name", value = e.name, help = "Shown on the sign-in button.", error = e.errors.get("name"), required = true) %}
         {% call ui::fld_inp("vendor", "Made by", value = e.vendor, help = "Optional, shown under the name: Microsoft Entra ID, Okta…") %}
-        {% call ui::fld_inp("issuer_url", "Issuer address", value = e.issuer_url, help = "Baseline reads the rest of the setup from this address.", itype = "url", mono = true, required = true) %}
+        {% call ui::fld_inp("issuer_url", "Issuer address", value = e.issuer_url, help = "Baseline reads the rest of the setup from this address.", itype = "url", mono = true, error = e.errors.get("issuer_url"), required = true) %}
         <div class="grid-2 grid-bottom">
-          {% call ui::fld_inp("client_id", "Client ID", value = e.client_id, mono = true, required = true) %}
+          {% call ui::fld_inp("client_id", "Client ID", value = e.client_id, mono = true, error = e.errors.get("client_id"), required = true) %}
           <div class="fld">
             <label class="lbl" for="client_secret"><span class="lbl-text">Client secret</span><span class="help" id="client_secret-help">Stored encrypted. Never shown again.{% if e.secret_set %} Leave empty to keep the saved one.{% endif %}</span></label>
             <input class="inp inp-mono" id="client_secret" name="client_secret" type="password" value="{{ e.secret_typed }}" autocomplete="off" spellcheck="false"{% if e.secret_set %} placeholder="•••••••••••• ends in {{ e.secret_hint }}"{% endif %} aria-describedby="client_secret-help">
@@ -83,7 +84,7 @@
           </div>
           <span class="sr-only" aria-live="polite" id="redirect-url-live"></span>
         </div>
-        {% call ui::fld_inp("email_domains", "Email domains", value = e.domains, help = "People with these email domains go straight to this provider when they sign in. Separate them with commas.") %}
+        {% call ui::fld_inp("email_domains", "Email domains", value = e.domains, help = "People with these email domains go straight to this provider when they sign in. Separate them with commas.", error = e.errors.get("email_domains")) %}
         <div><button class="btn btn-s btn-outline" type="submit" formaction="{{ crate::admin::sso::BASE }}/test" formnovalidate>{{ baseline_ui::icon_stroke("plug-zap", 18, "2.4") }}<span class="btn-label">Test connection</span></button></div>
         <div id="test-result" aria-live="polite">
           {%- match e.test %}

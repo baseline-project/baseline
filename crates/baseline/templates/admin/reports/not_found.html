@@ -1,0 +1,43 @@
+{#- R05 Not found. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Not found{% endblock %}
+{% block main %}
+{% call ui::header("Not found", "chart-column") %}
+{%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
+<p class="rp-intro">Addresses visitors tried that do not exist on the site. {{ rows.len() }} shown, most hits first.</p>
+{%- match form %}
+{%- when Some with ((from, to, error)) %}
+<section class="nf-make" id="make" aria-labelledby="nf-make-t" tabindex="-1">
+  <h2 class="hm-h" id="nf-make-t">Make a redirect from <span class="mono">{{ from }}</span></h2>
+  <form method="post" action="/admin/reports/not-found/redirect" novalidate>
+    <input type="hidden" name="from" value="{{ from }}">
+    <div class="fld">
+      <label class="lbl" for="nf-to"><span class="lbl-text">Send visitors to</span><span class="help" id="nf-to-help">An address on this site, like /services/parking, or a full https:// address.</span></label>
+      <input class="inp inp-mono" id="nf-to" name="to" type="text" value="{{ to }}" spellcheck="false" aria-describedby="nf-to-help{% if !error.is_empty() %} nf-to-error{% endif %}"{% if !error.is_empty() %} aria-invalid="true" autofocus{% endif %}>
+      {%- if !error.is_empty() %}<p class="fld-error" id="nf-to-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
+    </div>
+    <div class="nf-btns">{% call ui::btn("Make redirect") %}{% call ui::btn("Cancel", href = "/admin/reports/not-found", variant = "outline") %}</div>
+  </form>
+</section>
+{%- when None %}
+{%- endmatch %}
+{%- if rows.is_empty() %}
+<p class="hm-none">No visitor has found a missing page in the last 30 days.</p>
+{%- else %}
+<table class="tbl nf-tbl">
+  <caption class="sr-only">Addresses not found in the last 30 days</caption>
+  <thead><tr><th scope="col">Address visitors tried</th><th scope="col">Hits in 30 days</th><th scope="col">Came from</th><th scope="col" class="cell-act"><span class="sr-only">Action</span></th></tr></thead>
+  <tbody>
+    {%- for r in rows %}
+    <tr{% if r.open %} class="row-soft"{% endif %}>
+      <td class="cell-main"><span class="mono nf-path">{{ r.path }}</span></td>
+      <td class="nf-hits"><span class="nf-bar" aria-hidden="true"><span style="width: {{ r.bar }}%"></span></span><strong>{{ r.hits }}</strong><span class="sr-only"> hits</span></td>
+      <td class="nf-from"><span class="hide-d">From </span>{{ r.from }}</td>
+      <td class="cell-act"><a class="nf-act" href="{{ r.href }}">Make a redirect<span class="sr-only"> from {{ r.path }}</span></a></td>
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endblock %}

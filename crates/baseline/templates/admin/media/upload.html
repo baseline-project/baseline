@@ -7,7 +7,7 @@
   {% call ui::btn("Finish upload", form = "m02-finish", extra = "md-finish") %}
 {% call ui::header_close() %}
 {%- if !form_error.is_empty() %}
-<div class="md-notice">{% call ui::alert(form_error, kind = "failed", live = true) %}</div>
+<div class="err-sum" role="alert" id="error-summary" tabindex="-1"><p class="err-sum-title"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>Nothing was uploaded. Fix this:</p><ul class="err-sum-list"><li><a href="#m02-files">{{ form_error }}</a></li></ul></div>
 {%- endif %}
 <form class="md-drop" id="m02-drop" method="post" action="{{ action }}" enctype="multipart/form-data" data-batch="{{ batch }}">
   {{ baseline_ui::icon_stroke("upload", 32, "2") }}

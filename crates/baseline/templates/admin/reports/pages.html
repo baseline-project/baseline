@@ -1,0 +1,35 @@
+{#- R09 Pages with accessibility issues. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Pages with accessibility issues{% endblock %}
+{% block main %}
+{% call ui::header_open("Pages with accessibility issues", "chart-column") %}
+{% call ui::btn("Export list", icon = "download", href = "/admin/reports/pages-with-accessibility-issues.csv", variant = "outline") %}
+{%- if can_scan %}<form method="post" action="/admin/reports/pages-with-accessibility-issues/scan">{% call ui::btn("Scan in a browser now", icon = "refresh-cw", variant = "outline") %}</form>{% endif %}
+{% call ui::header_close() %}
+{%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
+<p class="rp-lead"><strong>{{ pages }} of {{ published }} pages have accessibility issues.</strong> {{ issues }} issues in all. {{ blocking }} pages block some visitors from using them. Worst first.</p>
+{% call ui::chips(chips.as_slice(), label = "Show") %}
+{%- if rows.is_empty() %}
+<p class="hm-none">No pages here.</p>
+{%- else %}
+<table class="tbl rg-tbl">
+  <caption class="sr-only">Pages with accessibility issues, worst first</caption>
+  <thead><tr><th scope="col">Page</th><th scope="col" class="num">Issues</th><th scope="col">What is wrong</th><th scope="col">Result</th><th scope="col">Editor</th><th scope="col">Visits, 30 days</th><th scope="col" class="cell-act"><span class="sr-only">Action</span></th></tr></thead>
+  <tbody>
+    {%- for r in rows %}
+    <tr>
+      <td class="cell-main"><a href="{{ r.href }}">{{ r.title }}</a><span class="row-sub">{{ r.type_label }}</span></td>
+      <td class="num rg-n"><strong>{{ r.issues }}</strong><span class="hide-d"> {% if r.issues == 1 %}issue{% else %}issues{% endif %}</span></td>
+      <td class="cell-block">{{ r.what }}</td>
+      <td>{% if r.blocks %}{% call ui::status("failed", label = "Blocks some visitors") %}{% else %}{% call ui::status("warning", label = "Harder to use") %}{% endif %}</td>
+      <td class="hide-m">{{ r.editor }}</td>
+      <td><span class="hide-d">Visits, 30 days: </span>{{ r.visits }}</td>
+      <td class="cell-act"><a class="btn btn-s btn-outline" href="{{ r.href }}"><span class="btn-label">Fix on the page</span><span class="sr-only">: {{ r.title }}</span></a></td>
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+<p class="rp-foot">{{ shown }} of {{ total_shown }} shown. {{ scan_note }}</p>
+{% endblock %}

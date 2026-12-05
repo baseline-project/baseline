@@ -10,7 +10,7 @@
   <div class="dialog-head"><h2 id="st-dialog-title">{{ k.title }}</h2></div>
   <div class="dialog-body">
     <div class="st-search" role="search">
-      <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="st-kind-q">Search field kinds</label><input class="inp" id="st-kind-q" name="q" type="search" value="{{ k.q }}" placeholder="Search field kinds" autofocus></div>
+      <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="st-kind-q">Search field kinds</label><input class="inp" id="st-kind-q" name="q" type="search" value="{{ k.q }}" placeholder="Search" autofocus></div>
       <button class="btn btn-outline" type="submit" formaction="{{ k.search_action }}" formnovalidate><span class="btn-label">Search</span></button>
     </div>
     {%- if !k.error.is_empty() %}<p class="fld-error" role="alert"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ k.error }}</p>{% endif %}
@@ -35,7 +35,7 @@
   <div class="dialog-head"><h2 id="st-dialog-title">{{ k.title }}</h2></div>
   <div class="dialog-body">
     <div class="st-search" role="search">
-      <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="st-icon-q">Search {{ k.picker.total }} icons</label><input class="inp" id="st-icon-q" name="q" type="search" value="{{ k.q }}" placeholder="Search {{ k.picker.total }} icons" autofocus></div>
+      <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="st-icon-q">Search {{ k.picker.total }} icons</label><input class="inp" id="st-icon-q" name="q" type="search" value="{{ k.q }}" placeholder="Search" autofocus></div>
       <button class="btn btn-outline" type="submit" formmethod="get" formaction="{{ k.search_action }}" formnovalidate><span class="btn-label">Search</span></button>
     </div>
     <fieldset class="st-icons">

@@ -15,11 +15,17 @@
   {%- else %}
   <p class="pp-lead">{{ client }} wants to work on this site as an agent{% if !me.is_empty() %}, and you, {{ me }}, decide what it may do{% endif %}.</p>
   {% call pp::notice(error, kind = "failed") %}
-  <dl class="pp-facts pp-consent-facts">
-    <div><dt>Client</dt><dd>{{ client }}{% if !client_host.is_empty() %}<span class="pp-sub">{{ client_host }}</span>{% endif %}</dd></div>
-    <div><dt>Sends you back to</dt><dd class="pp-mono">{{ return_host }}</dd></div>
-    <div><dt>It asks for</dt><dd>The {{ tools }} tools on this site's MCP server, as the agent you pick. It can only use what that agent's role and policy allow.</dd></div>
+  <dl class="pp-facts pp-consent-facts pp-facts-stack">
+    <div><dt>App</dt><dd>{{ client }}{% if !client_host.is_empty() %} <span class="pp-muted">({{ client_host }})</span>{% endif %}<span class="pp-sub">This name comes from the app.</span></dd></div>
+    <div><dt>Sends you back to</dt><dd>{% if !return_words.is_empty() %}{{ return_words }}<span class="pp-sub pp-mono">{{ return_host }}</span>{% else %}<span class="pp-mono">{{ return_host }}</span>{% endif %}</dd></div>
+    <div><dt>It asks to</dt><dd>Read and change this site as an agent, only as far as the role and choice below allow.</dd></div>
+    <div><dt>Access lasts</dt><dd>{{ access }}</dd></div>
   </dl>
+  <section class="panel" aria-labelledby="may-title">
+    <h2 class="panel-title" id="may-title">With the role and choice below, it could</h2>
+    <ul class="pp-may">{% for m in may %}<li>{% if m.allowed %}{{ baseline_ui::icon_stroke("check", 18, "2.6") }}{% else %}{{ baseline_ui::icon_stroke("x", 18, "2.6") }}{% endif %}<span>{% if !m.allowed %}<span class="sr-only">Not: </span>{% endif %}{{ m.text }}</span></li>{% endfor %}</ul>
+    <p class="help">Shown for the choices as this page opened. A new agent gets exactly the role and choice you approve.</p>
+  </section>
   <form class="pp-steps" method="post" action="{{ crate::admin::agents::authorize::PAGE }}">
     <input type="hidden" name="request" value="{{ request }}">
     <fieldset class="pp-step">
@@ -48,7 +54,7 @@
         {%- endif %}
       </div>
     </fieldset>
-    <div class="pp-actions">
+    <div class="pp-actions pp-actions-eq">
       {% call ui::btn("Approve", icon = "check", name = "decision", value = "approve") %}
       {% call ui::btn("Deny", variant = "outline", name = "decision", value = "deny") %}
     </div>
