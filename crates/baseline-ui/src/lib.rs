@@ -237,8 +237,37 @@ pub fn url_breaks(url: &str) -> String {
     out
 }
 
+/// Message text as HTML where only long words (an address, a path) get [`url_breaks`] break
+/// points; ordinary words are left alone. Escaped; use with `|safe`.
+pub fn text_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    for (i, word) in text.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if word.chars().count() > 24 {
+            out.push_str(&url_breaks(word));
+        } else {
+            out.push_str(&url_breaks_escape_only(word));
+        }
+    }
+    out
+}
+
+fn url_breaks_escape_only(s: &str) -> String {
+    url_breaks(s).replace("<wbr>", "")
+}
+
 #[cfg(test)]
 mod url_break_tests {
+    #[test]
+    fn text_breaks_only_long_words() {
+        assert_eq!(
+            super::text_breaks("Sent to dana@portalder.gov via https://login.example.org/v2.0 <b>"),
+            "Sent to dana@portalder.gov via https:/<wbr>/<wbr>login.<wbr>example.<wbr>org/<wbr>v2.<wbr>0 &lt;b&gt;"
+        );
+    }
+
     #[test]
     fn breaks_only_after_slashes_and_dots() {
         assert_eq!(
