@@ -2715,3 +2715,47 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .im-problem-links { gap: 8px 12px; }
 .im-progress-note { margin: -4px 0 0; }
 .im-note-h { display: inline-flex; align-items: center; gap: 8px; }
+
+/* ==================== Owed before release ==================== */
+/* C10 and T01 sharing image: the picture (grey box when none) and its buttons beside it. */
+.st-share { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; }
+.st-share-img { display: block; width: 300px; max-width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; background: var(--color-soft); }
+.st-share-none { display: flex; align-items: center; justify-content: center; color: var(--color-ink-2); }
+.st-share-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.st-share-name { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.st-share-side .help { margin: 0; }
+.st-share-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+/* T07 template editing. */
+.ts-back { margin: -8px 0 20px; }
+.ts-back a { display: inline-flex; align-items: center; gap: 6px; min-height: var(--target); }
+.ts-tpl-when { margin: -10px 0 0; }
+.ts-sec .ts-form { display: flex; flex-direction: column; gap: 18px; }
+.ts-ph { border: var(--border); padding: 12px 16px; }
+.ts-ph-h { margin: 0 0 8px; font-size: var(--text-md); font-weight: 800; }
+.ts-ph-list { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.ts-ph-list > div { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.ts-ph-list dt { min-width: 7rem; }
+.ts-ph-list dd { margin: 0; flex: 1 1 14rem; }
+.ts-tpl-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+@media (width < 48rem) {
+  .ts-tpl-actions { flex-direction: column; align-items: stretch; }
+  .ts-tpl-actions .btn { width: 100%; justify-content: center; }
+}
+/* Structure › Alert bar. */
+.ab { max-width: 47.5rem; }
+.ab-state { margin: 0 0 24px; font-weight: 700; }
+.ab-form { display: flex; flex-direction: column; gap: 40px; }
+.ab-form .panel { gap: 16px; }
+.ab-sev { display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; min-width: 0; }
+.ab-sev legend { margin-bottom: 4px; padding: 0; }
+.ab-pair { align-items: start; }
+.ab-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+@media (width < 48rem) {
+  .ab-actions { flex-direction: column; align-items: stretch; }
+  .ab-actions .btn { width: 100%; justify-content: center; }
+}
+/* S12 related content: which page the preview runs as on. */
+.sb-as-on { margin: 8px 0 0; }
+/* C17: the sign-in asked again before a run when it was not kept. */
+.im-signin { display: flex; flex-direction: column; gap: 20px; max-width: 40rem; margin: 0 0 24px; }
+.im-signin .im-actions { margin: 0; }

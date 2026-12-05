@@ -4,13 +4,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% if home %}{{ site_name }}{% else %}{{ title }} | {{ site_name }}{% endif %}</title>
+<title>{{ head_title }}</title>
 <meta name="description" content="{{ description }}">
 <link rel="canonical" href="{{ canonical }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{{ site_name }}">
+<meta property="og:title" content="{% if home %}{{ site_name }}{% else %}{{ title }}{% endif %}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:url" content="{{ canonical }}">
+{%- if let Some(img) = share %}
+<meta property="og:image" content="{{ img.url }}">
+<meta property="og:image:width" content="{{ img.width }}">
+<meta property="og:image:height" content="{{ img.height }}">
+{%- if !img.alt.is_empty() %}
+<meta property="og:image:alt" content="{{ img.alt }}">
+{%- endif %}
+<meta name="twitter:card" content="summary_large_image">
+{%- else %}
+<meta name="twitter:card" content="summary">
+{%- endif %}
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%230f2350%27/%3E%3C/svg%3E">
 </head>
 <body>
 <a class="skip" href="#main">Skip to main content</a>
+{%- if let Some(a) = alert %}
+{#- The alert bar (crate::theme::alert): plain text, first on the page. Static, so no role="alert". #}
+<section class="site-alert{% if a.urgent %} site-alert-urgent{% endif %}" aria-label="{% if a.urgent %}Urgent notice{% else %}Notice{% endif %}">
+  <p>{% if a.urgent %}<strong>Urgent: {{ a.message }}</strong>{% else %}<strong>Notice:</strong> {{ a.message }}{% endif %}{% if !a.link_url.is_empty() %} <a href="{{ a.link_url }}">{{ a.link_text }}</a>{% endif %}</p>
+</section>
+{%- endif %}
 <header class="site-head">
   <div class="wrap head-row">
     <a class="site-name" href="/"{% if home %} aria-current="page"{% endif %}>{{ site_name }}</a>

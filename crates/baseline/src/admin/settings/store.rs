@@ -48,6 +48,8 @@ pub struct Basics {
     pub home_item: Option<Uuid>,
     /// `open` or `signed_in`.
     pub visibility: String,
+    /// The picture shown when a page with none of its own is shared (a media id).
+    pub share_image: Option<Uuid>,
 }
 
 impl Default for Basics {
@@ -56,6 +58,7 @@ impl Default for Basics {
             language: "en".into(),
             home_item: None,
             visibility: "open".into(),
+            share_image: None,
         }
     }
 }

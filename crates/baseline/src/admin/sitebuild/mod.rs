@@ -10,6 +10,7 @@
 //! | S11 Listings | `GET /admin/structure/listings` |
 //! | S12 Listing builder | `GET, POST /admin/structure/listings/{name}` (`new` to make one) |
 //! | S13 Page frame | `GET, POST /admin/structure/page-frame?frame&region&edit&add` |
+//! | Alert bar (no frame yet) | `GET, POST /admin/structure/alert-bar`, `POST …/clear` |
 //!
 //! **Moving rows without script.** Each tree row's Edit opens it in place with its name, a
 //! parent select and a position select (the accepted wave-2 pattern). Drag is not built yet.
@@ -22,6 +23,7 @@
 //! `crate::listings`, `crate::theme::frame`), the same code the JSON API uses, and sends the edge
 //! purge after its transaction commits.
 
+mod alert;
 mod frame;
 mod listings;
 mod menus;
@@ -69,6 +71,7 @@ pub fn routes(r: Routes) -> Routes {
     let r = taxonomies::routes(r);
     let r = menus::routes(r);
     let r = listings::routes(r);
+    let r = alert::routes(r);
     frame::routes(r)
 }
 

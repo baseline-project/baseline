@@ -1,8 +1,9 @@
 //! C10 page settings: the address (and the old addresses that redirect here), publishing and
-//! scheduling, and the description used in search results.
+//! scheduling with "Unpublish on", and search and sharing: the title for search, the
+//! description and the sharing image (chosen with the media picker, M06). The page's own
+//! settings go through `content::page`, as the API's do.
 //!
-//! Not built yet, because nothing stores them: "Unpublish on", "Title for search", the sharing
-//! image (needs Media) and "Show in menu" (needs Menus, S09).
+//! Not built yet: "Show in menu" (C10's Menu panel); links are added on S10.
 
 use super::form::Posted;
 use super::{AdminResult, Editor, fmt, page_with, see_other, site};
@@ -44,6 +45,19 @@ struct SettingsPage {
     times: Vec<Choice>,
     schedule_error: String,
     scheduled_note: String,
+    unpublish_on: String,
+    unpublish_times: Vec<Choice>,
+    unpublish_error: String,
+    search_title: String,
+    search_title_help: String,
+    search_title_error: String,
+    /// The chosen sharing image's id ("" for the site's default), its thumbnail and name.
+    share_image: String,
+    share_thumb: String,
+    share_name: String,
+    share_note: String,
+    share_error: String,
+    pick_href: String,
     has_summary: bool,
     summary: String,
     summary_help: String,
@@ -75,6 +89,11 @@ struct Posting {
     action: String,
     date: String,
     time: String,
+    unpublish_date: String,
+    unpublish_time: String,
+    search_title: Option<String>,
+    /// The sharing image as posted (an id, or "" for the site's default); `None`: not posted.
+    share_image: Option<String>,
     summary: Option<String>,
     errors: Vec<(&'static str, String)>,
     form_error: String,
@@ -168,7 +187,95 @@ async fn draw(
             Choice::new(&v, &label, "", v == time)
         })
         .collect();
+    let (un_date, un_time) = item
+        .unpublish_at
+        .map(|at| {
+            let l = fmt::local(at, &zone);
+            (
+                l.format("%Y-%m-%d").to_string(),
+                l.format("%H:%M").to_string(),
+            )
+        })
+        .unwrap_or_default();
+    let un_date = if p.unpublish_date.is_empty() && p.errors.is_empty() {
+        un_date
+    } else {
+        p.unpublish_date.clone()
+    };
+    let un_time = if !p.unpublish_time.is_empty() {
+        p.unpublish_time.clone()
+    } else if un_time.is_empty() {
+        "17:00".to_string()
+    } else {
+        un_time
+    };
+    let unpublish_times = (0..48)
+        .map(|h| {
+            let t = NaiveTime::from_hms_opt(h / 2, (h % 2) * 30, 0).unwrap();
+            let v = t.format("%H:%M").to_string();
+            let label = t.format("%-I:%M %p").to_string();
+            Choice::new(&v, &label, "", v == un_time)
+        })
+        .collect();
+    let search_title = p
+        .search_title
+        .clone()
+        .unwrap_or_else(|| item.search_title.clone());
+    let share_image = p
+        .share_image
+        .clone()
+        .unwrap_or_else(|| item.share_image.map(|m| m.to_string()).unwrap_or_default());
+    let (share_thumb, share_name) = match Uuid::parse_str(&share_image) {
+        Ok(id) => {
+            let m: Option<crate::media::Media> = crate::timing::db(
+                sqlx::query_as(&format!(
+                    "SELECT {} FROM media WHERE id = $1",
+                    crate::media::COLUMNS
+                ))
+                .bind(id)
+                .fetch_optional(&s.db),
+            )
+            .await
+            .map_err(Problem::from)?;
+            m.map(|m| {
+                (
+                    crate::media::html::thumb(&m).map_or(m.url(), |d| d.url()),
+                    m.filename.clone(),
+                )
+            })
+            .unwrap_or_default()
+        }
+        Err(_) => (String::new(), String::new()),
+    };
+    let here = format!("/admin/content/{}/settings", item.id);
     let page = SettingsPage {
+        unpublish_on: un_date,
+        unpublish_times,
+        unpublish_error: err("unpublish_at"),
+        search_title_help: format!(
+            "Shown as the link in search results. {} of {} characters. Leave empty to use the title and the site's name.",
+            search_title.chars().count(),
+            crate::content::page::SEARCH_TITLE_MAX
+        ),
+        search_title,
+        search_title_error: err("search_title"),
+        share_note: if p.share_image.as_deref() == Some("") && item.share_image.is_some() {
+            "Removed. Save settings to use the site's sharing image.".into()
+        } else if p.share_image.as_deref().is_some_and(|m| !m.is_empty()) && p.errors.is_empty() {
+            "Chosen. Save settings to use it.".into()
+        } else if share_image.is_empty() {
+            "None chosen: the site's sharing image is used.".into()
+        } else {
+            String::new()
+        },
+        share_image,
+        share_thumb,
+        share_name,
+        share_error: err("share_image"),
+        pick_href: format!(
+            "/admin/media/picker?field=share_image&kind=image&return_to={}",
+            fmt::q(&format!("{here}#st-share"))
+        ),
         item_title: item.title.clone(),
         edit_href: format!("/admin/content/{}", item.id),
         action: format!("/admin/content/{}/settings", item.id),
@@ -220,7 +327,10 @@ async fn draw(
                     ("path", "Address", "st-path"),
                     ("status", "Status", "st-status"),
                     ("publish_at", "Publish on", "st-date"),
+                    ("unpublish_at", "Unpublish on", "st-undate"),
+                    ("search_title", "Title for search", "st-search-title"),
                     ("summary", "Summary", "st-summary"),
+                    ("share_image", "Sharing image", "st-share"),
                 ] {
                     let m = err(key);
                     if !m.is_empty() {
@@ -259,7 +369,19 @@ pub async fn page(
     } else {
         String::new()
     };
-    draw(&s, &me, &item, None, notice, StatusCode::OK).await
+    // Back from the media picker (M06): the chosen image, not saved yet.
+    let pairs = super::form::pairs(q.as_deref().unwrap_or(""));
+    let got = |k: &str| pairs.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone());
+    let posted = match (got("pick").as_deref(), got("media")) {
+        (Some("share_image"), Some(m)) if Uuid::parse_str(&m).is_ok() || m == "none" => {
+            Some(Posting {
+                share_image: Some(if m == "none" { String::new() } else { m }),
+                ..Default::default()
+            })
+        }
+        _ => None,
+    };
+    draw(&s, &me, &item, posted, notice, StatusCode::OK).await
 }
 
 fn first_error(p: &Problem) -> String {
@@ -291,6 +413,10 @@ pub async fn save(
         date: f.str("publish_on").trim().to_string(),
         time: f.str("publish_time").to_string(),
         summary: f.get("summary").map(|v| v.trim().to_string()),
+        unpublish_date: f.str("unpublish_on").trim().to_string(),
+        unpublish_time: f.str("unpublish_time").to_string(),
+        search_title: f.get("search_title").map(str::to_string),
+        share_image: f.get("share_image").map(str::to_string),
         ..Default::default()
     };
 
@@ -414,6 +540,66 @@ pub async fn save(
                     msg = format!("{msg} Fill in the required fields in the editor first.");
                 }
                 p.errors.push((key, msg));
+            }
+        }
+    }
+
+    // 4. The page's own settings: "Unpublish on", title for search, sharing image.
+    let mut input = crate::content::page::SettingsInput::default();
+    let wanted_un = if p.unpublish_date.is_empty() {
+        Ok(None)
+    } else {
+        NaiveDate::parse_from_str(&p.unpublish_date, "%Y-%m-%d")
+            .ok()
+            .and_then(|d| {
+                NaiveTime::parse_from_str(&p.unpublish_time, "%H:%M")
+                    .ok()
+                    .and_then(|t| fmt::from_local(d.and_time(t), &zone))
+            })
+            .map(Some)
+            .ok_or(())
+    };
+    match wanted_un {
+        Ok(at) if at != item.unpublish_at => input.unpublish_at = Some(at),
+        Ok(_) => {}
+        Err(()) => p
+            .errors
+            .push(("unpublish_at", "Enter the date as year-month-day.".into())),
+    }
+    if let Some(t) = &p.search_title
+        && t.split_whitespace().collect::<Vec<_>>().join(" ") != item.search_title
+    {
+        input.search_title = Some(t.clone());
+    }
+    if let Some(img) = &p.share_image {
+        let wanted = Uuid::parse_str(img).ok();
+        if wanted != item.share_image {
+            input.share_image = Some(wanted);
+        }
+    }
+    if input.unpublish_at.is_some() || input.search_title.is_some() || input.share_image.is_some() {
+        match crate::content::page::update(&s.db, &me.actor, id, input).await {
+            Ok((v, purge)) => {
+                purge.send();
+                item = v;
+            }
+            Err(e) if !e.errors.is_empty() => {
+                for fe in &e.errors {
+                    let key = match fe.path.as_str() {
+                        "unpublish_at" => "unpublish_at",
+                        "search_title" => "search_title",
+                        _ => "share_image",
+                    };
+                    p.errors.push((key, fe.message.clone()));
+                }
+            }
+            Err(e) => {
+                let key = if e.status == StatusCode::FORBIDDEN {
+                    "unpublish_at"
+                } else {
+                    "share_image"
+                };
+                p.errors.push((key, first_error(&e)));
             }
         }
     }

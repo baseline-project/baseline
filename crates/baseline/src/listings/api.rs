@@ -4,15 +4,18 @@
 //! |---|---|
 //! | `GET, POST /api/v1/listings` | list; create a definition |
 //! | `GET, PUT, DELETE /api/v1/listings/{name}` | one; replace; delete |
-//! | `GET /api/v1/listings/{name}/results?page` | run it: a page of results with the chosen fields |
-//! | `POST /api/v1/listing-preview` | run a definition without saving it |
+//! | `GET /api/v1/listings/{name}/results?page&item` | run it: a page of results with the chosen fields |
+//! | `POST /api/v1/listing-preview?item` | run a definition without saving it |
 //!
 //! A definition: `{label, machine_name?, content_type?, filters: {status, rules: [...]}, sort,
 //! per_page, fields: [...]}`. Rules: `{"kind": "term", "term": uuid}`, `{"kind": "author",
 //! "author": uuid}`, `{"kind": "published_after" | "published_before", "date": "YYYY-MM-DD"}`,
-//! `{"kind": "date_field", "field": "<date field>", "when": "today_or_later" | "before_today"}`.
+//! `{"kind": "date_field", "field": "<date field>", "when": "today_or_later" | "before_today"}`,
+//! `{"kind": "related"}` (shares a term with the page it is on, never that page: related
+//! content). Running a related listing here needs a page: `item`, else the newest live page
+//! with a term; the answer says which (`as_on`).
 
-use super::{Listing, Status};
+use super::Listing;
 use crate::AppState;
 use crate::admin::structure::ApiEditor;
 use crate::content::Problem;
@@ -151,6 +154,50 @@ async fn remove(
 struct Page {
     #[serde(default)]
     page: Option<i64>,
+    /// For related content: the page to run it as on.
+    #[serde(default)]
+    item: Option<uuid::Uuid>,
+}
+
+/// Runs `l` as on a page when it shows related content: `item`, else [`super::example_page`].
+/// Returns the results and the page used (`{id, title}` or null).
+async fn run_as_on(
+    c: &mut sqlx::PgConnection,
+    site: uuid::Uuid,
+    l: &Listing,
+    item: Option<uuid::Uuid>,
+    limit: i64,
+    offset: i64,
+) -> Result<(super::Results, serde_json::Value), Problem> {
+    if !super::is_related(l) {
+        let res = super::run(c, site, l, l.filters.status, limit, offset).await?;
+        return Ok((res, serde_json::Value::Null));
+    }
+    let page = match item {
+        Some(id) => {
+            let title: Option<String> = crate::timing::db(
+                sqlx::query_scalar("SELECT title FROM content_item WHERE id = $1 AND site_id = $2")
+                    .bind(id)
+                    .bind(site)
+                    .fetch_optional(&mut *c),
+            )
+            .await?;
+            Some((id, title.ok_or_else(|| Problem::not_found("Content item"))?))
+        }
+        None => super::example_page(c, site).await?,
+    };
+    match page {
+        Some((id, title)) => {
+            let res = crate::theme::CURRENT_ITEM
+                .scope(id, super::run(c, site, l, l.filters.status, limit, offset))
+                .await?;
+            Ok((res, json!({"id": id, "title": title})))
+        }
+        None => {
+            let res = super::run(c, site, l, l.filters.status, limit, offset).await?;
+            Ok((res, serde_json::Value::Null))
+        }
+    }
 }
 
 async fn results(
@@ -165,7 +212,7 @@ async fn results(
     let l = super::get(&mut c, site, &name).await?;
     let page = p.page.unwrap_or(1).max(1);
     let per = i64::from(l.per_page);
-    let res = super::run(&mut c, site, &l, l.filters.status, per, (page - 1) * per).await?;
+    let (res, as_on) = run_as_on(&mut c, site, &l, p.item, per, (page - 1) * per).await?;
     Ok(Json(json!({
         "listing": l.machine_name,
         "page": page,
@@ -173,6 +220,7 @@ async fn results(
         "total": res.total,
         "columns": res.columns,
         "items": res.rows,
+        "as_on": as_on,
     }))
     .into_response())
 }
@@ -180,6 +228,7 @@ async fn results(
 async fn preview(
     State(s): State<AppState>,
     ApiEditor(a): ApiEditor,
+    Query(p): Query<Page>,
     Json(mut l): Json<Listing>,
 ) -> ApiResult {
     a.require(super::PERMISSION)?;
@@ -189,12 +238,12 @@ async fn preview(
         l.machine_name = "preview".into();
     }
     super::check(&mut c, site, &l).await?;
-    let status: Status = l.filters.status;
-    let res = super::run(&mut c, site, &l, status, i64::from(l.per_page), 0).await?;
+    let (res, as_on) = run_as_on(&mut c, site, &l, p.item, i64::from(l.per_page), 0).await?;
     Ok(Json(json!({
         "total": res.total,
         "columns": res.columns,
         "items": res.rows,
+        "as_on": as_on,
     }))
     .into_response())
 }

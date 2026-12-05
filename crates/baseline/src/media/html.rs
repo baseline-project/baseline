@@ -130,6 +130,32 @@ pub fn picture(m: &Media, p: &Pic) -> String {
     out
 }
 
+/// The file to show when a page is shared (`og:image`): the "social" crop (1.9:1) as JPEG or
+/// PNG, else the largest whole-image JPEG or PNG, else the original. `(address, width, height)`;
+/// the address is absolute only when files are served from elsewhere.
+pub fn share(m: &Media) -> Option<(String, u32, u32)> {
+    let ready = m.ready();
+    let plain = |d: &&Derivative| d.format == "jpg" || d.format == "png";
+    if let Some(d) = ready
+        .iter()
+        .filter(plain)
+        .filter(|d| d.crop && d.name == "social")
+        .max_by_key(|d| d.width)
+    {
+        return Some((d.url(), d.width, d.height));
+    }
+    if let Some(d) = ready
+        .iter()
+        .filter(plain)
+        .filter(|d| !d.crop)
+        .max_by_key(|d| d.width)
+    {
+        return Some((d.url(), d.width, d.height));
+    }
+    let (w, h) = (m.width?, m.height?);
+    Some((m.url(), u32::try_from(w).ok()?, u32::try_from(h).ok()?))
+}
+
 /// The smallest ready derivative of the whole image (admin thumbnails), preferring AVIF.
 pub fn thumb(m: &Media) -> Option<Derivative> {
     let ready = m.ready();

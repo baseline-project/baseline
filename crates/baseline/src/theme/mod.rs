@@ -20,6 +20,7 @@
 //! **No script.** Public pages load no JavaScript: navigation is plain links, the section menu
 //! (a top-level link's children) is shown on the pages under it.
 
+pub mod alert;
 pub mod api;
 pub mod frame;
 pub mod ops;
@@ -41,6 +42,16 @@ pub use frame::{BlockView, FrameView};
 tokio::task_local! {
     /// Which page of its listings a page is drawn at (`?page=N`); 1 when not set.
     pub static LISTING_PAGE: u32;
+}
+
+tokio::task_local! {
+    /// The content item whose page is being drawn (related-content listings use its terms).
+    pub static CURRENT_ITEM: Uuid;
+}
+
+/// The content item whose page is being drawn, if any.
+pub fn current_item() -> Option<Uuid> {
+    CURRENT_ITEM.try_with(|p| *p).ok()
 }
 
 /// The page of listings being drawn.
@@ -128,6 +139,8 @@ pub fn site_building_routes(r: Routes) -> Routes {
     let r = crate::taxonomy::api::routes(r);
     let r = crate::menus::api::routes(r);
     let r = crate::listings::api::routes(r);
+    let r = alert::routes(r);
+    let r = crate::auth::templates::routes(r);
     api::routes(r)
 }
 
@@ -148,6 +161,18 @@ pub struct PageParts<'a> {
     pub path: &'a str,
     /// The page's sections, already rendered.
     pub body: &'a str,
+    /// C10 "Title for search": the whole `<title>` when set.
+    pub search_title: &'a str,
+    /// C10 sharing image (a media id); the site's default (T01) when `None`.
+    pub share_image: Option<Uuid>,
+}
+
+/// The picture shown when a page is shared (`og:image`), with an absolute address.
+pub struct ShareImage {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+    pub alt: String,
 }
 
 pub struct Crumb {
@@ -169,8 +194,12 @@ pub struct DefaultPage<'a> {
     pub lang: &'a str,
     pub site_name: &'a str,
     pub title: &'a str,
+    /// The `<title>`: the title for search, else "Title | Site", the site's name on home.
+    pub head_title: String,
     pub description: &'a str,
     pub canonical: String,
+    pub share: Option<ShareImage>,
+    pub alert: Option<alert::AlertView>,
     pub body: &'a str,
     pub home: bool,
     pub frame: &'a FrameView,
@@ -229,17 +258,72 @@ pub async fn render_page(
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     let frame = frame::view(conn, parts.site_id, parts.type_name, parts.path, deps).await?;
+    let alert = alert::for_page(conn, parts.site_id, deps).await?;
+    let share = share_image(conn, parts, deps).await?;
     deps.insert(fingerprint_key());
-    draw(parts, &frame)
+    draw(parts, &frame, alert, share)
+}
+
+/// The dependency key of pages that show the site's default sharing image (T01).
+pub const SITE_SHARE_KEY: &str = "share:site";
+
+/// The page's own sharing image, else the site's default; recording what it came from.
+async fn share_image(
+    conn: &mut PgConnection,
+    parts: &PageParts<'_>,
+    deps: &mut BTreeSet<String>,
+) -> Result<Option<ShareImage>> {
+    let id = match parts.share_image {
+        Some(id) => Some(id),
+        None => {
+            deps.insert(SITE_SHARE_KEY.to_owned());
+            crate::admin::settings::store::get::<crate::admin::settings::store::Basics>(&mut *conn)
+                .await
+                .share_image
+        }
+    };
+    let Some(id) = id else { return Ok(None) };
+    deps.insert(format!("media:{id}"));
+    let sql = format!("SELECT {} FROM media WHERE id = $1", crate::media::COLUMNS);
+    let m: Option<crate::media::Media> =
+        timing::db(sqlx::query_as(&sql).bind(id).fetch_optional(&mut *conn)).await?;
+    Ok(m.filter(|m| m.is_image()).and_then(|m| {
+        let (path, width, height) = crate::media::html::share(&m)?;
+        Some(ShareImage {
+            url: if path.starts_with('/') {
+                format!("{}{path}", parts.origin.trim_end_matches('/'))
+            } else {
+                path
+            },
+            width,
+            height,
+            alt: crate::media::html::alt(&m).to_owned(),
+        })
+    }))
 }
 
 /// Draws a page with a frame already loaded (or an empty one).
-pub fn draw(parts: &PageParts<'_>, frame: &FrameView) -> Result<String> {
+pub fn draw(
+    parts: &PageParts<'_>,
+    frame: &FrameView,
+    alert: Option<alert::AlertView>,
+    share: Option<ShareImage>,
+) -> Result<String> {
     let nav = frame.main_nav();
+    let home = parts.path == "/";
     let page = DefaultPage {
         lang: parts.lang,
         site_name: parts.site_name,
         title: parts.title,
+        head_title: if !parts.search_title.trim().is_empty() {
+            parts.search_title.trim().to_owned()
+        } else if home {
+            parts.site_name.to_owned()
+        } else {
+            format!("{} | {}", parts.title, parts.site_name)
+        },
+        share,
+        alert,
         description: parts.description,
         canonical: match listing_page() {
             1 => format!("{}{}", parts.origin.trim_end_matches('/'), parts.path),
@@ -250,7 +334,7 @@ pub fn draw(parts: &PageParts<'_>, frame: &FrameView) -> Result<String> {
             ),
         },
         body: parts.body,
-        home: parts.path == "/",
+        home,
         frame,
         crumbs: crumbs(nav, parts.path, parts.title),
         section: section_nav(nav),

@@ -58,6 +58,10 @@ pub struct ItemRow {
     pub updated_at: DateTime<Utc>,
     pub trashed_at: Option<DateTime<Utc>>,
     pub trashed_by: Option<Uuid>,
+    pub unpublish_at: Option<DateTime<Utc>>,
+    pub unpublish_by: Option<Uuid>,
+    pub search_title: String,
+    pub share_image: Option<Uuid>,
 }
 
 impl ItemRow {
@@ -75,10 +79,11 @@ impl ItemRow {
     }
 }
 
-async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<ItemRow> {
+pub(crate) async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<ItemRow> {
     crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
-                  revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by
+                  revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by,
+                  unpublish_at, unpublish_by, search_title, share_image
              FROM content_item WHERE id = $1 FOR UPDATE"#).bind(id).fetch_optional(conn)).await?
     .ok_or_else(|| Problem::not_found("Content item"))
 }
@@ -168,6 +173,12 @@ pub struct ItemView {
     pub trashed_by: Option<Uuid>,
     pub allowed_actions: Vec<Action>,
     pub pending_suggestions: i64,
+    /// C10 "Unpublish on": when the live page comes off the site.
+    pub unpublish_at: Option<DateTime<Utc>>,
+    /// C10 "Title for search": the page's `<title>` when set.
+    pub search_title: String,
+    /// C10 sharing image (a media id); the site's default when `None`.
+    pub share_image: Option<Uuid>,
 }
 
 /// One item, for a caller: needs `content.view`.
@@ -191,7 +202,8 @@ pub async fn revision(
 pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
     let item = crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
-                  revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by
+                  revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by,
+                  unpublish_at, unpublish_by, search_title, share_image
              FROM content_item WHERE id = $1"#).bind(id).fetch_optional(&mut *conn)).await?
     .ok_or_else(|| Problem::not_found("Content item"))?;
     let latest = revision_by_id(conn, item.latest_revision_id).await?;
@@ -243,6 +255,9 @@ pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
         trashed_at: item.trashed_at,
         trashed_by: item.trashed_by,
         pending_suggestions: pending,
+        unpublish_at: item.unpublish_at,
+        search_title: item.search_title,
+        share_image: item.share_image,
     })
 }
 
@@ -710,11 +725,15 @@ async fn apply_transition(
         }
         Action::Submit | Action::Return | Action::Unarchive => {}
     }
+    // Taken off the site by hand: a pending "Unpublish on" has nothing left to do.
+    let off = matches!(action, Action::Unpublish | Action::Archive);
     crate::timing::db(
         sqlx::query(
             "UPDATE content_item SET status = $2, published_revision_id = $3, published_at = $4,
                 scheduled_revision_id = $5, publish_at = $6, scheduled_by = $7,
-                updated_by = $8, updated_at = now()
+                updated_by = $8, updated_at = now(),
+                unpublish_at = CASE WHEN $9 THEN NULL ELSE unpublish_at END,
+                unpublish_by = CASE WHEN $9 THEN NULL ELSE unpublish_by END
           WHERE id = $1",
         )
         .bind(item.id)
@@ -725,6 +744,7 @@ async fn apply_transition(
         .bind(publish_at)
         .bind(sched_by)
         .bind(actor)
+        .bind(off)
         .execute(&mut *conn),
     )
     .await?;

@@ -16,10 +16,7 @@
     {%- for t in templates %}
     <li class="ts-row ts-row-wrap">
       <span class="ts-row-text"><span class="lbl-text">{{ t.name }}</span><span class="help">{{ t.when }}</span></span>
-      {%- if t.sent %}<a href="/admin/settings/email?template={{ t.id }}#tpl-{{ t.id }}">Preview<span class="sr-only"> {{ t.name }}</span></a>{% endif %}
-      {%- if t.sent && open == t.id %}
-      <div class="ts-preview" id="tpl-{{ t.id }}"><p><strong>Subject:</strong> {{ t.subject }}</p><pre>{{ t.text }}</pre><p class="help">The words are set by Baseline for now; editing them comes later.</p></div>
-      {%- endif %}
+      {%- if t.sent %}<a href="/admin/settings/email/templates/{{ t.id }}">Edit<span class="sr-only"> the {{ t.name|lower }} email</span></a>{% endif %}
     </li>
     {%- endfor %}
   </ul>

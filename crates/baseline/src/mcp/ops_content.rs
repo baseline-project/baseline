@@ -77,6 +77,19 @@ fn classify_transition(args: &Map<String, Value>) -> Class {
     }
 }
 
+/// "Unpublish on" needs content.publish; the title for search and the image, content.edit.
+fn classify_settings(args: &Map<String, Value>) -> Class {
+    Class {
+        effect: Effect::Publish,
+        verb: "change",
+        permission: Some(if args.contains_key("unpublish_at") {
+            PUBLISH
+        } else {
+            EDIT
+        }),
+    }
+}
+
 const VIEW_GET: Op = Op {
     permission: Some(VIEW),
     ..Op::GET
@@ -327,6 +340,44 @@ pub const OPS: &[Op] = &[
             obj(
                 json!({"id": item_id(), "path": string("The new address, e.g. `/services/permits`")}),
                 &["id", "path"],
+            )
+        },
+        ..Op::write(Effect::Publish, "change")
+    },
+    Op {
+        name: "content.settings.set",
+        title: "Change page settings",
+        description: "Sets when a live page comes off the site (unpublish_at; a job takes it down then, null cancels), the title search engines show (search_title, at most 60 characters, empty for the page title) and the picture shown when it is shared (share_image, an image's media id, null for the site's default). Send only what changes.",
+        method: Method::Patch,
+        path: "/api/v1/content/{id}/settings",
+        permission: Some(EDIT),
+        classify: Some(classify_settings),
+        input: || {
+            obj(
+                json!({
+                    "id": item_id(),
+                    "unpublish_at": string("When the page comes off the site, RFC 3339; null to cancel. Needs content.publish"),
+                    "search_title": string("The page's <title> in search results, at most 60 characters; empty to use the page title"),
+                    "share_image": uuid("The image shown when the page is shared; null for the site's default"),
+                }),
+                &["id"],
+            )
+        },
+        ..Op::write(Effect::Publish, "change")
+    },
+    Op {
+        name: "content.move",
+        title: "Move pages",
+        description: "Puts pages under another address, keeping the last part of each address (/news/permit-fees under /services becomes /services/permit-fees). Old addresses redirect to the new ones. Returns each page's move, with an error for any that could not move.",
+        path: "/api/v1/content/move",
+        permission: Some(EDIT),
+        input: || {
+            obj(
+                json!({
+                    "ids": array("The pages to move, 1 to 100", json!({"type": "string", "format": "uuid"})),
+                    "parent": string("The address to put them under, e.g. /services; / for the top level"),
+                }),
+                &["ids", "parent"],
             )
         },
         ..Op::write(Effect::Publish, "change")

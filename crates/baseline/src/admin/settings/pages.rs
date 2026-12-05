@@ -160,6 +160,11 @@ struct BasicsPage {
     languages: Vec<Choice>,
     home: Option<(Uuid, String, String, String)>,
     open: bool,
+    /// The site's sharing image: id ("" for none), thumbnail, file name, a note.
+    share_image: String,
+    share_thumb: String,
+    share_name: String,
+    share_note: String,
     errors: Errors,
 }
 
@@ -175,6 +180,10 @@ pub struct BasicsForm {
     language: String,
     #[serde(default)]
     visibility: String,
+    #[serde(default)]
+    share_image: String,
+    #[serde(default)]
+    share_remove: Option<String>,
 }
 
 async fn basics_page(
@@ -195,11 +204,48 @@ async fn basics_page(
     )
     .await
     .unwrap_or(None);
+    let stored: Basics = store::get(&s.db).await;
+    let chosen = Uuid::parse_str(&form.share_image).ok();
+    let (share_thumb, share_name) = match chosen {
+        Some(id) => {
+            let m: Option<crate::media::Media> = crate::timing::db(
+                sqlx::query_as(&format!(
+                    "SELECT {} FROM media WHERE id = $1",
+                    crate::media::COLUMNS
+                ))
+                .bind(id)
+                .fetch_optional(&s.db),
+            )
+            .await
+            .unwrap_or(None);
+            m.map(|m| {
+                (
+                    crate::media::html::thumb(&m).map_or(m.url(), |d| d.url()),
+                    m.filename.clone(),
+                )
+            })
+            .unwrap_or_default()
+        }
+        None => (String::new(), String::new()),
+    };
+    let share_note = if chosen.is_none() && stored.share_image.is_some() {
+        "Removed. Save to use no picture.".to_string()
+    } else if chosen.is_none() {
+        "None chosen: shared pages show no picture unless they have their own.".to_string()
+    } else if chosen != stored.share_image {
+        "Chosen. Save to use it.".to_string()
+    } else {
+        String::new()
+    };
     gate::render_status(
         status,
         &BasicsPage {
             shell: f.shell.clone(),
             f,
+            share_image: form.share_image.clone(),
+            share_thumb,
+            share_name,
+            share_note,
             zones: choices(ZONES, &form.time_zone),
             languages: choices(LANGUAGES, &form.language),
             open: form.visibility != "signed_in",
@@ -237,6 +283,13 @@ pub async fn basics(
             time_zone: tz,
             language: b.language,
             visibility: b.visibility,
+            // Back from the media picker (M06): the chosen image, not saved yet.
+            share_image: match (param(&q, "pick").as_str(), param(&q, "media")) {
+                ("share_image", m) if Uuid::parse_str(&m).is_ok() => m,
+                ("share_image", m) if m == "none" => String::new(),
+                _ => b.share_image.map(|m| m.to_string()).unwrap_or_default(),
+            },
+            share_remove: None,
         },
         Errors::new(),
         StatusCode::OK,
@@ -285,6 +338,26 @@ pub async fn save_basics(
     if !LANGUAGES.iter().any(|(l, _)| *l == form.language) {
         errors.insert("language", "Choose a language from the list.".into());
     }
+    let mut form = form;
+    if form.share_remove.is_some() {
+        form.share_image.clear();
+    }
+    let share_image = Uuid::parse_str(form.share_image.trim()).ok();
+    if let Some(id) = share_image {
+        let kind: Option<String> = crate::timing::db(
+            sqlx::query_scalar("SELECT kind FROM media WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&s.db),
+        )
+        .await
+        .unwrap_or(None);
+        if kind.as_deref() != Some("image") {
+            errors.insert(
+                "share_image",
+                "Choose an image from the media library.".into(),
+            );
+        }
+    }
     if !errors.is_empty() {
         f.error = "Check the fields marked below.".into();
         f.problems = problems(
@@ -294,6 +367,7 @@ pub async fn save_basics(
                 ("origin", "origin"),
                 ("time_zone", "time_zone"),
                 ("language", "language"),
+                ("share_image", "share"),
             ],
         );
         return basics_page(&s, f, form, errors, StatusCode::UNPROCESSABLE_ENTITY).await;
@@ -312,9 +386,11 @@ pub async fn save_basics(
     if let Err(e) = r {
         return gate::internal(e);
     }
+    let before: Basics = store::get(&s.db).await;
     let b = Basics {
         language: form.language.clone(),
         home_item: None,
+        share_image,
         visibility: if form.visibility == "signed_in" {
             "signed_in".into()
         } else {
@@ -326,6 +402,22 @@ pub async fn save_basics(
     }
     runtime::apply_basics(&b);
     fmt::set_site_zone(&form.time_zone);
+    if before.share_image != b.share_image {
+        // Pages without their own sharing image show the site's.
+        match s.db.acquire().await {
+            Ok(mut c) => match crate::content::render::invalidate(
+                &mut c,
+                None,
+                &[crate::theme::SITE_SHARE_KEY.to_owned()],
+            )
+            .await
+            {
+                Ok(purge) => purge.send(),
+                Err(e) => return gate::internal(e.title),
+            },
+            Err(e) => return gate::internal(e),
+        }
+    }
     activity::log(
         &s.db,
         Level::Info,
@@ -1390,8 +1482,6 @@ pub struct Template1 {
     pub id: &'static str,
     pub name: &'static str,
     pub when: &'static str,
-    pub subject: String,
-    pub text: String,
     pub sent: bool,
 }
 
@@ -1403,64 +1493,262 @@ struct EmailPage {
     sender: String,
     transport: String,
     templates: Vec<Template1>,
-    open: String,
     to: String,
     to_error: String,
     result: Option<(bool, String)>,
 }
 
-fn templates(site: &str, base: &str) -> Vec<Template1> {
-    vec![
-        Template1 {
-            id: "invitation",
-            name: "Invitation",
-            when: "Sent when someone is invited to join.",
-            subject: format!("Dana Okafor invited you to {site}"),
-            text: format!(
-                "Dana Okafor invited you to {site}.\n\nAccept the invitation here:\n{base}/invite/…\n\nThe link works once and expires on Dec 11, 2026."
-            ),
+/// T07's rows: the three emails Baseline sends (edited or not), and the review request,
+/// which is not sent by email yet.
+async fn email_rows(s: &AppState) -> Vec<Template1> {
+    let mut c = match s.db.acquire().await {
+        Ok(c) => c,
+        Err(_) => return Vec::new(),
+    };
+    let list = crate::auth::templates::list(&mut c, &crate::content::Actor::system(Uuid::nil()))
+        .await
+        .unwrap_or_default();
+    let mut out: Vec<Template1> = list
+        .into_iter()
+        .map(|t| Template1 {
+            id: t.name,
+            name: t.label,
+            when: if t.edited {
+                match t.name {
+                    "invitation" => "Sent when someone is invited to join. Edited.",
+                    "reset" => "Sent when someone loses a password or passkey. Edited.",
+                    _ => "Sent to the form's addresses for each answer. Edited.",
+                }
+            } else {
+                t.when
+            },
             sent: true,
-        },
-        Template1 {
-            id: "reset",
-            name: "Reset access",
-            when: "Sent when someone loses a password or passkey.",
-            subject: format!("Reset your sign-in for {site}"),
-            text: format!(
-                "Someone asked to reset the password for this email on {site}.\n\nChoose a new password here:\n{base}/reset/…\n\nThe link works once, for 30 minutes. If it was not you, ignore this email."
-            ),
-            sent: true,
-        },
+        })
+        .collect();
+    out.insert(
+        2,
         Template1 {
             id: "review",
             name: "Review request",
             when: "Not sent by email yet: reviews arrive in Notifications.",
-            subject: String::new(),
-            text: String::new(),
             sent: false,
         },
-        Template1 {
-            id: "form",
-            name: "Form submission",
-            when: "Not sent yet: Baseline has no forms yet.",
-            subject: String::new(),
-            text: String::new(),
-            sent: false,
-        },
-    ]
+    );
+    out
+}
+
+// ---- T07 Email › a template -------------------------------------------------------------------
+
+#[derive(Template)]
+#[template(path = "admin/settings/email_template.html")]
+struct TemplatePage {
+    shell: Shell,
+    f: Frame,
+    name: &'static str,
+    label: &'static str,
+    when: &'static str,
+    edited: bool,
+    subject: String,
+    body: String,
+    subject_error: String,
+    body_error: String,
+    placeholders: &'static [crate::auth::templates::Placeholder],
+    preview: Option<(String, String)>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct TemplateForm {
+    #[serde(default)]
+    subject: String,
+    #[serde(default)]
+    body: String,
+    /// save, preview or reset
+    #[serde(default, rename = "do")]
+    action: String,
+}
+
+fn template_done(done: &str) -> String {
+    match done {
+        "saved" => "Template saved. The next email uses it.".into(),
+        "reset" => "Back to Baseline's own words.".into(),
+        _ => String::new(),
+    }
+}
+
+pub async fn email_template(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Path(name): Path<String>,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let mut f = match frame(&s, &me, "Email", "").await {
+        Ok(f) => f,
+        Err(r) => return r,
+    };
+    f.notice = template_done(&done_of(&q));
+    let mut c = match s.db.acquire().await {
+        Ok(c) => c,
+        Err(e) => return gate::internal(e),
+    };
+    let t = match crate::auth::templates::get(
+        &mut c,
+        &crate::content::Actor::from_principal(&me),
+        &name,
+    )
+    .await
+    {
+        Ok(t) => t,
+        Err(p) if p.status == StatusCode::NOT_FOUND => return gate::not_found(),
+        Err(p) => return gate::internal(p.title),
+    };
+    gate::render(&TemplatePage {
+        shell: f.shell.clone(),
+        f,
+        name: t.name,
+        label: t.label,
+        when: t.when,
+        edited: t.edited,
+        subject: t.subject,
+        body: t.body,
+        subject_error: String::new(),
+        body_error: String::new(),
+        placeholders: t.placeholders,
+        preview: None,
+    })
+}
+
+pub async fn save_email_template(
+    State(s): State<AppState>,
+    SignedIn(me): SignedIn,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<TemplateForm>,
+) -> Response {
+    use crate::auth::templates;
+    if let Err(r) = check_origin(&headers, &s) {
+        return r;
+    }
+    let mut f = match frame(&s, &me, "Email", "").await {
+        Ok(f) => f,
+        Err(r) => return r,
+    };
+    let Some(k) = templates::kind(&name) else {
+        return gate::not_found();
+    };
+    let actor = crate::content::Actor::from_principal(&me);
+    let mut c = match s.db.acquire().await {
+        Ok(c) => c,
+        Err(e) => return gate::internal(e),
+    };
+    let here = format!("/admin/settings/email/templates/{}", k.name);
+    let edited = templates::get(&mut c, &actor, k.name)
+        .await
+        .map(|t| t.edited)
+        .unwrap_or(false);
+    let result = match form.action.as_str() {
+        "reset" => {
+            return match templates::reset(&mut c, &actor, k.name).await {
+                Ok(_) => {
+                    activity::log(
+                        &s.db,
+                        Level::Info,
+                        "Email",
+                        &format!(
+                            "{} put the {} email back to Baseline's words.",
+                            me.name,
+                            k.label.to_lowercase()
+                        ),
+                    )
+                    .await;
+                    saved(&here, "reset")
+                }
+                Err(p) => gate::internal(p.title),
+            };
+        }
+        "preview" => templates::preview(k, &form.subject, &form.body).map(Some),
+        _ => templates::save(&mut c, &actor, k.name, &form.subject, &form.body)
+            .await
+            .map(|_| None),
+    };
+    match result {
+        Ok(None) => {
+            activity::log(
+                &s.db,
+                Level::Info,
+                "Email",
+                &format!("{} changed the {} email.", me.name, k.label.to_lowercase()),
+            )
+            .await;
+            saved(&here, "saved")
+        }
+        Ok(Some(preview)) => gate::render(&TemplatePage {
+            shell: f.shell.clone(),
+            f,
+            name: k.name,
+            label: k.label,
+            when: k.when,
+            edited,
+            subject: form.subject,
+            body: form.body,
+            subject_error: String::new(),
+            body_error: String::new(),
+            placeholders: k.placeholders,
+            preview: Some(preview),
+        }),
+        Err(p) if p.status == StatusCode::UNPROCESSABLE_ENTITY => {
+            let msg = |path: &str| {
+                p.errors
+                    .iter()
+                    .find(|e| e.path == path)
+                    .map(|e| e.message.clone())
+                    .unwrap_or_default()
+            };
+            let (subject_error, body_error) = (msg("subject"), msg("body"));
+            f.error = if form.action == "preview" {
+                "Nothing to preview yet. Fix these:".into()
+            } else {
+                "The template was not saved. Fix these:".into()
+            };
+            for (id, label, m) in [
+                ("subject", "Subject", &subject_error),
+                ("body", "Email", &body_error),
+            ] {
+                if !m.is_empty() {
+                    f.problems.push((id.into(), format!("{label}: {m}")));
+                }
+            }
+            gate::render_status(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &TemplatePage {
+                    shell: f.shell.clone(),
+                    f,
+                    name: k.name,
+                    label: k.label,
+                    when: k.when,
+                    edited,
+                    subject: form.subject,
+                    body: form.body,
+                    subject_error,
+                    body_error,
+                    placeholders: k.placeholders,
+                    preview: None,
+                },
+            )
+        }
+        Err(p) if p.status == StatusCode::FORBIDDEN => gate::internal(p.title),
+        Err(p) => gate::internal(p.title),
+    }
 }
 
 async fn email_page(
     s: &AppState,
     me: &CurrentPrincipal,
     f: Frame,
-    open: String,
     to: String,
     to_error: String,
     status: StatusCode,
 ) -> Response {
     let e: store::EmailSettings = store::get(&s.db).await;
-    let site = gate::site(s).await;
     let cfg = &s.auth.config;
     let transport = match &cfg.smtp_url {
         Some(u) => match url::Url::parse(u) {
@@ -1495,8 +1783,7 @@ async fn email_page(
             f,
             sender: cfg.mail_from.clone(),
             transport,
-            templates: templates(&site.name, &site.origin),
-            open,
+            templates: email_rows(s).await,
             result: e.last_test_at.filter(|_| to_error.is_empty()).map(|at| {
                 (
                     e.last_test_ok,
@@ -1530,17 +1817,7 @@ pub async fn email(
         Ok(f) => f,
         Err(r) => return r,
     };
-    let open = param(&q, "template");
-    email_page(
-        &s,
-        &me,
-        f,
-        open,
-        String::new(),
-        String::new(),
-        StatusCode::OK,
-    )
-    .await
+    email_page(&s, &me, f, String::new(), String::new(), StatusCode::OK).await
 }
 
 #[derive(Deserialize, Default)]
@@ -1585,7 +1862,6 @@ pub async fn test_email(
             &s,
             &me,
             f,
-            String::new(),
             form.to,
             "Enter an email address, like name@example.com.".into(),
             StatusCode::UNPROCESSABLE_ENTITY,

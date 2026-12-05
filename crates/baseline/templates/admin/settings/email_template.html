@@ -1,0 +1,36 @@
+{#- T07 Settings › Email › one template: subject and words with placeholders, Preview, Reset. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block page %}
+<p class="ts-back"><a href="/admin/settings/email#templates">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}All email templates</a></p>
+<section class="ts-sec" aria-labelledby="tpl-h">
+  <h3 class="ts-h" id="tpl-h">{{ label }}</h3>
+  <p class="help ts-tpl-when">{{ when }} {% if edited %}Edited here.{% else %}In Baseline's own words.{% endif %}</p>
+  <form class="ts-form" method="post" action="/admin/settings/email/templates/{{ name }}" novalidate>
+    {% call ui::fld_inp("subject", "Subject", value = subject, error = subject_error, autocomplete = "off") %}
+    {% call ui::fld_area("body", "Email", value = body, help = "Plain text. Placeholders in braces are filled in when it is sent.", error = body_error, rows = 12) %}
+    <div class="ts-ph">
+      <h4 class="ts-ph-h">Placeholders</h4>
+      <dl class="ts-ph-list">
+        {%- for p in placeholders %}
+        <div><dt class="mono">{{ "{" }}{{ p.name }}{{ "}" }}</dt><dd>{{ p.means }}{% if p.required %} <strong>Required.</strong>{% endif %}</dd></div>
+        {%- endfor %}
+      </dl>
+    </div>
+    <div class="ts-tpl-actions">
+      {% call ui::btn("Save template", name = "do", value = "save") %}
+      {% call ui::btn("Preview", icon = "eye", variant = "outline", name = "do", value = "preview") %}
+      {%- if edited %}{% call ui::btn("Reset to default", icon = "undo-2", variant = "outline", name = "do", value = "reset") %}{% endif %}
+    </div>
+  </form>
+</section>
+{%- match preview %}
+{%- when Some with ((ps, pb)) %}
+<section class="ts-sec" id="preview" aria-labelledby="tpl-pv">
+  <h3 class="ts-h" id="tpl-pv">Preview</h3>
+  <p class="help">With sample values. Not saved yet.</p>
+  <div class="ts-preview"><p><strong>Subject:</strong> {{ ps }}</p><pre>{{ pb }}</pre></div>
+</section>
+{%- when None %}
+{%- endmatch %}
+{% endblock %}

@@ -26,6 +26,7 @@ pub mod error;
 pub mod fields;
 pub mod html;
 pub mod items;
+pub mod page;
 pub mod path;
 pub mod plain;
 pub mod redirects;

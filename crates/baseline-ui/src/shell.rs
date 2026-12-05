@@ -63,6 +63,7 @@ impl Section {
                 "Menus",
                 "Listings",
                 "Page frame",
+                "Alert bar",
                 "Addresses",
                 "Forms",
                 "Workflows",

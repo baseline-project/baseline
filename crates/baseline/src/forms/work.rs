@@ -139,9 +139,9 @@ pub fn handlers(h: Handlers, mailer: Arc<dyn Mailer>, origin: String) -> Handler
     })
 }
 
-/// The email for one submission to one address.
-pub fn compose(f: &Form, answers: &Value, link: Option<String>, to: &str) -> Email {
-    let mut text = format!("Someone sent “{}”.\n\n", f.label);
+/// The values of the "form" email template (`auth::templates`) for one submission.
+pub fn template_values(f: &Form, answers: &Value, link: Option<String>) -> [(String, String); 3] {
+    let mut text = String::new();
     for (q, a) in super::public::answer_lines(f, answers) {
         text.push_str(&q);
         text.push('\n');
@@ -151,14 +151,29 @@ pub fn compose(f: &Form, answers: &Value, link: Option<String>, to: &str) -> Ema
     if f.has_files() {
         text.push_str("Files are not sent by email.\n");
     }
-    match link {
-        Some(l) => text.push_str(&format!("{l}\n")),
-        None => text.push_str("This form does not keep answers, so this email is the only copy.\n"),
-    }
+    let reading = match link {
+        Some(l) => l,
+        None => "This form does not keep answers, so this email is the only copy.".to_owned(),
+    };
+    [
+        ("form".into(), f.label.clone()),
+        ("answers".into(), text),
+        ("reading".into(), reading),
+    ]
+}
+
+/// The email for one submission to one address, in Baseline's own words.
+pub fn compose(f: &Form, answers: &Value, link: Option<String>, to: &str) -> Email {
+    let k = crate::auth::templates::kind("form").expect("the form template");
+    let values = template_values(f, answers, link);
+    let v: Vec<(&str, &str)> = values
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
     Email {
         to: to.to_owned(),
-        subject: format!("New answer: {}", f.label),
-        text,
+        subject: crate::auth::templates::fill(k.subject, &v),
+        text: crate::auth::templates::fill(k.body, &v),
     }
 }
 
@@ -209,7 +224,19 @@ async fn email(db: &PgPool, mailer: &dyn Mailer, origin: &str, p: &Value) -> any
         ),
     };
     drop(c);
-    mailer.send(compose(&f, &answers, link, to)).await
+    let values = template_values(&f, &answers, link);
+    let v: Vec<(&str, &str)> = values
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let (subject, text) = crate::auth::templates::render(db, "form", &v).await;
+    mailer
+        .send(Email {
+            to: to.to_owned(),
+            subject,
+            text,
+        })
+        .await
 }
 
 async fn delete_files(p: &Value) -> anyhow::Result<()> {

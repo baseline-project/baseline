@@ -40,6 +40,7 @@ fn t(name: &'static str) -> &'static [&'static str] {
         "search" => &["crates/baseline/templates/admin/settings/search.html"],
         "cache" => &["crates/baseline/templates/admin/settings/cache.html"],
         "email" => &["crates/baseline/templates/admin/settings/email.html"],
+        "email_template" => &["crates/baseline/templates/admin/settings/email_template.html"],
         "mcp" => &["crates/baseline/templates/admin/settings/mcp.html"],
         _ => &["crates/baseline/templates/admin/settings/privacy.html"],
     }
@@ -187,6 +188,27 @@ pub fn routes(r: Routes) -> Routes {
         .add(
             invalid("/admin/settings/email/test", "to=not-an-address", "email"),
             post(pages::test_email),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/email/templates/{name}",
+                params: &[("name", "invitation")],
+                templates: t("email_template"),
+                ..GET
+            },
+            get(pages::email_template),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/email/templates/{name}",
+                params: &[("name", "invitation")],
+                body: form("subject=&body=&do=save"),
+                kind: Kind::Html,
+                expect_status: 422,
+                templates: t("email_template"),
+                ..POST
+            },
+            post(pages::save_email_template),
         )
         .add(
             invalid("/admin/settings/mcp-and-api", "policy=bogus", "mcp"),
