@@ -92,10 +92,12 @@ CREATE TABLE agent_call (
     approval_id    uuid,
     approved_by    uuid
 );
-CREATE INDEX agent_call_at_idx ON agent_call (at DESC);
-CREATE INDEX agent_call_agent_idx ON agent_call (agent_id, at DESC);
-CREATE INDEX agent_call_tool_idx ON agent_call (tool, at DESC);
-CREATE INDEX agent_call_result_idx ON agent_call (result, at DESC);
+-- Lists page by id (time-ordered); "today" counts by agent and time.
+CREATE INDEX agent_call_agent_idx ON agent_call (agent_id, id DESC);
+CREATE INDEX agent_call_tool_idx ON agent_call (tool, id DESC);
+CREATE INDEX agent_call_result_idx ON agent_call (result, id DESC);
+CREATE INDEX agent_call_agent_at_idx ON agent_call (agent_id, at);
+CREATE INDEX agent_call_at_idx ON agent_call (at);
 
 REVOKE UPDATE, DELETE, TRUNCATE ON agent_call FROM PUBLIC;
 CREATE TRIGGER agent_call_no_update BEFORE UPDATE OR DELETE ON agent_call

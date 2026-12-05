@@ -646,8 +646,9 @@ const AGENT_SELECT: &str = "SELECT a.id, a.name, a.description, a.connects_as, a
        (SELECT count(*) FROM agent_token t WHERE t.agent_id = a.id) AS any_tokens,
        lt.hint AS token_hint, lt.expires_at AS token_expires_at, lt.last_used_at AS token_last_used_at,
        lc.tool AS last_tool, lc.result AS last_result, lc.at AS last_at,
-       (SELECT ci.title FROM content_item ci WHERE lc.target_type = 'content_item'
-           AND ci.id::text = lc.target_id) AS last_target,
+       CASE WHEN lc.target_type = 'content_item' AND lc.target_id ~* '^[0-9a-f-]{36}$'
+            THEN (SELECT ci.title FROM content_item ci WHERE ci.id = lc.target_id::uuid)
+       END AS last_target,
        (SELECT count(*) FROM agent_approval ap WHERE ap.agent_id = a.id
            AND ap.status = 'pending') AS pending
   FROM agent a
@@ -655,7 +656,7 @@ const AGENT_SELECT: &str = "SELECT a.id, a.name, a.description, a.connects_as, a
                       WHERE t.agent_id = a.id AND t.revoked_at IS NULL
                       ORDER BY t.expires_at DESC LIMIT 1) lt ON true
   LEFT JOIN LATERAL (SELECT tool, result, at, target_type, target_id FROM agent_call c
-                      WHERE c.agent_id = a.id ORDER BY c.at DESC LIMIT 1) lc ON true";
+                      WHERE c.agent_id = a.id ORDER BY c.id DESC LIMIT 1) lc ON true";
 
 /// "What it may do" (P08, P09), from its permissions and policy.
 fn may_do(perms: &[String], policy: Policy) -> Vec<Value> {
@@ -969,32 +970,54 @@ impl CallRow {
 
 async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    let rows = crate::timing::db(
-        sqlx::query_as::<_, CallRow>(
-            "SELECT c.id, c.at, c.agent_id, a.name AS agent_name, c.via, c.tool, c.write, c.args,
-                    c.target_type, c.target_id,
-                    CASE WHEN c.target_type = 'content_item'
-                         THEN (SELECT ci.title FROM content_item ci WHERE ci.id::text = c.target_id)
-                    END AS target_label,
-                    c.result, c.status_code, c.error, c.duration_us, c.approval_id, c.approved_by,
-                    pe.name AS approved_by_name
-               FROM agent_call c
-               LEFT JOIN agent a ON a.id = c.agent_id
-               LEFT JOIN person pe ON pe.id = c.approved_by
-              WHERE ($1::uuid IS NULL OR c.agent_id = $1)
-                AND ($2::text IS NULL OR c.tool = $2)
-                AND ($3::text IS NULL OR c.result = $3)
-                AND ($4::uuid IS NULL OR c.id < $4)
-              ORDER BY c.id DESC LIMIT $5",
-        )
-        .bind(q.agent)
-        .bind(&q.tool)
-        .bind(&q.result)
-        .bind(q.before)
-        .bind(limit + 1)
-        .fetch_all(&app.db),
-    )
-    .await?;
+    // Only the filters in use, so each list is one index scan on (filter, id).
+    let mut filters = Vec::new();
+    let mut n = 1;
+    let mut add = |f: &str, on: bool| {
+        if on {
+            filters.push(format!("c.{f} = ${n}"));
+            n += 1;
+        }
+    };
+    add("agent_id", q.agent.is_some());
+    add("tool", q.tool.is_some());
+    add("result", q.result.is_some());
+    if q.before.is_some() {
+        filters.push(format!("c.id < ${n}"));
+        n += 1;
+    }
+    let sql = format!(
+        "SELECT c.id, c.at, c.agent_id, a.name AS agent_name, c.via, c.tool, c.write, c.args,
+                c.target_type, c.target_id,
+                CASE WHEN c.target_type = 'content_item' AND c.target_id ~* '^[0-9a-f-]{{36}}$'
+                     THEN (SELECT ci.title FROM content_item ci WHERE ci.id = c.target_id::uuid)
+                END AS target_label,
+                c.result, c.status_code, c.error, c.duration_us, c.approval_id, c.approved_by,
+                pe.name AS approved_by_name
+           FROM agent_call c
+           LEFT JOIN agent a ON a.id = c.agent_id
+           LEFT JOIN person pe ON pe.id = c.approved_by
+          {} ORDER BY c.id DESC LIMIT ${n}",
+        if filters.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", filters.join(" AND "))
+        }
+    );
+    let mut query = sqlx::query_as::<_, CallRow>(&sql);
+    if let Some(a) = q.agent {
+        query = query.bind(a);
+    }
+    if let Some(t) = &q.tool {
+        query = query.bind(t);
+    }
+    if let Some(r) = &q.result {
+        query = query.bind(r);
+    }
+    if let Some(b) = q.before {
+        query = query.bind(b);
+    }
+    let rows = crate::timing::db(query.bind(limit + 1).fetch_all(&app.db)).await?;
     let more = rows.len() as i64 > limit;
     let items: Vec<Value> = rows
         .iter()
