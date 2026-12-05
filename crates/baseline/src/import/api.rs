@@ -106,6 +106,9 @@ async fn cancel(State(s): State<AppState>, actor: Actor) -> ApiResult {
 struct PageQ {
     #[serde(default)]
     page: Option<i64>,
+    /// One kind only (`links`, `table`, `alt`, …).
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 async fn problems(
@@ -115,7 +118,7 @@ async fn problems(
     Query(q): Query<PageQ>,
 ) -> ApiResult {
     let page = q.page.unwrap_or(1).max(1);
-    let (items, total) = super::problems(&s.db, &actor, id, page, 50).await?;
+    let (items, total) = super::problems(&s.db, &actor, id, q.kind.as_deref(), page, 50).await?;
     Ok(Json(json!({"items": items, "total": total, "page": page})).into_response())
 }
 
@@ -180,7 +183,8 @@ pub const OPS: &[Op] = &[
         permission: Some(PERMISSION),
         input: || {
             obj(
-                json!({"id": uuid("The run"), "page": integer("Page, from 1")}),
+                json!({"id": uuid("The run"), "page": integer("Page, from 1"),
+                       "kind": string("Only this kind: field, links, table, embed, alt, people, …")}),
                 &["id"],
             )
         },

@@ -31,6 +31,8 @@ struct Params {
     author: String,
     /// `day`, `week`, `month` or empty.
     updated: String,
+    /// `YYYY-MM-DD`: pages the Drupal import made or last changed (Content › Import links here).
+    imported: String,
     cursor: String,
     /// Going back: the page before this cursor.
     before: String,
@@ -54,6 +56,9 @@ impl Params {
                 "type" if crate::content::schema::valid_machine_name(&v) => p.type_name = v,
                 "author" if v == "me" => p.author = v,
                 "updated" if UPDATED.iter().any(|(s, _, _)| *s == v) => p.updated = v,
+                "imported" if chrono::NaiveDate::parse_from_str(&v, "%Y-%m-%d").is_ok() => {
+                    p.imported = v
+                }
                 "cursor" => p.cursor = v,
                 "before" => p.before = v,
                 "page" => p.page = v.parse().unwrap_or(1).clamp(1, 100_000),
@@ -82,6 +87,7 @@ impl Params {
             ("type", &self.type_name),
             ("author", &self.author),
             ("updated", &self.updated),
+            ("imported", &self.imported),
         ] {
             let v = if k == key { value } else { v.as_str() };
             if !v.is_empty() {
@@ -110,10 +116,16 @@ impl Params {
     }
 
     fn in_use(&self) -> usize {
-        [&self.status, &self.type_name, &self.author, &self.updated]
-            .iter()
-            .filter(|v| !v.is_empty())
-            .count()
+        [
+            &self.status,
+            &self.type_name,
+            &self.author,
+            &self.updated,
+            &self.imported,
+        ]
+        .iter()
+        .filter(|v| !v.is_empty())
+        .count()
     }
 }
 
@@ -235,6 +247,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         status: (!p.status.is_empty()).then(|| p.status.clone()),
         type_name: (!p.type_name.is_empty()).then(|| p.type_name.clone()),
         author: (p.author == "me").then_some(me.id),
+        updated_by: (!p.imported.is_empty()).then_some(crate::import::AGENT_ID),
         updated_since: UPDATED
             .iter()
             .find(|(k, _, _)| *k == p.updated)
@@ -306,6 +319,15 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         ));
     }
 
+    // Pages from a Drupal import, with a chip that clears it.
+    if let Ok(day) = chrono::NaiveDate::parse_from_str(&p.imported, "%Y-%m-%d") {
+        chips.push(Chip::new(
+            &format!("Imported {}, show all", day.format("%b %-d")),
+            "",
+            &href(&p.filters_with("imported", "")),
+            true,
+        ));
+    }
     let mut type_opts = vec![FilterOption {
         label: "Any type".into(),
         href: href(&p.filters_with("type", "")),
@@ -363,14 +385,17 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
     ];
 
     // The total is known from the counters when only the status filters the list.
-    let total =
-        (p.type_name.is_empty() && p.author.is_empty() && p.updated.is_empty()).then(|| {
-            n(if p.status.is_empty() {
-                "all"
-            } else {
-                &p.status
-            })
-        });
+    let total = (p.type_name.is_empty()
+        && p.author.is_empty()
+        && p.updated.is_empty()
+        && p.imported.is_empty())
+    .then(|| {
+        n(if p.status.is_empty() {
+            "all"
+        } else {
+            &p.status
+        })
+    });
     let start = (i64::from(p.page) - 1) * PAGE_SIZE + 1;
     let end = start + rows.len() as i64 - 1;
     let summary = match (rows.is_empty(), total) {

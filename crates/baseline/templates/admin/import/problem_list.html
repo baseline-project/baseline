@@ -1,0 +1,12 @@
+{#- Every problem of one kind (included by import.html). -#}
+<ul class="im-problems">
+  {%- for p in kind_rows %}
+  <li class="im-problem">
+    <p class="im-problem-subject">{{ p.subject }}</p>
+    <p class="im-problem-text">{{ p.message }}</p>
+    {%- if !p.here.is_empty() || !p.url.is_empty() %}
+    <p class="im-problem-links">{% if !p.here.is_empty() %}<a class="link" href="{{ p.here }}">Open here<span class="sr-only">: {{ p.subject }}</span></a>{% endif %}{% if !p.url.is_empty() %}<a class="link" href="{{ p.url }}">Open in Drupal<span class="sr-only">: {{ p.subject }}</span></a>{% endif %}</p>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
