@@ -6,6 +6,9 @@
 //! - menu `main`; `id menu_link 0`: "Services" (top level, with children)
 //! - listing `latest_news`; frame `default`, `id frame_block 2`: its footer text block
 //! - pages `/services`, `/services/permits`, `/news`, `/contact` (`id sitebuild_page 0..`)
+//! - content type `meeting` with a `meeting_date` date field, 12 meetings around today
+//!   (`id sitebuild_meeting 0..`, 8 of them today or later) and the listing
+//!   `upcoming_meetings` ("Meeting date is today or later", soonest first)
 //!
 //! Items get topics from the content seeder (`topics` in their field values, `id term n`); this
 //! seeder adds the `topics` field to Page and News and fills `content_item_term` from it.
@@ -241,6 +244,83 @@ impl Seeder for SiteBuild {
                 rows += 3;
             }
 
+            // Meetings: a type with a date field, some past and some to come (from the real
+            // today, so "today or later" always has something to show).
+            sqlx::query(
+                "INSERT INTO content_type (machine_name, label, description, icon, fields)
+                 VALUES ('meeting', 'Meeting', 'A public meeting: when and where', 'calendar', $1)
+                 ON CONFLICT (machine_name) DO UPDATE SET fields = excluded.fields",
+            )
+            .bind(json!([
+                {"kind": "text", "name": "title", "label": "Title", "required": true, "max_length": 80},
+                {"kind": "formatted_text", "name": "summary", "label": "Summary", "max_length": 300},
+                {"kind": "date", "name": "meeting_date", "label": "Meeting date", "required": true},
+                {"kind": "text", "name": "place", "label": "Place", "max_length": 120}
+            ]))
+            .execute(&mut *tx)
+            .await?;
+            let boards = [
+                ("Select Board", "Town Hall, room 2"),
+                ("Planning Board", "Town Hall, room 1"),
+                ("Board of Health", "Library meeting room"),
+                ("Conservation Commission", "Town Hall, room 1"),
+            ];
+            let today = cx.recent.date_naive();
+            for (k, days) in [-20i64, -13, -6, -1, 0, 1, 6, 13, 20, 27, 34, 41]
+                .iter()
+                .enumerate()
+            {
+                let (board, place) = boards[k % boards.len()];
+                let day = today + chrono::Duration::days(*days);
+                let title = format!("{board}, {}", day.format("%B %-d"));
+                let id = cx.id("sitebuild_meeting", k as u64);
+                let rev = cx.id("sitebuild_meeting_revision", k as u64);
+                let at = cx.recent - chrono::Duration::days(30 - k as i64);
+                let path = format!(
+                    "/meetings/{}-{}",
+                    board.to_lowercase().replace(' ', "-"),
+                    day.format("%Y-%m-%d")
+                );
+                sqlx::query(
+                    "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                         published_revision_id, published_at, revision_count, created_by, updated_by,
+                         created_at, updated_at)
+                     VALUES ($1, $2, 'meeting', 'published', $3, $4, $5, $5, $6, 1, $7, $7, $6, $6)",
+                )
+                .bind(id)
+                .bind(site)
+                .bind(&title)
+                .bind(&path)
+                .bind(rev)
+                .bind(at)
+                .bind(editor)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id, message, created_at)
+                     VALUES ($1, $2, 1, $3, $4, '[]', $5, 'First draft', $6)",
+                )
+                .bind(rev)
+                .bind(id)
+                .bind(&title)
+                .bind(json!({"title": title, "meeting_date": day.format("%Y-%m-%d").to_string(), "place": place,
+                             "summary": format!("<p>The {board} meets in public. Agendas are posted two days before.</p>")}))
+                .bind(editor)
+                .bind(at)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO content_publication (revision_id, item_id, published_by, published_at) VALUES ($1, $2, $3, $4)",
+                )
+                .bind(rev)
+                .bind(id)
+                .bind(editor)
+                .bind(at)
+                .execute(&mut *tx)
+                .await?;
+                rows += 3;
+            }
+
             // Menus.
             let page = |k: u64| cx.id("sitebuild_page", k);
             let about = cx.id("content", 0);
@@ -342,7 +422,7 @@ impl Seeder for SiteBuild {
                     json!(["title", "summary"]),
                 ),
                 (
-                    "permits_pages",
+                    "permit_pages",
                     "Permit pages",
                     Some("page"),
                     json!({"rules": [{"kind": "term", "term": term0}]}),
@@ -358,6 +438,15 @@ impl Seeder for SiteBuild {
                     "oldest",
                     10,
                     json!(["title", "published"]),
+                ),
+                (
+                    "upcoming_meetings",
+                    "Upcoming meetings",
+                    Some("meeting"),
+                    json!({"rules": [{"kind": "date_field", "field": "meeting_date", "when": "today_or_later"}]}),
+                    "f:meeting_date",
+                    10,
+                    json!(["title", "f:meeting_date", "f:place"]),
                 ),
                 (
                     "recent_changes",
@@ -495,7 +584,7 @@ fn pages(cx: &SeedCx) -> Vec<Page> {
                     "message": "<p>Simple deck and fence permits are now decided within five days.</p>"}},
                 {"id": s(1, 5), "type": "contact", "values": {"name": "Building and permits office",
                     "email": "permits@portalder.gov", "phone": "+1 555 0123", "hours": "Monday to Friday, 9 to 4"}},
-                {"id": s(1, 6), "type": "listing", "values": {"heading": "Pages about permits", "listing": "permits_pages", "limit": 5}},
+                {"id": s(1, 6), "type": "listing", "values": {"heading": "Pages about permits", "listing": "permit_pages", "limit": 5}},
                 {"id": s(1, 7), "type": "related_links", "values": {"heading": "Related", "links": [
                     {"url": "/services", "title": "All services"}, {"url": "/contact", "title": "Contact the town"}]}}]),
         },

@@ -108,6 +108,19 @@ export function htmlRoutes(manifest, { onlyChanged = false } = {}) {
   return html.filter((r) => (kit && r.path === '/_kit') || r.templates.some((t) => files.includes(t)));
 }
 
+// Visitor pages drawn by the public theme, which is raw HTML (Matt, 2026-12-05: "Public theme :
+// raw html"). Its links and buttons have the size the browser gives them, and WCAG 2.2 SC 2.5.8
+// (Target Size, Minimum) exempts targets whose size is set by the user agent and not by the
+// author ("User agent control"). axe-core's target-size rule cannot tell an author's size from
+// the browser's, so it is switched off on these pages only. Every admin, sign-in and kit page
+// keeps it: their targets are sized by us. The test is the template, not the route's auth, so
+// public sign-in pages (admin-styled) still get the full check.
+export const RAW_THEME_TEMPLATE = 'crates/baseline/templates/theme/default/page.html';
+export const RAW_THEME_EXEMPT_RULES = ['target-size'];
+export function isRawTheme(route) {
+  return (route.templates || []).includes(RAW_THEME_TEMPLATE);
+}
+
 // Routes that need a session get BASELINE_SESSION_COOKIE; without it they fail.
 export function sessionCookie(route, baseUrl) {
   if (route.auth === 'public') return null;

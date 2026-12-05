@@ -7,24 +7,25 @@
 {% call ui::header("Import from Drupal", "file-text") %}
 
 {%- if state == "form" %}
-<p class="lead im-lead">Bring pages, sections, taxonomies, menus, files and people across from a Drupal 10 or 11 site. Baseline only reads the old site. First you see a plan; nothing is written until you choose Import.</p>
+<p class="lead im-lead">Bring a Drupal site's pages, sections, terms, media, menus, redirects and accounts into this site. You see a plan first and decide.</p>
 <div class="im-form-wrap">
 {% call ui::error_summary(errors) %}
 <form class="im-form" method="post" action="/admin/content/import/source" novalidate>
-  {% call ui::fld_inp("url", "Drupal site address", value = url, help = "Turn on Drupal's core JSON:API module first (Extend › JSON:API). Baseline only reads.", error = url_error, placeholder = "https://old.portalder.gov", itype = "url", mono = true, autocomplete = "url") %}
+  {% call ui::fld_inp("url", "Drupal site address", value = url, help = "The home page of the Drupal site. It needs Drupal's JSON:API module turned on.", error = url_error, placeholder = "https://old.portalder.gov", itype = "url", mono = true, autocomplete = "url") %}
   <fieldset class="im-fs">
     <legend class="im-legend">Sign in to Drupal <span class="im-opt">(optional)</span></legend>
-    <p class="help im-fs-help">Without an account, Baseline sees what visitors see. A Drupal administrator account also brings exact field settings and people's email addresses. The password is stored encrypted.</p>
+    <p class="help im-fs-help">Signing in brings unpublished pages and accounts too. The password is stored encrypted, for importing again later.</p>
     <div class="im-pair">
       {% call ui::fld_inp("username", "Username", value = username, autocomplete = "off") %}
       {% call ui::fld_inp("password", "Password", error = password_error, itype = "password", autocomplete = "new-password") %}
     </div>
-    {% call ui::fld_inp("token", "Or an OAuth access token", help = "From Drupal's Simple OAuth module, instead of a username and password.", error = token_error, itype = "password", mono = true, autocomplete = "off") %}
+    {% call ui::fld_inp("token", "Or an access token", help = "Use this in place of a username and password.", error = token_error, itype = "password", mono = true, autocomplete = "off") %}
   </fieldset>
   <div class="im-actions">
     {%- if has_source %}{% call ui::btn("Cancel", href = "/admin/content/import", variant = "outline") %}{% endif %}
     {% call ui::btn("Make a plan", icon = "list-checks") %}
   </div>
+  <p class="help im-foot">Making a plan only reads the Drupal site. Nothing is written here until you choose Import.</p>
 </form>
 </div>
 
@@ -37,7 +38,7 @@
 <div class="im-state"{% if state == "running" %} role="status"{% endif %}>
   <p class="im-headline">{% call ui::status(status_kind, label = status_words.clone()) %}</p>
   {%- if !headline.is_empty() %}<p class="im-sub-head">{{ headline }}</p>{% endif %}
-  {%- if !when.is_empty() && state != "running" %}<p class="help im-when">{% if mode == "plan" %}Plan made{% else %}Finished{% endif %} {{ when }}.</p>{% endif %}
+  {%- if !when.is_empty() && state != "running" %}<p class="help im-when">{% if mode == "plan" %}Plan made{% else %}Finished{% endif %} {{ when }}. {{ zone }}</p>{% endif %}
 </div>
 
 {%- if !error.is_empty() %}
@@ -48,7 +49,8 @@
 <div class="im-progress">
   <label class="im-progress-label" for="im-bar">{{ progress_words }}</label>
   {%- if progress_max > 0 %}<progress class="im-bar" id="im-bar" max="{{ progress_max }}" value="{{ progress_value }}">{{ progress_words }}</progress>{% else %}<progress class="im-bar" id="im-bar">{{ progress_words }}</progress>{% endif %}
-  <p class="help">This page updates every few seconds. You can leave it: the {% if mode == "plan" %}plan{% else %}import{% endif %} goes on in the background. <a class="link" href="/admin/content/import">Update now</a></p>
+  <p class="help">This page updates every few seconds. You can leave it: the {% if mode == "plan" %}plan{% else %}import{% endif %} goes on in the background.</p>
+  <p class="im-update"><a class="link" href="/admin/content/import">Update now</a></p>
 </div>
 {%- endif %}
 
@@ -56,7 +58,7 @@
 {% call ui::panel_open("Steps") %}
 <ol class="im-steps">
   {%- for s in steps %}
-  <li class="im-step">{% call ui::mark(s.mark) %}<span class="im-step-label">{{ s.label }}</span><span class="im-step-words">{{ s.state }}{% if !s.words.is_empty() %}. {{ s.words }}{% endif %}</span></li>
+  <li class="im-step">{% call ui::mark(s.mark) %}<span class="im-step-label">{{ s.label }}</span><span class="im-step-words">{{ s.state }}{% if !s.words.is_empty() %} · {{ s.words }}{% endif %}</span></li>
   {%- endfor %}
 </ol>
 {% call ui::panel_close() %}
@@ -70,9 +72,9 @@
   <form method="post" action="/admin/content/import/run">{% call ui::btn("Import now", icon = "download") %}</form>
   <form method="post" action="/admin/content/import/plan">{% call ui::btn("Make the plan again", icon = "refresh-cw", variant = "outline") %}</form>
   {%- elif state == "report" %}
-  {% call ui::btn("See the imported content", icon = "file-text", href = imported_href) %}
+  {% call ui::btn("See the imported content", icon = "arrow-right", href = imported_href) %}
   <form method="post" action="/admin/content/import/run">{% call ui::btn("Import again", icon = "refresh-cw", variant = "outline") %}</form>
-  <form method="post" action="/admin/content/import/plan">{% call ui::btn("Make a new plan", icon = "list-checks", variant = "outline") %}</form>
+  <form method="post" action="/admin/content/import/plan">{% call ui::btn("Make a new plan", variant = "outline") %}</form>
   {%- else %}
   {%- if mode == "import" %}
   <form method="post" action="/admin/content/import/run">{% call ui::btn("Go on with the import", icon = "refresh-cw") %}</form>
@@ -81,7 +83,7 @@
   {%- endif %}
 </div>
 {%- if state == "running" %}<p class="help im-again">Stop keeps what is already imported. You can import again to finish.</p>{% endif %}
-{%- if state == "report" %}<p class="help im-again">Import again any time: pages changed in Drupal get a new revision here, and nothing is copied twice.</p>{% endif %}
+{%- if state == "report" %}<p class="help im-again">Import again brings only what changed in Drupal since this import.</p>{% endif %}
 
 {%- if show_report %}
 <section class="im-section" aria-labelledby="im-report-h">
@@ -92,11 +94,11 @@
     <tbody>
       {%- for r in report_rows %}
       <tr>
-        <td class="cell-main"><span class="row-title">{{ r.label }}</span></td>
-        <td class="num"><span class="hide-d">New </span>{{ r.created }}</td>
-        <td class="num"><span class="hide-d">Updated </span>{{ r.updated }}</td>
-        <td class="num"><span class="hide-d">Unchanged </span>{{ r.unchanged }}</td>
-        <td class="num"><span class="hide-d">Left out </span>{{ r.skipped }}</td>
+        <td class="cell-main"><span class="row-title">{{ r.label }}</span><span class="row-sub hide-d">{{ r.summary }}</span></td>
+        <td class="num hide-m">{{ r.created }}</td>
+        <td class="num hide-m">{{ r.updated }}</td>
+        <td class="num hide-m">{{ r.unchanged }}</td>
+        <td class="num hide-m">{{ r.skipped }}</td>
       </tr>
       {%- endfor %}
     </tbody>
@@ -112,7 +114,7 @@
 </section>
 {%- else %}
 <details class="im-section im-plan-more">
-  <summary class="im-plan-sum"><span class="h2">The plan</span>{{ baseline_ui::icon_stroke("chevron-down", 20, "2.6") }}</summary>
+  <summary class="im-plan-sum">{{ baseline_ui::icon_stroke("chevron-right", 20, "2.6") }}<span class="im-plan-title">The plan</span><span class="help hide-m-any">what was planned before this import</span></summary>
   {%- if !plan_from.is_empty() %}<p class="help im-sub">Made {{ plan_from }}.</p>{% endif %}
   {% include "admin/import/plan_table.html" %}
 </details>
@@ -135,7 +137,7 @@
   {%- endif %}
   {%- for g in groups %}
   <div class="im-sev">
-    <h3 class="im-sev-h">{% call ui::status(g.mark, label = g.label) %}<span class="im-count">{{ g.count }}</span></h3>
+    <h3 class="im-sev-h">{% if g.mark.is_empty() %}{{ g.label }}{% else %}{% call ui::status(g.mark, label = g.label) %}{% endif %}<span class="im-count">{{ g.count }}</span></h3>
     {%- for k in g.kinds %}
     <div class="im-kind">
       <h4 class="im-kind-h">{{ k.heading }} <span class="im-count">{{ k.count }}</span></h4>
@@ -143,13 +145,7 @@
       {%- let rows = k.rows.as_slice() %}
       <ul class="im-problems">
         {%- for p in rows %}
-        <li class="im-problem">
-          <p class="im-problem-subject">{{ p.subject }}</p>
-          <p class="im-problem-text">{{ p.message }}</p>
-          {%- if !p.here.is_empty() || !p.url.is_empty() %}
-          <p class="im-problem-links">{% if !p.here.is_empty() %}<a class="link" href="{{ p.here }}">Open here<span class="sr-only">: {{ p.subject }}</span></a>{% endif %}{% if !p.url.is_empty() %}<a class="link" href="{{ p.url }}">Open in Drupal<span class="sr-only">: {{ p.subject }}</span></a>{% endif %}</p>
-          {%- endif %}
-        </li>
+        {% include "admin/import/problem_row.html" %}
         {%- endfor %}
       </ul>
       {%- if !k.all_href.is_empty() %}<p class="im-all"><a class="link" href="{{ k.all_href }}">Show all {{ k.count }}<span class="sr-only"> {{ k.heading }}</span></a></p>{% endif %}

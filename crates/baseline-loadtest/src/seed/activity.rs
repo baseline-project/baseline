@@ -407,7 +407,8 @@ impl Seeder for Activity {
             .execute(&cx.db)
             .await?;
             for (k, action) in ["content.save", "content.publish"].iter().enumerate() {
-                let at = now - Duration::minutes(2 + k as i64);
+                // Days ago, so Home's latest changes name real people.
+                let at = now - Duration::days(3) - Duration::minutes(k as i64);
                 sqlx::query(
                     "INSERT INTO audit_event (id, at, actor_id, action, target_type, target_id)
                      VALUES ($1, $2, $3, $4, 'content_item', $5)",

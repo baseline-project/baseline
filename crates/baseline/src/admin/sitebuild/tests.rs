@@ -676,6 +676,218 @@ async fn listings_filter_sort_and_invalidate() {
     );
 }
 
+/// "Upcoming meetings": a rule on a date field of the type against today on the site's clock,
+/// a sort on that field, the builder, and pages rebuilt at the site's midnight.
+#[tokio::test]
+async fn listings_compare_date_fields_with_today() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    // A zone far from UTC, so "today" is the site's and not the server's.
+    sqlx::query("UPDATE site SET time_zone = 'Pacific/Kiritimati'")
+        .execute(&a.db)
+        .await
+        .unwrap();
+    async fn day_in(db: &PgPool, offset: i32) -> String {
+        sqlx::query_scalar::<_, String>(
+            "SELECT to_char((now() AT TIME ZONE 'Pacific/Kiritimati')::date + $1, 'YYYY-MM-DD')",
+        )
+        .bind(offset)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    }
+    sqlx::query(
+        "INSERT INTO content_type (machine_name, label, fields) VALUES ('meeting', 'Meeting', $1)",
+    )
+    .bind(json!([
+        {"kind": "text", "name": "title", "label": "Title", "required": true},
+        {"kind": "date", "name": "meeting_date", "label": "Meeting date"},
+        {"kind": "date", "name": "starts", "label": "Starts", "with_time": true},
+        {"kind": "text", "name": "place", "label": "Place"}
+    ]))
+    .execute(&a.db)
+    .await
+    .unwrap();
+    for (title, offset) in [
+        ("Next week", 7),
+        ("Yesterday", -1),
+        ("Today", 0),
+        ("Tomorrow", 1),
+        ("Last month", -30),
+    ] {
+        let slug = title.to_lowercase().replace(' ', "-");
+        a.publish(
+            "meeting",
+            title,
+            &format!("/m/{slug}"),
+            json!({"meeting_date": day_in(&a.db, offset).await, "place": "Hall"}),
+            json!([]),
+        )
+        .await;
+    }
+    // Late last night on the site's clock is still before today, though it is today in UTC.
+    let late = format!("{}T23:30:00+14:00", day_in(&a.db, -1).await);
+    a.publish(
+        "meeting",
+        "Late last night",
+        "/m/late",
+        json!({"starts": late}),
+        json!([]),
+    )
+    .await;
+    a.publish("meeting", "No date", "/m/none", json!({}), json!([]))
+        .await;
+
+    let titles = |r: &Value| -> Vec<String> {
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        Some(json!({"label": "Upcoming meetings", "content_type": "meeting",
+                    "filters": {"rules": [{"kind": "date_field", "field": "meeting_date", "when": "today_or_later"}]},
+                    "sort": "f:meeting_date", "fields": ["title", "f:meeting_date"]})),
+    )
+    .await;
+    let r = a
+        .ok("GET", "/api/v1/listings/upcoming_meetings/results", None)
+        .await;
+    assert_eq!(
+        titles(&r),
+        ["Today", "Tomorrow", "Next week"],
+        "soonest first; no date matches neither way"
+    );
+    assert_eq!(r["total"], 3);
+
+    let r = a
+        .ok(
+            "POST",
+            "/api/v1/listing-preview",
+            Some(json!({"label": "Past", "content_type": "meeting",
+                        "filters": {"rules": [{"kind": "date_field", "field": "meeting_date", "when": "before_today"}]},
+                        "sort": "f:meeting_date:desc", "fields": ["title"]})),
+        )
+        .await;
+    assert_eq!(titles(&r), ["Yesterday", "Last month"], "latest first");
+    let r = a
+        .ok(
+            "POST",
+            "/api/v1/listing-preview",
+            Some(json!({"label": "Started", "content_type": "meeting",
+                        "filters": {"rules": [{"kind": "date_field", "field": "starts", "when": "before_today"}]},
+                        "fields": ["title"]})),
+        )
+        .await;
+    assert_eq!(
+        titles(&r),
+        ["Late last night"],
+        "a time counts on the site's clock"
+    );
+
+    // Refused: a field that is not a date, a date rule with no type, a sort on a text field.
+    for (body, path) in [
+        (
+            json!({"label": "X", "content_type": "meeting", "filters": {"rules": [{"kind": "date_field", "field": "place", "when": "today_or_later"}]}}),
+            "filters.rules[0]",
+        ),
+        (
+            json!({"label": "X", "filters": {"rules": [{"kind": "date_field", "field": "meeting_date", "when": "today_or_later"}]}}),
+            "filters.rules[0]",
+        ),
+        (
+            json!({"label": "X", "content_type": "meeting", "sort": "f:place"}),
+            "sort",
+        ),
+    ] {
+        let r = a.api("POST", "/api/v1/listing-preview", Some(body)).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+        assert!(
+            r.body.contains(&format!("\"path\":\"{path}\"")),
+            "{}",
+            r.body
+        );
+    }
+
+    // A page showing it is rebuilt at the site's midnight, and only it.
+    a.publish(
+        "page",
+        "Meetings",
+        "/meetings",
+        json!({}),
+        json!([{"type": "listing", "values": {"heading": "Upcoming meetings", "listing": "upcoming_meetings"}}]),
+    )
+    .await;
+    a.publish("page", "Plain", "/plain", json!({}), json!([]))
+        .await;
+    let p = a.page("/meetings").await;
+    assert!(
+        p.body.contains("Tomorrow") && !p.body.contains("Yesterday"),
+        "{}",
+        p.body
+    );
+    a.page("/plain").await;
+    assert!(a.stored("/meetings").await && a.stored("/plain").await);
+    assert_eq!(crate::listings::new_day(&a.db).await.unwrap(), 1);
+    assert!(!a.stored("/meetings").await, "the new day drops it");
+    assert!(a.stored("/plain").await);
+    assert!(
+        crate::checks::TASKS
+            .iter()
+            .any(|t| t.job == crate::listings::NEW_DAY_JOB),
+        "scheduled"
+    );
+
+    // The builder offers the rule and the sort for the type's date fields and previews them.
+    let r = a
+        .get("/admin/structure/listings/upcoming_meetings?draft=1&label=Upcoming+meetings&type=meeting&status=published&sort=f:meeting_date&per_page=10&field=title&field_pos=1&then=add_rule&new_rule=date_field:meeting_date")
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.body.contains("value=\"date_field:meeting_date\""),
+        "the rule's kind"
+    );
+    assert!(
+        r.body.contains("<b>Meeting date</b> is"),
+        "named by the field"
+    );
+    assert!(
+        r.body.contains("value=\"today_or_later\" selected"),
+        "today or later first"
+    );
+    assert!(r.body.contains("Meeting date, soonest first"), "the sort");
+    assert!(
+        r.body.contains("Tomorrow") && !r.body.contains(">Yesterday<"),
+        "the preview"
+    );
+    let r = a
+        .post(
+            "/admin/structure/listings/upcoming_meetings",
+            "label=Upcoming+meetings&type=meeting&status=published&rule_kind=date_field:meeting_date&rule_value=before_today&sort=f:meeting_date:desc&per_page=10&field=title&field_pos=1",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let l = a
+        .ok("GET", "/api/v1/listings/upcoming_meetings", None)
+        .await;
+    assert_eq!(
+        l["filters"]["rules"],
+        json!([{"kind": "date_field", "field": "meeting_date", "when": "before_today"}])
+    );
+    assert_eq!(l["sort"], "f:meeting_date:desc");
+
+    // Status: removing its rule means any status; New rule › Status brings it back.
+    let r = a
+        .get("/admin/structure/listings/upcoming_meetings?draft=1&label=U&type=meeting&status=published&sort=newest&per_page=10&field=title&field_pos=1&remove_status=1")
+        .await;
+    assert!(!r.body.contains("id=\"status\""), "no status row when any");
+    assert!(r.body.contains("value=\"status\""), "offered as a new rule");
+}
+
 #[tokio::test]
 async fn page_frame_regions_hold_blocks() {
     let db = crate::db::test_database().await;

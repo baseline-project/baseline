@@ -1961,7 +1961,7 @@ struct PrivacyPage {
     email: String,
     email_error: String,
     confirm_delete: Option<String>,
-    /// "4:00 am Los Angeles time (America/Los_Angeles)": when retention runs, on the site's clock.
+    /// "4:00 am Los Angeles time": when retention runs, on the site's clock.
     enforced: String,
 }
 
@@ -2013,7 +2013,7 @@ fn privacy_page(
             email_error,
             confirm_delete: confirm,
             // Retention runs nightly at 4:00 on the site's clock (checks::TASKS).
-            enforced: format!("4:00 am {}", fmt::tz_words(&fmt::site_zone_name())),
+            enforced: format!("4:00 am {}", fmt::zone_short(&fmt::site_zone_name())),
         },
     )
 }

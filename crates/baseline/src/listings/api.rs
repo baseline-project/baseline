@@ -9,7 +9,8 @@
 //!
 //! A definition: `{label, machine_name?, content_type?, filters: {status, rules: [...]}, sort,
 //! per_page, fields: [...]}`. Rules: `{"kind": "term", "term": uuid}`, `{"kind": "author",
-//! "author": uuid}`, `{"kind": "published_after" | "published_before", "date": "YYYY-MM-DD"}`.
+//! "author": uuid}`, `{"kind": "published_after" | "published_before", "date": "YYYY-MM-DD"}`,
+//! `{"kind": "date_field", "field": "<date field>", "when": "today_or_later" | "before_today"}`.
 
 use super::{Listing, Status};
 use crate::AppState;

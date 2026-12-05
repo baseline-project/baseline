@@ -13,7 +13,7 @@
 //   --urls LIST       comma-separated extra URLs or paths to scan
 //   --json FILE       write violations as JSON
 import { readFileSync, writeFileSync } from 'node:fs';
-import { htmlRoutes, launchChromium, loadManifest, parseArgs, resolvePackageFile, sessionCookie, waitReady } from '../lib/common.mjs';
+import { RAW_THEME_EXEMPT_RULES, htmlRoutes, isRawTheme, launchChromium, loadManifest, parseArgs, resolvePackageFile, sessionCookie, waitReady } from '../lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['only-changed']);
 const baseUrl = args['base-url'] || 'http://127.0.0.1:8090';
@@ -54,11 +54,13 @@ async function forceAll(cdp, nodeIds, classes) {
   await Promise.all(nodeIds.map((nodeId) => cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: classes }).catch(() => {})));
 }
 
-const runAxe = (page) =>
-  page.evaluate(async (tags) => {
-    const r = await window.axe.run(document, { runOnly: { type: 'tag', values: tags }, resultTypes: ['violations'] });
+// `off`: rules switched off for this page (target-size on raw-theme pages; see common.mjs).
+const runAxe = (page, off = []) =>
+  page.evaluate(async ([tags, off]) => {
+    const rules = Object.fromEntries(off.map((id) => [id, { enabled: false }]));
+    const r = await window.axe.run(document, { runOnly: { type: 'tag', values: tags }, rules, resultTypes: ['violations'] });
     return r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, helpUrl: v.helpUrl, targets: v.nodes.map((n) => n.target.join(' ')), summary: v.nodes[0]?.failureSummary }));
-  }, TAGS);
+  }, [TAGS, off]);
 
 const browser = await launchChromium();
 const found = [];
@@ -86,7 +88,7 @@ try {
     for (const [state, classes] of states) {
       await forceAll(cdp, nodeIds, classes);
       await settle(page);
-      for (const v of await runAxe(page)) {
+      for (const v of await runAxe(page, isRawTheme(route) ? RAW_THEME_EXEMPT_RULES : [])) {
         for (const target of v.targets) {
           const key = `${v.id}|${target}`;
           if (seen.has(key)) continue;

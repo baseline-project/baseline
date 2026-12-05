@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromePath, htmlRoutes, loadManifest, parseArgs, repoRoot, waitReady } from '../lib/common.mjs';
+import { RAW_THEME_EXEMPT_RULES, chromePath, htmlRoutes, isRawTheme, loadManifest, parseArgs, repoRoot, waitReady } from '../lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['only-changed']);
 const baseUrl = args['base-url'] || 'http://127.0.0.1:8090';
@@ -35,30 +35,40 @@ if (routes.some((r) => r.auth !== 'public')) {
 const minScore1 = ['error', { minScore: 1 }];
 const outDir = join(repoRoot, 'target', 'lhci');
 mkdirSync(outDir, { recursive: true });
-const config = {
-  ci: {
-    collect: {
-      url: routes.map((r) => new URL(r.sample_path, baseUrl).href),
-      numberOfRuns: Number(args.runs ?? 1),
-      chromePath: chromePath(),
-      settings,
-    },
-    assert: {
-      assertions: {
-        'categories:performance': minScore1,
-        'categories:accessibility': minScore1,
-        'categories:best-practices': minScore1,
-        'categories:seo': minScore1,
-      },
-    },
-    upload: { target: 'filesystem', outputDir: outDir },
-  },
-};
-const configPath = join(outDir, 'lighthouserc.json');
-writeFileSync(configPath, JSON.stringify(config, null, 2));
-
 const local = join(repoRoot, 'tools', 'node_modules', '.bin', 'lhci');
 const lhci = existsSync(local) ? local : 'lhci';
-console.log(`lhci: ${config.ci.collect.url.length} URLs, mobile, minScore 1 on all four categories`);
-const r = spawnSync(lhci, ['autorun', `--config=${configPath}`], { stdio: 'inherit' });
-process.exit(r.status ?? 1);
+
+// Two runs: raw-theme visitor pages skip Lighthouse's target-size audit (WCAG 2.5.8 exempts
+// sizes the browser sets; see common.mjs), every other page gets all of it.
+const groups = [
+  ['raw-theme', routes.filter(isRawTheme), { ...settings, skipAudits: RAW_THEME_EXEMPT_RULES }],
+  ['admin', routes.filter((r) => !isRawTheme(r)), settings],
+].filter(([, rs]) => rs.length);
+let status = 0;
+for (const [name, rs, groupSettings] of groups) {
+  const config = {
+    ci: {
+      collect: {
+        url: rs.map((r) => new URL(r.sample_path, baseUrl).href),
+        numberOfRuns: Number(args.runs ?? 1),
+        chromePath: chromePath(),
+        settings: groupSettings,
+      },
+      assert: {
+        assertions: {
+          'categories:performance': minScore1,
+          'categories:accessibility': minScore1,
+          'categories:best-practices': minScore1,
+          'categories:seo': minScore1,
+        },
+      },
+      upload: { target: 'filesystem', outputDir: join(outDir, name) },
+    },
+  };
+  const configPath = join(outDir, `lighthouserc-${name}.json`);
+  writeFileSync(configPath, JSON.stringify(config, null, 2));
+  console.log(`lhci ${name}: ${rs.length} URLs, mobile, minScore 1 on all four categories${name === 'raw-theme' ? ' (target-size skipped)' : ''}`);
+  const r = spawnSync(lhci, ['autorun', `--config=${configPath}`], { stdio: 'inherit' });
+  if ((r.status ?? 1) !== 0) status = r.status ?? 1;
+}
+process.exit(status);

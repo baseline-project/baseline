@@ -1,8 +1,8 @@
 //! Listings (S11, S12): saved queries over content, a simple Drupal Views.
 //!
 //! A listing picks items of one content type (or any), keeps those that pass every rule
-//! (a term and everything under it, an author, published after or before a date), sorts them
-//! and shows some of their fields. The Listing section shows one on a public page.
+//! (a term and everything under it, an author, published after or before a date, a date field
+//! of the type against today), sorts them and shows some of their fields. The Listing section shows one on a public page.
 //!
 //! **Speed.** Every query is one indexed scan: `content_item_live_by_type` (newest first),
 //! `content_item_live_by_type_title` (A to Z), `content_item_term_newest` for term rules. At
@@ -11,7 +11,9 @@
 //! **Invalidation.** A page showing a listing depends on `listing-def:<name>` (its definition),
 //! `listing:<type>` (or `listing:*` for every type: any publish of a matching item) and
 //! `term:<uuid>` for each term rule (the tree under it can change). Saving a listing
-//! invalidates exactly the pages showing it.
+//! invalidates exactly the pages showing it. A rule against today (a date field "is today or
+//! later") also depends on [`DAY_KEY`]: [`NEW_DAY_JOB`] rebuilds those pages at the site's
+//! midnight, since nothing else changes when yesterday's meeting drops off.
 
 pub mod api;
 pub mod ops;
@@ -53,7 +55,46 @@ pub enum Rule {
     PublishedAfter { date: NaiveDate },
     /// Published before this day.
     PublishedBefore { date: NaiveDate },
+    /// A date field of the listing's content type against today, on the site's clock
+    /// ("Meeting date is today or later").
+    DateField { field: String, when: Relative },
 }
+
+/// A date compared with today, on the site's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Relative {
+    TodayOrLater,
+    BeforeToday,
+}
+
+impl Relative {
+    pub const ALL: [Relative; 2] = [Relative::TodayOrLater, Relative::BeforeToday];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Relative::TodayOrLater => "today_or_later",
+            Relative::BeforeToday => "before_today",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Relative> {
+        Relative::ALL.into_iter().find(|r| r.key() == s)
+    }
+
+    /// "today or later", after "<field> is".
+    pub fn label(self) -> &'static str {
+        match self {
+            Relative::TodayOrLater => "today or later",
+            Relative::BeforeToday => "before today",
+        }
+    }
+}
+
+/// The dependency key of pages whose listing compares a date with today.
+pub const DAY_KEY: &str = "day";
+/// Rebuilds the pages that depend on [`DAY_KEY`]; runs at the site's midnight.
+pub const NEW_DAY_JOB: &str = "listings.new_day";
 
 impl Rule {
     pub fn kind(&self) -> &'static str {
@@ -62,8 +103,27 @@ impl Rule {
             Rule::Author { .. } => "author",
             Rule::PublishedAfter { .. } => "published_after",
             Rule::PublishedBefore { .. } => "published_before",
+            Rule::DateField { .. } => "date_field",
         }
     }
+}
+
+/// The date field a sort orders by: `f:<field>` (soonest first) or `f:<field>:desc`.
+pub fn field_sort(sort: &str) -> Option<(&str, bool)> {
+    let rest = sort.strip_prefix("f:")?;
+    let (name, desc) = match rest.strip_suffix(":desc") {
+        Some(n) => (n, true),
+        None => (rest, false),
+    };
+    is_field_name(name).then_some((name, desc))
+}
+
+/// Field names are machine names; only those are put into SQL text.
+fn is_field_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -361,6 +421,15 @@ impl Context {
         out
     }
 
+    /// The type's date fields, `(name, label)`: what a date rule or a date sort can use.
+    pub fn date_fields(&self, type_name: Option<&str>) -> Vec<(String, String)> {
+        self.fields_of(type_name)
+            .iter()
+            .filter(|f| matches!(f.kind, FieldKind::Date { .. }) && is_field_name(&f.name))
+            .map(|f| (f.name.clone(), f.label.clone()))
+            .collect()
+    }
+
     pub fn field_label(&self, type_name: Option<&str>, key: &str) -> String {
         self.field_choices(type_name)
             .into_iter()
@@ -419,14 +488,38 @@ pub fn describe(l: &Listing, ctx: &Context) -> String {
     if !terms.is_empty() {
         s.push_str(&format!(" about {}", terms.join(" and ")));
     }
+    for r in &l.filters.rules {
+        if let Rule::DateField { field, when } = r {
+            let label = ctx.field_label(l.content_type.as_deref(), &format!("f:{field}"));
+            s.push_str(&format!(
+                " where {} is {}",
+                label.to_lowercase(),
+                when.label()
+            ));
+        }
+    }
     s.push_str(", ");
-    s.push_str(match l.sort.as_str() {
-        "oldest" => "oldest first",
-        "title" => "A to Z",
-        "title_desc" => "Z to A",
-        "updated" => "recently changed first",
-        _ => "newest first",
-    });
+    match field_sort(&l.sort) {
+        Some((name, desc)) => {
+            let label = ctx.field_label(l.content_type.as_deref(), &format!("f:{name}"));
+            s.push_str(&format!(
+                "by {}, {}",
+                label.to_lowercase(),
+                if desc {
+                    "latest first"
+                } else {
+                    "soonest first"
+                }
+            ));
+        }
+        None => s.push_str(match l.sort.as_str() {
+            "oldest" => "oldest first",
+            "title" => "A to Z",
+            "title_desc" => "Z to A",
+            "updated" => "recently changed first",
+            _ => "newest first",
+        }),
+    }
     s.push_str(&format!(", {} per page", l.per_page));
     s
 }
@@ -445,12 +538,21 @@ pub async fn check(conn: &mut PgConnection, site: Uuid, l: &Listing) -> Result<(
             format!("There is no content type called {t}."),
         ));
     }
-    if !SORTS.iter().any(|(k, _)| *k == l.sort) {
-        errors.push(FieldError::new(
+    let dates = ctx.date_fields(l.content_type.as_deref());
+    let is_date = |name: &str| dates.iter().any(|(n, _)| n == name);
+    match field_sort(&l.sort) {
+        Some((name, _)) if !is_date(name) => errors.push(FieldError::new(
             "sort",
             "sort",
-            "Sort by newest, oldest, title, title_desc or updated.",
-        ));
+            format!("{name} is not a date field of this content type."),
+        )),
+        Some(_) => {}
+        None if !SORTS.iter().any(|(k, _)| *k == l.sort) => errors.push(FieldError::new(
+            "sort",
+            "sort",
+            "Sort by newest, oldest, title, title_desc, updated, or f:<date field> (add :desc for latest first).",
+        )),
+        None => {}
     }
     if !(1..=100).contains(&l.per_page) {
         errors.push(FieldError::new(
@@ -477,14 +579,26 @@ pub async fn check(conn: &mut PgConnection, site: Uuid, l: &Listing) -> Result<(
         }
     }
     for (i, r) in l.filters.rules.iter().enumerate() {
-        if let Rule::Term { term } = r
-            && !ctx.terms.contains_key(term)
-        {
-            errors.push(FieldError::new(
-                format!("filters.rules[{i}]"),
-                "unknown",
-                "That term is not there any more.",
-            ));
+        match r {
+            Rule::Term { term } if !ctx.terms.contains_key(term) => {
+                errors.push(FieldError::new(
+                    format!("filters.rules[{i}]"),
+                    "unknown",
+                    "That term is not there any more.",
+                ));
+            }
+            Rule::DateField { field, .. } if !is_date(field) => {
+                errors.push(FieldError::new(
+                    format!("filters.rules[{i}]"),
+                    "unknown",
+                    match &l.content_type {
+                        Some(_) => format!("{field} is not a date field of this content type."),
+                        None => "Choose a content type to use a rule on one of its date fields."
+                            .to_owned(),
+                    },
+                ));
+            }
+            _ => {}
         }
     }
     Problem::from_errors(errors)
@@ -690,10 +804,44 @@ async fn push_where(
                     .push_bind(*date)
                     .push("::date");
             }
+            Rule::DateField { field, when } => {
+                // The day the field names, on the site's clock, against today on that clock.
+                // A missing value matches neither way.
+                q.push(" AND EXISTS (SELECT 1 FROM content_revision r JOIN site s ON s.id = i.site_id WHERE r.id = ")
+                    .push(revision(status))
+                    .push(" AND ");
+                let v = "(r.field_values ->> ";
+                q.push(format!("{DAY_OF_START}{v}"))
+                    .push_bind(field.clone());
+                q.push(format!("){DAY_OF_MID}{v}")).push_bind(field.clone());
+                q.push(format!("){DAY_OF_MID2}{v}"))
+                    .push_bind(field.clone());
+                q.push(format!("){DAY_OF_END}"));
+                q.push(match when {
+                    Relative::TodayOrLater => " >= ",
+                    Relative::BeforeToday => " < ",
+                });
+                q.push("to_char(now() AT TIME ZONE s.time_zone, 'YYYY-MM-DD'))");
+            }
         }
     }
     Ok(())
 }
+
+/// The revision a listing reads fields from.
+fn revision(status: Status) -> &'static str {
+    match status {
+        Status::Published => "i.published_revision_id",
+        Status::Any => "coalesce(i.published_revision_id, i.latest_revision_id)",
+    }
+}
+
+// `CASE WHEN v ~ 'T' THEN local day of the timestamp ELSE the first ten characters END`, with v
+// put in three times (a date field holds `YYYY-MM-DD`, or an RFC 3339 timestamp with a time).
+const DAY_OF_START: &str = "(CASE WHEN ";
+const DAY_OF_MID: &str = " ~ '^\\d{4}-\\d{2}-\\d{2}T' THEN to_char(";
+const DAY_OF_MID2: &str = "::timestamptz AT TIME ZONE s.time_zone, 'YYYY-MM-DD') ELSE left(";
+const DAY_OF_END: &str = ", 10) END)";
 
 /// How many items the listing holds now, counting no further than `cap` (S11 shows "1,000+").
 pub async fn count_upto(
@@ -791,12 +939,21 @@ pub async fn run(
     } else {
         ""
     };
-    let order = match l.sort.as_str() {
-        "oldest" => format!(" ORDER BY i.published_at ASC{nulls}, i.id"),
-        "title" => " ORDER BY i.title, i.id".to_owned(),
-        "title_desc" => " ORDER BY i.title DESC, i.id".to_owned(),
-        "updated" => " ORDER BY i.updated_at DESC, i.id".to_owned(),
-        _ => format!(" ORDER BY i.published_at DESC{nulls}, i.id"),
+    let order = match field_sort(&l.sort) {
+        // The raw value sorts right: ISO dates and timestamps order as text. Items without a
+        // value go last either way.
+        Some((name, desc)) => format!(
+            " ORDER BY (SELECT r.field_values ->> '{name}' FROM content_revision r WHERE r.id = {}) {} NULLS LAST, i.id",
+            revision(status),
+            if desc { "DESC" } else { "ASC" }
+        ),
+        None => match l.sort.as_str() {
+            "oldest" => format!(" ORDER BY i.published_at ASC{nulls}, i.id"),
+            "title" => " ORDER BY i.title, i.id".to_owned(),
+            "title_desc" => " ORDER BY i.title DESC, i.id".to_owned(),
+            "updated" => " ORDER BY i.updated_at DESC, i.id".to_owned(),
+            _ => format!(" ORDER BY i.published_at DESC{nulls}, i.id"),
+        },
     };
     let mut q = QueryBuilder::new("SELECT i.id");
     push_where(conn, &mut q, site, l, status).await?;
@@ -814,10 +971,7 @@ pub async fn run(
            JOIN site s ON s.id = i.site_id
            JOIN content_revision r ON r.id = {}
           WHERE i.id = ANY ($1){order}",
-        match status {
-            Status::Published => "i.published_revision_id",
-            Status::Any => "coalesce(i.published_revision_id, i.latest_revision_id)",
-        }
+        revision(status)
     );
     let rows: Vec<ItemRow> =
         timing::db(sqlx::query_as(&sql).bind(&ids).fetch_all(&mut *conn)).await?;
@@ -1095,10 +1249,36 @@ pub fn keys(l: &Listing, deps: &mut BTreeSet<String>) {
         None => "listing:*".into(),
     });
     for r in &l.filters.rules {
-        if let Rule::Term { term } = r {
-            deps.insert(format!("term:{term}"));
+        match r {
+            Rule::Term { term } => {
+                deps.insert(format!("term:{term}"));
+            }
+            Rule::DateField { .. } => {
+                deps.insert(DAY_KEY.to_owned());
+            }
+            _ => {}
         }
     }
+}
+
+/// Rebuilds the pages showing a listing that compares a date with today. Runs at the site's
+/// midnight ([`crate::checks::TASKS`]).
+pub fn handlers(h: crate::jobs::Handlers) -> crate::jobs::Handlers {
+    h.on(NEW_DAY_JOB, |db, _| {
+        Box::pin(async move {
+            new_day(&db).await?;
+            Ok(())
+        })
+    })
+}
+
+/// [`NEW_DAY_JOB`]: drops the stored pages that compare a date with today. Returns how many.
+pub async fn new_day(db: &sqlx::PgPool) -> anyhow::Result<usize> {
+    let mut c = db.acquire().await?;
+    let purge = render::invalidate(&mut c, None, &[DAY_KEY.to_owned()]).await?;
+    let n = purge.0.len();
+    purge.send();
+    Ok(n)
 }
 
 /// A listing as visitors see it: a list of the first `per_page` live items. `heading` is the

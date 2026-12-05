@@ -291,6 +291,14 @@ fn is_file_path(p: &str) -> bool {
     (p.contains("/sites/") && p.contains("/files/")) || p.starts_with("/system/files/")
 }
 
+/// The checker's message up to its first full stop (its advice is the kind's next step).
+fn first_sentence(s: &str) -> String {
+    match s.find(". ") {
+        Some(i) => s[..=i].to_string(),
+        None => s.to_string(),
+    }
+}
+
 fn capitalise(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -1112,7 +1120,7 @@ impl Ctx<'_> {
         }
         if no_email > 0 {
             self.problem(
-                "warning",
+                "unmappable",
                 "People",
                 format!(
                     "{no_email} Drupal {} no email address Baseline can read, so {} {} added. \
@@ -1123,7 +1131,11 @@ impl Ctx<'_> {
                         "accounts have"
                     },
                     if no_email == 1 { "it" } else { "they" },
-                    if self.dry { "will not be" } else { "were not" }
+                    match (self.dry, no_email == 1) {
+                        (true, _) => "will not be",
+                        (false, true) => "was not",
+                        (false, false) => "were not",
+                    }
                 ),
                 "",
             );
@@ -1452,7 +1464,11 @@ impl Ctx<'_> {
                     self.problem(
                         "warning",
                         format!("Image {filename}"),
-                        format!("Its Drupal alt text “{}” was not used: {why}", alt.trim()),
+                        format!(
+                            "Its Drupal alt text “{}” was not used: {}",
+                            alt.trim(),
+                            first_sentence(&why)
+                        ),
                         url.as_str(),
                     );
                     self.here = before;
@@ -1681,7 +1697,13 @@ impl Ctx<'_> {
                 p.strip_prefix("/taxonomy/term/")
                     .and_then(|tid| self.maps.term_names.get(tid.trim_end_matches('/')))
                     .map(|n| format!("the {n} term page"))
-                    .unwrap_or_else(|| p.clone())
+                    .unwrap_or_else(|| {
+                        if p.starts_with("/taxonomy/term/") {
+                            "a Drupal term page".into()
+                        } else {
+                            p.clone()
+                        }
+                    })
             })
             .collect();
         let more = list.len().saturating_sub(5);

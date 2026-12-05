@@ -23,7 +23,7 @@
       </div>
       <div class="sb-edit-actions">
         {% call ui::sbtn("Save", icon = "check") %}
-        {% call ui::link("Cancel", base) %}
+        <a class="btn btn-s btn-outline" href="{{ base }}"><span class="btn-label">Cancel</span></a>
       </div>
     </form>
   </li>
@@ -42,8 +42,8 @@
       </div>
       <div class="sb-edit-actions">
         {% call ui::sbtn("Save", icon = "check") %}
-        {% call ui::link("Cancel", base ~ "#t-" ~ r.id) %}
-        <a class="link" style="color:var(--color-red)" href="{{ r.delete_href }}">Delete<span class="sr-only"> {{ r.name }}</span></a>
+        <a class="btn btn-s btn-outline" href="{{ base }}#t-{{ r.id }}"><span class="btn-label">Cancel</span></a>
+        <a class="btn btn-s btn-outline btn-danger" href="{{ r.delete_href }}">{{ baseline_ui::icon_stroke("trash-2", 18, "2.4") }}<span class="btn-label">Delete<span class="sr-only"> {{ r.name }}</span></span></a>
       </div>
     </form>
   </li>

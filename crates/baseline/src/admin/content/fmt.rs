@@ -31,13 +31,14 @@ impl Names {
         ))
     }
 
-    /// The name, or "Someone" for a principal that no longer exists.
+    /// The name, or "A removed person" for a principal whose account is gone (as the audit
+    /// log says it).
     pub fn name(&self, id: Uuid) -> String {
         self.0
             .get(&id)
             .map(|(n, _)| n.clone())
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "Someone".into())
+            .unwrap_or_else(|| "A removed person".into())
     }
 
     /// Whether the id is an agent (drawn with the bot icon).

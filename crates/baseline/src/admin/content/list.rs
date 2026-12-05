@@ -208,6 +208,9 @@ pub struct Notice {
 struct ListPage {
     shell: Shell,
     chips: Vec<Chip>,
+    /// "Imported Dec 5" while the import filter is on; empty otherwise.
+    imported_label: String,
+    imported_clear: String,
     filters: Vec<Filter>,
     rows: Vec<Row>,
     /// Hidden inputs that keep the filters and position in the bulk form.
@@ -327,15 +330,11 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         ));
     }
 
-    // Pages from a Drupal import, with a chip that clears it.
-    if let Ok(day) = chrono::NaiveDate::parse_from_str(&p.imported, "%Y-%m-%d") {
-        chips.push(Chip::new(
-            &format!("Imported {}, show all", day.format("%b %-d")),
-            "",
-            &href(&p.filters_with("imported", "")),
-            true,
-        ));
-    }
+    // Pages from a Drupal import: a removable chip, at every width.
+    let imported_label = chrono::NaiveDate::parse_from_str(&p.imported, "%Y-%m-%d")
+        .map(|day| format!("Imported {}", day.format("%b %-d")))
+        .unwrap_or_default();
+    let imported_clear = href(&p.filters_with("imported", ""));
     let mut type_opts = vec![FilterOption {
         label: "Any type".into(),
         href: href(&p.filters_with("type", "")),
@@ -523,6 +522,8 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
     render_page(&ListPage {
         shell: shell(site, &me, Section::Content, "All content"),
         chips,
+        imported_label,
+        imported_clear,
         filters,
         rows,
         keep,

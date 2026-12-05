@@ -12,7 +12,8 @@
 <div class="sb-cols">
 <section class="sb-main" aria-labelledby="links-h">
   <div>
-    <h2 class="sb-h2" id="links-h">{{ title }} <small>{{ lead }}</small></h2>
+    <h2 class="sr-only" id="links-h">Links</h2>
+    <p class="sb-lead sb-count-line">{{ lead }}</p>
     <p class="sb-lead">Edit a link to rename it, point it somewhere else, move it or put it under another link. Menus go one level deep.</p>
   </div>
   {%- if rows.is_empty() %}
@@ -34,7 +35,7 @@
         </div>
         <div class="sb-edit-actions">
           {% call ui::sbtn("Save", icon = "check") %}
-          {% call ui::link("Cancel", base ~ "#l-" ~ r.id) %}
+          <a class="btn btn-s btn-outline" href="{{ base }}#l-{{ r.id }}"><span class="btn-label">Cancel</span></a>
         </div>
       </form>
     </li>
@@ -83,9 +84,9 @@
   {% call ui::panel_close() %}
   </form>
   {% call ui::panel_open("How it looks") %}
-    <div class="sb-preview" role="img" aria-label="The site header with {{ title }}: {% for p in preview %}{{ p }}{% if !loop.last %}, {% endif %}{% endfor %}">
-      <b>{{ site_name }}</b>
-      <ul>{% for p in preview %}<li>{{ p }}</li>{% endfor %}</ul>
+    {#- The public theme is raw HTML: visitors get a plain nested list, so show that. #}
+    <div class="sb-raw" aria-label="{{ title }} as visitors get it" role="group">
+      <ul>{% for (top, kids) in preview %}<li><span class="sb-raw-a">{{ top }}</span>{% if !kids.is_empty() %}<ul>{% for k in kids %}<li><span class="sb-raw-a">{{ k }}</span></li>{% endfor %}</ul>{% endif %}</li>{% endfor %}</ul>
     </div>
     {%- if !preview_note.is_empty() %}<p class="help">{{ preview_note }}</p>{% endif %}
   {% call ui::panel_close() %}

@@ -65,7 +65,7 @@
           <select class="sel" id="position-{{ r.id }}" name="position" form="edit-{{ r.id }}" style="max-width:120px">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
         <div class="sb-edit-actions">
           <button class="btn btn-s btn-outline" type="submit" form="edit-{{ r.id }}">{{ baseline_ui::icon_stroke("check", 18, "2.4") }}<span class="btn-label">Save</span></button>
-          {% call ui::link("Cancel", here ~ "#b-" ~ r.id) %}
+          <a class="btn btn-s btn-outline" href="{{ here }}#b-{{ r.id }}"><span class="btn-label">Cancel</span></a>
         </div>
       </div>
     </li>
@@ -103,7 +103,7 @@
     {%- endif %}
     <div class="sb-edit-actions">
       {% call ui::sbtn("Add", icon = "plus") %}
-      {% call ui::link("Cancel", here ~ "#region") %}
+      <a class="btn btn-s btn-outline" href="{{ here }}#region"><span class="btn-label">Cancel</span></a>
     </div>
   </form>
   {%- else %}

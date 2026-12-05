@@ -1,7 +1,7 @@
 //! Listing operations (`super::api`), for agents. All need `structure.change`.
 use crate::auth::permissions::STRUCTURE_CHANGE as STRUCTURE;
 use crate::manifest::Method;
-use crate::mcp::registry::{Effect, Op, array, integer, obj, object, one_of, string};
+use crate::mcp::registry::{Effect, Op, array, integer, obj, object, string};
 use serde_json::{Value, json};
 
 fn definition() -> Value {
@@ -12,10 +12,16 @@ fn definition() -> Value {
         "filters": object(
             "{\"status\": \"published\" | \"any\", \"rules\": [{\"kind\": \"term\", \"term\": uuid}, \
              {\"kind\": \"author\", \"author\": uuid}, {\"kind\": \"published_after\", \"date\": \"YYYY-MM-DD\"}, \
-             {\"kind\": \"published_before\", \"date\": \"YYYY-MM-DD\"}]}. Every rule must hold; a term \
-             rule includes the terms under it."
+             {\"kind\": \"published_before\", \"date\": \"YYYY-MM-DD\"}, \
+             {\"kind\": \"date_field\", \"field\": \"<date field of the content type>\", \
+             \"when\": \"today_or_later\" | \"before_today\"}]}. Every rule must hold; a term rule \
+             includes the terms under it; a date_field rule needs content_type and compares the \
+             field's day with today on the site's clock (upcoming meetings: today_or_later)."
         ),
-        "sort": one_of("Order", &["newest", "oldest", "title", "title_desc", "updated"]),
+        "sort": string(
+            "Order: newest, oldest, title, title_desc, updated, or f:<date field> (soonest first) \
+             and f:<date field>:desc (latest first) for a date field of the content type",
+        ),
         "per_page": integer("How many per page, 1 to 100"),
         "fields": array(
             "Fields to show, in order: title, published, summary, type, author, updated, or f:<field name>",
