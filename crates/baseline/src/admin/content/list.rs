@@ -260,7 +260,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         .map(|r| Row {
             id: r.id.to_string(),
             sel: format!("sel-{}", r.id),
-            href: format!("/admin/content/{}", r.id),
+            href: format!("/admin/content/{}/edit", r.id),
             title: if r.title.trim().is_empty() {
                 "Untitled".into()
             } else {
