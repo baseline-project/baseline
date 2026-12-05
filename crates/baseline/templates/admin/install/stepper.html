@@ -1,0 +1,6 @@
+{#- The install stepper. Needs `step` (1 to 3). -#}
+<ol class="stepper" aria-label="Install steps">
+  <li class="{% if step >= 1 %}done{% endif %}"{% if step == 1 %} aria-current="step"{% endif %}><span class="k">Step 1</span><span class="v">Site and first admin</span></li>
+  <li class="{% if step >= 2 %}done{% endif %}"{% if step == 2 %} aria-current="step"{% endif %}><span class="k">Step 2</span><span class="v">Database and checks</span></li>
+  <li class="{% if step >= 3 %}done{% endif %}"{% if step == 3 %} aria-current="step"{% endif %}><span class="k">Step 3</span><span class="v">Starting point</span></li>
+</ol>

@@ -1,0 +1,34 @@
+{#- G06 Install, step 2: database and checks, with plain-language fixes. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Install Baseline: database and checks{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col">
+  {% call ui::header("Install Baseline", "database") %}
+  {% include "admin/install/stepper.html" %}
+  <div class="db-grid">
+    <div class="fld"><label class="lbl" for="db-host"><span class="lbl-text">Host</span></label><input class="inp inp-mono" id="db-host" value="{{ db.host }}" readonly aria-describedby="db-help"></div>
+    <div class="fld"><label class="lbl" for="db-port"><span class="lbl-text">Port</span></label><input class="inp inp-mono" id="db-port" value="{{ db.port }}" readonly aria-describedby="db-help"></div>
+    <div class="fld"><label class="lbl" for="db-name"><span class="lbl-text">Database name</span></label><input class="inp inp-mono" id="db-name" value="{{ db.name }}" readonly aria-describedby="db-help"></div>
+    <div class="fld"><label class="lbl" for="db-user"><span class="lbl-text">User</span></label><input class="inp inp-mono" id="db-user" value="{{ db.user }}" readonly aria-describedby="db-help"></div>
+    <div class="fld full"><label class="lbl" for="db-password"><span class="lbl-text">Password</span></label><input class="inp inp-mono" id="db-password" type="password" value="{% if db.has_password %}not-shown-here{% endif %}" readonly aria-describedby="db-help"></div>
+    <p class="au-muted full" id="db-help">Baseline reads these from DATABASE_URL when it starts. To use another database, change DATABASE_URL and restart.</p>
+  </div>
+  <section class="au-stack" aria-labelledby="checks-title">
+    <h2 class="au-panel-title" id="checks-title">Checks</h2>
+    <ul class="checks">
+      {%- for c in checks %}
+      <li><span class="mark {{ baseline_ui::mark_class(c.kind) }}" aria-hidden="true"></span><span class="c-text"><span class="sr-only">{% if c.kind == "passed" %}Passed: {% else if c.kind == "warning" %}Warning: {% else %}Failed: {% endif %}</span>{{ c.text }}</span>{% if !c.fix.is_empty() %}<span class="c-fix">{{ c.fix }}</span>{% endif %}</li>
+      {%- endfor %}
+    </ul>
+  </section>
+  {%- if blocked %}
+  <p class="au-err" role="alert"><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span>Fix the failed checks, then reload this page.</span></p>
+  {%- endif %}
+  <form class="au-row" method="post" action="/install/checks">
+    {% call ui::btn("Back", href = "/install", variant = "outline") %}
+    {% call ui::btn("Continue", icon = "arrow-right") %}
+  </form>
+</div>
+{% endblock %}

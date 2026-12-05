@@ -3,12 +3,15 @@
 //! Module ownership (one owner per module, so parallel work doesn't collide):
 //! - `config`, `db`: core
 //! - `timing`, `manifest`, `routes::health`: performance (Server-Timing, route manifest)
-//! - `routes::install`, `routes::problem`: install and problem pages (G05–G08)
+//! - `admin::account`, `admin::install`, `admin::sso`: sign-in, install, problem pages, My account
+//!   and single sign-on screens (G01–G08, H04, T12, P12); `admin::gate` is shared by every admin module
 //! - `auth` and `routes::auth`: sign-in (passkey, password + TOTP, OIDC), sessions, invitations
 //!
 //! Migrations live in `migrations/` and use number ranges per area:
-//! 0001–0099 core and install, 0100–0199 auth and people, 0200–0299 content.
+//! 0001–0099 core and install, 0100–0199 auth and people, 0200–0299 content,
+//! 0340–0359 the account screens.
 
+pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod content;

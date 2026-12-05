@@ -1,0 +1,49 @@
+{#- G02 Secure your account: a passkey or an authenticator app. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Secure your account{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col" data-passkey-scope>
+  {% call ui::header("Secure your account", "shield-check") %}
+  <p class="au-lead">{% if !first_name.is_empty() %}{{ first_name }}, add{% else %}Add{% endif %} a second step so only you can sign in.</p>
+  {% include "admin/account/error.html" %}
+  <form class="au-form" method="post" action="{{ action }}">
+    <fieldset class="choices">
+      <legend class="sr-only">How will you confirm it is you?</legend>
+      {%- if account %}
+      <label class="choice" for="m-passkey"><input class="radio" type="radio" id="m-passkey" name="method" value="passkey" checked aria-describedby="m-passkey-help">{{ baseline_ui::icon_stroke("fingerprint", 24, "2") }}<span class="choice-text"><span class="choice-title">Passkey (recommended)</span><span class="choice-help" id="m-passkey-help">Use your fingerprint, face or device PIN. Fastest, and cannot be phished.</span></span></label>
+      {%- endif %}
+      <label class="choice" for="m-totp"><input class="radio" type="radio" id="m-totp" name="method" value="totp"{% if !account %} checked{% endif %} aria-describedby="m-totp-help">{{ baseline_ui::icon_stroke("smartphone", 24, "2") }}<span class="choice-text"><span class="choice-title">Authenticator app</span><span class="choice-help" id="m-totp-help">Use a six-digit code from an app such as Aegis or 1Password.</span></span></label>
+    </fieldset>
+    {%- if !account %}
+    <p class="au-muted">You signed in with a password, so Baseline asks for a code from an app every time. Once you are in, you can add a passkey from My account.</p>
+    {%- endif %}
+    {%- if account %}
+    <div class="for-choice for-passkey au-stack" style="gap:24px">
+      <ol class="steps">
+        <li><span class="n">1</span><span class="t"><strong>Choose Add a passkey</strong><span class="h">Your browser asks to use this device.</span></span></li>
+        <li><span class="n">2</span><span class="t"><strong>Confirm it is you</strong><span class="h">Use your fingerprint, face or device PIN.</span></span></li>
+        <li><span class="n">3</span><span class="t"><strong>Name the passkey</strong><span class="h">For example, "Office laptop". You can add more later.</span></span></li>
+      </ol>
+      {% call ui::fld_inp("passkey_name", "Passkey name", placeholder = "Office laptop", autocomplete = "off") %}
+      <p class="au-err" role="alert" data-passkey-error hidden><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span data-msg></span></p>
+      <button class="btn btn-block" type="button" data-passkey-add data-needs-passkeys data-done="/admin/account?done=passkey" hidden>{{ baseline_ui::icon_stroke("key-round", 18, "2.4") }}<span class="btn-label">Add a passkey</span></button>
+      <p class="au-note" data-no-passkeys>{{ baseline_ui::icon_stroke("info", 22, "2.2") }}<span>Passkeys need JavaScript, and a browser that supports them. Turn JavaScript on, or choose Authenticator app.</span></p>
+    </div>
+    {%- endif %}
+    <div class="for-choice for-totp au-stack" style="gap:24px">
+      <ol class="steps">
+        <li><span class="n">1</span><span class="t"><strong>Open your authenticator app</strong><span class="h">Aegis, 1Password, Google Authenticator or any app that shows 6-digit codes.</span></span></li>
+        <li><span class="n">2</span><span class="t"><strong>Scan the code Baseline shows</strong><span class="h">Or type the key under it.</span></span></li>
+        <li><span class="n">3</span><span class="t"><strong>Enter the code from the app</strong><span class="h">Then keep your recovery codes somewhere safe.</span></span></li>
+      </ol>
+      {% if has_totp %}{% call ui::btn("Replace your authenticator app", icon = "smartphone", extra = "btn-block") %}{% else %}{% call ui::btn("Set up the app", icon = "smartphone", extra = "btn-block") %}{% endif %}
+    </div>
+  </form>
+  {%- if account %}
+  <a class="au-link" href="/admin/account">Set up later</a>
+  {%- endif %}
+</div>
+{% include "admin/account/js.html" %}
+{% endblock %}

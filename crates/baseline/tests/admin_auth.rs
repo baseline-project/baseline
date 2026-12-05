@@ -1,0 +1,572 @@
+//! The sign-in, install, account and SSO screens as a browser without script
+//! uses them: HTML form posts through the real router, against a throwaway
+//! database per test (`#[sqlx::test]`). The browser version (WebAuthn, the
+//! mock provider, axe) is `tests/browser/auth_e2e.mjs`.
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderMap, Method, Request, StatusCode, header},
+};
+use baseline::{
+    AppState, Config,
+    auth::{AuthConfig, AuthState, ConsoleMailer, dev, totp},
+};
+use serde_json::json;
+use sqlx::PgPool;
+use std::{collections::HashMap, sync::Arc};
+use tower::ServiceExt;
+
+const ORIGIN: &str = "http://localhost:8090";
+
+fn router(db: PgPool) -> Router {
+    let mut cfg = AuthConfig::new(ORIGIN).unwrap();
+    cfg.argon2 = argon2::Params::new(8, 1, 1, None).unwrap();
+    cfg.secret_key = Some([7u8; 32]);
+    let state = AppState {
+        db,
+        config: Arc::new(Config {
+            bind: "127.0.0.1:0".into(),
+            database_url: "postgres://baseline:secret@db.internal:5432/site".into(),
+            origin: ORIGIN.into(),
+        }),
+        auth: AuthState::new(cfg, Arc::new(ConsoleMailer::default())).unwrap(),
+    };
+    baseline::routes::router(state)
+}
+
+/// A cookie jar and a router: just enough browser.
+struct Browser {
+    app: Router,
+    jar: HashMap<String, String>,
+}
+
+struct Page {
+    status: StatusCode,
+    headers: HeaderMap,
+    html: String,
+}
+
+impl Page {
+    fn location(&self) -> &str {
+        self.headers
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    }
+}
+
+fn enc(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+impl Browser {
+    fn new(db: PgPool) -> Self {
+        Browser {
+            app: router(db),
+            jar: HashMap::new(),
+        }
+    }
+
+    async fn send(
+        &mut self,
+        method: Method,
+        path: &str,
+        form: &[(&str, &str)],
+        origin: Option<&str>,
+    ) -> Page {
+        let mut req = Request::builder().method(method.clone()).uri(path);
+        if !self.jar.is_empty() {
+            let c: Vec<String> = self.jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            req = req.header(header::COOKIE, c.join("; "));
+        }
+        if let Some(o) = origin {
+            req = req.header(header::ORIGIN, o);
+        }
+        let body = if method == Method::POST {
+            req = req.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            let b: Vec<String> = form
+                .iter()
+                .map(|(k, v)| format!("{k}={}", enc(v)))
+                .collect();
+            Body::from(b.join("&"))
+        } else {
+            Body::empty()
+        };
+        let res = self
+            .app
+            .clone()
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap();
+        for v in res.headers().get_all(header::SET_COOKIE) {
+            let kv = v.to_str().unwrap().split(';').next().unwrap();
+            let (k, val) = kv.split_once('=').unwrap();
+            if val.is_empty() {
+                self.jar.remove(k);
+            } else {
+                self.jar.insert(k.to_string(), val.to_string());
+            }
+        }
+        let status = res.status();
+        let headers = res.headers().clone();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        Page {
+            status,
+            headers,
+            html: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
+
+    async fn get(&mut self, path: &str) -> Page {
+        self.send(Method::GET, path, &[], None).await
+    }
+
+    async fn post(&mut self, path: &str, form: &[(&str, &str)]) -> Page {
+        self.send(Method::POST, path, form, Some(ORIGIN)).await
+    }
+}
+
+fn between<'a>(html: &'a str, start: &str, end: &str) -> &'a str {
+    let at = html.find(start).expect(start) + start.len();
+    &html[at..at + html[at..].find(end).unwrap()]
+}
+
+fn base32_decode(s: &str) -> Vec<u8> {
+    let (mut buf, mut bits, mut out) = (0u32, 0u32, Vec::new());
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace()) {
+        let v = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+            .iter()
+            .position(|x| *x == c)
+            .unwrap() as u32;
+        buf = (buf << 5) | v;
+        bits += 5;
+        if bits >= 8 {
+            out.push((buf >> (bits - 8)) as u8);
+            bits -= 8;
+        }
+    }
+    out
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// G05 → G06 → G07 → G04 (password) → G02 (app) → recovery codes → signed in,
+/// then the installer is locked; then sign out and back in with password + TOTP.
+#[sqlx::test(migrations = "./migrations")]
+async fn install_then_password_and_totp_without_script(db: PgPool) {
+    let mut b = Browser::new(db.clone());
+    let p = b.get("/install").await;
+    assert_eq!(p.status, StatusCode::OK);
+    assert!(p.html.contains("Site and first admin"));
+
+    let p = b
+        .post(
+            "/install",
+            &[
+                ("site_name", "Port Alder"),
+                ("site_address", "https://portalder.gov/"),
+                ("name", "Dana Okafor"),
+                ("email", "dana@portalder.gov"),
+            ],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::SEE_OTHER, "{}", p.html);
+    assert_eq!(p.location(), "/install/checks");
+
+    // Another browser cannot continue this install.
+    let mut other = Browser::new(db.clone());
+    assert!(
+        other
+            .get("/install")
+            .await
+            .html
+            .contains("Someone is installing Baseline")
+    );
+
+    let p = b.get("/install/checks").await;
+    assert_eq!(p.status, StatusCode::OK);
+    assert!(p.html.contains("db.internal"), "shows DATABASE_URL's host");
+    assert!(
+        !p.html.contains("secret"),
+        "never shows the database password"
+    );
+    assert!(p.html.contains("Database tables are up to date"));
+
+    let p = b.post("/install/start", &[("start", "starter")]).await;
+    assert_eq!(p.status, StatusCode::SEE_OTHER, "{}", p.html);
+    let invite = p.location().to_string();
+    assert!(invite.starts_with("/invite/"));
+    let pages: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM content_item WHERE status = 'published'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(pages, 4, "starter pages are published");
+    let site: String = sqlx::query_scalar("SELECT origin FROM site")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(site, "https://portalder.gov");
+
+    let p = b.get(&invite).await;
+    assert!(p.html.contains("Join Port Alder"));
+    let p = b
+        .post(
+            &invite,
+            &[
+                ("name", "Dana Okafor"),
+                ("method", "password"),
+                ("password", "short"),
+            ],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::BAD_REQUEST);
+    assert!(p.html.contains("at least 12 characters"));
+    let p = b
+        .post(
+            &invite,
+            &[
+                ("name", "Dana Okafor"),
+                ("method", "password"),
+                ("password", "correct horse battery"),
+            ],
+        )
+        .await;
+    assert_eq!(p.location(), "/sign-in/set-up");
+
+    let p = b.get("/sign-in/set-up").await;
+    assert!(p.html.contains("Secure your account"));
+    let p = b.post("/sign-in/set-up/app", &[]).await;
+    assert_eq!(p.location(), "/sign-in/set-up/app");
+    let p = b.get("/sign-in/set-up/app").await;
+    assert!(p.html.contains("<svg"), "QR code drawn server-side");
+    let secret = base32_decode(between(
+        &p.html,
+        "<p class=\"secret\" aria-labelledby=\"secret-label\">",
+        "</p>",
+    ));
+    let p = b
+        .post("/sign-in/set-up/app/confirm", &[("code", "000000")])
+        .await;
+    assert_eq!(p.status, StatusCode::BAD_REQUEST);
+    let p = b
+        .post(
+            "/sign-in/set-up/app/confirm",
+            &[("code", &totp::code_at(&secret, now()))],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::OK);
+    assert_eq!(p.html.matches("<li>").count(), 10, "ten recovery codes");
+    let recovery = between(&p.html, "<li>", "</li>").to_string();
+
+    let p = b.get("/admin/account").await;
+    assert_eq!(p.status, StatusCode::OK, "signed in: {}", p.location());
+    assert!(p.html.contains("Authenticator app"));
+    assert!(
+        b.get("/install")
+            .await
+            .html
+            .contains("Baseline is installed")
+    );
+
+    // Preferences, then sign out.
+    let p = b
+        .post(
+            "/admin/account/preferences",
+            &[("theme", "dark"), ("email_review", "on")],
+        )
+        .await;
+    assert_eq!(p.location(), "/admin/account?done=prefs");
+    let (theme, mention): (String, bool) =
+        sqlx::query_as("SELECT theme, email_mention FROM account_preference")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!((theme.as_str(), mention), ("dark", false));
+    let p = b.post("/sign-out", &[]).await;
+    assert_eq!(p.location(), "/sign-in?signed_out=1");
+    assert_eq!(
+        b.get("/admin/account").await.location(),
+        "/sign-in?next=%2Fadmin%2Faccount"
+    );
+
+    // Sign in: email first, then password, then a recovery code (the app's step is burned).
+    let p = b
+        .post(
+            "/sign-in",
+            &[("email", "Dana@Portalder.gov"), ("next", "/admin/account")],
+        )
+        .await;
+    assert_eq!(
+        p.location(),
+        "/sign-in/local?email=dana%40portalder.gov&next=%2Fadmin%2Faccount"
+    );
+    let p = b
+        .post(
+            "/sign-in/local",
+            &[
+                ("email", "dana@portalder.gov"),
+                ("password", "wrong password!"),
+                ("next", "/admin/account"),
+            ],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::UNAUTHORIZED);
+    assert!(p.html.contains("do not match"));
+    let p = b
+        .post(
+            "/sign-in/local",
+            &[
+                ("email", "dana@portalder.gov"),
+                ("password", "correct horse battery"),
+                ("next", "/admin/account"),
+            ],
+        )
+        .await;
+    assert_eq!(p.location(), "/sign-in/second-step?next=%2Fadmin%2Faccount");
+    let p = b
+        .post(
+            "/sign-in/second-step",
+            &[("code", "123456"), ("next", "/admin/account")],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::UNAUTHORIZED);
+    let p = b
+        .post(
+            "/sign-in/second-step",
+            &[("recovery_code", &recovery), ("next", "/admin/account")],
+        )
+        .await;
+    assert_eq!(p.location(), "/admin/account");
+    assert_eq!(b.get("/admin/account").await.status, StatusCode::OK);
+}
+
+/// `next` only ever leads to a path on this site, and cross-site form posts are refused.
+#[sqlx::test(migrations = "./migrations")]
+async fn next_and_origin_are_checked(db: PgPool) {
+    let mut b = Browser::new(db);
+    let p = b
+        .post(
+            "/sign-in",
+            &[("email", "a@example.org"), ("next", "//evil.example/x")],
+        )
+        .await;
+    assert_eq!(p.location(), "/sign-in/local?email=a%40example.org");
+    let p = b.get("/sign-in?next=https://evil.example/").await;
+    assert!(!p.html.contains("evil.example"));
+    let p = b
+        .send(
+            Method::POST,
+            "/sign-in",
+            &[("email", "a@example.org")],
+            Some("https://evil.example"),
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::FORBIDDEN);
+    // A signed-out admin page sends you to sign in and back.
+    assert_eq!(
+        b.get("/admin/settings/single-sign-on?new=1")
+            .await
+            .location(),
+        "/sign-in?next=%2Fadmin%2Fsettings%2Fsingle-sign-on%3Fnew%3D1"
+    );
+    // Unknown admin pages: sign in first, then 404.
+    assert_eq!(b.get("/admin/nope").await.status, StatusCode::SEE_OTHER);
+}
+
+/// T12 and P12 with an administrator, and the 403 page for someone without settings access.
+#[sqlx::test(migrations = "./migrations")]
+async fn single_sign_on_screens(db: PgPool) {
+    let mut b = Browser::new(db.clone());
+    let id = dev::ensure_loadtest_admin(&db).await.unwrap();
+    let cookie = dev::mint_session_cookie(&db, &AuthConfig::new(ORIGIN).unwrap(), id)
+        .await
+        .unwrap();
+    let (k, v) = cookie.split_once('=').unwrap();
+    b.jar.insert(k.into(), v.into());
+
+    let p = b
+        .post(
+            "/admin/settings/single-sign-on",
+            &[
+                ("name", "Town staff accounts"),
+                ("issuer_url", "https://login.example.org/v2.0"),
+                ("client_id", "3f9a2c1e"),
+                ("client_secret", "s3cret-4f2a"),
+                ("email_domains", "portalder.gov, portalderschools.org"),
+                ("sso_only", "on"),
+            ],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::SEE_OTHER, "{}", p.html);
+    let edit = p.location().to_string();
+    let p = b.get(&edit).await;
+    assert!(p.html.contains("Editing: Town staff accounts"));
+    assert!(
+        p.html.contains("ends in 4f2a"),
+        "secret is write-only, with a hint"
+    );
+    assert!(!p.html.contains("s3cret"));
+    assert!(p.html.contains("http://localhost:8090/sso/callback"));
+    let provider: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM oidc_provider WHERE name = 'Town staff accounts'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+
+    // An email on a claimed domain goes straight to the provider.
+    let mut anon = Browser::new(db.clone());
+    let p = anon
+        .post("/sign-in", &[("email", "dana@portalder.gov")])
+        .await;
+    assert!(
+        p.location()
+            .starts_with(&format!("/api/v1/auth/oidc/{provider}/start?login_hint=")),
+        "{}",
+        p.location()
+    );
+    let p = anon.get("/sign-in?email=dana%40portalder.gov").await;
+    assert!(
+        p.html
+            .contains("signs in with <span data-provider>Town staff accounts</span>")
+    );
+
+    // Saving with an empty secret keeps the saved one.
+    let p = b
+        .post(
+            &format!("/admin/settings/single-sign-on/{provider}"),
+            &[
+                ("name", "Town staff"),
+                ("issuer_url", "https://login.example.org/v2.0"),
+                ("client_id", "3f9a2c1e"),
+                ("client_secret", ""),
+                ("email_domains", "portalder.gov"),
+            ],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::SEE_OTHER, "{}", p.html);
+    let (secret, sso_only): (bool, bool) = sqlx::query_as(
+        "SELECT client_secret_enc IS NOT NULL, sso_only FROM oidc_provider WHERE id = $1",
+    )
+    .bind(provider)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(secret && !sso_only);
+
+    // P12: add two rules, move one, save the mapping, check a person.
+    let editor = json!(uuid::Uuid::now_v7()).as_str().unwrap().to_string();
+    sqlx::query("INSERT INTO role (id, slug, name, permissions) VALUES ($1::uuid, 'editor', 'Editor', '{content.edit}')")
+        .bind(&editor)
+        .execute(&db)
+        .await
+        .unwrap();
+    let rules = format!("/admin/people/role-mapping/{provider}/rules");
+    let p = b
+        .post(
+            &format!("{rules}?op=add"),
+            &[
+                ("group", "WEB-Editors"),
+                ("role", &editor),
+                ("departments", "Parks, Public Works"),
+            ],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::SEE_OTHER, "{}", p.html);
+    b.post(
+        &format!("{rules}?op=add"),
+        &[
+            ("group", "WEB-Admins"),
+            ("role", "01938a00-0000-7000-8000-000000000001"),
+            ("departments", ""),
+        ],
+    )
+    .await;
+    b.post(&format!("{rules}?op=up&index=1"), &[]).await;
+    let p = b
+        .post(&format!("{rules}?op=add"), &[("group", "X"), ("role", "")])
+        .await;
+    assert_eq!(p.status, StatusCode::BAD_REQUEST);
+    assert!(p.html.contains("Choose the role"));
+    let p = b
+        .post(
+            &format!("/admin/people/role-mapping/{provider}"),
+            &[("groups_claim", "roles"), ("default_role", &editor)],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::SEE_OTHER);
+    let p = b
+        .get(&format!(
+            "/admin/people/role-mapping?provider={provider}&check=nobody%40portalder.gov"
+        ))
+        .await;
+    assert_eq!(p.status, StatusCode::OK);
+    let first = p.html.find("WEB-Admins").unwrap();
+    assert!(first < p.html.find("WEB-Editors").unwrap(), "moved up");
+    assert!(
+        p.html.contains("Would get 1 role"),
+        "no groups: the default role"
+    );
+    let (claim, stale): (String, bool) =
+        sqlx::query_as("SELECT groups_claim, remove_stale_roles FROM oidc_provider WHERE id = $1")
+            .bind(provider)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!((claim.as_str(), stale), ("roles", false));
+
+    // Someone without settings access gets the 403 page that names who can help.
+    sqlx::query(
+        "UPDATE person SET name = 'Priya Raman', email = 'priya@portalder.gov' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let pid = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'person')")
+        .bind(pid)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO person (id, name, email, status) VALUES ($1, 'Luis', 'luis@example.org', 'active')")
+        .bind(pid)
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut luis = Browser::new(db.clone());
+    let c = dev::mint_session_cookie(&db, &AuthConfig::new(ORIGIN).unwrap(), pid)
+        .await
+        .unwrap();
+    let (k, v) = c.split_once('=').unwrap();
+    luis.jar.insert(k.into(), v.into());
+    let p = luis.get("/admin/settings/single-sign-on").await;
+    assert_eq!(p.status, StatusCode::FORBIDDEN);
+    assert!(p.html.contains("Ask Priya Raman"), "{}", p.html);
+    assert_eq!(luis.get("/admin/nope").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(luis.get("/admin/account").await.status, StatusCode::OK);
+}
+
+/// Reset access: always "sent", and the link sets a password and goes to the second step.
+#[sqlx::test(migrations = "./migrations")]
+async fn reset_access_by_form(db: PgPool) {
+    let mut b = Browser::new(db.clone());
+    let p = b
+        .post(
+            "/reset",
+            &[("what", "device"), ("email", "nobody@example.org")],
+        )
+        .await;
+    assert_eq!(p.location(), "/reset?sent=1&what=device");
+    assert!(b.get(p.location()).await.html.contains("recovery codes"));
+    let p = b.get("/reset/not-a-token").await;
+    assert_eq!(p.status, StatusCode::GONE);
+    assert!(p.html.contains("Ask for a new link"));
+}

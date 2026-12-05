@@ -1,0 +1,30 @@
+{#- G01 Sign in, after Continue for an email with no single sign-on: a passkey, or a password. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Sign in{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col" data-passkey-scope>
+  {% call ui::header("Sign in", "log-in") %}
+  <p class="au-site">{{ site.name }} · {{ site.host }}</p>
+  {%- if !email.is_empty() %}
+  <p class="au-lead">Signing in as <strong>{{ email }}</strong>. <a href="{{ change_href }}">Use another email</a></p>
+  {%- endif %}
+  {% include "admin/account/error.html" %}
+  <p class="au-err" role="alert" data-passkey-error hidden><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span data-msg></span></p>
+  <button class="btn btn-block" type="button" data-passkey-signin data-needs-passkeys data-email="{{ email }}" data-next="{{ next }}" hidden>{{ baseline_ui::icon_stroke("fingerprint", 18, "2.4") }}<span class="btn-label">Continue with a passkey</span></button>
+  <details class="au-more"{% if open_password %} open{% endif %}>
+    <summary class="btn btn-outline btn-block"><span class="btn-label">Use a password instead</span></summary>
+    <form class="au-form" method="post" action="/sign-in/local">
+      {%- if next != crate::admin::gate::DEFAULT_NEXT %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+      {% call ui::fld_inp("email", "Work email", value = email, itype = "email", icon = "mail", autocomplete = "username", required = true) %}
+      {% call ui::fld_inp("password", "Password", itype = "password", autocomplete = "current-password", required = true) %}
+      {% call ui::btn("Sign in", icon = "arrow-right", extra = "btn-block") %}
+      <a class="au-link" href="/reset">Forgot your password? Reset access</a>
+    </form>
+  </details>
+  {% include "admin/account/providers.html" %}
+  <p class="au-foot">A password is always followed by a code from your authenticator app. A passkey needs nothing else.</p>
+</div>
+{% include "admin/account/js.html" %}
+{% endblock %}

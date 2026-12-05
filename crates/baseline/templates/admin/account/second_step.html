@@ -1,0 +1,29 @@
+{#- The second step after a password: a code from the authenticator app, or a recovery code. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Second step{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col">
+  {% call ui::header("Second step", "shield-check") %}
+  <p class="au-site">{{ site.name }} · {{ site.host }}</p>
+  <p class="au-lead">Open your authenticator app and enter the 6-digit code for {{ site.name }}.</p>
+  {% include "admin/account/error.html" %}
+  <form method="post" action="/sign-in/second-step">
+    {%- if next != crate::admin::gate::DEFAULT_NEXT %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <div class="fld">
+      <label class="lbl" for="code"><span class="lbl-text">Code</span></label>
+      <input class="inp inp-code" id="code" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" spellcheck="false">
+    </div>
+    <details class="au-more"{% if recovery %} open{% endif %}>
+      <summary class="link au-link">Lost your phone? Use a recovery code</summary>
+      <div class="fld">
+        <label class="lbl" for="recovery_code"><span class="lbl-text">Recovery code</span><span class="help" id="recovery_code-help">Each code works once. Leave the code above empty.</span></label>
+        <input class="inp inp-mono" id="recovery_code" name="recovery_code" type="text" autocomplete="off" spellcheck="false" aria-describedby="recovery_code-help">
+      </div>
+    </details>
+    {% call ui::btn("Sign in", icon = "arrow-right", extra = "btn-block") %}
+  </form>
+  <a class="au-link" href="/reset">Lost your phone and your recovery codes? Reset access</a>
+</div>
+{% endblock %}
