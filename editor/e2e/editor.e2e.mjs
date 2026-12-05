@@ -84,9 +84,9 @@ const open = async () => {
 };
 const canvas = () => page.frameLocator('#ie-frame');
 const section = (id) => canvas().locator(`[data-section="${id}"]`);
-const state = () => page.locator('#ie-state .ie-state-text').innerText();
+const state = () => page.locator('#ie-state .ie-state-long').innerText();
 const saved = async () => {
-  await page.waitForFunction(() => /saved \d/.test(document.querySelector('#ie-state .ie-state-text')?.textContent || ''), null, { timeout: 8000 });
+  await page.waitForFunction(() => /saved \d/.test(document.querySelector('#ie-state .ie-state-long')?.textContent || ''), null, { timeout: 8000 });
 };
 const sendBlocked = () => page.locator('#ie-send').getAttribute('aria-disabled');
 
@@ -179,7 +179,7 @@ ok(r2.latest_revision.sections.some((s) => s.type === 'steps'), 'the added secti
 
 // 7. Send for review.
 await page.locator('#ie-send').click();
-await page.waitForFunction(() => /In review/.test(document.querySelector('#ie-state .ie-state-text')?.textContent || ''), null, { timeout: 8000 });
+await page.waitForFunction(() => /In review/.test(document.querySelector('#ie-state .ie-state-long')?.textContent || ''), null, { timeout: 8000 });
 ok((await api('GET', `/api/v1/content/${item.id}`)).status === 'in_review', 'sent for review');
 
 // 8. Stale saves are refused with a clear message.
@@ -251,20 +251,20 @@ if (SHOTS) {
   await page.goto(`${BASE}/admin/content/${item.id}/preview`);
   await page.locator('label[for=pv-w-tablet]').click();
   await page.screenshot({ path: `${SHOTS}/C11_1440.png` });
-  const phone = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+  const phone = await browser.newContext({ viewport: { width: 375, height: 1500 }, isMobile: true, hasTouch: true });
   await phone.addCookies([{ name: cname, value: cvalue, url: BASE }]);
   const p = await phone.newPage();
   await p.goto(EDIT);
   await p.waitForSelector('body.ie-ready');
   await p.frameLocator('#ie-frame').locator(`[data-section="${secSugg}"] .text`).click();
   await p.waitForTimeout(300);
-  await p.screenshot({ path: `${SHOTS}/C05-C08_375.png`, fullPage: true });
+  await p.screenshot({ path: `${SHOTS}/C05-C08_375.png` });
   await p.frameLocator('#ie-frame').locator('bl-ui[data-part=add] .ie-add-btn').click();
-  await p.screenshot({ path: `${SHOTS}/C06_375.png`, fullPage: true });
+  await p.screenshot({ path: `${SHOTS}/C06_375.png` });
   await p.locator('#ie-tabs a[data-tab=sections]').click();
-  await p.screenshot({ path: `${SHOTS}/C05-sections_375.png`, fullPage: true });
+  await p.screenshot({ path: `${SHOTS}/C05-sections_375.png` });
   await p.locator('#ie-tabs a[data-tab=settings]').click();
-  await p.screenshot({ path: `${SHOTS}/C05-settings_375.png`, fullPage: true });
+  await p.screenshot({ path: `${SHOTS}/C05-settings_375.png` });
   await p.goto(`${BASE}/admin/content/${item.id}/preview`);
   await p.screenshot({ path: `${SHOTS}/C11_375.png` });
 }

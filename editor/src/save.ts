@@ -69,7 +69,19 @@ function drawState(msg?: string) {
     offline: "You are offline. Changes save when you are back.",
     conflict: msg || "Could not save.",
   };
-  text.textContent = words[state];
+  // A phone has room for a word (C05-C08_375: "Draft"); the full words stay for screen readers.
+  const short: Record<State, string> = {
+    idle: S.statusLabel,
+    saving: S.statusLabel,
+    saved: S.statusLabel,
+    failed: "Not saved",
+    offline: "Offline",
+    conflict: "Not saved",
+  };
+  text.replaceChildren(
+    h(document, "span", { class: "ie-state-long" }, words[state]),
+    h(document, "span", { class: "ie-state-short", "aria-hidden": "true" }, short[state]),
+  );
   if (state === "failed") {
     const b = h(document, "button", { class: "ie-retry", type: "button" }, "Try again");
     b.addEventListener("click", () => flush());

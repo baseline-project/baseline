@@ -72,9 +72,6 @@ function setup() {
   style.textContent = CANVAS_CSS(data.font);
   doc.head.append(style);
   // The iframe is as tall as its page, so the admin page scrolls, not the frame.
-  const fit = () => {
-    frame.style.height = doc.documentElement.scrollHeight + "px";
-  };
   new ResizeObserver(fit).observe(doc.body);
   fit();
   for (const w of wrappers()) prepare(w);
@@ -93,6 +90,17 @@ function setup() {
   hooks.sync = sync;
   hooks.applyChecks = applyChecks;
   hooks.applyHtml = applyHtml;
+}
+
+/** The iframe is as tall as its page (open menus included), so the admin page scrolls. */
+export function fit() {
+  if (!doc) return;
+  let h = doc.documentElement.scrollHeight;
+  for (const pop of doc.querySelectorAll("bl-ui[data-part=add]")) {
+    const p = pop.shadowRoot?.querySelector<HTMLElement>(".ie-add-pop:not([hidden])");
+    if (p) h = Math.max(h, p.getBoundingClientRect().bottom + doc.documentElement.scrollTop + 24);
+  }
+  frame.style.height = h + "px";
 }
 
 export function wrappers(): HTMLElement[] {
@@ -631,10 +639,20 @@ function updatePressed() {
   }
   const root = selected()?.querySelector("bl-ui[data-part=bar]")?.shadowRoot;
   if (!root) return;
-  const set = (cls: string, cmd: string) => root.querySelector(cls)?.setAttribute("aria-pressed", String(doc.queryCommandState(cmd)));
-  set(".ie-tool-b", "bold");
-  set(".ie-tool-i", "italic");
-  set(".ie-tool-list", "insertUnorderedList");
+  // Pressed when the caret is inside that markup, not when text merely looks bold (a heading).
+  const node = sel?.anchorNode;
+  const inside = (tags: string[]) => {
+    for (let n: Node | null = node ?? null; n && n.nodeType !== 9; n = n.parentNode) {
+      const t = (n as Element).tagName;
+      if (t && tags.includes(t)) return true;
+      if ((n as HTMLElement).isContentEditable === false || (n as HTMLElement).contentEditable === "true") break;
+    }
+    return false;
+  };
+  const set = (cls: string, tags: string[]) => root.querySelector(cls)?.setAttribute("aria-pressed", String(inside(tags)));
+  set(".ie-tool-b", ["STRONG", "B"]);
+  set(".ie-tool-i", ["EM", "I"]);
+  set(".ie-tool-list", ["UL"]);
 }
 
 function linkBox(): HTMLElement {
@@ -897,6 +915,7 @@ export function drawMarks() {
       const [host, root] = shadowHost("busy");
       root.append(h(doc, "div", { class: "ie-bar" }, icon(doc, "users"), h(doc, "span", { class: "ie-bar-name" }, label(id)), h(doc, "span", { class: "ie-bar-busy" }, `${who} is editing`)));
       w.dataset.blBusy = "";
+      inset(w);
       w.prepend(host);
       continue;
     }
@@ -1035,11 +1054,12 @@ function drawAdd() {
     q.setAttribute("aria-activedescendant", shown[active] ? `ie-opt-${shown[active]}` : "");
     count.textContent = `${shown.length} of ${found.length}`;
     all.hidden = showAll || shown.length === found.length;
-    requestAnimationFrame(() => (frame.style.height = Math.max(doc.documentElement.scrollHeight, host.offsetTop + host.offsetHeight + pop.offsetHeight + 40) + "px"));
+    requestAnimationFrame(fit);
   };
   const open = (yes: boolean) => {
     pop.hidden = !yes;
     btn.setAttribute("aria-expanded", String(yes));
+    if (!yes) requestAnimationFrame(fit);
     if (yes) {
       q.value = "";
       active = 0;

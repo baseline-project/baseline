@@ -24,6 +24,9 @@ pub struct Beat {
     /// The section being edited (`null` for none, or for the page head).
     #[serde(default)]
     pub section: Option<Uuid>,
+    /// The page is being left: forget this session now rather than in 45 seconds.
+    #[serde(default)]
+    pub gone: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -65,6 +68,17 @@ pub async fn beat(
 ) -> JsonResult {
     actor.require(perm::CONTENT_VIEW)?;
     let mut c = s.db.acquire().await?;
+    if b.gone {
+        timing::db(
+            sqlx::query("DELETE FROM editor_presence WHERE item_id = $1 AND session_id = $2 AND principal_id = $3")
+                .bind(item)
+                .bind(b.session)
+                .bind(who)
+                .execute(&mut *c),
+        )
+        .await?;
+        return Ok(Json(json!({ "others": [] })).into_response());
+    }
     // A heartbeat that changes nothing, inside 5 seconds of the last, writes nothing.
     let fresh: Option<(Uuid, i32)> = timing::db(
         sqlx::query_as(

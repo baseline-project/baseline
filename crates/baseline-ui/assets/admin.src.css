@@ -1193,3 +1193,10 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
   .ie-body[data-tab] .ie-panel:not([hidden]) { display: flex; }
   .ie-body { padding-bottom: 0; }
 }
+.ie-state-short { display: none; }
+@media (width < 48rem) {
+  .ie-band .edit-band-right { gap: 10px; padding-right: 4px; }
+  .ie-state .ie-state-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ie-state .ie-state-short { display: inline; }
+  .ie-state .ie-state-text { max-width: none; }
+}

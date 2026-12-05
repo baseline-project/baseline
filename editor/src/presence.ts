@@ -116,6 +116,9 @@ export function init() {
     if (now !== lastSent) beat();
     drawBanner();
   });
+  addEventListener("pagehide", () => {
+    send("POST", urls.presence, { session: data.session, gone: true }, true).catch(() => {});
+  });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) beat();
   });
