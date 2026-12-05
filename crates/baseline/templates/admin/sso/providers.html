@@ -6,7 +6,6 @@
 <label class="switch-row" for="{{ id }}"><span class="switch-text"><span class="lbl-text">{{ label }}</span><span class="help" id="{{ id }}-help">{{ help }}</span></span><span class="switch-ctl"><span class="switch-state" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span><input class="switch" type="checkbox" role="switch" id="{{ id }}" name="{{ name }}" form="{{ form_id }}"{% if checked %} checked{% endif %} aria-describedby="{{ id }}-help"></span></label>
 {%- endmacro %}
 {% block main %}
-{% include "admin/account/css.html" %}
 {% call ui::header("Settings", "settings") %}
 <div class="settings">
   <nav class="side-nav" aria-label="Settings pages">
@@ -22,7 +21,7 @@
     <p class="au-ok" role="status"><span class="mark mark-circle mark-green" aria-hidden="true"></span><span>{{ notice }}</span></p>
     {%- endif %}
 
-    <section class="sec" aria-labelledby="idp-title">
+    <section class="au-sec" aria-labelledby="idp-title">
       <h3 id="idp-title">Identity providers</h3>
       <p class="sec-help">Works with any provider that speaks OpenID Connect: Microsoft Entra ID, Google Workspace, Okta, Keycloak and others.</p>
       {%- if providers.is_empty() %}
@@ -61,7 +60,7 @@
 
     {%- match edit %}
     {%- when Some with (e) %}
-    <section class="sec" id="edit" aria-labelledby="edit-title">
+    <section class="au-sec" id="edit" aria-labelledby="edit-title">
       <h3 id="edit-title">{% if e.id.is_some() %}Editing: {{ e.name }}{% else %}Add a provider{% endif %}</h3>
       {% include "admin/account/error.html" %}
       <form class="panel-form" id="provider-form" method="post" action="{{ e.action() }}">
@@ -69,7 +68,7 @@
         {% call ui::fld_inp("name", "Name", value = e.name, help = "Shown on the sign-in button.", required = true) %}
         {% call ui::fld_inp("vendor", "Made by", value = e.vendor, help = "Optional, shown under the name: Microsoft Entra ID, Okta…") %}
         {% call ui::fld_inp("issuer_url", "Issuer address", value = e.issuer_url, help = "Baseline reads the rest of the setup from this address.", itype = "url", mono = true, required = true) %}
-        <div class="grid-2">
+        <div class="grid-2 grid-bottom">
           {% call ui::fld_inp("client_id", "Client ID", value = e.client_id, mono = true, required = true) %}
           <div class="fld">
             <label class="lbl" for="client_secret"><span class="lbl-text">Client secret</span><span class="help" id="client_secret-help">Stored encrypted. Never shown again.{% if e.secret_set %} Leave empty to keep the saved one.{% endif %}</span></label>
@@ -99,7 +98,7 @@
         </div>
       </form>
     </section>
-    <section class="sec" aria-labelledby="rules-title">
+    <section class="au-sec" aria-labelledby="rules-title">
       <h3 id="rules-title">Rules</h3>
       <div>
         {% call switch_for("provider-form", "sso_only", "Single sign-on only", "sso_only", e.sso_only, "People on these email domains cannot use a passkey or password.") %}

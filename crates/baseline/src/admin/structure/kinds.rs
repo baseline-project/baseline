@@ -3,7 +3,7 @@
 
 use super::form::Form;
 use crate::content::error::FieldError;
-use crate::content::schema::{FieldDef, FieldKind, ListOption, RefTarget};
+use crate::content::schema::{FieldDef, FieldKind, ListOption, NumberShow, RefTarget};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -145,6 +145,7 @@ pub fn blank(code: &str) -> Option<FieldKind> {
             min: None,
             max: None,
             decimals: 0,
+            show: NumberShow::Plain,
         },
         "date" => FieldKind::Date { with_time: false },
         "list" => FieldKind::List {
@@ -208,7 +209,9 @@ pub fn rules(f: &FieldDef, types: &HashMap<String, String>) -> String {
         FieldKind::FormattedText {
             max_length: Some(b),
         } => parts.push(format!("{b} characters")),
-        FieldKind::Number { min, max, decimals } => {
+        FieldKind::Number {
+            min, max, decimals, ..
+        } => {
             match (min, max) {
                 (Some(a), Some(b)) => parts.push(format!("{} to {}", num(*a), num(*b))),
                 (Some(a), None) => parts.push(format!("at least {}", num(*a))),
@@ -247,6 +250,15 @@ pub fn rules(f: &FieldDef, types: &HashMap<String, String>) -> String {
     }
     // "Optional, up to 3" reads better as "Optional, up to 3 from Topics"; keep it short.
     parts.join(", ")
+}
+
+/// The sample as visitors see it on the page (numbers in their chosen form).
+pub fn shown(f: &FieldDef) -> String {
+    if let FieldKind::Number { decimals, show, .. } = &f.kind {
+        let n = f.default.as_ref().and_then(Value::as_f64).unwrap_or(85.0);
+        return show.format(n, *decimals);
+    }
+    sample(f)
 }
 
 /// What the "how visitors see it" preview shows for a field.
@@ -383,6 +395,7 @@ pub fn from_form(form: &Form, code: &str, name: &str) -> Result<FieldDef, Vec<Fi
             min: opt_f64(form, "min", &mut errors),
             max: opt_f64(form, "max", &mut errors),
             decimals: form.get("decimals").parse().unwrap_or(0),
+            show: NumberShow::parse(form.get("show")),
         },
         Some(FieldKind::Date { .. }) => FieldKind::Date {
             with_time: form.has("with_time"),
@@ -488,7 +501,8 @@ mod tests {
             FieldKind::Number {
                 min: Some(0.0),
                 max: Some(5000.0),
-                decimals: 2
+                decimals: 2,
+                show: NumberShow::Plain,
             }
         );
         assert_eq!(
@@ -496,6 +510,13 @@ mod tests {
             "Required, 0 to 5,000, 2 decimal places"
         );
         assert_eq!(sample(&d), "85.00");
+        let money = from_form(
+            &Form::parse("label=Fee&decimals=2&show=money"),
+            "number",
+            "fee",
+        )
+        .unwrap();
+        assert_eq!(shown(&money), "$85.00");
         let bad = from_form(&Form::parse("label=Fee&min=lots"), "number", "fee").unwrap_err();
         assert_eq!(bad[0].path, "min");
     }

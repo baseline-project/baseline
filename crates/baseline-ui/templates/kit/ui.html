@@ -264,10 +264,13 @@
 {% endmacro %}
 
 {#- Pager: "1–10 of 1,284", page links, Next. `pages` is a slice of baseline_ui::PageLink. -#}
-{% macro pager(summary, pages, next_href = "", label = "Pages") %}
+{% macro pager(summary, pages, next_href = "", label = "Pages", prev_href = "") %}
 <nav class="pager" aria-label="{{ label }}">
   <span class="pager-count">{{ summary }}</span>
   <ol>
+    {%- if !prev_href.is_empty() %}
+    <li><a class="pg pg-next pg-prev" href="{{ prev_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Previous</a></li>
+    {%- endif %}
     {%- for p in pages %}
     <li{% if p.wide_only %} class="pg-wide"{% endif %}><a class="pg" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}><span class="sr-only">Page </span>{{ p.number }}</a></li>
     {%- endfor %}
@@ -341,10 +344,11 @@
   {%- if !error.is_empty() %}<p class="fld-error" id="{{ id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
 </div>
 {% endmacro %}
-{% macro fld_area(id, label, value = "", help = "", error = "", rows = 3) %}
+{#- fit = true: a short text that wraps, the box sized to the words (one line or more). -#}
+{% macro fld_area(id, label, value = "", help = "", error = "", rows = 3, fit = false) %}
 <div class="fld">
   <label class="lbl" for="{{ id }}"><span class="lbl-text">{{ label }}</span>{% if !help.is_empty() %}<span class="help" id="{{ id }}-help">{{ help }}</span>{% endif %}</label>
-  <textarea class="area" id="{{ id }}" name="{{ id }}" rows="{{ rows }}"{% if !help.is_empty() || !error.is_empty() %} aria-describedby="{% if !help.is_empty() %}{{ id }}-help{% endif %}{% if !help.is_empty() && !error.is_empty() %} {% endif %}{% if !error.is_empty() %}{{ id }}-error{% endif %}"{% endif %}{% if !error.is_empty() %} aria-invalid="true"{% endif %}>{{ value }}</textarea>
+  <textarea class="area{% if fit %} area-fit{% endif %}" id="{{ id }}" name="{{ id }}" rows="{{ rows }}"{% if !help.is_empty() || !error.is_empty() %} aria-describedby="{% if !help.is_empty() %}{{ id }}-help{% endif %}{% if !help.is_empty() && !error.is_empty() %} {% endif %}{% if !error.is_empty() %}{{ id }}-error{% endif %}"{% endif %}{% if !error.is_empty() %} aria-invalid="true"{% endif %}>{{ value }}</textarea>
   {%- if !error.is_empty() %}<p class="fld-error" id="{{ id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
 </div>
 {% endmacro %}

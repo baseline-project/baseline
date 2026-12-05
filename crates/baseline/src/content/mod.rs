@@ -27,6 +27,7 @@ pub mod fields;
 pub mod html;
 pub mod items;
 pub mod path;
+pub mod plain;
 pub mod redirects;
 pub mod render;
 pub mod schema;

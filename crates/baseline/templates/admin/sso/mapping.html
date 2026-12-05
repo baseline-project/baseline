@@ -8,7 +8,6 @@
 <div class="fld"><label class="lbl" for="{{ prefix }}-deps"><span class="lbl-text">Departments</span><span class="help" id="{{ prefix }}-deps-help">Separate them with commas. Leave empty for all.</span></label><input class="inp" id="{{ prefix }}-deps" name="departments" value="{{ deps }}" aria-describedby="{{ prefix }}-deps-help"></div>
 {%- endmacro %}
 {% block main %}
-{% include "admin/account/css.html" %}
 {% call ui::header_open("Role mapping", "users") %}
   {%- match provider %}{% when Some with (_p) %}{% call ui::btn("Save mapping", form = "mapping-form") %}{% when None %}{% endmatch %}
 {% call ui::header_close() %}
