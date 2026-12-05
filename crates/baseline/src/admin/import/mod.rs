@@ -260,13 +260,6 @@ fn at_words(at: chrono::DateTime<Utc>, now: chrono::DateTime<Utc>) -> String {
     format!("{day} at {}", fmt::clock(at))
 }
 
-fn host(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .unwrap_or_else(|| url.to_string())
-}
-
 /// What a step does, in words.
 fn step_label(step: &str, m: Option<&Mapping>) -> String {
     let (kind, arg) = step.split_once(':').unwrap_or((step, ""));
@@ -803,7 +796,6 @@ async fn page(
     let Some(run) = st.run else {
         return gate::render(&p);
     };
-    let source_host = host(&src.base_url);
     let now = Utc::now();
     p.mode = run.mode.clone();
     p.when = at_words(run.finished_at.unwrap_or(run.updated_at), now);
@@ -840,11 +832,7 @@ async fn page(
             "Plan ready".into(),
             "Nothing has been written yet.".into(),
         ),
-        "report" => (
-            "published",
-            format!("Imported from {source_host}"),
-            String::new(),
-        ),
+        "report" => ("published", "Imported".into(), String::new()),
         _ if run.status == "cancelled" => ("off", "Stopped before the end".into(), String::new()),
         _ => ("failed", "Did not finish".into(), String::new()),
     };
