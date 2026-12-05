@@ -4,7 +4,7 @@
 {%- import "admin/people/_ui.html" as pp -%}
 {% block title %}Agents{% endblock %}
 {% block main %}
-{% call ui::header_open("Agents", "users") %}
+{% call ui::header_open("Agents", "bot") %}
   {%- if can_connect %}{% call ui::btn("Connect an agent", href = "/admin/people/agents/new") %}{% endif %}
 {% call ui::header_close() %}
 <div class="pp-intro">

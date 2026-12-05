@@ -21,7 +21,7 @@
     {% call ui::fld_sel("type", "Content type", types, help = show_help, error = self.err("content_type")) %}
   {% call ui::panel_close() %}
   {% call ui::panel_open("Only where") %}
-    <p class="help">Every rule must be true for an item to appear. A term includes the terms under it.</p>
+    <p class="help">Every rule must be true for an item to appear. A term includes the terms under it. Visitors only ever see published items.</p>
     <div class="sb-rule">
       <span class="sb-rule-text"><label for="status"><b>Status</b> is</label>
         <select class="sel" id="status" name="status">{% for o in statuses %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>

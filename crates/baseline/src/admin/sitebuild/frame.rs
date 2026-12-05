@@ -17,6 +17,10 @@ use uuid::Uuid;
 const FRAME: &[&str] = &["crates/baseline/templates/admin/sitebuild/frame.html"];
 const HREF: &str = "/admin/structure/page-frame";
 
+/// The same words as the content editor's formatted-text help (C09).
+const TEXT_HELP: &str = "Leave a blank line between paragraphs. Start a line with ## for a heading, \
+    - for a list item or 1. for a numbered one. **Bold**, _italic_. Links: [the words](/the-address)";
+
 pub fn routes(r: Routes) -> Routes {
     let frame = &[("frame", "default")][..];
     // `baseline-loadtest id frame_block 2`: the footer's Contact text.
@@ -103,6 +107,7 @@ struct FramePage {
     main_box: String,
     rows: Vec<BlockRow>,
     adding: String,
+    text_help: &'static str,
     add_menus: Vec<Choice>,
     add_listings: Vec<Choice>,
     add_heading: String,
@@ -229,7 +234,9 @@ async fn render(
                 editing,
                 kind: b.kind.clone(),
                 heading: input.map_or(b.heading.clone(), |x| x.heading.clone()),
-                body: input.map_or(b.body.clone(), |x| x.body.clone()),
+                body: crate::content::plain::to_text(
+                    &input.map_or(b.body.clone(), |x| x.body.clone()),
+                ),
                 menus: choices(&menus, b.menu.as_deref(), "Choose a menu"),
                 listings: choices(&listings, b.listing.as_deref(), "Choose a listing"),
                 positions: positions(n, i + 1),
@@ -270,11 +277,12 @@ async fn render(
             region_help,
             regions,
             main_box: "The page itself, its sections".into(),
+            text_help: TEXT_HELP,
             rows,
             add_menus: choices(&menus, input.menu.as_deref(), "Choose a menu"),
             add_listings: choices(&listings, input.listing.as_deref(), "Choose a listing"),
             add_heading: input.heading.clone(),
-            add_body: input.body.clone(),
+            add_body: crate::content::plain::to_text(&input.body),
             adding,
             errors: v.errors,
             saved: v.saved,
@@ -290,7 +298,9 @@ fn block_input(f: &Form, kind: &str) -> BlockInput {
     BlockInput {
         kind: kind.to_owned(),
         heading: f.get("heading").trim().to_owned(),
-        body: f.get("body").trim().to_owned(),
+        // Typed as plain text (## headings, - lists, **bold**, [words](/address)), stored as
+        // the formatted-text subset, as on C09.
+        body: crate::content::plain::to_html(f.get("body").trim()),
         menu: opt("menu"),
         listing: opt("listing"),
     }

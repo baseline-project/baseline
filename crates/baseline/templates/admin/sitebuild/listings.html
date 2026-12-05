@@ -19,7 +19,7 @@
 {%- for r in rows %}
   <tr>
     <td class="cell-main"><a class="row-title" href="{{ r.href }}">{{ r.label }}</a></td>
-    <td class="cell-block">{{ r.shows }}<span class="row-sub hide-d">Used on {{ r.used }} · {{ r.items }} items now</span></td>
+    <td class="cell-block">{{ r.shows }}<span class="row-sub hide-d">{{ r.sub }} · {{ r.items }} items now</span></td>
     <td class="hide-m">{{ r.used }}</td>
     <td class="hide-m cell-end">{{ r.items }}</td>
     <td class="cell-act hide-m"><a class="link" href="{{ r.href }}">Edit<span class="sr-only"> {{ r.label }}</span></a></td>

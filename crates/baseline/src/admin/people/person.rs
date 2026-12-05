@@ -484,10 +484,10 @@ async fn render(
             .iter()
             .map(|r| ActivityLine {
                 text: r.words(),
-                item: if r.target_id == id.to_string() || r.target_type == "auth_session" {
-                    String::new()
-                } else {
-                    r.item()
+                item: match r.item() {
+                    _ if r.target_id == id.to_string() => String::new(),
+                    i if i == "—" => String::new(),
+                    i => i,
                 },
                 when: clock.day(r.at),
             })

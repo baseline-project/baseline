@@ -43,6 +43,7 @@ const SCREENS = [
   ['P01-hover', `${P}`, force('.pp-people tbody tr:first-child a.row-title, .chip:not([aria-current]), .header .btn', ['hover'])],
   ['P01-focus', `${P}`, async (page, cdp) => { await page.focus('#people-q'); await force('#people-q, .pp-people tbody tr:first-child a.row-title', ['focus', 'focus-visible'])(page, cdp); }],
   ['P02', `${P}/${ids.editor1}`],
+  ['P02-focus', `${P}/${ids.editor1}`, async (page, cdp) => { await page.focus('.pp-session .pp-linkbtn'); await force('.pp-session .pp-linkbtn', ['focus', 'focus-visible'])(page, cdp); }],
   ['P03', `${P}/invite`],
   ['P03-hover', `${P}/invite`, force('.pp-actions .btn', ['hover'])],
   ['P03-focus', `${P}/invite`, async (page, cdp) => { await page.focus('#emails'); await force('#emails, .pp-actions .btn:first-child', ['focus', 'focus-visible'])(page, cdp); }],
@@ -68,6 +69,8 @@ const SCREENS = [
   ['P01-page2', `${P}?page=2`],
   ['R07', '/admin/reports/agent-activity'],
   ['consent', `/admin/agents/authorize?request=${ids.consent}`],
+  // The can/cannot list follows the choice without script (CSS :has).
+  ['consent-draft', `/admin/agents/authorize?request=${ids.consent}`, async (page) => { await page.check('#policy-draft'); }],
 ];
 if (process.env.EXTRA) for (const e of process.env.EXTRA.split(',')) SCREENS.push(e.split('='));
 const only = process.env.PAGES ? process.env.PAGES.split(',') : null;

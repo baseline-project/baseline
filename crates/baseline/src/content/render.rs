@@ -160,6 +160,26 @@ struct LiveRow {
 /// Renders the published revision of an item and stores it. Returns `None` (and stores
 /// nothing) when the item has nothing visitors can see.
 pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Option<Rendered>> {
+    render_item_inner(conn, item_id, true).await
+}
+
+/// A later page of a page's listings (`?page=2`): drawn on request, never stored, so the store
+/// keeps one copy per address.
+pub async fn render_item_page(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    page: u32,
+) -> Result<Option<Rendered>> {
+    crate::theme::LISTING_PAGE
+        .scope(page, render_item_inner(conn, item_id, false))
+        .await
+}
+
+async fn render_item_inner(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    store: bool,
+) -> Result<Option<Rendered>> {
     let row: Option<LiveRow> = timing::db(
         sqlx::query_as(
             "SELECT i.site_id, i.type AS type_name, i.path, r.id AS revision_id, r.title,
@@ -228,6 +248,16 @@ pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Optio
         .fields
         .iter()
         .filter(|f| f.name != "title" && f.name != "summary")
+        // Terms are for finding pages (listings); there are no term pages to link them to.
+        .filter(|f| {
+            !matches!(
+                f.kind,
+                FieldKind::Reference {
+                    target: RefTarget::Term,
+                    ..
+                }
+            )
+        })
         .filter(|f| values.get(&f.name).is_some_and(|v| !v.is_null()))
         .collect();
     let mut dl = String::new();
@@ -265,6 +295,14 @@ pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Optio
     .await?;
     let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
     let deps: Vec<String> = deps.into_iter().collect();
+    if !store {
+        return Ok(Some(Rendered {
+            path: row.path,
+            html,
+            etag,
+            dependencies: deps,
+        }));
+    }
     timing::db(
         sqlx::query("DELETE FROM rendered_page WHERE item_id = $1 AND path <> $2")
             .bind(item_id)
@@ -656,7 +694,21 @@ pub async fn serve(
     if method != Method::GET && method != Method::HEAD {
         return not_found();
     }
-    match serve_inner(&state, uri.path(), &headers).await {
+    // `?page=N` (N ≥ 2): a later page of the page's listings.
+    let page: u32 = uri
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("page="))
+        .and_then(|n| n.parse().ok())
+        .filter(|n| (2..=10_000).contains(n))
+        .unwrap_or(1);
+    let res = if page > 1 {
+        serve_listing_page(&state, uri.path(), page, &headers).await
+    } else {
+        serve_inner(&state, uri.path(), &headers).await
+    };
+    match res {
         Ok(r) => r,
         Err(p) => {
             tracing::error!(error = %p, path = uri.path(), "content: public page failed");
@@ -664,6 +716,32 @@ pub async fn serve(
             *r.status_mut() = p.status;
             r
         }
+    }
+}
+
+async fn serve_listing_page(
+    state: &AppState,
+    req_path: &str,
+    page: u32,
+    headers: &HeaderMap,
+) -> Result<Response> {
+    let mut conn = state.db.acquire().await?;
+    let item: Option<Uuid> = timing::db(
+        sqlx::query_scalar(
+            "SELECT id FROM content_item
+              WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) AND path = $1
+                AND published_revision_id IS NOT NULL AND trashed_at IS NULL",
+        )
+        .bind(req_path)
+        .fetch_optional(&mut *conn),
+    )
+    .await?;
+    match item {
+        Some(id) => match render_item_page(&mut conn, id, page).await? {
+            Some(p) => Ok(page_response(p.html, &p.etag, headers)),
+            None => Ok(not_found()),
+        },
+        None => Ok(not_found()),
     }
 }
 

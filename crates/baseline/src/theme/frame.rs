@@ -89,8 +89,16 @@ impl Block {
                 self.listing_label.clone().unwrap_or_default()
             ),
             _ => {
+                // One block per line, joined with a dot so lines don't run together.
                 let text = crate::content::html::check(&self.body)
-                    .map(|c| c.text.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .map(|c| {
+                        c.text
+                            .lines()
+                            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+                            .filter(|l| !l.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    })
                     .unwrap_or_default();
                 let short: String = text.chars().take(60).collect();
                 if text.chars().count() > 60 {
