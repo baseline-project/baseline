@@ -49,7 +49,7 @@ const SCREENS = [
   ['public-contact', `/contact`],
   ['public-every-section', `/services/sample`],
 ];
-if (process.env.EXTRA) for (const e of process.env.EXTRA.split(',')) SCREENS.push(e.split('='));
+if (process.env.EXTRA) for (const e of process.env.EXTRA.split(',')) { const i = e.indexOf('='); SCREENS.push([e.slice(0, i), e.slice(i + 1)]); }
 const only = process.env.PAGES ? process.env.PAGES.split(',') : null;
 const widths = (process.env.WIDTHS || '320,375,1440').split(',').map(Number);
 const INTERACTIVE = 'a[href], button, input, select, textarea, summary, label';
