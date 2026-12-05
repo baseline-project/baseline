@@ -251,6 +251,8 @@ pub struct Group {
     pub range: String,
     pub prev_href: String,
     pub next_href: String,
+    /// Open, but `from` is past its last page: say so, with a way back.
+    pub past_end: bool,
     /// Opens this group (its pages load only when open).
     pub href: String,
     pub open: bool,
@@ -424,6 +426,7 @@ pub async fn report(
                 } else {
                     String::new()
                 },
+                past_end: is_open && from > 0 && shown.is_empty(),
                 prev_href: if paged && from > 0 {
                     at((from - PER_GROUP).max(0))
                 } else {

@@ -51,7 +51,7 @@
   <div class="cv-rail">
     <p class="cv-back"><a class="link" href="{{ edit_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.2") }}All sections</a></p>
     {%- if let Some(n) = notice %}{% call ui::alert(n.text, kind = n.kind, live = true) %}{% endif %}
-    {%- if !form_error.is_empty() %}{% call ui::alert(form_error, kind = "failed", live = true) %}{% endif %}
+    {% call ui::error_summary(errors) %}
     <form class="panel cv-form" id="sec-form" method="post" action="{{ action }}" novalidate>
       <h1 class="panel-title">{{ label }} section settings</h1>
       <input type="hidden" name="base" value="{{ base }}">

@@ -153,6 +153,8 @@ pub struct EditForm {
     pub single_logout: bool,
     /// The last "Test connection": (worked, words).
     pub test: Option<(bool, String)>,
+    /// A refused save: the summary at the top of the form and the marked fields.
+    pub errors: baseline_ui::FormErrors,
 }
 
 impl EditForm {
@@ -275,6 +277,7 @@ pub fn edit_form(state: &AppState, v: Option<&oidc::ProviderView>) -> EditForm {
             test: v
                 .last_test_at
                 .map(|_| (v.status == "working", v.last_test_message.clone())),
+            errors: baseline_ui::FormErrors::default(),
         },
     }
 }
@@ -542,6 +545,40 @@ impl ProviderForm {
     }
 }
 
+/// Every problem with the form at once, each at its field: the empty required fields (the
+/// API stops at the first), then the API's own answer, placed by its code.
+fn form_errors(
+    f: &ProviderForm,
+    adding: bool,
+    e: &crate::auth::ApiError,
+) -> baseline_ui::FormErrors {
+    let mut out = baseline_ui::FormErrors::new();
+    if f.name.trim().is_empty() {
+        out.add("name", "Give the provider a name.");
+    }
+    if adding && f.issuer_url.trim().is_empty() {
+        out.add(
+            "issuer_url",
+            "Enter the issuer address, starting with https://.",
+        );
+    }
+    if adding && f.client_id.trim().is_empty() {
+        out.add("client_id", "Enter the client ID.");
+    }
+    let field = match e.code {
+        "name_required" => "name",
+        "client_id_required" => "client_id",
+        "invalid_url" if e.message.contains("issuer") => "issuer_url",
+        "invalid_domain" | "domain_taken" => "email_domains",
+        _ => "",
+    };
+    let covered = !field.is_empty() && !out.get(field).is_empty();
+    if !covered {
+        out.add(field, e.message.clone());
+    }
+    out.finish()
+}
+
 async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -566,8 +603,9 @@ async fn create(
                 Err(r) => return r,
             };
             let mut r = Render::new();
-            r.edit = Some(f.again(&state, None));
-            r.error = e.message;
+            let mut edit = f.again(&state, None);
+            edit.errors = form_errors(&f, true, &e);
+            r.edit = Some(edit);
             r.status = e.status;
             render(&state, &me, list, r).await
         }
@@ -608,8 +646,9 @@ async fn update(
             };
             let saved = list.iter().find(|p| p.id == id);
             let mut r = Render::new();
-            r.edit = Some(f.again(&state, saved));
-            r.error = e.message;
+            let mut edit = f.again(&state, saved);
+            edit.errors = form_errors(&f, false, &e);
+            r.edit = Some(edit);
             r.status = e.status;
             render(&state, &me, list, r).await
         }

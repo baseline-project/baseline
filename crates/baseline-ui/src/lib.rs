@@ -122,6 +122,70 @@ pub struct PageLink {
     pub wide_only: bool,
 }
 
+/// A form's problems, for the one error pattern (CHECK-wave2b): a summary at the top naming
+/// each problem as a link to its field (`ui::error_summary`), and at the field a triangle, the
+/// message and the error border (`fld_inp(error = errs.get("id"))` and friends). The entry is
+/// always shown back as typed.
+#[derive(Clone, Debug, Default)]
+pub struct FormErrors {
+    /// The first line, e.g. "Nothing was saved. Fix 2 problems:".
+    pub title: String,
+    /// (field id, message). An empty id is a problem with the whole form: no link.
+    pub items: Vec<(String, String)>,
+    /// What to do next, after the list (e.g. "Try again, or"), with an optional link.
+    pub next: String,
+    pub next_label: String,
+    pub next_href: String,
+}
+
+impl FormErrors {
+    /// Problems with no title yet: [`FormErrors::finish`] writes "Nothing was saved…".
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One problem at the field with this id (or the whole form, with "").
+    pub fn add(&mut self, field: &str, message: impl Into<String>) -> &mut Self {
+        let message = message.into();
+        if !self.items.iter().any(|(f, m)| f == field && *m == message) {
+            self.items.push((field.to_owned(), message));
+        }
+        self
+    }
+
+    /// The message for the field with this id, or "".
+    pub fn get(&self, field: &str) -> &str {
+        self.items
+            .iter()
+            .find(|(f, _)| f == field)
+            .map_or("", |(_, m)| m.as_str())
+    }
+
+    pub fn any(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// Sets the title from the count, unless one was given: "Nothing was saved. Fix this:" /
+    /// "Nothing was saved. Fix these 3 problems:".
+    pub fn finish(mut self) -> Self {
+        if self.title.is_empty() && self.any() {
+            self.title = match self.items.len() {
+                1 => "Nothing was saved. Fix this:".to_owned(),
+                n => format!("Nothing was saved. Fix these {n} problems:"),
+            };
+        }
+        self
+    }
+
+    /// A line under the list: `next`, then a link.
+    pub fn then(mut self, next: &str, label: &str, href: &str) -> Self {
+        self.next = next.to_owned();
+        self.next_label = label.to_owned();
+        self.next_href = href.to_owned();
+        self
+    }
+}
+
 /// CSS classes for a status mark. Kinds: `published`, `active`, `on`, `working`, `saved`, `passed`
 /// (green circle); `draft`, `off` (hollow circle); `in-review` (yellow circle with ring);
 /// `scheduled` (blue diamond); `archived`, `expired` (grey square); `failed`, `error` (red
@@ -156,6 +220,30 @@ pub fn status_label(kind: &str) -> String {
 #[doc(hidden)]
 pub fn is(a: &str, b: &str) -> bool {
     a == b
+}
+
+#[cfg(test)]
+mod form_errors_tests {
+    use super::FormErrors;
+
+    #[test]
+    fn titles_and_lookup() {
+        let mut e = FormErrors::new();
+        e.add("name", "Give the provider a name.");
+        e.add("name", "Give the provider a name.");
+        let e = e.finish();
+        assert_eq!(e.items.len(), 1);
+        assert_eq!(e.title, "Nothing was saved. Fix this:");
+        assert_eq!(e.get("name"), "Give the provider a name.");
+        assert_eq!(e.get("other"), "");
+        let mut two = FormErrors::new();
+        two.add("a", "x").add("", "y");
+        assert_eq!(
+            two.finish().title,
+            "Nothing was saved. Fix these 2 problems:"
+        );
+        assert!(!FormErrors::new().finish().any());
+    }
 }
 
 #[cfg(test)]

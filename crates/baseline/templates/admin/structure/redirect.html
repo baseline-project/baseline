@@ -7,7 +7,7 @@
   {% call ui::btn("Cancel", href = "/admin/structure/addresses", variant = "outline") %}
   {% call ui::btn("Save redirect", icon = "check") %}
 {% call ui::header_close() %}
-{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors.form()) %}
 <div class="st-narrow">
   {% call ui::fld_inp("from_path", "From", value = from_path, help = "The old address, starting with /. It may end in .html or .php.", error = self.err("from_path"), placeholder = "/old-permits", mono = true, autocomplete = "off") %}
   {% call ui::fld_inp("to_path", "To", value = to_path, help = "An address on this site, or a full https:// address.", error = self.err("to_path"), placeholder = "/services/permits", mono = true, autocomplete = "off") %}

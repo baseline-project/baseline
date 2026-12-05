@@ -180,12 +180,12 @@ a.dd-link:hover, .dd-link.is-hover { text-decoration: underline 3px; text-underl
   text-decoration: none; cursor: pointer;
 }
 a.btn { color: var(--color-white); font-weight: 700; text-decoration: none; }
-/* Button labels never underline (CHECK-wave2). A filled button shows hover with a ring
-   inside its border instead; an outlined one fills. */
+/* Button labels never underline. Hover inverts: a filled button turns outlined, an outlined
+   one fills. Focus is the separate blue ring (CHECK-wave2b). */
 .btn .btn-label, .btn:hover .btn-label, .btn:focus .btn-label, .btn.is-hover .btn-label { text-decoration: none; }
-.btn:hover, .btn.is-hover { box-shadow: inset 0 0 0 2px var(--color-white); }
-.btn-white:hover, .btn-white.is-hover { box-shadow: inset 0 0 0 2px var(--color-black); }
-.btn-outline:hover, .btn-outline.is-hover { box-shadow: none; }
+.btn:hover, .btn.is-hover { background: var(--color-white); color: var(--color-black); }
+.btn-danger:hover, .btn-danger.is-hover { background: var(--color-white); color: var(--color-red); }
+.btn-white:hover, .btn-white.is-hover { background: var(--color-black); color: var(--color-white); }
 .btn-outline, a.btn-outline { background: var(--color-white); color: var(--color-black); }
 .btn-outline:hover, .btn-outline.is-hover { background: var(--color-black); color: var(--color-white); }
 .btn-outline:hover .btn-label, .btn-outline.is-hover .btn-label { text-decoration: none; }
@@ -417,6 +417,7 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 /* Text areas grow with their words where browsers can (no lines cut off); rows are the fallback. */
 .area { field-sizing: content; }
 /* Formatted text: rows come from the line count; where supported the box sizes to its content. */
+.help-lines { white-space: pre-line; }
 .area-grow { field-sizing: content; min-height: calc(26px * 4 + 24px); }
 .area-fit { field-sizing: content; min-height: calc(26px + 24px); resize: none; }
 .inp:hover, .sel:hover, .area:hover, .inp.is-hover, .sel.is-hover { box-shadow: inset 0 0 0 1px var(--color-black); }
@@ -475,6 +476,15 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 .panel-title { margin: 0; font-size: var(--text-sm); font-weight: 800; }
 .box { border: var(--border); padding: 13px 16px; }
 .box-lg { padding: 20px; }
+/* The one error pattern: the summary at the top of a form (ui::error_summary). */
+.err-sum { display: flex; flex-direction: column; gap: 10px; margin: 0 0 24px; padding: 16px 18px; border: 2px solid var(--color-red); scroll-margin-top: 16px; }
+.err-sum:focus { outline: 3px solid var(--color-link); outline-offset: 2px; }
+.err-sum-title { display: flex; align-items: flex-start; gap: 12px; margin: 0; font-weight: 800; font-size: var(--text-md); line-height: 24px; }
+.err-sum-title .mark { margin-top: 5px; flex-shrink: 0; }
+.err-sum-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 0 0 30px; list-style: none; }
+.err-sum-list a { color: var(--color-red); font-weight: 700; }
+.err-sum-list li { line-height: 24px; }
+.err-sum-next { margin: 0 0 0 30px; line-height: 24px; }
 .alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; border: var(--border); padding: 12px 16px; }
 .alert-text { display: flex; align-items: center; gap: 12px; font-weight: 700; }
 .alert-text .mark { margin-top: 0; }
@@ -485,6 +495,13 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 .dialog-head { border-bottom: var(--rule); padding: 18px 24px; }
 .dialog-head h2 { margin: 0; font-size: var(--text-xl); font-weight: 800; letter-spacing: var(--tracking-head); line-height: 1.25; }
 .dialog-body { display: flex; flex-direction: column; gap: 16px; padding: 20px 24px; }
+/* A tall dialog (S03's kinds) never runs off the screen: its height is capped, the body
+   scrolls, and the title and buttons stay in view. */
+.dialog { max-height: calc(100dvh - 96px - var(--gutter)); }
+.dialog-head, .dialog-foot { flex-shrink: 0; }
+.dialog-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dialog-foot { padding-top: 16px; }
+.md-pick-overlay .dialog { max-height: none; } /* the M06 picker lays out its own height */
 .dialog-body ul { margin: 0; padding-left: 20px; list-style: disc; font-weight: 700; display: flex; flex-direction: column; gap: 6px; }
 .dialog-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; padding: 0 24px 24px; }
 /* Phone: both buttons full width, the primary (last in the source) on top. */
@@ -503,8 +520,8 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 .overlay > form { display: contents; }
 /* With JS (kit.js) the same dialog opens as a modal <dialog> over the live page. */
 dialog.modal {
-  width: fit-content; max-width: calc(100% - 2 * var(--gutter) + 8px); max-height: calc(100% - 96px - var(--gutter));
-  margin: 96px auto auto; padding: 0 8px 8px 0; border: 0; background: transparent; color: inherit; overflow-y: auto;
+  width: fit-content; max-width: calc(100% - 2 * var(--gutter) + 8px); max-height: none;
+  margin: 96px auto auto; padding: 0 8px 8px 0; border: 0; background: transparent; color: inherit; overflow: visible;
 }
 dialog.modal::backdrop { background: rgb(0 0 0 / 0.451); }
 dialog.modal > form { display: contents; }
@@ -610,6 +627,7 @@ html:has(dialog.modal[open]) { overflow: hidden; }
   .problem { padding-bottom: 28px; }
   .menu-box-end { left: auto; right: 0; }
   .overlay { align-items: flex-start; padding: 90px var(--gutter-lg) var(--gutter-lg); }
+  .dialog { max-height: calc(100dvh - 90px - var(--gutter-lg)); }
   .edit-band { height: 60px; padding: 0 var(--gutter-lg) 0 28px; }
   .edit-band .crumbs-e { display: flex; }
   .edit-band .crumbs-m { display: none; }
@@ -748,7 +766,7 @@ a.type-row:hover .type-name { text-decoration: underline 3px; text-underline-off
   background: transparent; color: var(--color-black); font: inherit; font-size: var(--text-2xl);
   line-height: 1.15; font-weight: 800; letter-spacing: var(--tracking-title);
   /* A wrapping field: rows from the length, sized to the words where supported. */
-  display: block; resize: none; overflow: hidden; field-sizing: content; min-height: 0;
+  display: block; resize: none; overflow: hidden; field-sizing: content; min-height: calc(1.15em + 14px);
 }
 .ed-title-inp:hover { border-bottom-color: var(--color-black); box-shadow: 0 2px 0 var(--color-black); }
 .ed-title-inp[aria-invalid="true"] { border-bottom-color: var(--color-red); }
@@ -936,7 +954,7 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
 .r4-row { display: flex; flex-direction: column; gap: 4px; padding: 12px 0 12px 36px; border-top: var(--divider); }
 .r4-page { font-weight: 700; font-size: var(--text-md); }
 .r4-what { color: var(--color-ink-2); }
-.r4-fix { align-self: flex-start; display: inline-flex; align-items: center; min-height: var(--target); min-width: var(--target); padding: 0; }
+.r4-fix { align-self: flex-start; }
 .r4-load { margin: 0 0 18px 36px; }
 .x03 { max-width: 40rem; display: flex; flex-direction: column; gap: 16px; padding: 28px; }
 .x03-h { display: flex; align-items: center; gap: 12px; }
@@ -1642,9 +1660,12 @@ form:has(#m-starter:checked) .for-starter { display: flex; }
   font-family: var(--font-mono); font-size: var(--text-md); letter-spacing: 0.06em; overflow-wrap: anywhere; user-select: all;
 }
 .codes {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; margin: 0; padding: 16px;
+  display: grid; grid-template-columns: 1fr; gap: 10px 24px; margin: 0; padding: 16px;
   border: var(--border); list-style: none; font-family: var(--font-mono); font-size: var(--text-md); user-select: all;
 }
+.codes li { white-space: nowrap; }
+/* Two columns only where a code fits on its line. */
+@media (width >= 30rem) { .codes { grid-template-columns: max-content max-content; } }
 .inp-code { font-family: var(--font-mono); font-size: 1.25rem; letter-spacing: 0.2em; }
 
 /* ---------- Install: the stepper and the checks ---------- */
@@ -1660,7 +1681,8 @@ form:has(#m-starter:checked) .for-starter { display: flex; }
 .au-checks .c-text { font-size: var(--text-md); }
 .au-checks .c-fix { grid-column: 2; color: var(--color-ink-2); font-size: var(--text-sm); line-height: 22px; }
 .au-checks .c-fix code { font-family: var(--font-mono); color: var(--color-black); }
-.db-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 16px; }
+.db-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px 16px; }
+@media (width >= 48rem) { .db-grid { grid-template-columns: 1fr 1fr; } }
 .db-grid .full { grid-column: 1 / -1; }
 
 /* ---------- Lists of things with one action (sign-in methods, sessions) ---------- */
@@ -1748,6 +1770,9 @@ form:has(#m-starter:checked) .for-starter { display: flex; }
   .item-act { grid-column: auto; justify-content: flex-end; }
   /* H04: closed, "Change password" sits on the right like the other rows; open, its form spans the row. */
   .item-act.wide { grid-column: auto; justify-content: flex-end; }
+  /* A closed details still lays out its hidden content slot, and the gap pushed
+     "Change password" off the shared right edge. */
+  .item-act.wide:not([open]) { gap: 0; }
   .item-act.wide[open] { grid-column: 2 / -1; justify-content: flex-start; }
   .copy-row { flex-direction: row; }
   .copy-row .btn { flex-shrink: 0; }
