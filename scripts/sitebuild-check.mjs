@@ -41,7 +41,13 @@ const SCREENS = [
   // Third element: a step run before the shot (focus, open a select, add a rule).
   ['S08-focus', `${S}/taxonomies/topics`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-end a.link'); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab'); }],
   ['S12-rule-open', `${S}/listings/permit_pages`, async (p) => { await p.evaluate(() => { const s = document.getElementById('new_rule'); s.size = s.options.length; s.style.height = (s.options.length * 26 + 16) + 'px'; s.style.backgroundImage = 'none'; }); }],
-  ['S12-date', `${S}/listings/permit_pages`, async (p) => { await p.selectOption('#new_rule', 'published_after'); await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.click('button[value=add_rule]')]); }],
+  // The date-field rule as saved ("Meeting date is today or later", soonest first), then
+  // switched to "before today" with the preview updated.
+  ['S12-date', `${S}/listings/upcoming_meetings`],
+  ['S12-date-past', `${S}/listings/upcoming_meetings`, async (p) => { await p.selectOption('#rule0', 'before_today'); await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.getByRole('button', { name: 'Update preview' }).click()]); }],
+  ['S10-edit-focus', `${S}/menus/main?edit=${process.env.LINK || ''}`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-edit-actions a.btn'); }],
+  ['S13-edit-focus', `${S}/page-frame?region=footer&edit=${process.env.BLOCK || ''}`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-edit-actions a.btn'); }],
+  ['S08-edit-focus', `${S}/taxonomies/topics?edit=${process.env.TERM || ''}`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-edit-actions a.btn-danger'); }],
   ['public-home', `/`],
   ['public-sections', `/services/permits`],
   ['public-listing', `/news`],
@@ -49,6 +55,20 @@ const SCREENS = [
   ['public-contact', `/contact`],
   ['public-every-section', `/services/sample`],
 ];
+// Ops screens that need a step (OPS=1 adds them; shoot with PAGES=...).
+if (process.env.OPS) {
+  const submitEmpty = (form) => async (p) => {
+    await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.locator(`${form} [type=submit]`).first().click()]);
+  };
+  SCREENS.push(
+    ['T12-error', '/admin/settings/single-sign-on?new=1', submitEmpty('#provider-form')],
+    ['R05-error', '/admin/reports/not-found', async (p) => {
+      await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.locator('a.nf-act').first().click()]);
+      await p.locator('#make input[type=text], #make input:not([type])').first().fill('');
+      await submitEmpty('#make form')(p);
+    }],
+  );
+}
 if (process.env.EXTRA) for (const e of process.env.EXTRA.split(',')) { const i = e.indexOf('='); SCREENS.push([e.slice(0, i), e.slice(i + 1)]); }
 const only = process.env.PAGES ? process.env.PAGES.split(',') : null;
 const widths = (process.env.WIDTHS || '320,375,1440').split(',').map(Number);
