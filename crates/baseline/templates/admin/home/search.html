@@ -15,9 +15,8 @@
 {%- endif %}
 {%- if q.is_empty() %}
 <p class="hm-none">Type a few words: a page title, a person, a setting, or what you want to do.</p>
-{%- else if empty %}
-<p class="hm-none" role="status">Nothing matches “{{ q }}”. Check the spelling, or try fewer words.</p>
 {%- else %}
+{%- if empty %}<p class="hm-none" role="status">Nothing matches “{{ q }}”. Check the spelling, or try fewer words.</p>{% endif %}
 <div class="sr">{{ results|safe }}</div>
 {%- endif %}
 {%- if all_content && !pages.is_empty() && (pages.len() > 1 || !next_href.is_empty()) %}

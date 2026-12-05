@@ -294,13 +294,14 @@ pub async fn report(
         .iter()
         .find(|(k, _)| k == "rule")
         .map(|(_, v)| v.clone());
-    // The open group's pages, 25 at a time (`from` is the offset).
+    // The open group's pages: the first 25, and 25 more each time (`from` is how many were
+    // already shown; they stay on the page). At most 500.
     let from: i64 = pairs
         .iter()
         .find(|(k, _)| k == "from")
         .and_then(|(_, v)| v.parse().ok())
         .unwrap_or(0)
-        .clamp(0, 1_000_000);
+        .clamp(0, 475);
     let summary_sql = format!(
         "SELECT count(*) FILTER (WHERE c.problems > 0),
                 coalesce(sum(c.problems), 0)::bigint,
@@ -346,11 +347,10 @@ pub async fn report(
                        JOIN content_item i ON i.id = c.item_id
                       WHERE a.rule = $1
                         AND c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
-                      GROUP BY i.id, i.title ORDER BY i.title, i.id LIMIT $2 OFFSET $3",
+                      GROUP BY i.id, i.title ORDER BY i.title, i.id LIMIT $2",
                 )
                 .bind(rule)
-                .bind(PER_GROUP)
-                .bind(from)
+                .bind(from + PER_GROUP)
                 .fetch_all(&s.db),
             )
             .await?
@@ -421,20 +421,16 @@ pub async fn report(
                 range: if paged && !shown.is_empty() {
                     format!(
                         "{}–{} of {} pages",
-                        fmt::num(from + 1),
-                        fmt::num(from + shown.len() as i64),
+                        fmt::num(1),
+                        fmt::num(shown.len() as i64),
                         fmt::num(page_count)
                     )
                 } else {
                     String::new()
                 },
                 past_end: is_open && from > 0 && shown.is_empty(),
-                prev_href: if paged && from > 0 {
-                    at((from - PER_GROUP).max(0))
-                } else {
-                    String::new()
-                },
-                next_href: if paged && from + PER_GROUP < page_count {
+                prev_href: String::new(),
+                next_href: if paged && from + PER_GROUP < page_count.min(500) {
                     at(from + PER_GROUP)
                 } else {
                     String::new()

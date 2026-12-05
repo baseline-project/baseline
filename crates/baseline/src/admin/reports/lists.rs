@@ -21,6 +21,29 @@ use uuid::Uuid;
 
 const PER_PAGE: i64 = 25;
 
+/// A list's paging: the page links, Next, the range ("26–50 of 150") and Previous.
+pub struct Paging {
+    pub pages: Vec<PageLink>,
+    pub next_href: String,
+    pub range: String,
+    pub prev_href: String,
+}
+
+fn paging(page: i64, total: i64, href: impl Fn(i64) -> String) -> Paging {
+    let prev_href = if page > 1 {
+        href(page - 1)
+    } else {
+        String::new()
+    };
+    let (pages, next_href, range) = pager(page, total, href);
+    Paging {
+        pages,
+        next_href,
+        range,
+        prev_href,
+    }
+}
+
 fn pager(page: i64, total: i64, href: impl Fn(i64) -> String) -> (Vec<PageLink>, String, String) {
     let last = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
     let lo = (page - 2).max(1);
@@ -99,6 +122,9 @@ struct ActivityPage {
     range: String,
     summary: String,
     active: usize,
+    level: String,
+    source: String,
+    when: String,
 }
 
 pub async fn activity(
@@ -230,9 +256,9 @@ pub async fn activity(
                     .unwrap_or(activity::Level::Info)
                     .status();
                 LogRow {
-                    when: if at.date_naive() == now.date_naive() {
+                    when: if fmt::is_today(at, now) {
                         format!("Today {}", fmt::clock(at))
-                    } else if now.date_naive().pred_opt() == Some(at.date_naive()) {
+                    } else if fmt::is_yesterday(at, now) {
                         format!("Yesterday {}", fmt::clock(at))
                     } else {
                         format!("{}, {}", fmt::day(at, now), fmt::clock(at))
@@ -250,6 +276,13 @@ pub async fn activity(
             summary.join(", ")
         },
         active,
+        level: level.unwrap_or("").to_string(),
+        source: source.unwrap_or("").to_string(),
+        when: if days.is_some() {
+            f.when.clone()
+        } else {
+            String::new()
+        },
         q,
         pages,
         next_href,
@@ -282,6 +315,7 @@ struct LinksPage {
     can_check: bool,
     notice: String,
     last_run: String,
+    paging: Paging,
 }
 
 #[derive(Deserialize, Default)]
@@ -290,6 +324,8 @@ pub struct LinksQ {
     show: String,
     #[serde(default)]
     done: String,
+    #[serde(default)]
+    page: Option<i64>,
 }
 
 type LinkDbRow = (
@@ -323,9 +359,11 @@ pub async fn links(
                    FROM link_problem l JOIN content_item i ON i.id = l.item_id
                   WHERE CASE WHEN $1 THEN l.fixed_at > date_trunc('month', now())
                              ELSE l.fixed_at IS NULL AND l.ignored_at IS NULL END
-                  ORDER BY l.first_seen DESC, l.id LIMIT 200",
+                  ORDER BY l.first_seen DESC, l.id LIMIT $2 OFFSET $3",
             )
             .bind(show_fixed)
+            .bind(PER_PAGE)
+            .bind((f.page.unwrap_or(1).clamp(1, 1000) - 1) * PER_PAGE)
             .fetch_all(&s.db)
         ),
         crate::timing::db(
@@ -394,6 +432,17 @@ pub async fn links(
             Some(at) => format!("Last checked {}.", fmt::when(at, now).to_lowercase()),
             None => String::new(),
         },
+        paging: paging(
+            f.page.unwrap_or(1).clamp(1, 1000),
+            if show_fixed { fixed_month } else { open_count },
+            |p| {
+                if show_fixed {
+                    format!("/admin/reports/broken-links?show=fixed&page={p}")
+                } else {
+                    format!("/admin/reports/broken-links?page={p}")
+                }
+            },
+        ),
     })
 }
 
@@ -470,6 +519,8 @@ struct NotFoundPage {
     /// The inline "Make a redirect" form: (from, to, error).
     form: Option<(String, String, String)>,
     notice: String,
+    total: i64,
+    paging: Paging,
 }
 
 #[derive(Deserialize, Default)]
@@ -478,6 +529,8 @@ pub struct NotFoundQ {
     redirect: String,
     #[serde(default)]
     done: String,
+    #[serde(default)]
+    page: Option<i64>,
 }
 
 async fn not_found_page(
@@ -486,27 +539,46 @@ async fn not_found_page(
     form: Option<(String, String, String)>,
     notice: String,
     status: StatusCode,
+    page: i64,
 ) -> Response {
+    let page = page.clamp(1, 1000);
     let shell = match shell(s, me, "Not found").await {
         Ok(sh) => sh,
         Err(r) => return r,
     };
-    let rows: Vec<(String, i64, Option<String>)> = match crate::timing::db(
-        sqlx::query_as(
-            "SELECT n.path, n.hits, NULLIF(n.referrer, '') FROM not_found_30d n
-              WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)
-              ORDER BY n.hits DESC, n.path LIMIT 25",
-        )
-        .fetch_all(&s.db),
-    )
-    .await
-    {
+    let got = tokio::try_join!(
+        crate::timing::db(
+            sqlx::query_as::<_, (String, i64, Option<String>)>(
+                "SELECT n.path, n.hits, NULLIF(n.referrer, '') FROM not_found_30d n
+                  WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)
+                  ORDER BY n.hits DESC, n.path LIMIT $1 OFFSET $2",
+            )
+            .bind(PER_PAGE)
+            .bind((page - 1) * PER_PAGE)
+            .fetch_all(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT coalesce(max(hits), 0)::bigint FROM not_found_30d n
+                  WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)"
+            )
+            .fetch_one(&s.db)
+        ),
+        crate::timing::db(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM not_found_30d n
+                  WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)"
+            )
+            .fetch_one(&s.db)
+        ),
+    );
+    let (rows, top, total) = match got {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };
-    let top = rows.first().map_or(1, |r| r.1.max(1));
+    let top = top.max(1);
     let open_path = form.as_ref().map(|f| f.0.clone()).unwrap_or_default();
-    let page = NotFoundPage {
+    let page_view = NotFoundPage {
         shell,
         rows: rows
             .into_iter()
@@ -524,8 +596,12 @@ async fn not_found_page(
             .collect(),
         form,
         notice,
+        total,
+        paging: paging(page, total, |p| {
+            format!("/admin/reports/not-found?page={p}")
+        }),
     };
-    gate::render_status(status, &page)
+    gate::render_status(status, &page_view)
 }
 
 pub async fn not_found(
@@ -538,7 +614,7 @@ pub async fn not_found(
         "" => String::new(),
         from => format!("Visitors to {from} now go to the new address."),
     };
-    not_found_page(&s, &me, form, notice, StatusCode::OK).await
+    not_found_page(&s, &me, form, notice, StatusCode::OK, f.page.unwrap_or(1)).await
 }
 
 #[derive(Deserialize)]
@@ -606,6 +682,7 @@ pub async fn make_redirect(
         Some((f.from, f.to, error)),
         String::new(),
         StatusCode::UNPROCESSABLE_ENTITY,
+        1,
     )
     .await
 }
@@ -634,13 +711,15 @@ struct PdfsPage {
     failing: i64,
     total: i64,
     busy_pages: i64,
-    shown: usize,
     can_check: bool,
     notice: String,
+    paging: Paging,
 }
 
 #[derive(Deserialize, Default)]
 pub struct FilterQ {
+    #[serde(default)]
+    page: Option<i64>,
     #[serde(default)]
     show: String,
     #[serde(default)]
@@ -664,6 +743,7 @@ async fn pdf_rows(
     s: &AppState,
     show: &str,
     limit: i64,
+    offset: i64,
 ) -> Result<(Vec<PdfDbRow>, Vec<(String, i64)>, i64, i64), sqlx::Error> {
     let result = match show {
         "cannot_read" | "hard_to_follow" | "cannot_fill" => Some(show),
@@ -687,10 +767,11 @@ async fn pdf_rows(
                    LEFT JOIN used ON used.media_id = c.media_id
                    LEFT JOIN page_visits v ON v.path = used.path
                   WHERE c.result <> 'ok' AND ($1::text IS NULL OR c.result = $1)
-                  ORDER BY coalesce(v.visits_30d, 0) DESC, m.filename, m.id LIMIT $2",
+                  ORDER BY coalesce(v.visits_30d, 0) DESC, m.filename, m.id LIMIT $2 OFFSET $3",
             )
             .bind(result)
             .bind(limit)
+            .bind(offset)
             .fetch_all(&s.db)
         ),
         crate::timing::db(
@@ -727,10 +808,12 @@ pub async fn pdfs(
         Ok(sh) => sh,
         Err(r) => return r,
     };
-    let (rows, counts, total, busy) = match pdf_rows(&s, &f.show, 25).await {
-        Ok(v) => v,
-        Err(e) => return gate::internal(e),
-    };
+    let page = f.page.unwrap_or(1).clamp(1, 1000);
+    let (rows, counts, total, busy) =
+        match pdf_rows(&s, &f.show, PER_PAGE, (page - 1) * PER_PAGE).await {
+            Ok(v) => v,
+            Err(e) => return gate::internal(e),
+        };
     let failing: i64 = counts.iter().map(|c| c.1).sum();
     let count = |r: &str| counts.iter().find(|c| c.0 == r).map_or(0, |c| c.1);
     let now = Utc::now();
@@ -749,7 +832,6 @@ pub async fn pdfs(
                         .contains(&f.show.as_str())),
         )
     };
-    let shown = rows.len();
     gate::render(&PdfsPage {
         shell,
         chips: vec![
@@ -801,7 +883,20 @@ pub async fn pdfs(
         failing,
         total,
         busy_pages: busy,
-        shown,
+        paging: {
+            let key = match f.show.as_str() {
+                "cannot_read" | "hard_to_follow" | "cannot_fill" => f.show.clone(),
+                _ => String::new(),
+            };
+            let n = if key.is_empty() { failing } else { count(&key) };
+            paging(page, n, |p| {
+                if key.is_empty() {
+                    format!("/admin/reports/inaccessible-pdfs?page={p}")
+                } else {
+                    format!("/admin/reports/inaccessible-pdfs?show={key}&page={p}")
+                }
+            })
+        },
         can_check: me.can(permissions::CONTENT_EDIT),
         notice: if f.done == "check" {
             "The PDF check is running. Reload in a minute to see what it found.".into()
@@ -832,7 +927,7 @@ pub async fn pdfs_csv(
     if let Err(r) = gate::require(&s, &me, permissions::REPORTS_VIEW, "Reports").await {
         return r;
     }
-    let (rows, ..) = match pdf_rows(&s, &f.show, 5000).await {
+    let (rows, ..) = match pdf_rows(&s, &f.show, 5000, 0).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };
@@ -896,11 +991,10 @@ struct PagesPage {
     issues: i64,
     blocking: i64,
     published: i64,
-    shown: usize,
-    total_shown: i64,
     scan_note: String,
     can_scan: bool,
     notice: String,
+    paging: Paging,
 }
 
 type PageDbRow = (Uuid, String, String, i32, Uuid, bool, String, i64);
@@ -910,6 +1004,7 @@ async fn page_rows(
     me: uuid::Uuid,
     show: &str,
     limit: i64,
+    offset: i64,
 ) -> Result<(Vec<PageDbRow>, (i64, i64, i64, i64, i64), i64), sqlx::Error> {
     let filter = match show {
         "blocks" => "AND c.blocks",
@@ -932,13 +1027,14 @@ async fn page_rows(
            LEFT JOIN page_visits v ON v.path = i.path
           WHERE i.trashed_at IS NULL {filter} AND $2::uuid IS NOT NULL
           ORDER BY c.blocks DESC, c.problems * ln(coalesce(v.visits_30d, 0) + 2.718) DESC, i.title, i.id
-          LIMIT $1"
+          LIMIT $1 OFFSET $3"
     );
     tokio::try_join!(
         crate::timing::db(
             sqlx::query_as::<_, PageDbRow>(&sql)
                 .bind(limit)
                 .bind(me)
+                .bind(offset)
                 .fetch_all(&s.db)
         ),
         crate::timing::db(
@@ -974,8 +1070,9 @@ pub async fn pages(
         Ok(sh) => sh,
         Err(r) => return r,
     };
+    let page = f.page.unwrap_or(1).clamp(1, 1000);
     let (rows, (pages, issues, blocking, mine, scanned), published) =
-        match page_rows(&s, me.id, &f.show, 25).await {
+        match page_rows(&s, me.id, &f.show, PER_PAGE, (page - 1) * PER_PAGE).await {
             Ok(v) => v,
             Err(e) => return gate::internal(e),
         };
@@ -1006,7 +1103,6 @@ pub async fn pages(
         "mine" => mine,
         _ => pages,
     };
-    let shown = rows.len();
     let axe = crate::checks::axe::setup().and_then(|s| s.missing());
     gate::render(&PagesPage {
         shell,
@@ -1035,8 +1131,13 @@ pub async fn pages(
         issues,
         blocking,
         published,
-        shown,
-        total_shown,
+        paging: paging(page, total_shown, |p| {
+            if show.is_empty() {
+                format!("/admin/reports/pages-with-accessibility-issues?page={p}")
+            } else {
+                format!("/admin/reports/pages-with-accessibility-issues?show={show}&page={p}")
+            }
+        }),
         scan_note: match axe {
             None => format!(
                 "Pages are checked on every save, and axe-core scans published pages nightly in a browser ({} scanned so far).",
@@ -1063,7 +1164,7 @@ pub async fn pages_csv(
     if let Err(r) = gate::require(&s, &me, permissions::REPORTS_VIEW, "Reports").await {
         return r;
     }
-    let (rows, ..) = match page_rows(&s, me.id, &f.show, 5000).await {
+    let (rows, ..) = match page_rows(&s, me.id, &f.show, 5000, 0).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };

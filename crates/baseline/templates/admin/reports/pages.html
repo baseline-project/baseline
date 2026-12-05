@@ -4,11 +4,12 @@
 {% block title %}Pages with accessibility issues{% endblock %}
 {% block main %}
 {% call ui::header_open("Pages with accessibility issues", "chart-column") %}
+{% call ui::btn("See by problem", href = "/admin/reports/accessibility", variant = "outline") %}
 {% call ui::btn("Export list", icon = "download", href = "/admin/reports/pages-with-accessibility-issues.csv", variant = "outline") %}
 {%- if can_scan %}<form method="post" action="/admin/reports/pages-with-accessibility-issues/scan">{% call ui::btn("Scan in a browser now", icon = "refresh-cw", variant = "outline") %}</form>{% endif %}
 {% call ui::header_close() %}
 {%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
-<p class="rp-lead"><strong>{{ pages }} of {{ published }} pages have accessibility issues.</strong> {{ issues }} issues in all. {{ blocking }} pages block some visitors from using them. Worst first.</p>
+<p class="rp-lead"><strong>{{ crate::admin::content::fmt::num(pages.clone()) }} of {{ crate::admin::content::fmt::num(published.clone()) }} pages have accessibility issues.</strong> {{ crate::admin::content::fmt::num(issues.clone()) }} issues in all. {{ crate::admin::content::fmt::num(blocking.clone()) }} pages block some visitors from using them. Worst first.</p>
 {% call ui::chips(chips.as_slice(), label = "Show") %}
 {%- if rows.is_empty() %}
 <p class="hm-none">No pages here.</p>
@@ -30,6 +31,7 @@
     {%- endfor %}
   </tbody>
 </table>
+{%- if paging.pages.len() > 1 %}{% call ui::pager(paging.range, paging.pages.as_slice(), next_href = paging.next_href, label = "Result pages", prev_href = paging.prev_href) %}{% endif %}
 {%- endif %}
-<p class="rp-foot">{{ shown }} of {{ total_shown }} shown. {{ scan_note }}</p>
+<p class="rp-foot">{{ scan_note }} <a href="/admin/reports/accessibility">See by problem</a></p>
 {% endblock %}

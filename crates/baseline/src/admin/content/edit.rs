@@ -885,7 +885,7 @@ async fn draw(
     };
     let scheduled = match &item.scheduled {
         Some(sc) => {
-            let at = fmt::local(sc.publish_at, &fmt::tz(&l.site.time_zone)).and_utc();
+            let at = sc.publish_at;
             format!(
                 "Publishes {}, {} {}.",
                 fmt::day(at, now),

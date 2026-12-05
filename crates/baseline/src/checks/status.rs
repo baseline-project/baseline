@@ -166,6 +166,17 @@ pub async fn fresh(db: &PgPool) -> sqlx::Result<Vec<Check>> {
             href: "/admin/people".into(),
         }
     });
+    out.push(Check {
+        group: "Security",
+        name: "Last backup",
+        kind: "off",
+        word: "Not checked",
+        detail: "Baseline does not make backups; your host does. Nothing here checks them yet."
+            .into(),
+        count: None,
+        link_label: "",
+        href: String::new(),
+    });
     let attention = |name, n: i64, detail: String, label, href: &str| Check {
         group: "Content health",
         name,
@@ -350,12 +361,12 @@ pub async fn fresh(db: &PgPool) -> sqlx::Result<Vec<Check>> {
                 fmt::count(c.axe_scanned, "page", "pages")
             ),
         ),
-        Some(why) => Check {
+        Some(_) => Check {
             group: "Jobs",
             name: "Accessibility scan",
             kind: "off",
             word: "Not set up",
-            detail: why.into(),
+            detail: "Accessibility checks in a browser are off on this server. Checks on every save still run; your host can turn these on.".into(),
             count: None,
             link_label: "",
             href: String::new(),

@@ -155,17 +155,14 @@ pub(crate) async fn json_body(res: Response) -> Value {
 
 /// "Oct 3", "today", "yesterday", or "Oct 3, 2025" outside this year.
 pub(crate) fn day(at: chrono::DateTime<chrono::Utc>) -> String {
+    use crate::admin::content::fmt;
     let now = chrono::Utc::now();
-    let d = at.date_naive();
-    let today = now.date_naive();
-    if d == today {
+    if fmt::is_today(at, now) {
         "today".into()
-    } else if Some(d) == today.pred_opt() {
+    } else if fmt::is_yesterday(at, now) {
         "yesterday".into()
-    } else if d.format("%Y").to_string() == today.format("%Y").to_string() {
-        at.format("%b %-d").to_string()
     } else {
-        at.format("%b %-d, %Y").to_string()
+        fmt::day(at, now)
     }
 }
 

@@ -42,6 +42,8 @@ pub struct Results {
     pub groups: Vec<Group>,
     /// Overlay: options in a listbox, not links.
     pub listbox: bool,
+    /// No content, people or settings match (actions may still be offered).
+    pub nothing: bool,
 }
 
 #[derive(Template)]
@@ -75,7 +77,7 @@ pub async fn page(
         Ok(r) => r,
         Err(e) => return gate::internal(e),
     };
-    let empty = r.is_empty();
+    let empty = r.content.is_empty() && r.people.is_empty() && r.settings.is_empty();
     let groups: Vec<Group> = [
         ("Content", "content", r.content),
         ("People", "people", r.people),
@@ -90,6 +92,7 @@ pub async fn page(
         q: q.clone(),
         groups,
         listbox,
+        nothing: empty && !q.is_empty(),
     };
     if listbox {
         return match crate::timing::render(&results) {
@@ -179,6 +182,7 @@ async fn all_content(
                 hits,
             }],
             listbox: false,
+            nothing: false,
         },
         q,
         empty,
