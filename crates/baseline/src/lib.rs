@@ -13,6 +13,7 @@
 //! 0001–0099 core and install, 0100–0199 auth and people, 0200–0299 content,
 //! 0300–0319 content admin (accessibility check results), 0340–0359 the account screens.
 //! 0320–0339 structure (`admin::structure`). Reserved: 0360–0379 MCP and agents.
+//! 0420–0439 the inline editor (`admin::editor`).
 
 pub mod admin;
 pub mod auth;
@@ -38,6 +39,7 @@ pub async fn app(config: Config) -> anyhow::Result<Router> {
     let db = db::connect(&config.database_url).await?;
     db::migrate(&db).await?;
     content::spawn_scheduler(db.clone());
+    admin::editor::spawn_sweeper(db.clone());
     let auth = auth::AuthState::from_env(&config)?;
     let state = AppState {
         db,

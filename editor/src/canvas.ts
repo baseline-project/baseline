@@ -1,0 +1,1084 @@
+// The canvas: the page as visitors see it, in a same-origin iframe drawn by the site's own
+// template. This module reaches into it: section wrappers become focusable, the selected one
+// gets its outline, its black bar and its foot, and its text becomes editable in place.
+//
+// Editing chrome lives in <bl-ui> elements with a shadow root that links the admin stylesheet,
+// so the theme's CSS never reaches the chrome and the chrome's never reaches the theme. The
+// only rules added to the page itself are scoped to [data-bl-*] attributes and bl-ui.
+
+import { announce, h, icon, plural, roving } from "./dom";
+import { htmlToSubset, paragraphs, plainText, toSubset } from "./format";
+import { HEAD, S, data, fieldsOf, label, section, typeOf, uuid, valuesOf, type Checks, type Problem, type Values } from "./model";
+import { edited, flush, hooks } from "./save";
+
+export let doc: Document;
+let frame: HTMLIFrameElement;
+
+/** Other modules listen: the rail redraws its rows and settings on these. */
+export const events = new EventTarget();
+const emit = (name: string, detail?: unknown) => events.dispatchEvent(new CustomEvent(name, { detail }));
+
+const pto = (() => {
+  const d = document.createElement("div");
+  try {
+    d.contentEditable = "plaintext-only";
+  } catch {
+    return false;
+  }
+  return d.contentEditable === "plaintext-only";
+})();
+
+// --- Setup --------------------------------------------------------------------------------
+
+export function init(onReady: () => void) {
+  frame = document.getElementById("ie-frame") as HTMLIFrameElement;
+  const go = () => {
+    if (doc === frame.contentDocument) return;
+    doc = frame.contentDocument!;
+    setup();
+    onReady();
+  };
+  const d = frame.contentDocument;
+  if (d && d.readyState === "complete" && d.body?.childElementCount) go();
+  else frame.addEventListener("load", go, { once: true });
+}
+
+const CANVAS_CSS = (font: string) => `
+@font-face{font-family:"Schibsted Grotesk";font-style:normal;font-weight:400 900;font-display:swap;src:url("${font}") format("woff2")}
+bl-ui{display:block}
+[data-section]{position:relative;scroll-margin-top:96px}
+[data-section]:not([data-bl-selected]):not([data-bl-busy]):hover{outline:2px dashed #9a9a9a;outline-offset:6px;cursor:pointer}
+[data-section]:focus-visible{outline:3px solid #0039a6;outline-offset:6px}
+[data-bl-selected],[data-bl-busy]{border:2px solid #000;margin-inline:calc(var(--bl-inset,20px) * -1);padding:0 calc(var(--bl-inset,20px) - 2px) 16px}
+[data-bl-selected]>bl-ui[data-part=bar],[data-bl-busy]>bl-ui[data-part=busy]{margin:0 calc((var(--bl-inset,20px) - 2px) * -1) 16px}
+[data-bl-selected]>bl-ui[data-part=foot]{margin:16px calc((var(--bl-inset,20px) - 2px) * -1) -16px}
+[data-bl-selected]:focus-visible{outline:3px solid #0039a6;outline-offset:3px}
+[data-bl-selected] [contenteditable]{outline:none;cursor:text}
+[data-bl-selected] [contenteditable]:focus{box-shadow:0 0 0 2px #fff,0 0 0 4px #0039a6}
+[data-bl-placeholder]:empty::before{content:attr(data-bl-placeholder);color:#595959}
+del[data-bl-track]{text-decoration:line-through 2px}
+ins[data-bl-track]{text-decoration:underline 2px;text-underline-offset:3px;font-weight:700}
+[data-bl-empty-image]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:180px;background:#dcdfe3;color:#3d3d3d;font:15px/1.4 "Schibsted Grotesk",system-ui,sans-serif}
+`;
+
+function setup() {
+  try {
+    doc.execCommand("defaultParagraphSeparator", false, "p");
+  } catch {
+    /* older engines */
+  }
+  const style = doc.createElement("style");
+  style.id = "bl-editor";
+  style.textContent = CANVAS_CSS(data.font);
+  doc.head.append(style);
+  // The iframe is as tall as its page, so the admin page scrolls, not the frame.
+  const fit = () => {
+    frame.style.height = doc.documentElement.scrollHeight + "px";
+  };
+  new ResizeObserver(fit).observe(doc.body);
+  fit();
+  for (const w of wrappers()) prepare(w);
+  for (const s of S.suggestions) originals.set(s.id, JSON.stringify(section(s.section)?.values ?? {}));
+  for (const w of wrappers()) track(w);
+  drawMarks();
+  drawAdd();
+
+  doc.addEventListener("click", onClick, true);
+  doc.addEventListener("focusin", onFocusIn);
+  doc.addEventListener("keydown", onKey);
+  doc.addEventListener("input", onInput);
+  doc.addEventListener("paste", onPaste);
+  doc.addEventListener("selectionchange", () => updatePressed());
+  hooks.sync = sync;
+  hooks.applyChecks = applyChecks;
+  hooks.applyHtml = applyHtml;
+}
+
+export function wrappers(): HTMLElement[] {
+  return [...doc.querySelectorAll<HTMLElement>("[data-section]")];
+}
+
+export function wrapperOf(id: string): HTMLElement | null {
+  return doc.querySelector<HTMLElement>(`[data-section="${CSS.escape(id)}"]`);
+}
+
+/** Makes a wrapper a keyboard stop with a name. */
+function prepare(w: HTMLElement) {
+  const id = w.dataset.section!;
+  w.tabIndex = 0;
+  w.setAttribute("role", "group");
+  w.setAttribute("aria-label", `${label(id)} section`);
+  w.setAttribute("aria-roledescription", "editable section");
+  w.id = `s-${id}`;
+  if (typeOf(id) === "image" && !w.querySelector("figure")) emptyImage(w);
+}
+
+/** The theme draws nothing for an image section without a caption; the editor needs a place. */
+function emptyImage(w: HTMLElement) {
+  const media = String(section(w.dataset.section!)?.values.image ?? "");
+  const box = h(doc, "figure", { class: "image", "data-bl-new": true },
+    h(doc, "div", { "data-bl-empty-image": true }, icon(doc, "image"), media ? `Image ${media.slice(0, 8)}` : "No image chosen yet"),
+    h(doc, "figcaption", {}));
+  w.append(box);
+}
+
+// --- Tracked changes (C08) ------------------------------------------------------------------
+
+const originals = new Map<string, string>();
+
+/** The element a field is drawn in, for tracked changes and in-place editing. */
+function fieldEl(w: HTMLElement, type: string, field: string): HTMLElement | null {
+  const q = (s: string) => w.querySelector<HTMLElement>(s);
+  if (type === "page_head") return field === "title" ? q("h1") : field === "summary" ? q(".summary") : null;
+  if (field === "heading") return q("h2");
+  if (type === "text" && field === "body") return q(".text");
+  if (type === "steps" && field === "steps") return q("ol");
+  if (type === "image" && field === "caption") return q("figcaption");
+  if (type === "contact" && field === "name") return q("p > strong");
+  if (type === "callout" && field === "message") return q("[data-bl-field=message]");
+  return q(`.field-${CSS.escape(field)}`);
+}
+
+/** Draws pending suggestions on a section as tracked changes. */
+function track(w: HTMLElement) {
+  const id = w.dataset.section!;
+  for (const s of S.suggestions) {
+    if (s.section !== id) continue;
+    if (originals.get(s.id) !== JSON.stringify(section(id)?.values ?? {})) continue; // edited since
+    for (const [field, t] of Object.entries(s.tracked)) {
+      const el = fieldEl(w, typeOf(id), field);
+      if (!el) continue;
+      if (Array.isArray(t)) {
+        const items = [...el.querySelectorAll(":scope > li")];
+        t.forEach((html, i) => {
+          const li = items[i] ?? el.appendChild(doc.createElement("li"));
+          li.innerHTML = html;
+        });
+      } else el.innerHTML = t;
+    }
+  }
+}
+
+// --- Selection -------------------------------------------------------------------------------
+
+interface Editable {
+  el: HTMLElement;
+  field: string;
+  kind: "plain" | "formatted" | "steps";
+}
+
+let eds: Editable[] = [];
+let snapshot = "";
+let before = "";
+let lastFormatted: HTMLElement | null = null;
+let savedRange: Range | null = null;
+
+function onClick(e: MouseEvent) {
+  const t = e.target as Element;
+  const a = t.closest("a");
+  if (a && !t.closest("bl-ui")) e.preventDefault(); // links in the page don't navigate while editing
+  const w = t.closest<HTMLElement>("[data-section]");
+  if (!w || t.closest("bl-ui")) return;
+  if (w.dataset.section !== S.selected) {
+    select(w.dataset.section!);
+    // Put the caret where the click was, if it landed on something editable.
+    const hit = doc.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+    const ed = hit?.closest<HTMLElement>("[contenteditable]");
+    if (ed) {
+      ed.focus();
+      const r = (doc as any).caretRangeFromPoint?.(e.clientX, e.clientY) as Range | null;
+      if (r) {
+        const sel = doc.getSelection()!;
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+    }
+  }
+}
+
+function onFocusIn(e: FocusEvent) {
+  const t = e.target as HTMLElement;
+  const w = t.closest<HTMLElement>("[data-section]");
+  if (t.isContentEditable && t.closest("[data-bl-selected]") && eds.some((x) => x.el === t && x.kind === "formatted")) lastFormatted = t;
+  if (w && w.dataset.section !== S.selected && t !== w && !t.closest("bl-ui")) select(w.dataset.section!);
+}
+
+export function selected(): HTMLElement | null {
+  return S.selected ? wrapperOf(S.selected) : null;
+}
+
+/** Busy sections (someone else is editing them): name, or undefined. */
+export const busy = new Map<string, string>();
+
+export function select(id: string | null, focus: "none" | "wrapper" | "edit" = "none") {
+  if (id === S.selected) {
+    if (id && focus !== "none") focusIn(id, focus);
+    return;
+  }
+  deselect();
+  if (!id) return;
+  const w = wrapperOf(id);
+  if (!w) return;
+  S.selected = id;
+  before = JSON.stringify(valuesOf(id));
+  clearMarks(w);
+  snapshot = w.innerHTML;
+  w.dataset.blSelected = "";
+  inset(w);
+  if (!busy.has(id)) eds = makeEditables(id, w);
+  w.prepend(bar(id));
+  drawFoot();
+  drawAdd();
+  emit("select", id);
+  announce(`${label(id)} section selected.${busy.has(id) ? ` ${busy.get(id)} is editing it.` : eds.length ? " Type to edit." : ""}`);
+  focusIn(id, focus);
+}
+
+function focusIn(id: string, how: "none" | "wrapper" | "edit") {
+  const w = wrapperOf(id);
+  if (!w || how === "none") return;
+  if (how === "edit" && eds[0]) {
+    const el = eds[0].kind === "steps" ? eds[0].el.querySelector<HTMLElement>("li") ?? eds[0].el : eds[0].el;
+    el.focus();
+    caretEnd(el);
+  } else w.focus();
+}
+
+function caretEnd(el: HTMLElement) {
+  const r = doc.createRange();
+  r.selectNodeContents(el);
+  r.collapse(false);
+  const s = doc.getSelection()!;
+  s.removeAllRanges();
+  s.addRange(r);
+}
+
+/** Lines the outline 20px outside the text, or less where the page has no room (phone). */
+function inset(w: HTMLElement) {
+  const left = w.getBoundingClientRect().left;
+  w.style.setProperty("--bl-inset", `${Math.max(6, Math.min(20, left - 8))}px`);
+}
+
+export function deselect() {
+  const id = S.selected;
+  if (!id) return;
+  const w = wrapperOf(id);
+  sync();
+  S.selected = null;
+  if (w) {
+    stripEditing(w);
+    delete w.dataset.blSelected;
+    w.style.removeProperty("--bl-inset");
+    const now = JSON.stringify(valuesOf(id));
+    if (now === before) {
+      w.innerHTML = snapshot; // exactly as the theme drew it
+    } else if (id === HEAD || typeOf(id) === "page_head") {
+      w.innerHTML = headHtml();
+    } else {
+      // Drawn again by the server with the next save, so the page is the theme's own markup.
+      S.rerender.add(id);
+      edited();
+    }
+  }
+  eds = [];
+  lastFormatted = null;
+  drawMarks();
+  drawAdd();
+  emit("select", null);
+}
+
+/** Takes the chrome and every editing attribute off a section. */
+function stripEditing(w: HTMLElement) {
+  w.querySelectorAll(":scope > bl-ui").forEach((n) => n.remove());
+  w.querySelectorAll("[contenteditable], [data-bl-placeholder]").forEach((n) => {
+    for (const a of ["contenteditable", "data-bl-placeholder", "role", "aria-label", "aria-multiline", "spellcheck"]) n.removeAttribute(a);
+  });
+}
+
+/** The page head as content::render draws it (title and summary are the item's). */
+function headHtml(): string {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const summary = String(S.values.summary ?? "");
+  return `<header class="page-head">\n<h1>${esc(String(S.values.title ?? ""))}</h1>\n${summary ? `<div class="summary">${summary}</div>\n` : ""}</header>\n`;
+}
+
+// --- Editing in place -------------------------------------------------------------------
+
+function editable(el: HTMLElement, kind: "plain" | "formatted", placeholder: string) {
+  el.contentEditable = kind === "plain" && pto ? "plaintext-only" : "true";
+  el.dataset.blPlaceholder = placeholder;
+  el.setAttribute("aria-label", placeholder.replace(/^Add (a |an )?/, "").replace(/^./, (c) => c.toUpperCase()));
+  el.setAttribute("aria-multiline", kind === "formatted" ? "true" : "false");
+  el.setAttribute("role", "textbox");
+  el.spellcheck = true;
+  el.querySelectorAll("ins[data-bl-track]").forEach((i) => i.setAttribute("contenteditable", "false"));
+}
+
+function makeEditables(id: string, w: HTMLElement): Editable[] {
+  const out: Editable[] = [];
+  const type = typeOf(id);
+  const fields = fieldsOf(id);
+  const has = (n: string) => fields.some((f) => f.name === n);
+  const plain = (el: HTMLElement | null, field: string, ph: string) => {
+    if (!el) return;
+    editable(el, "plain", ph);
+    out.push({ el, field, kind: "plain" });
+  };
+  const fmt = (el: HTMLElement | null, field: string, ph: string) => {
+    if (!el) return;
+    editable(el, "formatted", ph);
+    out.push({ el, field, kind: "formatted" });
+  };
+  const make = (tag: string, cls: string, where: (el: HTMLElement) => void) => {
+    const el = h(doc, tag, cls ? { class: cls, "data-bl-new": true } : { "data-bl-new": true });
+    where(el);
+    return el;
+  };
+  switch (type) {
+    case "page_head": {
+      const head = w.querySelector<HTMLElement>("header") ?? w;
+      plain(w.querySelector("h1"), "title", "Add a title");
+      if (has("summary")) {
+        const s = w.querySelector<HTMLElement>(".summary") ?? make("div", "summary", (el) => head.append(el));
+        fmt(s, "summary", "Add a summary");
+      }
+      break;
+    }
+    case "text":
+      fmt(w.querySelector(".text") ?? make("div", "text", (el) => w.append(el)), "body", "Start typing");
+      break;
+    case "steps": {
+      const box = w.querySelector<HTMLElement>("section") ?? w;
+      const ol = box.querySelector<HTMLElement>("ol") ?? make("ol", "", (el) => box.append(el));
+      if (has("heading")) plain(box.querySelector("h2") ?? make("h2", "", (el) => box.insertBefore(el, ol)), "heading", "Add a heading");
+      if (!ol.querySelector("li")) ol.append(doc.createElement("li"));
+      for (const li of ol.querySelectorAll<HTMLElement>(":scope > li")) stepItem(li);
+      out.push({ el: ol, field: "steps", kind: "steps" });
+      break;
+    }
+    case "callout": {
+      const aside = w.querySelector<HTMLElement>("aside") ?? w;
+      plain(aside.querySelector("h2"), "heading", "Add a heading");
+      let msg = aside.querySelector<HTMLElement>("[data-bl-field=message]");
+      if (!msg) {
+        msg = h(doc, "div", { "data-bl-field": "message" });
+        const hasLink = !!section(id)?.values.link;
+        const kids = [...aside.childNodes].filter((n) => {
+          if (!(n instanceof HTMLElement)) return n.textContent?.trim();
+          if (n.matches("p.tone, h2")) return false;
+          if (hasLink && n === aside.lastElementChild && n.matches("p") && n.querySelector("a")) return false;
+          return true;
+        });
+        const h2 = aside.querySelector("h2");
+        if (h2) h2.after(msg);
+        else aside.append(msg);
+        msg.append(...kids);
+      }
+      fmt(msg, "message", "Add the message");
+      break;
+    }
+    case "image": {
+      const fig = w.querySelector<HTMLElement>("figure") ?? (emptyImage(w), w.querySelector<HTMLElement>("figure")!);
+      plain(fig.querySelector("figcaption") ?? make("figcaption", "", (el) => fig.append(el)), "caption", "Add a caption");
+      break;
+    }
+    case "contact":
+      plain(w.querySelector("p > strong"), "name", "Add a name");
+      break;
+    default:
+      if (has("heading")) plain(w.querySelector("h2"), "heading", "Add a heading");
+      for (const f of fields) {
+        if (f.many || f.name === "heading") continue;
+        const el = w.querySelector<HTMLElement>(`.field-${CSS.escape(f.name)}`);
+        if (f.kind === "text") plain(el, f.name, `Add ${f.label.toLowerCase()}`);
+        if (f.kind === "formatted") fmt(el, f.name, `Add ${f.label.toLowerCase()}`);
+      }
+  }
+  return out;
+}
+
+function stepItem(li: HTMLElement) {
+  editable(li, "plain", "Add a step");
+  li.setAttribute("aria-label", "Step");
+}
+
+/** Reads the selected section's editable text into the model. */
+export function sync() {
+  const id = S.selected;
+  if (!id || !eds.length) return;
+  const vals: Values = valuesOf(id);
+  for (const e of eds) {
+    let v: unknown;
+    if (e.kind === "plain") v = plainText(e.el);
+    else if (e.kind === "formatted") v = toSubset(e.el);
+    else v = [...e.el.querySelectorAll(":scope > li")].map((li) => plainText(li)).filter(Boolean);
+    if ((v === "" || (Array.isArray(v) && !v.length)) && !fieldsOf(id).find((f) => f.name === e.field)?.required) delete vals[e.field];
+    else vals[e.field] = v;
+  }
+  if (typeOf(id) === "page_head") document.querySelectorAll(".ie-band [aria-current=page]").forEach((n) => (n.textContent = String(S.values.title || "Untitled")));
+}
+
+function onInput(e: Event) {
+  const t = e.target as HTMLElement;
+  if (!t.closest?.("[data-bl-selected]") || t.closest("bl-ui")) return;
+  edited();
+}
+
+function onPaste(e: ClipboardEvent) {
+  const t = e.target as HTMLElement;
+  const host = (t.nodeType === 1 ? t : t.parentElement)?.closest<HTMLElement>("[contenteditable]");
+  if (!host || !host.closest("[data-bl-selected]")) return;
+  e.preventDefault();
+  const cd = e.clipboardData!;
+  const ed = eds.find((x) => x.el === host || (x.kind === "steps" && x.el.contains(host)));
+  if (ed?.kind === "formatted") {
+    const html = cd.getData("text/html") || paragraphs(cd.getData("text/plain"));
+    doc.execCommand("insertHTML", false, htmlToSubset(doc, html));
+  } else {
+    doc.execCommand("insertText", false, cd.getData("text/plain").replace(/\s+/g, " "));
+  }
+}
+
+function onKey(e: KeyboardEvent) {
+  const t = e.target as HTMLElement;
+  if (t.closest?.("bl-ui")) return;
+  const w = t.closest?.<HTMLElement>("[data-section]");
+  if (!w) return;
+  const id = w.dataset.section!;
+  if (t === w && (e.key === "Enter" || e.key === " ")) {
+    e.preventDefault();
+    select(id, "edit");
+    if (S.selected === id && !eds.length) w.querySelector<HTMLElement>("bl-ui")?.shadowRoot?.querySelector<HTMLElement>("button")?.focus();
+    return;
+  }
+  if (e.key === "Escape" && S.selected === id) {
+    e.preventDefault();
+    deselect();
+    w.focus();
+    return;
+  }
+  if (!t.isContentEditable) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    openLink();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    flush();
+    return;
+  }
+  if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    e.preventDefault();
+    move(id, e.key === "ArrowUp" ? -1 : 1);
+    return;
+  }
+  const li = t.closest("li");
+  const ed = eds.find((x) => x.el === t);
+  if (li && eds.some((x) => x.kind === "steps" && x.el.contains(li))) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const next = doc.createElement("li");
+      li.after(next);
+      stepItem(next);
+      next.focus();
+      edited();
+    } else if (e.key === "Backspace" && !plainText(li) && li.parentElement!.children.length > 1) {
+      e.preventDefault();
+      const prev = (li.previousElementSibling ?? li.nextElementSibling) as HTMLElement;
+      li.remove();
+      prev.focus();
+      caretEnd(prev);
+      edited();
+    }
+    return;
+  }
+  if (ed?.kind === "plain" && e.key === "Enter") e.preventDefault(); // one line
+}
+
+// --- The black bar (rule 8) -------------------------------------------------------------------
+
+function shadowHost(part: string): [HTMLElement, ShadowRoot] {
+  const el = doc.createElement("bl-ui");
+  el.dataset.part = part;
+  const root = el.attachShadow({ mode: "open" });
+  root.append(
+    h(doc, "link", { rel: "stylesheet", href: data.css }),
+    h(doc, "style", {}, ":host{all:initial;display:block;color:#000;font:16px/1.5 \"Schibsted Grotesk\",system-ui,sans-serif;--border:2px solid #000;--rule:4px solid #000;--divider:1px solid #d9d9d9;--target:2.75rem;--control:3rem}"),
+  );
+  return [el, root];
+}
+
+function button(cls: string, labelText: string, content: Node | string, on: (e: MouseEvent) => void, keepSelection = false) {
+  const b = h(doc, "button", { class: cls, type: "button", "aria-label": typeof content === "string" && content === labelText ? null : labelText }, content);
+  if (keepSelection) b.addEventListener("mousedown", (e) => e.preventDefault());
+  b.addEventListener("click", on);
+  return b;
+}
+
+function bar(id: string): HTMLElement {
+  const [host, root] = shadowHost("bar");
+  const name = label(id);
+  const tb = h(doc, "div", { class: "ie-bar", role: "toolbar", "aria-label": `${name} section` });
+  tb.append(h(doc, "span", { class: "ie-bar-name" }, name));
+  const who = busy.get(id);
+  if (who) {
+    tb.append(h(doc, "span", { class: "ie-bar-busy" }, icon(doc, "users"), `${who} is editing`));
+    root.append(tb);
+    return host;
+  }
+  const problem = S.checks.items.find((p) => p.section === id);
+  if (problem) tb.append(h(doc, "span", { class: "ie-bar-problem" }, h(doc, "span", { class: "mark mark-triangle mark-white-tri", "aria-hidden": "true" }), problem.title));
+  if (eds.some((e) => e.kind === "formatted")) {
+    tb.append(h(doc, "span", { class: "ie-bar-sep", "aria-hidden": "true" }));
+    tb.append(
+      button("ie-tool ie-tool-b", "Bold", h(doc, "b", {}, "B"), () => format("bold"), true),
+      button("ie-tool ie-tool-i", "Italic", h(doc, "i", {}, "I"), () => format("italic"), true),
+      button("ie-tool ie-tool-link", "Link", "Link", () => openLink(), true),
+      button("ie-tool ie-tool-list", "List", "List", () => format("insertUnorderedList"), true),
+    );
+  }
+  tb.append(h(doc, "span", { class: "ie-bar-space" }));
+  const i = S.sections.findIndex((s) => s.id === id);
+  const first = i <= 0;
+  const last = i < 0 || i === S.sections.length - 1;
+  const up = button("ie-tool ie-tool-icon", `Move ${name} up`, icon(doc, "arrow-up"), () => move(id, -1));
+  const down = button("ie-tool ie-tool-icon", `Move ${name} down`, icon(doc, "arrow-down"), () => move(id, 1));
+  if (first) up.setAttribute("aria-disabled", "true");
+  if (last) down.setAttribute("aria-disabled", "true");
+  tb.append(up, down);
+  if (id !== HEAD) {
+    tb.append(
+      button("ie-tool ie-tool-icon ie-wide", `Duplicate ${name}`, icon(doc, "copy"), () => duplicate(id)),
+      button("ie-tool ie-tool-icon ie-wide", `Delete ${name}`, icon(doc, "trash-2"), () => remove(id)),
+    );
+    const more = button("ie-tool ie-tool-icon ie-narrow", `More for ${name}`, icon(doc, "ellipsis"), () => {
+      const open = menu.hidden;
+      menu.hidden = !open;
+      more.setAttribute("aria-expanded", String(open));
+      if (open) menu.querySelector<HTMLElement>("button")?.focus();
+    });
+    more.setAttribute("aria-expanded", "false");
+    more.setAttribute("aria-haspopup", "true");
+    const menu = h(doc, "div", { class: "ie-more menu-box", hidden: true, role: "group", "aria-label": `More for ${name}` },
+      button("menu-row", "Duplicate", h(doc, "span", { class: "menu-row-label" }, "Duplicate"), () => duplicate(id)),
+      button("menu-row danger", "Delete", h(doc, "span", { class: "menu-row-label" }, "Delete"), () => remove(id)),
+    );
+    menu.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        menu.hidden = true;
+        more.setAttribute("aria-expanded", "false");
+        more.focus();
+      }
+    });
+    tb.append(more);
+    root.append(tb, menu);
+  } else root.append(tb);
+  root.append(linkBox());
+  roving(tb, "button");
+  return host;
+}
+
+function format(cmd: string) {
+  const el = lastFormatted ?? eds.find((e) => e.kind === "formatted")?.el;
+  if (!el) return;
+  restore(el);
+  doc.execCommand(cmd, false);
+  edited();
+  updatePressed();
+}
+
+/** Puts focus and the selection back in the text before a toolbar command. */
+function restore(el: HTMLElement) {
+  const sel = doc.getSelection()!;
+  if (!el.contains(sel.anchorNode)) {
+    el.focus();
+    if (savedRange && el.contains(savedRange.startContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(savedRange);
+    } else caretEnd(el);
+  }
+}
+
+function updatePressed() {
+  const sel = doc.getSelection();
+  if (sel && sel.rangeCount && sel.anchorNode && eds.some((e) => e.kind === "formatted" && e.el.contains(sel.anchorNode))) {
+    savedRange = sel.getRangeAt(0).cloneRange();
+  }
+  const root = selected()?.querySelector("bl-ui[data-part=bar]")?.shadowRoot;
+  if (!root) return;
+  const set = (cls: string, cmd: string) => root.querySelector(cls)?.setAttribute("aria-pressed", String(doc.queryCommandState(cmd)));
+  set(".ie-tool-b", "bold");
+  set(".ie-tool-i", "italic");
+  set(".ie-tool-list", "insertUnorderedList");
+}
+
+function linkBox(): HTMLElement {
+  const box = h(doc, "form", { class: "ie-linkbox", hidden: true });
+  const input = h(doc, "input", { class: "inp", id: "ie-link-url", type: "text", inputmode: "url", autocomplete: "off", placeholder: "https://… or /a-page" }) as HTMLInputElement;
+  const err = h(doc, "p", { class: "ie-linkbox-err", id: "ie-link-err", hidden: true });
+  input.setAttribute("aria-describedby", "ie-link-err");
+  box.append(
+    h(doc, "label", { for: "ie-link-url", class: "ie-linkbox-label" }, "Link address"),
+    input,
+    h(doc, "button", { class: "btn btn-s btn-white", type: "submit" }, h(doc, "span", { class: "btn-label" }, "Apply")),
+    button("btn btn-s btn-white btn-outline", "Remove link", h(doc, "span", { class: "btn-label" }, "Remove link"), () => {
+      closeLink();
+      format("unlink");
+    }),
+    button("btn btn-s btn-white btn-outline", "Cancel", h(doc, "span", { class: "btn-label" }, "Cancel"), () => closeLink()),
+    err,
+  );
+  box.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const url = input.value.trim();
+    if (!/^(https?:\/\/.+|mailto:.+|tel:.+|\/(?!\/).*|#.*)$/i.test(url)) {
+      err.textContent = "Start the address with https://, mailto:, tel: or / for a page on this site.";
+      err.hidden = false;
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      return;
+    }
+    closeLink();
+    format2("createLink", url);
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeLink();
+    }
+  });
+  return box;
+}
+
+function format2(cmd: string, value: string) {
+  const el = lastFormatted ?? eds.find((e) => e.kind === "formatted")?.el;
+  if (!el) return;
+  restore(el);
+  doc.execCommand(cmd, false, value);
+  edited();
+}
+
+function linkRoot() {
+  return selected()?.querySelector("bl-ui[data-part=bar]")?.shadowRoot ?? null;
+}
+
+function openLink() {
+  updatePressed();
+  const root = linkRoot();
+  const box = root?.querySelector<HTMLFormElement>(".ie-linkbox");
+  if (!box) return;
+  const a = doc.getSelection()?.anchorNode?.parentElement?.closest("a");
+  const input = box.querySelector("input")!;
+  input.value = a?.getAttribute("href") ?? "";
+  box.hidden = false;
+  input.focus();
+}
+
+function closeLink() {
+  const box = linkRoot()?.querySelector<HTMLFormElement>(".ie-linkbox");
+  if (!box) return;
+  box.hidden = true;
+  const el = lastFormatted ?? eds.find((e) => e.kind === "formatted")?.el;
+  if (el) restore(el);
+}
+
+// --- Moving, duplicating, deleting, adding --------------------------------------------------
+
+function reorderDom() {
+  const ws = wrappers();
+  const last = ws[ws.length - 1];
+  if (!last) return;
+  let anchor: Node | null = last.nextSibling;
+  while (anchor instanceof HTMLElement && anchor.tagName === "BL-UI") anchor = anchor.nextSibling;
+  const parent = last.parentNode!;
+  for (const s of S.sections) {
+    const w = wrapperOf(s.id);
+    if (w) parent.insertBefore(w, anchor);
+  }
+}
+
+export function move(id: string, by: number) {
+  const i = S.sections.findIndex((s) => s.id === id);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= S.sections.length) {
+    announce(by < 0 ? `${label(id)} is already first.` : `${label(id)} is already last.`);
+    return;
+  }
+  sync();
+  const [s] = S.sections.splice(i, 1);
+  S.sections.splice(j, 0, s);
+  reorderDom();
+  redrawBar();
+  drawAdd();
+  edited();
+  emit("sections");
+  wrapperOf(id)?.scrollIntoView({ block: "nearest" });
+  announce(`${label(id)} moved ${by < 0 ? "up" : "down"}, now ${j + 1} of ${S.sections.length}.`);
+}
+
+/** Moves a section to position `to` (the rail's drag and drop). */
+export function moveTo(id: string, to: number) {
+  const i = S.sections.findIndex((s) => s.id === id);
+  if (i < 0 || to === i) return;
+  sync();
+  const [s] = S.sections.splice(i, 1);
+  S.sections.splice(Math.min(to, S.sections.length), 0, s);
+  reorderDom();
+  redrawBar();
+  drawAdd();
+  edited();
+  emit("sections");
+  announce(`${label(id)} moved to ${S.sections.indexOf(s) + 1} of ${S.sections.length}.`);
+}
+
+function redrawBar() {
+  const w = selected();
+  if (!w || !S.selected) return;
+  const old = w.querySelector(":scope > bl-ui[data-part=bar]");
+  const focused = old?.shadowRoot?.activeElement?.getAttribute("aria-label");
+  const fresh = bar(S.selected);
+  if (old) old.replaceWith(fresh);
+  if (focused) fresh.shadowRoot?.querySelector<HTMLElement>(`[aria-label="${CSS.escape(focused)}"]`)?.focus();
+}
+
+function placeholderWrapper(id: string): HTMLElement {
+  const w = h(doc, "div", { "data-section": id });
+  w.append(h(doc, "p", { "data-bl-new": true }, `Adding ${label(id)}…`));
+  return w;
+}
+
+export function duplicate(id: string) {
+  sync();
+  const i = S.sections.findIndex((s) => s.id === id);
+  if (i < 0) return;
+  const copy = { id: uuid(), type: S.sections[i].type, values: structuredClone(S.sections[i].values) };
+  S.sections.splice(i + 1, 0, copy);
+  const w = wrapperOf(id)!;
+  const nw = w.cloneNode(true) as HTMLElement;
+  stripEditing(nw);
+  nw.dataset.section = copy.id;
+  delete nw.dataset.blSelected;
+  nw.style.removeProperty("--bl-inset");
+  w.after(nw);
+  prepare(nw);
+  S.rerender.add(copy.id);
+  edited();
+  emit("sections");
+  select(copy.id, "wrapper");
+  announce(`${label(id)} duplicated. The copy is selected.`);
+}
+
+export function remove(id: string) {
+  const i = S.sections.findIndex((s) => s.id === id);
+  if (i < 0) return;
+  const name = label(id);
+  const next = S.sections[i + 1]?.id ?? S.sections[i - 1]?.id ?? null;
+  S.selected === id && (eds = []);
+  if (S.selected === id) S.selected = null;
+  S.sections.splice(i, 1);
+  wrapperOf(id)?.remove();
+  doc.querySelectorAll("bl-ui[data-part=add]").forEach((n) => n.remove());
+  edited();
+  emit("sections");
+  emit("select", null);
+  if (next) select(next, "wrapper");
+  else drawAdd();
+  announce(`${name} deleted.`);
+}
+
+export function add(type: string) {
+  const t = data.types[type];
+  const values: Values = {};
+  for (const f of t?.fields ?? []) if (f.default !== undefined && f.default !== null) values[f.name] = structuredClone(f.default);
+  const s = { id: uuid(), type, values };
+  const at = S.selected ? S.sections.findIndex((x) => x.id === S.selected) + 1 : S.sections.length;
+  S.sections.splice(at <= 0 ? S.sections.length : at, 0, s);
+  const w = placeholderWrapper(s.id);
+  const after = S.selected ? wrapperOf(S.selected) : wrappers().pop();
+  if (after) after.after(w);
+  else doc.querySelector("article")?.append(w);
+  prepare(w);
+  S.rerender.add(s.id);
+  emit("sections");
+  edited();
+  select(s.id, "wrapper");
+  announce(`${t?.label ?? "Section"} added after the selected section.`);
+  // Drawn by the server, then editable.
+  flush().then(() => {
+    if (S.selected === s.id) {
+      deselectQuiet();
+      select(s.id, "edit");
+    }
+  });
+}
+
+/** Lets go of a section without drawing it again (it is about to be redrawn). */
+function deselectQuiet() {
+  const w = selected();
+  if (w) {
+    stripEditing(w);
+    delete w.dataset.blSelected;
+  }
+  S.selected = null;
+  eds = [];
+}
+
+// --- Server results -----------------------------------------------------------------------
+
+function applyHtml(html: Record<string, string>) {
+  for (const [id, markup] of Object.entries(html)) {
+    const w = wrapperOf(id);
+    if (!w) continue;
+    if (id === S.selected) {
+      // Only a just-added or duplicated section: draw it, then pick it up again.
+      if (!w.querySelector("[data-bl-new]")) continue;
+      deselectQuiet();
+      w.innerHTML = markup;
+      prepare(w);
+      select(id, "none");
+      continue;
+    }
+    w.innerHTML = markup;
+    prepare(w);
+    track(w);
+  }
+  drawMarks();
+}
+
+function applyChecks(c: Checks) {
+  S.checks = c;
+  drawMarks();
+  drawFoot();
+  if (S.selected) redrawBar();
+  emit("checks", c);
+}
+
+// --- Tags on sections that are not selected (C16), busy bars (X05) -------------------------
+
+function clearMarks(w: HTMLElement) {
+  w.querySelectorAll(":scope > bl-ui[data-part=tag], :scope > bl-ui[data-part=busy]").forEach((n) => n.remove());
+  delete w.dataset.blBusy;
+}
+
+export function drawMarks() {
+  if (!doc) return;
+  for (const w of wrappers()) {
+    const id = w.dataset.section!;
+    if (id === S.selected) continue;
+    clearMarks(w);
+    const who = busy.get(id);
+    if (who) {
+      const [host, root] = shadowHost("busy");
+      root.append(h(doc, "div", { class: "ie-bar" }, icon(doc, "users"), h(doc, "span", { class: "ie-bar-name" }, label(id)), h(doc, "span", { class: "ie-bar-busy" }, `${who} is editing`)));
+      w.dataset.blBusy = "";
+      w.prepend(host);
+      continue;
+    }
+    const p = S.checks.items.find((x) => x.section === id);
+    if (!p) continue;
+    const [host, root] = shadowHost("tag");
+    const fix = button("ie-tag-fix", `Fix: ${p.title}, in ${label(id)}`, "Fix", () => {
+      select(id, "none");
+      selected()?.querySelector("bl-ui[data-part=foot]")?.shadowRoot?.querySelector<HTMLElement>("[tabindex='-1'], button, input")?.focus();
+    });
+    root.append(h(doc, "p", { class: "ie-tag" }, h(doc, "span", { class: "mark mark-triangle mark-red", "aria-hidden": "true" }), h(doc, "strong", {}, p.title), " ", fix));
+    w.prepend(host);
+  }
+}
+
+// --- The foot of the selected section: suggestion (C08), problem (C16) ----------------------
+
+export const suggestionHooks = {
+  accept: (_id: string) => {},
+  dismiss: (_id: string, _reason: string) => {},
+};
+
+function drawFoot() {
+  const w = selected();
+  if (!w || !S.selected) return;
+  w.querySelector(":scope > bl-ui[data-part=foot]")?.remove();
+  const id = S.selected;
+  const problems: Problem[] = S.checks.items.filter((p) => p.section === id);
+  const sugg = S.suggestions.find((s) => s.section === id);
+  if (!problems.length && !sugg) return;
+  const [host, root] = shadowHost("foot");
+  for (const p of problems) {
+    root.append(
+      h(doc, "div", { class: "ie-foot ie-foot-problem", tabindex: "-1" },
+        h(doc, "span", { class: "mark mark-triangle mark-red", "aria-hidden": "true" }),
+        h(doc, "div", {}, h(doc, "p", { class: "ie-foot-title" }, p.title), h(doc, "p", {}, p.message), p.fix ? h(doc, "p", { class: "ie-foot-fix" }, h(doc, "strong", {}, "Fix: "), p.fix) : null)),
+    );
+  }
+  if (sugg) {
+    const text = h(doc, "p", { class: "ie-foot-says" }, h(doc, "strong", {}, sugg.by), ` ${sugg.says}`);
+    const reasonBox = h(doc, "form", { class: "ie-dismiss", hidden: true });
+    const reason = h(doc, "input", { class: "inp", id: "ie-dismiss-reason", type: "text", value: "Not needed" }) as HTMLInputElement;
+    reasonBox.append(
+      h(doc, "label", { for: "ie-dismiss-reason" }, `Why dismiss it? ${sugg.agent ? "The agent learns from this." : ""}`),
+      reason,
+      h(doc, "button", { class: "btn btn-s", type: "submit" }, h(doc, "span", { class: "btn-label" }, "Dismiss suggestion")),
+    );
+    reasonBox.addEventListener("submit", (e) => {
+      e.preventDefault();
+      suggestionHooks.dismiss(sugg.id, reason.value.trim() || "Not needed");
+    });
+    const dismiss = button("btn btn-s btn-outline", "Dismiss", h(doc, "span", { class: "btn-label" }, "Dismiss"), () => {
+      reasonBox.hidden = false;
+      dismiss.setAttribute("aria-expanded", "true");
+      reason.focus();
+      reason.select();
+    });
+    dismiss.setAttribute("aria-expanded", "false");
+    const accept = button("btn btn-s", "Accept", h(doc, "span", { class: "btn-label" }, "Accept"), () => suggestionHooks.accept(sugg.id));
+    root.append(
+      h(doc, "div", { class: "ie-foot ie-foot-sugg", role: "group", "aria-label": `Suggestion from ${sugg.by}` },
+        icon(doc, sugg.agent ? "bot" : "users"),
+        text,
+        h(doc, "div", { class: "ie-foot-actions" }, dismiss, accept),
+        reasonBox),
+    );
+  }
+  w.append(host);
+}
+
+export function dropSuggestion(sid: string) {
+  const s = S.suggestions.find((x) => x.id === sid);
+  S.suggestions = S.suggestions.filter((x) => x.id !== sid);
+  if (!s) return;
+  const w = wrapperOf(s.section);
+  if (w && S.selected === s.section) {
+    // Tracked marks off: removed words stay, suggested ones go.
+    w.querySelectorAll("ins[data-bl-track]").forEach((n) => n.remove());
+    w.querySelectorAll("del[data-bl-track]").forEach((n) => n.replaceWith(...n.childNodes));
+    snapshot = snapshot.replace(/<ins data-bl-track="">[\s\S]*?<\/ins>/g, "").replace(/<del data-bl-track="">([\s\S]*?)<\/del>/g, "$1");
+    drawFoot();
+  }
+  emit("sections");
+}
+
+// --- Add section (C06, rule 10) -------------------------------------------------------------
+
+const SHOWN = 6;
+
+function drawAdd() {
+  if (!doc) return;
+  doc.querySelectorAll("bl-ui[data-part=add]").forEach((n) => n.remove());
+  if (!data.allowed.length) return;
+  const after = selected() ?? wrappers().pop();
+  if (!after) return;
+  const [host, root] = shadowHost("add");
+  const btn = h(doc, "button", { class: "btn btn-outline ie-add-btn", type: "button", "aria-expanded": "false", "aria-controls": "ie-add-pop" },
+    icon(doc, "plus"), h(doc, "span", { class: "btn-label" }, "Add section"), icon(doc, "chevron-down"));
+  const pop = h(doc, "div", { class: "ie-add-pop", id: "ie-add-pop", hidden: true });
+  const q = h(doc, "input", {
+    class: "ie-add-q", id: "ie-add-q", type: "search", role: "combobox", "aria-expanded": "true", "aria-controls": "ie-add-list",
+    "aria-autocomplete": "list", placeholder: "Find a section", autocomplete: "off",
+  }) as HTMLInputElement;
+  const list = h(doc, "ul", { class: "ie-add-list", id: "ie-add-list", role: "listbox", "aria-label": "Section types" });
+  const count = h(doc, "span", { class: "ie-add-count" });
+  const all = h(doc, "button", { class: "ie-add-all", type: "button" }, "Show all");
+  pop.append(
+    h(doc, "div", { class: "ie-add-search" }, icon(doc, "search"), h(doc, "label", { class: "sr-only", for: "ie-add-q" }, "Find a section"), q),
+    list,
+    h(doc, "div", { class: "ie-add-foot" }, count, all),
+  );
+  let showAll = false;
+  let active = 0;
+  const matches = () => {
+    const term = q.value.trim().toLowerCase();
+    const found = data.allowed.filter((n) => {
+      const t = data.types[n];
+      return !term || `${t.label} ${t.description}`.toLowerCase().includes(term);
+    });
+    return { found, shown: showAll || term ? found : found.slice(0, SHOWN) };
+  };
+  const draw = () => {
+    const { found, shown } = matches();
+    active = Math.min(active, Math.max(0, shown.length - 1));
+    list.replaceChildren(
+      ...shown.map((n, i) => {
+        const t = data.types[n];
+        const li = h(doc, "li", { class: "ie-add-opt", role: "option", id: `ie-opt-${n}`, "aria-selected": String(i === active) },
+          icon(doc, t.icon), h(doc, "span", {}, h(doc, "span", { class: "ie-add-name" }, t.label), h(doc, "span", { class: "ie-add-desc" }, t.description)));
+        li.addEventListener("mousedown", (e) => e.preventDefault());
+        li.addEventListener("click", () => choose(n));
+        return li;
+      }),
+    );
+    if (!shown.length) list.append(h(doc, "li", { class: "ie-add-none", role: "presentation" }, "No section type matches."));
+    q.setAttribute("aria-activedescendant", shown[active] ? `ie-opt-${shown[active]}` : "");
+    count.textContent = `${shown.length} of ${found.length}`;
+    all.hidden = showAll || shown.length === found.length;
+    requestAnimationFrame(() => (frame.style.height = Math.max(doc.documentElement.scrollHeight, host.offsetTop + host.offsetHeight + pop.offsetHeight + 40) + "px"));
+  };
+  const open = (yes: boolean) => {
+    pop.hidden = !yes;
+    btn.setAttribute("aria-expanded", String(yes));
+    if (yes) {
+      q.value = "";
+      active = 0;
+      showAll = false;
+      draw();
+      q.focus();
+    }
+  };
+  const choose = (n: string) => {
+    open(false);
+    add(n);
+  };
+  btn.addEventListener("click", () => open(pop.hidden));
+  all.addEventListener("click", () => {
+    showAll = true;
+    draw();
+    q.focus();
+  });
+  q.addEventListener("input", () => {
+    active = 0;
+    draw();
+  });
+  q.addEventListener("keydown", (e) => {
+    const { shown } = matches();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length);
+      draw();
+      root.getElementById(`ie-opt-${shown[active]}`)?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (shown[active]) choose(shown[active]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      open(false);
+      btn.focus();
+    }
+  });
+  pop.addEventListener("focusout", (e) => {
+    if (!pop.contains(e.relatedTarget as Node) && e.relatedTarget !== btn) open(false);
+  });
+  root.append(h(doc, "div", { class: "ie-add" }, btn, pop));
+  after.after(host);
+}
+
+export function countProblemsIn(id: string) {
+  return plural(S.checks.items.filter((p) => p.section === id).length, "problem", "problems");
+}
+
+export function scrollToSection(id: string) {
+  wrapperOf(id)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
+export function setBusy(map: Map<string, string>) {
+  const changed = [...map].some(([k, v]) => busy.get(k) !== v) || [...busy.keys()].some((k) => !map.has(k));
+  if (!changed) return;
+  busy.clear();
+  for (const [k, v] of map) busy.set(k, v);
+  if (S.selected) {
+    const id = S.selected;
+    // Picks the section up again with or without editing, as presence now says.
+    deselect();
+    select(id, "none");
+  }
+  drawMarks();
+}

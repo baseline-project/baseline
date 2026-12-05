@@ -1,0 +1,133 @@
+{#- C05–C08, C16, X05, X06: the inline editor. The page is drawn by the site's own template
+    in the iframe; editor.js makes it editable. Without the script the page and rail still
+    work: sections link to their settings, and "Edit as a form" is always there. -#}
+{%- import "kit/ui.html" as ui -%}
+<!doctype html>
+<html lang="en">
+<head>
+{% include "kit/head.html" %}
+<title>Edit {{ title }} · Baseline</title>
+</head>
+<body class="ie-body" data-tab="page">
+<a class="skip" href="#ie-main">Skip to the page</a>
+<header class="edit-band ie-band on-black">
+  <div class="edit-band-left">
+    <a class="iconbtn" href="/admin/content" aria-label="Back to Content">{{ baseline_ui::icon_stroke("arrow-left", 20, "2.2") }}</a>
+    <nav class="crumbs-e band-crumbs" aria-label="Breadcrumb">
+      <ol>
+        <li><a href="/admin/content">Content</a></li>
+        <li><span aria-current="page">{{ title }}</span></li>
+      </ol>
+    </nav>
+    <span class="crumbs-m band-m" aria-hidden="true">Content</span>
+  </div>
+  <div class="edit-band-right">
+    <span class="status band-status ie-state" id="ie-state"><span class="mark band-mark band-{{ status }}" aria-hidden="true"></span><span class="ie-state-text">{{ status_label }}</span></span>
+    <a class="btn btn-white btn-outline preview" id="ie-preview" href="/admin/content/{{ id }}/preview">{{ baseline_ui::icon_stroke("eye", 18, "2.4") }}<span class="btn-label">Preview</span></a>
+    {%- if can_submit %}
+    {%- if problems > 0 %}
+    <button class="btn btn-white ie-send ie-send-blocked" id="ie-send" type="button" aria-disabled="true" aria-describedby="ie-strip-h"><span class="btn-label"><span class="hide-m-any">Send for review: fix {{ problems }} first</span><span class="show-m-only">Fix {{ problems }} to send</span></span></button>
+    {%- else %}
+    <button class="btn btn-white ie-send" id="ie-send" type="button"><span class="btn-label">Send for review</span></button>
+    {%- endif %}
+    {%- endif %}
+  </div>
+</header>
+
+<section class="ie-strip" id="ie-strip" aria-labelledby="ie-strip-h"{% if problems == 0 %} hidden{% endif %}>
+  <h2 class="ie-strip-count" id="ie-strip-h"><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span id="ie-strip-text">{{ problems }} accessibility {% if problems == 1 %}problem{% else %}problems{% endif %} on this page</span></h2>
+  <ul class="ie-strip-links" id="ie-strip-links">
+    {%- for (sid, label) in strip %}<li><a href="#s-{{ sid }}" data-section="{{ sid }}">{{ label }}</a></li>{% endfor %}
+  </ul>
+  <p class="ie-strip-hint" id="ie-strip-hint">{% if problems == 1 %}Fix it to send for review.{% else %}Fix {% if problems == 2 %}both{% else %}them all{% endif %} to send for review.{% endif %}</p>
+</section>
+
+<div class="ie-presence" id="ie-presence" hidden></div>
+<div class="ie-notice" id="ie-notice" hidden></div>
+
+<div class="ie-work">
+  <main class="ie-canvas" id="ie-main" tabindex="-1">
+    <h1 class="sr-only">Editing {{ title }}</h1>
+    <p class="sr-only" id="ie-canvas-help">The page as visitors will see it. Tab to a section and press Enter to edit it. Escape leaves the section.</p>
+    <div class="ie-paper">
+      <iframe class="ie-frame" id="ie-frame" title="{{ title }}: the page as visitors will see it" srcdoc="{{ canvas }}"></iframe>
+    </div>
+  </main>
+
+  <aside class="ie-rail" id="ie-rail" aria-label="Page tools">
+    <section class="ie-panel" id="ie-p-sections" data-tab="sections" aria-labelledby="ie-sections-h">
+      <h2 class="panel-title" id="ie-sections-h">Sections</h2>
+      <ol class="ie-rows" id="ie-rows">
+        {%- for s in rail_sections %}
+        <li class="ie-row" data-section="{{ s.id }}">
+          <span class="ie-grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 18, "2") }}</span>
+          <a class="ie-row-name" href="{{ s.href }}">{{ s.label }}</a>
+          <span class="ie-row-note{% if s.problem %} ie-row-problem{% endif %}">{% if s.problem %}<span class="mark mark-triangle mark-red" aria-hidden="true"></span>{% endif %}{{ s.note }}</span>
+        </li>
+        {%- endfor %}
+      </ol>
+      <p class="help ie-help">Drag to reorder, or use the arrows on a section. Click a section on the page to edit it.</p>
+    </section>
+
+    <section class="ie-panel" id="ie-p-settings" data-tab="sections" aria-labelledby="ie-settings-h" hidden>
+      <button class="ie-back" type="button" id="ie-settings-back">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.2") }}<span>All sections</span></button>
+      <h2 class="panel-title" id="ie-settings-h">Section settings</h2>
+      <div id="ie-settings-body"></div>
+    </section>
+
+    <section class="ie-panel" id="ie-p-checks" data-tab="settings" aria-labelledby="ie-checks-h">
+      <h2 class="panel-title" id="ie-checks-h">Accessibility checks</h2>
+      <ul class="ie-checks" id="ie-checks">
+        {%- for c in rail_checks %}
+        <li class="ie-check"><span class="mark {% if c.passed %}mark-circle mark-green{% else %}mark-triangle mark-red{% endif %}" aria-hidden="true"></span><span><span class="ie-check-title{% if !c.passed %} ie-failed{% endif %}">{{ c.title }}<span class="sr-only">{% if c.passed %}: passed{% else %}: problem{% endif %}</span></span><span class="ie-check-note">{{ c.note }}</span></span></li>
+        {%- endfor %}
+      </ul>
+      <p class="help ie-help">Checked as you type. Problems must be fixed before the page can be sent for review.</p>
+    </section>
+
+    <section class="ie-panel" id="ie-p-status" data-tab="settings" aria-labelledby="ie-status-h">
+      <h2 class="panel-title" id="ie-status-h">Status</h2>
+      <p class="ie-status-line">{% call ui::status(status, label = status_label) %}</p>
+      <p class="ie-status-note" id="ie-status-note">{{ status_note }}</p>
+    </section>
+
+    <section class="ie-panel" id="ie-p-page" data-tab="settings" aria-labelledby="ie-page-h">
+      <h2 class="panel-title" id="ie-page-h">Page settings</h2>
+      <dl class="ie-facts">
+        <div><dt>Address:</dt> <dd class="ie-addr">{{ path }}</dd></div>
+        <div><dt>Type:</dt> <dd>{{ type_label }}</dd></div>
+        <div><dt>Publish on:</dt> <dd>{{ publish_note }}</dd></div>
+      </dl>
+      <p class="ie-links"><a href="/admin/content/{{ id }}/settings">Change page settings</a></p>
+      <p class="ie-links"><a href="/admin/content/{{ id }}" id="ie-form-link">Edit as a form</a></p>
+    </section>
+
+    <section class="ie-panel" id="ie-p-activity" data-tab="activity" aria-labelledby="ie-activity-h">
+      <h2 class="panel-title" id="ie-activity-h">Activity</h2>
+      {%- if activity.is_empty() %}
+      <p class="help">Nothing yet.</p>
+      {%- else %}
+      <ul class="ie-activity">
+        {%- for a in activity %}
+        <li>{% if a.agent %}{{ baseline_ui::icon_stroke("bot", 18, "2.2") }}{% else %}{{ baseline_ui::icon_stroke("users", 18, "2.2") }}{% endif %}<span><strong>{{ a.who }}</strong> {{ a.what }}. <span class="ie-when">{{ a.when }}</span></span></li>
+        {%- endfor %}
+      </ul>
+      {%- endif %}
+      <p class="ie-links"><a href="/admin/content/{{ id }}/revisions">All revisions</a></p>
+    </section>
+  </aside>
+</div>
+
+<nav class="ie-tabs" id="ie-tabs" aria-label="Editor panels">
+  <a href="#ie-main" data-tab="page" aria-current="page">Page</a>
+  <a href="#ie-p-sections" data-tab="sections">Sections</a>
+  <a href="#ie-p-checks" data-tab="settings" id="ie-tab-settings">{% if problems > 0 %}Checks {{ problems }}{% else %}Settings{% endif %}</a>
+  <a href="#ie-p-activity" data-tab="activity">Activity</a>
+</nav>
+
+<div class="sr-only" id="ie-live" role="status" aria-live="polite"></div>
+<div class="sr-only" id="ie-alert" role="alert"></div>
+<script type="application/json" id="ie-data">{{ data|safe }}</script>
+<script type="module" src="{{ script }}"></script>
+</body>
+</html>

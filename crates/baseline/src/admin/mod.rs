@@ -7,12 +7,14 @@
 //! - `account`: sign-in, second step, reset, invitations and My account (G01–G04, G08, H04)
 //! - `install`: the installer (G05–G07)
 //! - `content`: the Content screens (C01–C16) and the accessibility report (R04)
+//! - `editor`: the inline editor (C05–C08, C11, C16 inline, X05, X06)
 //! - `sso`: Settings › Single sign-on and People › Role mapping (T12, P12)
 //! - `structure`: content types, fields, sections, addresses and redirects (S01–S06, S14)
 use crate::manifest::Routes;
 
 pub mod account;
 pub mod content;
+pub mod editor;
 pub mod gate;
 pub mod install;
 pub mod sso;
@@ -23,6 +25,7 @@ pub fn routes(r: Routes) -> Routes {
     let r = account::routes(r);
     let r = install::routes(r);
     let r = content::routes(r);
+    let r = editor::routes(r);
     let r = sso::routes(r);
     structure::routes(r)
 }

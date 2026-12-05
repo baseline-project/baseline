@@ -19,9 +19,9 @@
 //! form again with the messages beside the fields (422). Confirmations (X04) are the page again
 //! with a dialog over it, reached by a plain link or a GET form, so nothing needs a script.
 
-mod checks;
+pub(crate) mod checks;
 mod edit;
-mod fmt;
+pub(crate) mod fmt;
 mod form;
 mod list;
 mod new;

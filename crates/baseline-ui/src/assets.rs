@@ -53,6 +53,13 @@ const OTHER: &[Source] = &[
         bytes: include_bytes!("../assets/kit.js"),
         content_type: "text/javascript; charset=utf-8",
     },
+    // The inline editor (C05), built from `editor/` by `editor/build.sh`. Loaded only by the
+    // editor page.
+    Source {
+        name: "editor.js",
+        bytes: include_bytes!("../assets/editor.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
     Source {
         name: "favicon.svg",
         bytes: include_bytes!("../assets/favicon.svg"),

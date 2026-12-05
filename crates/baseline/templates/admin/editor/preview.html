@@ -1,0 +1,73 @@
+{#- C11 Preview: the draft at phone, tablet and desktop widths, as a signed-out visitor sees it.
+    Width buttons are links (#phone, #tablet, #desktop) so they work without a script; the
+    `:target`-free CSS reads the radio inputs instead. -#}
+{%- import "kit/ui.html" as ui -%}
+<!doctype html>
+<html lang="en">
+<head>
+{% include "kit/head.html" %}
+<title>Preview {{ title }} · Baseline</title>
+</head>
+<body class="pv-body-page">
+<a class="skip" href="#pv-main">Skip to the preview</a>
+<form class="edit-band pv-band on-black" action="" method="get" id="pv-form">
+  <div class="edit-band-left">
+    <a class="iconbtn" href="{{ edit_href }}" aria-label="Back to the editor">{{ baseline_ui::icon_stroke("arrow-left", 20, "2.2") }}</a>
+    <nav class="crumbs-e band-crumbs" aria-label="Breadcrumb">
+      <ol>
+        <li><a href="{{ edit_href }}">{{ title }}</a></li>
+        <li><span aria-current="page">Preview</span></li>
+      </ol>
+    </nav>
+    <span class="crumbs-m band-m">Preview</span>
+  </div>
+  <fieldset class="pv-widths">
+    <legend class="sr-only">Width</legend>
+    <input class="pv-radio sr-only" type="radio" name="w" id="pv-w-phone" value="phone">
+    <label class="btn btn-white btn-outline pv-w" for="pv-w-phone">{{ baseline_ui::icon_stroke("smartphone", 18, "2.4") }}<span class="btn-label">Phone</span></label>
+    <input class="pv-radio sr-only" type="radio" name="w" id="pv-w-tablet" value="tablet">
+    <label class="btn btn-white btn-outline pv-w" for="pv-w-tablet">{{ baseline_ui::icon_stroke("tablet", 18, "2.4") }}<span class="btn-label">Tablet</span></label>
+    <input class="pv-radio sr-only" type="radio" name="w" id="pv-w-desktop" value="desktop" checked>
+    <label class="btn btn-white btn-outline pv-w" for="pv-w-desktop">{{ baseline_ui::icon_stroke("monitor", 18, "2.4") }}<span class="btn-label">Desktop</span></label>
+  </fieldset>
+  <div class="pv-as">
+    <label class="sr-only" for="pv-as">Viewing as</label>
+    <select class="pv-select" id="pv-as" name="as">
+      <option value="visitor" selected>Viewing as: signed-out visitor</option>
+      {%- if !live_path.is_empty() %}
+      <option value="live">Viewing: the live page now</option>
+      {%- endif %}
+    </select>
+  </div>
+  <main class="pv-main" id="pv-main" tabindex="-1">
+    <p class="pv-caption" id="pv-caption" aria-live="polite">Desktop, 1280 px wide</p>
+    <div class="pv-stage">
+      <iframe class="pv-frame" id="pv-frame" title="Preview of {{ title }}" srcdoc="{{ canvas }}"></iframe>
+      {%- if !live_path.is_empty() %}
+      <iframe class="pv-frame" id="pv-live" title="The live page: {{ title }}" data-src="{{ live_path }}" hidden></iframe>
+      {%- endif %}
+    </div>
+  </main>
+</form>
+<script>
+/* Tiny and page-only: the width and "viewing as" controls. The iframe keeps its own scroll. */
+(() => {
+  const widths = { phone: [375, "Phone, 375 px wide"], tablet: [768, "Tablet, 768 px wide"], desktop: [1280, "Desktop, 1280 px wide"] };
+  const frame = document.getElementById("pv-frame"), live = document.getElementById("pv-live");
+  const cap = document.getElementById("pv-caption"), as = document.getElementById("pv-as");
+  const apply = () => {
+    const w = document.querySelector(".pv-radio:checked").value;
+    for (const f of [frame, live]) if (f) f.style.width = Math.min(widths[w][0], innerWidth - 32) + "px";
+    cap.textContent = widths[w][1];
+    const showLive = as.value === "live" && live;
+    frame.hidden = !!showLive;
+    if (live) { live.hidden = !showLive; if (showLive && !live.src) live.src = live.dataset.src; }
+  };
+  document.getElementById("pv-form").addEventListener("change", apply);
+  document.getElementById("pv-form").addEventListener("submit", (e) => e.preventDefault());
+  addEventListener("resize", apply);
+  apply();
+})();
+</script>
+</body>
+</html>

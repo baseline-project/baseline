@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 baseline-ui = { path = "../baseline-ui" }
 baseline-a11y = { path = "../baseline-a11y" }
+scraper = { version = "0.27", default-features = false }
 axum.workspace = true
 askama.workspace = true
 tokio.workspace = true
