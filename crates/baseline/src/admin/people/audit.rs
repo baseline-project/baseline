@@ -221,12 +221,11 @@ impl Row {
         match &self.label {
             Some(l) if !l.trim().is_empty() => l.clone(),
             _ => match self.target_type.as_str() {
-                "auth_session" => "A session".into(),
+                // Sessions and redirects have no name worth showing.
+                "auth_session" | "redirect" | "passkey" => "—".into(),
                 "content_item" => "A deleted item".into(),
                 "person" | "principal" => "A removed person".into(),
                 "agent" => "A removed agent".into(),
-                "passkey" => "A passkey".into(),
-                "redirect" => "A redirect".into(),
                 _ => self.target_id.clone(),
             },
         }
