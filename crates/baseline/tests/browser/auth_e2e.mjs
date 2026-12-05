@@ -65,6 +65,9 @@ async function audit(page, code) {
   for (const width of [1440, 375, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => document.fonts.ready);
+    // A resting shot: nothing hovered or focused by the last click.
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.activeElement?.blur?.());
     await page.waitForTimeout(150);
     if (width !== 320) await page.screenshot({ path: path.join(SHOTS, `${code}_${width}.png`), fullPage: true });
     const sw = await page.evaluate(() => document.documentElement.scrollWidth);

@@ -9,7 +9,7 @@
   {% call ui::btn("Save field", icon = "check") %}
 {% call ui::header_close() %}
 <p style="margin:-8px 0 24px">{% call ui::link(owner_label, owner_href, icon = "arrow-left") %}</p>
-{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors.form()) %}
 <div class="st-cols">
 <div class="st-main">
   {% call ui::fld_inp("label", "Label", value = label_value, error = self.err("label"), autocomplete = "off") %}

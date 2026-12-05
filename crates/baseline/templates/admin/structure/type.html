@@ -9,7 +9,7 @@
   {% call ui::btn("Save content type", icon = "check", name = "then", value = "save") %}
 {% call ui::header_close() %}
 {%- if saved %}<div class="st-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
-{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors.form()) %}
 <div class="st-cols">
 <div class="st-main">
   <div class="st-grid2">

@@ -9,7 +9,7 @@
   {%- if !email.is_empty() %}
   <p class="au-lead">Signing in as <strong>{{ email }}</strong>. <a href="{{ change_href }}">Use another email</a></p>
   {%- endif %}
-  {% include "admin/account/error.html" %}
+  {% call ui::error_summary(errors) %}
   <p class="au-err" role="alert" data-passkey-error hidden><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span data-msg></span></p>
   <button class="btn btn-block" type="button" data-passkey-signin data-needs-passkeys data-email="{{ email }}" data-next="{{ next }}" hidden>{{ baseline_ui::icon_stroke("fingerprint", 18, "2.4") }}<span class="btn-label">Continue with a passkey</span></button>
   {#- The password form is open unless this browser has passkeys: then it waits behind an
@@ -20,7 +20,7 @@
     <form class="au-form" method="post" action="/sign-in/local">
       {%- if next != crate::admin::gate::DEFAULT_NEXT %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
       {% call ui::fld_inp("email", "Work email", value = email, itype = "email", icon = "mail", autocomplete = "username", required = true) %}
-      {% call ui::fld_inp("password", "Password", itype = "password", autocomplete = "current-password", required = true) %}
+      {% call ui::fld_inp("password", "Password", error = errors.get("password"), itype = "password", autocomplete = "current-password", required = true) %}
       {% call ui::btn("Sign in", icon = "arrow-right", extra = "btn-block") %}
       <a class="au-link" href="/reset">Forgot your password? Reset access</a>
     </form>

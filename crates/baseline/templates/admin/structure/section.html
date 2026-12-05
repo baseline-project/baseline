@@ -13,7 +13,7 @@
 {% call ui::header_close() %}
 <hr class="st-rule">
 {%- if saved %}<div class="st-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
-{%- if errors.any() %}<div class="st-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors.form()) %}
 <div class="st-cols">
 <div class="st-main">
   <div class="st-grid2">
@@ -30,7 +30,7 @@
       <span class="st-icon-tile st-icon-tile-lg" role="img" aria-label="Chosen icon: {{ icon }}">{{ baseline_ui::icon(icon, 48) }}</span>
       <div class="st-icon-col">
         <div class="st-search" role="search">
-          <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="icon_q">Search {{ picker.total }} icons</label><input class="inp" id="icon_q" name="icon_q" type="search" value="{{ icon_q }}" placeholder="Search {{ picker.total }} icons"></div>
+          <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="icon_q">Search {{ picker.total }} icons</label><input class="inp" id="icon_q" name="icon_q" type="search" value="{{ icon_q }}" placeholder="Search"></div>
           <button class="btn btn-outline" type="submit" formmethod="get" formaction="{% if is_new %}/admin/structure/sections/new{% else %}{{ action }}{% endif %}" formnovalidate>{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<span class="btn-label">Search</span></button>
         </div>
         <div class="st-icons">

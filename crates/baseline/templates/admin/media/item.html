@@ -11,7 +11,7 @@
 <div class="md-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>
 {%- endif %}
 {%- if !form_error.is_empty() %}
-<div class="md-notice">{% call ui::alert(form_error, kind = "failed", live = true) %}</div>
+<div class="err-sum" role="alert" id="error-summary" tabindex="-1"><p class="err-sum-title"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ form_error }}</p><ul class="err-sum-list">{% if !alt_error.is_empty() %}<li><a href="#m03-alt">Alt text: {{ alt_error }}</a></li>{% endif %}{% if !focal_error.is_empty() %}<li><a href="#m03-focal-error">Focal point: {{ focal_error }}</a></li>{% endif %}</ul></div>
 {%- endif %}
 <form id="m03" method="post" action="/admin/media/{{ id }}">
 <div class="md-cols">

@@ -320,6 +320,25 @@ impl Errors {
     pub fn any(&self) -> bool {
         !self.summary.is_empty()
     }
+
+    /// For the kit's error summary: each problem linked to its field (the form's ids are the
+    /// paths' first part: `fields[2].name` → `fields`), or the one line when none is placed.
+    pub fn form(&self) -> baseline_ui::FormErrors {
+        let mut out = baseline_ui::FormErrors::new();
+        for (path, message) in &self.by_path {
+            let id = path.split(['.', '[']).next().unwrap_or("");
+            let id = if matches!(id, "rules" | "fields") {
+                ""
+            } else {
+                id
+            };
+            out.add(id, message.clone());
+        }
+        if !out.any() && self.any() {
+            out.add("", self.summary.clone());
+        }
+        out.finish()
+    }
 }
 
 /// True for problems a person can fix in the form (validation, a clash); anything else is a

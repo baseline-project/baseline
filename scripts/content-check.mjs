@@ -12,7 +12,7 @@
 //   to click first, e.g. to open the phone filter sheet), "only" (widths) and "viewport" (shoot the
 //   viewport, for pages with a fixed dialog over them). For states: "actions" (run in order:
 //   {"fill": sel, "value": "…"}, {"click": sel}, {"novalidate": form sel} (to show the server's errors) or {"submit": sel}, which waits for the page it
-//   loads), "hover" (a selector the mouse rests on), "focus" (a selector given :focus and
+//   loads), "hover" (a selector given :hover; name the control in "code", e.g. C09-hover-save), "focus" (a selector given :focus and
 //   :focus-visible), "anon" (not signed in) and "nojs" (script off). The shot is named after
 //   "code", e.g. "C09-error" → C09-error_375.png.
 //   BASELINE_SESSION_COOKIE=name=value (from `baseline session-cookie`) signs the browser in.
@@ -84,7 +84,17 @@ for (const width of widths) {
     const cdp = await ctx.newCDPSession(page);
     await cdp.send('DOM.enable');
     await cdp.send('CSS.enable');
-    if (hover) { await page.hover(hover); await page.waitForTimeout(150); }
+    // Resting shots have nothing hovered or focused by accident: the mouse goes to a corner and
+    // focus left by a click is dropped. A state shot forces just its one element.
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.activeElement?.blur?.());
+    if (hover) {
+      const { root: r0 } = await cdp.send('DOM.getDocument', { depth: -1 });
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: r0.nodeId, selector: hover });
+      await page.$eval(hover, (el) => el.scrollIntoView({ block: 'center' }));
+      await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
+      await page.waitForTimeout(150);
+    }
     if (focus) {
       const { root: r0 } = await cdp.send('DOM.getDocument', { depth: -1 });
       const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: r0.nodeId, selector: focus });

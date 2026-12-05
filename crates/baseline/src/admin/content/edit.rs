@@ -72,7 +72,11 @@ fn html_id(name: &str) -> String {
 fn text_of(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => n.to_string(),
+        // A whole number reads back as typed: 85, not 85.0.
+        Some(Value::Number(n)) => match n.as_f64() {
+            Some(f) if n.is_f64() && f.fract() == 0.0 && f.abs() < 1e15 => (f as i64).to_string(),
+            _ => n.to_string(),
+        },
         Some(Value::Bool(b)) => b.to_string(),
         _ => String::new(),
     }
@@ -280,9 +284,9 @@ pub fn field_view(
             .clamp(4, 40);
             add_help(
                 &mut help,
-                "Leave a blank line between paragraphs. Start a line with ## for a heading, \
-                 - for a list item or 1. for a numbered one. **Bold**, _italic_, \
-                 [link words](/address).",
+                "Leave a blank line between paragraphs. Start a line with ## for a heading \
+                 (## is level 2, ### level 3), - for a list item or 1. for a numbered one. \
+                 **Bold**, _italic_.\nLinks: [the words](/the-address)",
             );
         }
         FieldKind::Number {
@@ -565,7 +569,39 @@ struct EditPage {
     revisions_href: String,
     settings_href: String,
     notice: Option<Notice>,
-    form_error: String,
+    /// A refused save: the summary at the top, each problem linked to its field.
+    errors: baseline_ui::FormErrors,
+}
+
+/// The kit's error summary for an editor form: every field with a message, by its label and
+/// linked to it, then problems with a whole section; `form_error` alone when nothing is placed.
+pub fn summary<'a>(
+    form_error: &str,
+    views: impl Iterator<Item = &'a FieldView>,
+    sections: &[(String, String, String)],
+) -> baseline_ui::FormErrors {
+    let mut out = baseline_ui::FormErrors::new();
+    if form_error.is_empty() {
+        return out;
+    }
+    for v in views.filter(|v| !v.error.is_empty()) {
+        let label = v.label.trim_end_matches(" (required)");
+        out.add(&v.id, format!("{label}: {}", v.error));
+    }
+    for (anchor, label, error) in sections {
+        if !error.is_empty() {
+            out.add(anchor, format!("{label}: {error}"));
+        }
+    }
+    if !out.any() {
+        out.add(
+            "",
+            form_error
+                .trim_start_matches("Nothing was saved. ")
+                .to_owned(),
+        );
+    }
+    out.finish()
 }
 
 /// Everything about the saved item the page needs.
@@ -832,6 +868,16 @@ async fn draw(
     for x in sections.iter_mut() {
         with_return(x.fields.iter_mut(), &here);
     }
+    let errors = summary(
+        &form_error,
+        std::iter::once(&title)
+            .chain(fields.iter())
+            .chain(sections.iter().flat_map(|s| s.fields.iter())),
+        &sections
+            .iter()
+            .map(|s| (s.anchor.clone(), s.label.clone(), s.error.clone()))
+            .collect::<Vec<_>>(),
+    );
     Ok(EditPage {
         shell: sh,
         action: format!("/admin/content/{}", item.id),
@@ -870,7 +916,7 @@ async fn draw(
         revisions_href: format!("/admin/content/{}/revisions", item.id),
         settings_href: format!("/admin/content/{}/settings", item.id),
         notice,
-        form_error,
+        errors,
     })
 }
 
@@ -1180,7 +1226,7 @@ struct SectionPage {
     first: bool,
     last: bool,
     notice: Option<Notice>,
-    form_error: String,
+    errors: baseline_ui::FormErrors,
 }
 
 async fn section_draw(
@@ -1265,6 +1311,7 @@ async fn section_draw(
             anchor: format!("s-{xid}"),
         });
     }
+    let errors = summary(&form_error, text_fields.iter().chain(fields.iter()), &[]);
     Ok(SectionPage {
         site_name: l.site.name.clone(),
         item_title: l.item.title.clone(),
@@ -1280,7 +1327,7 @@ async fn section_draw(
         first: idx == 0,
         last: idx + 1 == d.sections.len(),
         notice,
-        form_error,
+        errors,
     })
 }
 
