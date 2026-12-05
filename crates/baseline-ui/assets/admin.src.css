@@ -1405,7 +1405,12 @@ audio.md-media { background: none; margin: 24px; }
 .md-swap:has(#m04-file:valid) .md-none-chosen { display: none; }
 .md-row-icon { overflow: hidden; }
 .md-row-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.md-pick-foot { position: sticky; bottom: 0; z-index: 1; background: var(--color-white); }
+/* The picker is a column: head and tools on top, the footer on the dialog's bottom edge, and only
+   the tiles scroll between them. */
+.md-pick-overlay .md-picker { display: flex; flex-direction: column; max-height: 100dvh; }
+.md-pick-head, .md-pick-tools, .md-pick-foot { flex-shrink: 0; }
+.md-pick-body { flex: 1; min-height: 0; overflow-y: auto; }
+.md-pick-foot { background: var(--color-white); }
 @media (width < 48rem) {
   .md-dialog .dialog-foot { flex-direction: column-reverse; }
   .md-dialog .dialog-foot > .btn { width: 100%; }
@@ -1443,6 +1448,7 @@ audio.md-media { background: none; margin: 24px; }
   .md-row-act { grid-column: 5; justify-self: end; }
   .md-row > * { grid-row: 1; }
   .md-pick-overlay { padding: 56px var(--gutter-lg) var(--gutter-lg); }
+  .md-pick-overlay .md-picker { max-height: calc(100dvh - 56px - var(--gutter-lg)); }
   .md-pick-head { padding-left: 24px; }
   .md-pick-tools { flex-direction: row; padding: 22px 24px 0; }
   .md-pick-row { display: flex; }
