@@ -1,0 +1,12 @@
+{
+  "name": "baseline-tools",
+  "private": true,
+  "description": "Browser gates for Baseline: time to first byte, axe, Lighthouse. See docs/performance.md.",
+  "license": "GPL-2.0-or-later",
+  "type": "module",
+  "devDependencies": {
+    "@lhci/cli": "0.16.1",
+    "axe-core": "4.12.1",
+    "playwright": "1.61.1"
+  }
+}

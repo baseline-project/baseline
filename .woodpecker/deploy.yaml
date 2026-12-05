@@ -1,0 +1,44 @@
+# Push to main only, after ci passes: build the container image, deploy
+# (TODO), then gate on browser time to first byte through the CDN and origin.
+# See docs/performance.md.
+when:
+  - event: push
+    branch: main
+
+depends_on:
+  - ci
+
+steps:
+  - name: image
+    image: woodpeckerci/plugin-docker-buildx:6.0.0
+    settings:
+      repo: ghcr.io/baseline-project/baseline
+      dockerfile: Dockerfile
+      tags:
+        - ${CI_COMMIT_SHA}
+        - main
+      build_args:
+        - BASELINE_GIT_SHA=${CI_COMMIT_SHA}
+      # TODO(deploy): no registry yet. Set dry_run: false and add
+      # username/password from_secret once ghcr.io (or the chosen registry) is set up.
+      dry_run: true
+
+  # TODO(deploy): infrastructure isn't ready. This step must roll the image
+  # out to the origin (in the editors' region) and purge or re-render the
+  # CDN before the ttfb gate runs. Until then it deploys nothing.
+  - name: deploy
+    image: alpine:3.20
+    commands:
+      - echo "TODO(deploy) — no deploy target yet; nothing deployed."
+
+  # Gate: p95 browser TTFB at or under 50ms, cold and warm, per URL. The
+  # runner must be in the site's region. TTFB_BASE_URL is the public origin
+  # behind the CDN (secret ttfb_base_url).
+  - name: ttfb
+    image: mcr.microsoft.com/playwright:v1.61.1-noble
+    environment:
+      TTFB_BASE_URL:
+        from_secret: ttfb_base_url
+    commands:
+      - npm ci --prefix tools --no-audit --no-fund
+      - node tools/ttfb/ttfb.mjs --routes-file tools/ttfb/routes.txt --json ttfb.json

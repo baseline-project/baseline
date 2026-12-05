@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Lighthouse CI gate: every registered HTML route scores 1 (100) in
+// performance, accessibility, best practices and SEO, mobile profile.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+//   node tools/lhci/lhci.mjs --base-url http://127.0.0.1:8090 [--manifest F | --bin PATH] [--only-changed] [--runs N]
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromePath, htmlRoutes, loadManifest, parseArgs, repoRoot, waitReady } from '../lib/common.mjs';
+
+const args = parseArgs(process.argv.slice(2), ['only-changed']);
+const baseUrl = args['base-url'] || 'http://127.0.0.1:8090';
+const routes = htmlRoutes(loadManifest(args), { onlyChanged: !!args['only-changed'] });
+if (!routes.length) {
+  console.log('lhci: no HTML routes to audit' + (args['only-changed'] ? ' (no templates changed)' : ''));
+  process.exit(0);
+}
+await waitReady(baseUrl);
+
+const settings = {
+  formFactor: 'mobile',
+  screenEmulation: { mobile: true, width: 412, height: 823, deviceScaleFactor: 1.75, disabled: false },
+  throttlingMethod: 'simulate',
+  chromeFlags: '--headless=new --no-sandbox --use-mock-keychain --password-store=basic',
+};
+if (routes.some((r) => r.auth !== 'public')) {
+  if (!process.env.BASELINE_SESSION_COOKIE) {
+    console.error('lhci: auth routes need BASELINE_SESSION_COOKIE');
+    process.exit(2);
+  }
+  settings.extraHeaders = JSON.stringify({ Cookie: process.env.BASELINE_SESSION_COOKIE });
+}
+
+const minScore1 = ['error', { minScore: 1 }];
+const outDir = join(repoRoot, 'target', 'lhci');
+mkdirSync(outDir, { recursive: true });
+const config = {
+  ci: {
+    collect: {
+      url: routes.map((r) => new URL(r.sample_path, baseUrl).href),
+      numberOfRuns: Number(args.runs ?? 1),
+      chromePath: chromePath(),
+      settings,
+    },
+    assert: {
+      assertions: {
+        'categories:performance': minScore1,
+        'categories:accessibility': minScore1,
+        'categories:best-practices': minScore1,
+        'categories:seo': minScore1,
+      },
+    },
+    upload: { target: 'filesystem', outputDir: outDir },
+  },
+};
+const configPath = join(outDir, 'lighthouserc.json');
+writeFileSync(configPath, JSON.stringify(config, null, 2));
+
+const local = join(repoRoot, 'tools', 'node_modules', '.bin', 'lhci');
+const lhci = existsSync(local) ? local : 'lhci';
+console.log(`lhci: ${config.ci.collect.url.length} URLs, mobile, minScore 1 on all four categories`);
+const r = spawnSync(lhci, ['autorun', `--config=${configPath}`], { stdio: 'inherit' });
+process.exit(r.status ?? 1);

@@ -1,10 +1,14 @@
+# Every pull request and every push to main. One workflow, so the release
+# build is shared by the gates after it. See docs/performance.md.
+#
+# Shell variables are written $${VAR} so Woodpecker leaves them for the shell.
 when:
-  - event: [push, pull_request]
-    branch: main
   - event: pull_request
+  - event: push
+    branch: main
 
 services:
-  postgres:
+  - name: postgres
     image: postgres:17
     environment:
       POSTGRES_USER: baseline
@@ -12,12 +16,86 @@ services:
       POSTGRES_DB: baseline
 
 steps:
-  check:
-    image: rust:1.93
+  - name: check
+    image: rust:1.93-bookworm
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
     commands:
       - rustup component add rustfmt clippy
       - cargo fmt --all --check
-      - cargo clippy --workspace --all-targets -- -D warnings
-      - cargo test --workspace
+      - cargo clippy --workspace --all-targets --locked -- -D warnings
+      - cargo test --workspace --locked
+
+  - name: build-release
+    image: rust:1.93-bookworm
+    commands:
+      - cargo build --release --locked -p baseline -p baseline-loadtest
+      - ./target/release/baseline version
+      - ./target/release/baseline routes > target/routes.json
+
+  - name: seed
+    image: rust:1.93-bookworm
+    environment:
+      DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
+    commands:
+      - ./target/release/baseline-loadtest seed --reset --max-secs 60
+
+  # The release binary against the postgres service, for the gates below.
+  - name: serve
+    image: rust:1.93-bookworm
+    detach: true
+    environment:
+      DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
+      BASELINE_BIND: 0.0.0.0:8090
+      RUST_LOG: warn
+    commands:
+      - ./target/release/baseline serve
+
+  # Gate: every route's p99 server time (Server-Timing app) at or under 15ms.
+  - name: loadtest
+    image: rust:1.93-bookworm
+    commands:
+      - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then DURATION=2; else DURATION=5; fi
+      - ./target/release/baseline-loadtest run --base-url http://serve:8090 --manifest target/routes.json --concurrency 8 --duration "$${DURATION}" --json target/loadtest.json
+
+  # Gate: zero WCAG 2.2 A/AA violations at rest, with hover and with focus
+  # forced. PRs scan only routes whose templates changed; main scans all.
+  - name: axe
+    image: mcr.microsoft.com/playwright:v1.61.1-noble
+    commands:
+      - npm ci --prefix tools --no-audit --no-fund
+      - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then ONLY=--only-changed; else ONLY=; fi
+      - node tools/axe/axe.mjs --base-url http://serve:8090 --manifest target/routes.json $${ONLY} --json target/axe.json
+    when:
+      - event: pull_request
+        path:
+          include:
+            - "crates/**/templates/**"
+            - "crates/baseline-ui/**"
+            - "crates/baseline/src/routes/**"
+            - "tools/axe/**"
+            - "tools/lib/**"
+            - "tools/package.json"
+      - event: push
+        branch: main
+
+  # Gate: Lighthouse 100 in all four categories, mobile. Same scoping as axe.
+  - name: lighthouse
+    image: mcr.microsoft.com/playwright:v1.61.1-noble
+    commands:
+      - test -d tools/node_modules/playwright || npm ci --prefix tools --no-audit --no-fund
+      - export CHROME_PATH="$$(node -e "console.log(require('./tools/node_modules/playwright').chromium.executablePath())")"
+      - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then ONLY=--only-changed; else ONLY=; fi
+      - node tools/lhci/lhci.mjs --base-url http://serve:8090 --manifest target/routes.json $${ONLY}
+    when:
+      - event: pull_request
+        path:
+          include:
+            - "crates/**/templates/**"
+            - "crates/baseline-ui/**"
+            - "crates/baseline/src/routes/**"
+            - "tools/lhci/**"
+            - "tools/lib/**"
+            - "tools/package.json"
+      - event: push
+        branch: main

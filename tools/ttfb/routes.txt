@@ -1,0 +1,5 @@
+# Paths the deploy TTFB gate loads through the CDN, one per line.
+# Add the reference site's public pages here as they exist (home, a content
+# page, a listing, search).
+/healthz
+/healthz.json
