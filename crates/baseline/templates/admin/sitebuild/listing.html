@@ -63,13 +63,14 @@
     <select class="sel" id="sort" name="sort">{% for o in sorts %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
   {% call ui::panel_close() %}
   {% call ui::panel_open("Fields to show") %}
-    <p class="help">Choose a position to change the order.</p>
+    <p class="help">Choose a position to change the order<span data-sort-hint="fields-list" hidden>, or drag a grip</span>.</p>
     {%- if !self.err("fields").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("fields") }}</p>{% endif %}
-    <ul class="sb-fields">
+    <ul class="sb-fields" id="fields-list" data-sort="form">
       {%- for f in fields %}
-      <li class="sb-field">
+      <li class="sb-field" data-sort-id="{{ f.key }}" data-sort-name="{{ f.label }}">
+        <span class="grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 20, "2.2") }}</span>
         <input type="hidden" name="field" value="{{ f.key }}">
-        <select class="sel" name="field_pos" aria-label="Position of {{ f.label }}">{% for o in f.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+        <select class="sel" name="field_pos" data-sort-pos aria-label="Position of {{ f.label }}">{% for o in f.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
         <span class="sb-field-name">{{ f.label }}</span>
         <button class="sb-linkbtn sb-danger-link" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="remove_field" value="{{ f.index }}">Remove<span class="sr-only"> {{ f.label }}</span></button>
       </li>
@@ -129,4 +130,5 @@
 </section>
 {%- endif %}
 </form>
+<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
 {% endblock %}

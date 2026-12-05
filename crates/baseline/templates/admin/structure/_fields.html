@@ -1,8 +1,9 @@
 {#- Field rows (S02, S06): position select, name, kind, rules, Edit. Expects `fields`. -#}
-<ul class="st-list" aria-label="Fields">
+<ul class="st-list" id="fields-list" aria-label="Fields" data-sort="form">
   {%- for f in fields %}
-  <li class="st-row">
-    <select class="sel" name="pos.{{ f.name }}" aria-label="Position of {{ f.label }}">
+  <li class="st-row" data-sort-id="{{ f.name }}" data-sort-name="{{ f.label }}">
+    <span class="grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 20, "2.2") }}</span>
+    <select class="sel" name="pos.{{ f.name }}" data-sort-pos aria-label="Position of {{ f.label }}">
       {%- for p in f.positions %}<option value="{{ p.value }}"{% if p.selected %} selected{% endif %}>{{ p.label }}</option>{% endfor -%}
     </select>
     <span class="st-name">{{ f.label }}<span class="st-sub">{{ f.kind }} · {{ f.rules }}</span></span>

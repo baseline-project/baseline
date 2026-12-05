@@ -17,9 +17,10 @@
   {%- if questions.is_empty() %}
   <p class="fm-empty">No questions yet. Choose a type below and add the first.</p>
   {%- else %}
-  <ul class="fm-qs" aria-label="Questions">
+  <ul class="fm-qs" id="questions" aria-label="Questions" data-sort="form">
     {%- for q in questions %}
-    <li class="fm-q{% if q.open %} fm-open{% endif %}{% if q.has_error %} fm-q-err{% endif %}" id="q-{{ q.id }}">
+    <li class="fm-q{% if q.open %} fm-open{% endif %}{% if q.has_error %} fm-q-err{% endif %}" id="q-{{ q.id }}" data-sort-id="{{ q.id }}" data-sort-name="{{ q.label }}">
+      <span class="grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 20, "2.2") }}</span>
       <input type="hidden" name="qid" value="{{ q.id }}">
       <div class="fm-q-head">
         <span class="fm-q-text"><span class="fm-q-label">{{ q.label }}</span><span class="fm-q-sub">{% if q.has_error %}<span class="mark mark-triangle mark-red" aria-hidden="true"></span>Needs fixing · {% endif %}{{ q.summary }}</span></span>
@@ -61,7 +62,7 @@
         {%- endif %}
         <div class="fld fm-pos">
           <label class="lbl" for="q-{{ q.id }}-pos"><span class="lbl-text">Position</span></label>
-          <select class="sel" id="q-{{ q.id }}-pos" name="q.{{ q.id }}.pos">{% for o in q.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+          <select class="sel" id="q-{{ q.id }}-pos" name="q.{{ q.id }}.pos" data-sort-pos>{% for o in q.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
         </div>
         <div class="fm-q-foot">
           <span>Type: {{ q.kind_label }}</span>
@@ -119,4 +120,5 @@
 </div>
 </div>
 </form>
+<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
 {% endblock %}

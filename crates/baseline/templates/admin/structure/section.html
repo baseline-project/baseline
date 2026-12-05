@@ -87,4 +87,5 @@
 </div>
 </form>
 {% endblock %}
-{% block after %}{% include "admin/structure/_dialog.html" %}{% endblock %}
+{% block after %}{% include "admin/structure/_dialog.html" %}<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
+{% endblock %}

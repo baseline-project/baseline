@@ -58,6 +58,11 @@ bl-ui{display:block}
 [data-bl-placeholder]:empty::before{content:attr(data-bl-placeholder);color:#595959}
 del[data-bl-track]{text-decoration:line-through 2px}
 ins[data-bl-track]{text-decoration:underline 2px;text-underline-offset:3px;font-weight:700}
+[data-bl-lift]{z-index:5;background:#fff;box-shadow:0 10px 28px rgba(0,0,0,.28)}
+[data-bl-drop]::after{content:"";position:absolute;left:calc(var(--bl-inset,20px) * -1);right:calc(var(--bl-inset,20px) * -1);height:4px;background:#0039a6;pointer-events:none}
+[data-bl-drop=before]::after{top:-12px}
+[data-bl-drop=after]::after{bottom:-12px}
+html[data-bl-dragging],html[data-bl-dragging] *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
 [data-bl-empty-image]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:180px;background:#dcdfe3;color:#3d3d3d;font:15px/1.4 "Schibsted Grotesk",system-ui,sans-serif}
 `;
 
@@ -574,8 +579,14 @@ function bar(id: string): HTMLElement {
   const [host, root] = shadowHost("bar");
   const name = label(id);
   const tb = h(doc, "div", { class: "ie-bar", role: "toolbar", "aria-label": `${name} section` });
-  tb.append(h(doc, "span", { class: "ie-bar-name" }, name));
   const who = busy.get(id);
+  if (id !== HEAD && !who) {
+    // Pointer only: Move up and Move down (and the Sections list) are the keyboard path.
+    const grip = h(doc, "span", { class: "ie-bar-grip", "aria-hidden": "true" }, icon(doc, "grip-vertical"));
+    grip.addEventListener("pointerdown", (e) => dragSection(e, id));
+    tb.append(grip);
+  }
+  tb.append(h(doc, "span", { class: "ie-bar-name" }, name));
   if (who) {
     tb.append(h(doc, "span", { class: "ie-bar-busy" }, icon(doc, "users"), `${who} is editing`));
     root.append(tb);
@@ -860,7 +871,86 @@ export function move(id: string, by: number) {
   announce(`${label(id)} moved ${by < 0 ? "up" : "down"}, now ${j + 1} of ${S.sections.length}.`);
 }
 
-/** Moves a section to position `to` (the rail's drag and drop). */
+/** Drags the selected section by the grip in its bar. The other sections stay put and a blue
+ *  line shows where it will land; on release it moves there (moveTo announces it). Escape puts
+ *  it back. Nothing glides, so there is no motion to reduce. */
+function dragSection(e: PointerEvent, id: string) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const grip = e.currentTarget as HTMLElement;
+  grip.setPointerCapture(e.pointerId);
+  const w = wrapperOf(id);
+  if (!w) return;
+  const from = S.sections.findIndex((s) => s.id === id);
+  const grab = e.clientY - w.getBoundingClientRect().top;
+  let y = e.clientY;
+  let to = from;
+  let raf = 0;
+  w.setAttribute("data-bl-lift", "");
+  doc.documentElement.setAttribute("data-bl-dragging", "");
+  const others = S.sections.filter((s) => s.id !== id).map((s) => wrapperOf(s.id)).filter((x): x is HTMLElement => !!x);
+  const clear = () => others.forEach((o) => o.removeAttribute("data-bl-drop"));
+  const move = () => {
+    w.style.translate = "";
+    w.style.translate = `0 ${y - grab - w.getBoundingClientRect().top}px`;
+    let i = others.findIndex((o) => {
+      const r = o.getBoundingClientRect();
+      return y < r.top + r.height / 2;
+    });
+    if (i < 0) i = others.length;
+    to = i;
+    clear();
+    if (to === from) return;
+    if (i < others.length) others[i].setAttribute("data-bl-drop", "before");
+    else others[others.length - 1]?.setAttribute("data-bl-drop", "after");
+  };
+  // The admin page scrolls, not the frame: near its edges, scroll it and keep the pointer's place.
+  const edge = () => {
+    raf = 0;
+    const at = frame.getBoundingClientRect().top + y;
+    const v = at < 72 ? -12 : at > innerHeight - 72 ? 12 : 0;
+    if (!v) return;
+    const before = scrollY;
+    scrollBy(0, v);
+    y += scrollY - before;
+    move();
+    raf = requestAnimationFrame(edge);
+  };
+  const onMove = (ev: PointerEvent) => {
+    y = ev.clientY;
+    move();
+    if (!raf) raf = requestAnimationFrame(edge);
+  };
+  const stop = (keep: boolean) => {
+    grip.removeEventListener("pointermove", onMove);
+    grip.removeEventListener("pointerup", up);
+    grip.removeEventListener("pointercancel", cancel);
+    doc.removeEventListener("keydown", key, true);
+    document.removeEventListener("keydown", key, true);
+    cancelAnimationFrame(raf);
+    clear();
+    w.style.translate = "";
+    w.removeAttribute("data-bl-lift");
+    doc.documentElement.removeAttribute("data-bl-dragging");
+    if (keep && to !== from) moveTo(id, to);
+    else if (!keep) announce(`${label(id)} not moved.`);
+  };
+  const up = () => stop(true);
+  const cancel = () => stop(false);
+  const key = (ev: KeyboardEvent) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    stop(false);
+  };
+  grip.addEventListener("pointermove", onMove);
+  grip.addEventListener("pointerup", up);
+  grip.addEventListener("pointercancel", cancel);
+  doc.addEventListener("keydown", key, true);
+  document.addEventListener("keydown", key, true);
+}
+
+/** Moves a section to position `to` (the rail's drag and drop, and the canvas grip). */
 export function moveTo(id: string, to: number) {
   const i = S.sections.findIndex((s) => s.id === id);
   if (i < 0 || to === i) return;

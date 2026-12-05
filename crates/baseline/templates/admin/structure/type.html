@@ -67,16 +67,17 @@
 
   <section class="st-start" aria-labelledby="start-h">
     <h3 id="start-h">New {{ plural }} start with</h3>
-    <p class="help" style="margin:2px 0 10px">Choose a position to reorder. Editors can change this on any page.</p>
+    <p class="help" style="margin:2px 0 10px">Choose a position to reorder<span data-sort-hint="defaults-list" hidden>, or drag a grip</span>. Editors can change this on any page.</p>
     <input type="hidden" name="defaults_shown" value="1">
     {%- if !self.err("default_sections").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("default_sections") }}</p>{% endif %}
     {%- if defaults.is_empty() %}
     <p class="st-note">Nothing yet: new items start empty. Use Add section to choose some.</p>
     {%- else %}
-    <ul class="st-list" style="border-top:var(--divider)" aria-label="Sections a new item starts with">
+    <ul class="st-list" id="defaults-list" style="border-top:var(--divider)" aria-label="Sections a new item starts with" data-sort="form">
       {%- for d in defaults %}
-      <li class="st-def">
-        <select class="sel" name="default_pos" aria-label="Position of {{ d.label }}">
+      <li class="st-def" data-sort-id="{{ d.index }}" data-sort-name="{{ d.label }}">
+        <span class="grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 20, "2.2") }}</span>
+        <select class="sel" name="default_pos" data-sort-pos aria-label="Position of {{ d.label }}">
           {%- for p in d.positions %}<option value="{{ p.value }}"{% if p.selected %} selected{% endif %}>{{ p.label }}</option>{% endfor -%}
         </select>
         {{ baseline_ui::icon_stroke(d.icon, 22, "2") }}
@@ -123,4 +124,5 @@
 </div>
 </form>
 {% endblock %}
-{% block after %}{% include "admin/structure/_dialog.html" %}{% endblock %}
+{% block after %}{% include "admin/structure/_dialog.html" %}<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
+{% endblock %}

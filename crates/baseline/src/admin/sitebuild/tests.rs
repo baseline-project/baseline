@@ -995,3 +995,91 @@ async fn image_sections_use_the_media_library() {
     assert!(!a.stored("/ferry").await);
     assert!(deps.contains(&crate::theme::fingerprint_key()));
 }
+
+/// Drag to reorder (sort.js): the lists say where a drop is saved, and the arrange APIs they
+/// name do what a drop sends. Rows open for editing switch it off.
+#[tokio::test]
+async fn lists_offer_drag_and_the_api_keeps_a_drop() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let one = a
+        .ok(
+            "POST",
+            "/api/v1/menus/main/links",
+            Some(json!({"label": "Services", "url": "/services"})),
+        )
+        .await;
+    let two = a
+        .ok(
+            "POST",
+            "/api/v1/menus/main/links",
+            Some(json!({"label": "Permits", "url": "/permits"})),
+        )
+        .await;
+    let page = a.get("/admin/structure/menus/main").await.body;
+    assert!(
+        page.contains(r#"data-sort="/api/v1/menus/main/link-order" data-sort-depth="1""#),
+        "{page}"
+    );
+    assert!(page.contains(r#"data-sort-name="Permits" data-depth="0""#));
+    assert!(page.contains(r#"class="grip" aria-hidden="true""#));
+    assert!(page.contains("/assets/sort."));
+    assert!(page.contains(r#"id="menu-preview" data-sort-also"#));
+    // A drop of Permits to the right of Services: one placement, as the script sends it.
+    a.ok(
+        "PUT",
+        "/api/v1/menus/main/link-order",
+        Some(json!({"placements": [{"id": two["id"], "parent_id": one["id"], "position": 1}]})),
+    )
+    .await;
+    let page = a.get("/admin/structure/menus/main").await.body;
+    assert!(
+        page.contains(r#"data-sort-name="Permits" data-depth="1""#),
+        "{page}"
+    );
+    let editing = a
+        .get(&format!(
+            "/admin/structure/menus/main?edit={}",
+            one["id"].as_str().unwrap()
+        ))
+        .await
+        .body;
+    assert!(
+        !editing.contains("data-sort=\""),
+        "no drag while a link is open"
+    );
+
+    let (permits, building) = topics(&a).await;
+    let terms = a.get("/admin/structure/taxonomies/topics").await.body;
+    assert!(
+        terms.contains(r#"data-sort="/api/v1/vocabularies/topics/term-order""#),
+        "{terms}"
+    );
+    assert!(terms.contains(&format!(r#"data-sort-id="{building}""#)));
+    a.ok(
+        "PUT",
+        "/api/v1/vocabularies/topics/term-order",
+        Some(json!({"placements": [{"id": building, "parent_id": null, "position": 1}]})),
+    )
+    .await;
+    let v = a.ok("GET", "/api/v1/vocabularies/topics", None).await;
+    assert_eq!(v["terms"][0]["id"], json!(building));
+    assert_eq!(v["terms"][1]["id"], json!(permits));
+    assert!(
+        !a.get("/admin/structure/taxonomies/topics?add=1")
+            .await
+            .body
+            .contains("data-sort=\"")
+    );
+
+    // The page frame's blocks reorder in the page's own form.
+    let frame = a
+        .get("/admin/structure/page-frame?region=footer")
+        .await
+        .body;
+    assert!(
+        frame.contains(r#"id="blocks""#) && frame.contains(r#"data-sort="form""#),
+        "{frame}"
+    );
+    assert!(frame.contains("data-sort-pos"));
+}

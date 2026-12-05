@@ -444,3 +444,50 @@ async fn missing_permissions_show_x03() {
     .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
+
+/// Inline by default: a new item asks only for its title (its address is made from it), then
+/// opens on the page. C09 has Preview: it saves, then shows the saved draft as visitors see it,
+/// with the way back to the form.
+#[tokio::test]
+async fn new_items_ask_only_the_title_and_the_form_previews() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let html = a.get("/admin/content/new/page").await;
+    assert!(html.contains("name=\"v.title\""), "{html}");
+    assert!(!html.contains("name=\"v.summary\""), "{html}");
+    assert!(html.contains("type the rest on the page"));
+
+    let (_, loc, _) = a
+        .send(
+            "POST",
+            "/admin/content/new/page",
+            &[("v.title", "Dog licences")],
+        )
+        .await;
+    let id = loc
+        .trim_start_matches("/admin/content/")
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string();
+    let form = a.get(&format!("/admin/content/{id}")).await;
+    assert!(form.contains("name=\"op\" value=\"preview\""), "{form}");
+    let (s, loc, _) = a
+        .post_edit(
+            &id,
+            &[("v.title", "Dog and cat licences"), ("op", "preview")],
+        )
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert_eq!(loc, format!("/admin/content/{id}/preview?from=form"));
+    let pv = a.get(&loc).await;
+    assert!(
+        pv.contains("Dog and cat licences"),
+        "saved before the preview"
+    );
+    assert!(pv.contains(&format!(
+        "href=\"/admin/content/{id}\" aria-label=\"Back to the form\""
+    )));
+    let pv = a.get(&format!("/admin/content/{id}/preview")).await;
+    assert!(pv.contains("aria-label=\"Back to the editor\""));
+}

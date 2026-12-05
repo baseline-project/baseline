@@ -47,7 +47,10 @@
       {%- endif %}
       {%- endif %}
       {%- if can_save %}
+      {% call ui::btn("Preview", icon = "eye", variant = "outline", name = "op", value = "preview", extra = "btn-wide", form = "edit") %}
       {% call ui::btn("Save draft", variant = "outline", name = "op", value = "save", extra = "btn-wide", form = "edit") %}
+      {%- else %}
+      {% call ui::btn("Preview", icon = "eye", href = preview_href, variant = "outline", extra = "btn-wide") %}
       {%- endif %}
       {%- if !live_href.is_empty() %}
       {% call ui::btn("View the live page", icon = "eye", href = live_href, variant = "outline", extra = "btn-wide") %}
@@ -71,7 +74,7 @@
       <input type="hidden" name="s.{{ s.idx }}.id" value="{{ s.id }}">
       <input type="hidden" name="s.{{ s.idx }}.type" value="{{ s.type_name }}">
       <div class="sec-bar on-black">
-        <h3 class="sec-name" id="{{ s.anchor }}-h">{{ baseline_ui::icon_stroke(s.icon, 18, "2.2") }}{{ s.label }}</h3>
+        <h3 class="sec-name" id="{{ s.anchor }}-h">{{ baseline_ui::icon_stroke(s.icon, 18, "2.2") }}{{ s.label }}<span class="sr-only">, section {{ loop.index }} of {{ sections.len() }}</span></h3>
         {%- if !s.problems.is_empty() %}<a class="sec-tag" href="#a11y-{{ s.anchor }}"><span class="mark mark-triangle mark-white-tri" aria-hidden="true"></span>{{ s.problems.len() }} {% if s.problems.len() == 1 %}problem{% else %}problems{% endif %}<span class="sr-only"> in {{ s.label }}</span></a>{% endif %}
         <div class="sec-tools">
           {%- if !s.first %}<button class="iconbtn" type="submit" name="op" value="up:{{ s.idx }}" aria-label="Move {{ s.label }} up">{{ baseline_ui::icon_stroke("arrow-up", 20, "2.2") }}</button>{% else %}<span class="sec-gap"></span>{% endif %}

@@ -617,6 +617,7 @@ struct EditPage {
     revisions: Vec<RevLine>,
     revisions_href: String,
     settings_href: String,
+    preview_href: String,
     notice: Option<Notice>,
     /// A refused save: the summary at the top, each problem linked to its field.
     errors: baseline_ui::FormErrors,
@@ -976,6 +977,7 @@ async fn draw(
         revisions,
         revisions_href: format!("/admin/content/{}/revisions", item.id),
         settings_href: format!("/admin/content/{}/settings", item.id),
+        preview_href: format!("/admin/content/{}/preview?from=form", item.id),
         notice,
         errors,
     })
@@ -1242,6 +1244,8 @@ pub async fn save(
                 }
             }
         }
+        // C09 Preview: saved first, so the preview shows what was just typed.
+        "preview" => Ok(see_other(&format!("/admin/content/{id}/preview?from=form"))),
         _ => {
             let done = match (changed, verb.as_str()) {
                 (false, "save") => "same",

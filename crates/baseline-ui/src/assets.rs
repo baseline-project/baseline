@@ -66,6 +66,12 @@ const OTHER: &[Source] = &[
         bytes: include_bytes!("../assets/search.js"),
         content_type: "text/javascript; charset=utf-8",
     },
+    // Drag to reorder, on the screens whose lists have Position selects.
+    Source {
+        name: "sort.js",
+        bytes: include_bytes!("../assets/sort.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
     Source {
         name: "media.js",
         bytes: include_bytes!("../assets/media.js"),

@@ -262,6 +262,8 @@ struct Found {
 #[template(path = "admin/sitebuild/menu.html")]
 struct EditorPage {
     shell: Shell,
+    /// Drag to reorder (sort.js), off while a link is open for editing.
+    sortable: bool,
     title: String,
     base: String,
     lead: String,
@@ -457,6 +459,7 @@ async fn editor_page(
         status,
         crate::timing::render(&EditorPage {
             shell,
+            sortable: view.edit.is_none(),
             title: m.label.clone(),
             base,
             lead,

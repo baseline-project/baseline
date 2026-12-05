@@ -1069,6 +1069,8 @@ fn section_note(s: &Section, st: Option<&SectionType>) -> String {
 #[derive(Deserialize)]
 pub struct PageQuery {
     session: Option<Uuid>,
+    /// `form`: opened from Edit as a form (C09), which saves revisions, not a working copy.
+    from: Option<String>,
 }
 
 pub async fn page(
@@ -1473,6 +1475,7 @@ struct PreviewPage {
     canvas: String,
     live_path: String,
     edit_href: String,
+    back_label: &'static str,
 }
 
 pub async fn preview(
@@ -1482,7 +1485,12 @@ pub async fn preview(
     Query(q): Query<PageQuery>,
 ) -> AdminResult<Response> {
     me.need(perm::CONTENT_VIEW)?;
-    let l = load(&s, &me, id, q.session).await?;
+    let from_form = q.from.as_deref() == Some("form");
+    let mut l = load(&s, &me, id, q.session).await?;
+    if from_form {
+        // The form saves revisions: show the latest, not an inline-editor working copy.
+        l.working = None;
+    }
     let (title, values, sections, _) = content(&l)?;
     let mut c = s.db.acquire().await?;
     let (body, _, _) = check(&mut c, l.item.site_id, &title, &values, &sections, &l.sts).await?;
@@ -1500,6 +1508,15 @@ pub async fn preview(
         } else {
             String::new()
         },
-        edit_href: format!("/admin/content/{id}/edit"),
+        edit_href: if from_form {
+            format!("/admin/content/{id}")
+        } else {
+            format!("/admin/content/{id}/edit")
+        },
+        back_label: if from_form {
+            "Back to the form"
+        } else {
+            "Back to the editor"
+        },
     })
 }

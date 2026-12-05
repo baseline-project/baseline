@@ -9,11 +9,11 @@
 {% call ui::header_close() %}
 <div class="sb-meta">
   {% call ui::link("Taxonomies", back, icon = "arrow-left") %}
-  <p>{{ meta }}</p>
+  <p>{{ meta }}<span data-sort-hint="terms" hidden> · or drag a grip; to the right nests a term under the one above</span></p>
 </div>
 {%- if saved %}<div class="sb-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
 {%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
-<ul class="sb-tree" aria-label="Terms">
+<ul class="sb-tree" id="terms" aria-label="Terms"{% if sortable %} data-sort="{{ sort_api }}" data-sort-depth="20"{% endif %}>
   {%- if adding %}
   <li class="sb-row sb-edit sb-new" id="new-term">
     <form class="sb-edit-form" method="post" action="{{ base }}/terms" novalidate>
@@ -48,8 +48,8 @@
     </form>
   </li>
   {%- else %}
-  <li class="sb-row" id="t-{{ r.id }}">
-    <span class="sb-grip" aria-hidden="true"></span>
+  <li class="sb-row" id="t-{{ r.id }}" data-sort-id="{{ r.id }}" data-sort-name="{{ r.name }}" data-depth="{{ r.depth }}">
+    <span class="grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 20, "2.2") }}</span>
     <span class="sb-name{% if r.depth == 0 %} top{% endif %}" style="padding-left:{{ r.indent * 28 }}px">{% if r.depth > 0 %}<span class="sb-arrow" aria-hidden="true">{{ baseline_ui::icon_stroke("corner-down-right", 18, "2") }}</span><span class="sr-only">Under the term above: </span>{% endif %}{{ r.name }}</span>
     <span class="sb-end"><span class="sb-count">{{ r.items }}</span><a class="link" href="{{ r.edit_href }}">Edit<span class="sr-only"> {{ r.name }}</span></a></span>
   </li>
@@ -59,4 +59,5 @@
 {%- if rows.is_empty() && !adding %}
 <p class="sb-empty">No terms yet. Use Add term to make the first.</p>
 {%- endif %}
+<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
 {% endblock %}

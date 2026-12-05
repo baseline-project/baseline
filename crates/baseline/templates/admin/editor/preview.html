@@ -13,7 +13,7 @@
 <form action="" method="get" id="pv-form">
 <header class="edit-band pv-band on-black">
   <div class="edit-band-left">
-    <a class="iconbtn" href="{{ edit_href }}" aria-label="Back to the editor">{{ baseline_ui::icon_stroke("arrow-left", 20, "2.2") }}</a>
+    <a class="iconbtn" href="{{ edit_href }}" aria-label="{{ back_label }}">{{ baseline_ui::icon_stroke("arrow-left", 20, "2.2") }}</a>
     <nav class="crumbs-e band-crumbs" aria-label="Breadcrumb">
       <ol>
         <li><a href="{{ edit_href }}">{{ title }}</a></li>
@@ -42,6 +42,7 @@
   </div>
 </header>
   <main class="pv-main" id="pv-main" tabindex="-1">
+    <h1 class="sr-only">Preview of {{ title }}</h1>
     <p class="pv-caption" id="pv-caption" aria-live="polite">Desktop, 1280 px wide</p>
     <div class="pv-stage">
       <iframe class="pv-frame" id="pv-frame" title="Preview of {{ title }}" srcdoc="{{ canvas }}"></iframe>

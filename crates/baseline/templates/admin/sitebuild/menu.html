@@ -14,12 +14,12 @@
   <div>
     <h2 class="sr-only" id="links-h">Links</h2>
     <p class="sb-lead sb-count-line">{{ lead }}</p>
-    <p class="sb-lead">Edit a link to rename it, point it somewhere else, move it or put it under another link. Menus go one level deep.</p>
+    <p class="sb-lead">Edit a link to rename it, point it somewhere else, move it or put it under another link. Menus go one level deep.<span data-sort-hint="links" hidden> Or drag a link by its grip, and to the right to put it under the link above.</span></p>
   </div>
   {%- if rows.is_empty() %}
   <p class="sb-empty" style="border-top:var(--rule);padding-top:12px">No links yet. Add the first with Add a link.</p>
   {%- else %}
-  <ul class="sb-tree" aria-label="Links in {{ title }}">
+  <ul class="sb-tree" id="links" aria-label="Links in {{ title }}"{% if sortable %} data-sort="/api/v1/menus/{{ machine_name }}/link-order" data-sort-depth="1"{% endif %}>
     {%- for r in rows %}
     {%- if r.editing %}
     <li class="sb-row sb-edit" id="l-{{ r.id }}">
@@ -40,8 +40,8 @@
       </form>
     </li>
     {%- else %}
-    <li class="sb-link-row{% if r.sub %} sb-sub{% endif %}" id="l-{{ r.id }}">
-      <span class="sb-grip" aria-hidden="true"></span>
+    <li class="sb-link-row{% if r.sub %} sb-sub{% endif %}" id="l-{{ r.id }}" data-sort-id="{{ r.id }}" data-sort-name="{{ r.label }}" data-depth="{% if r.sub %}1{% else %}0{% endif %}">
+      <span class="grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 20, "2.2") }}</span>
       <span class="sb-link-main sb-label-cell"><span class="sb-name top">{% if r.sub %}<span class="sb-arrow" aria-hidden="true">{{ baseline_ui::icon_stroke("corner-down-right", 18, "2") }}</span><span class="sr-only">Under the link above: </span>{% endif %}<span class="sb-link-label">{{ r.label }}</span></span></span>
       <span class="sb-link-main"><span class="sb-target">{{ r.target }}{% if r.hidden %} <span class="sb-hidden">(not published, so hidden)</span>{% endif %}</span><span class="sb-mono">{{ r.path }}</span></span>
       <span class="sb-link-acts">
@@ -85,7 +85,7 @@
   </form>
   {% call ui::panel_open("How it looks") %}
     {#- The public theme is raw HTML: visitors get a plain nested list, so show that. #}
-    <div class="sb-raw" aria-label="{{ title }} as visitors get it" role="group">
+    <div class="sb-raw" id="menu-preview" data-sort-also aria-label="{{ title }} as visitors get it" role="group">
       <ul>{% for (top, kids) in preview %}<li><span class="sb-raw-a">{{ top }}</span>{% if !kids.is_empty() %}<ul>{% for k in kids %}<li><span class="sb-raw-a">{{ k }}</span></li>{% endfor %}</ul>{% endif %}</li>{% endfor %}</ul>
     </div>
     {%- if !preview_note.is_empty() %}<p class="help">{{ preview_note }}</p>{% endif %}
@@ -100,4 +100,5 @@
   </form>
 </div>
 </div>
+<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
 {% endblock %}

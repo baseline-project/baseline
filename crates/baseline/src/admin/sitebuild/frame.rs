@@ -106,6 +106,8 @@ struct FramePage {
     regions: Vec<RegionBox>,
     main_box: String,
     rows: Vec<BlockRow>,
+    /// Drag to reorder (sort.js), off while a block is open for editing.
+    sortable: bool,
     adding: String,
     text_help: &'static str,
     add_menus: Vec<Choice>,
@@ -278,6 +280,7 @@ async fn render(
             regions,
             main_box: "The page itself, its sections".into(),
             text_help: TEXT_HELP,
+            sortable: v.edit.is_none(),
             rows,
             add_menus: choices(&menus, input.menu.as_deref(), "Choose a menu"),
             add_listings: choices(&listings, input.listing.as_deref(), "Choose a listing"),

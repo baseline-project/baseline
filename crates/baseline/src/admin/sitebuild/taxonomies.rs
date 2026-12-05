@@ -477,6 +477,9 @@ struct TermsPage {
     meta: String,
     rows: Vec<TermRow>,
     adding: bool,
+    /// Drag to reorder (sort.js): the arrange API, off while a term is open or being added.
+    sortable: bool,
+    sort_api: String,
     add_parents: Vec<Choice>,
     new_name: String,
     errors: Errors,
@@ -623,6 +626,8 @@ async fn terms_page(
             title: v.label,
             back: page_href("Taxonomies"),
             meta,
+            sortable: !view.add && view.edit.is_none(),
+            sort_api: format!("/api/v1/vocabularies/{name}/term-order"),
             rows,
             adding: view.add,
             add_parents: parent_choices(&all, None, None),

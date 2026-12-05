@@ -742,3 +742,12 @@ async fn forms_save_reorder_and_confirm() {
         .unwrap();
     assert_eq!(n, 0);
 }
+
+/// A drag renumbers every Position select to the rows' new order; the save keeps exactly it.
+#[test]
+fn renumbered_positions_keep_a_dragged_order() {
+    let items = vec!["a", "b", "c", "d"];
+    // b, d, a, c on screen: each select says its row's new place.
+    let chosen = [Some(3), Some(1), Some(4), Some(2)];
+    assert_eq!(super::types::reorder(items, &chosen), ["b", "d", "a", "c"]);
+}

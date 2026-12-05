@@ -43,7 +43,7 @@
   {%- if rows.is_empty() %}
   <p class="sb-empty" style="border-top:1px solid var(--color-black);padding-top:12px">Nothing here yet. Use Add section to put a menu, some text or a listing here.</p>
   {%- else %}
-  <ul class="sb-tree" style="border-top:1px solid var(--color-black)" aria-label="Blocks in the {{ region_label|lower }}">
+  <ul class="sb-tree" id="blocks" style="border-top:1px solid var(--color-black)" aria-label="Blocks in the {{ region_label|lower }}"{% if sortable %} data-sort="form"{% endif %}>
     {%- for r in rows %}
     {%- if r.editing %}
     <li class="sb-edit" id="b-{{ r.id }}">
@@ -70,9 +70,10 @@
       </div>
     </li>
     {%- else %}
-    <li class="sb-block-row" id="b-{{ r.id }}">
+    <li class="sb-block-row" id="b-{{ r.id }}" data-sort-id="{{ r.id }}" data-sort-name="{{ r.title }}">
+      <span class="grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 20, "2.2") }}</span>
       <input type="hidden" name="block" value="{{ r.id }}" form="frame-order">
-      <select class="sel sb-pos" name="block_pos" form="frame-order" aria-label="Position of {{ r.title }}">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+      <select class="sel sb-pos" name="block_pos" data-sort-pos form="frame-order" aria-label="Position of {{ r.title }}">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
       <span><span class="sb-block-title">{{ r.title }}</span><span class="sb-block-sub">{{ r.sub }}</span></span>
       <span class="sb-row-acts">
       <details class="actions dd" data-dd>
@@ -118,4 +119,5 @@
   {%- endif %}
 </section>
 </div>
+<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
 {% endblock %}

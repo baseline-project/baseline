@@ -6,8 +6,7 @@
 {% call ui::header(heading, "file-plus") %}
 <form class="ed-new" method="post" action="{{ action }}">
   {% call fx::field(title) %}
-  {%- for f in fields %}{% call fx::field(f) %}{% endfor %}
-  {%- if !sections.is_empty() %}<p class="help">It starts with these sections: {{ sections }}. You can add, move and remove sections next.</p>{% endif %}
+  <p class="help">{% if !sections.is_empty() %}It starts with these sections: {{ sections }}. {% endif %}Next it opens as visitors will see it: type the rest on the page, and add, move and remove sections there.</p>
   <div class="ed-actions">{% call ui::btn("Create draft") %}{% call ui::btn("Cancel", href = "/admin/content/new", variant = "outline") %}</div>
 </form>
 {% endblock %}

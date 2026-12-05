@@ -1,5 +1,6 @@
 //! C04 new content: choose a type, then name the item. It is created as a draft with the
-//! type's default sections, and opens in the editor (C09).
+//! type's default sections and opens in the inline editor (C05), where everything else is typed
+//! on the page. Only the title is asked first: the item's address is made from it.
 
 use super::edit::{FieldView, field_views};
 use super::form::{Posted, read_values};
@@ -77,7 +78,6 @@ struct NewPage {
     heading: String,
     action: String,
     title: FieldView,
-    fields: Vec<FieldView>,
     sections: String,
 }
 
@@ -105,7 +105,7 @@ async fn draw(
             (v, HashMap::new(), StatusCode::OK)
         }
     };
-    let (title, fields) = field_views(&ct.fields, &values, "v.", &errors, false);
+    let (title, _) = field_views(&ct.fields, &values, "v.", &errors, false);
     let sections = ct
         .default_sections
         .iter()
@@ -126,7 +126,6 @@ async fn draw(
             heading: format!("New {}", ct.label.to_lowercase()),
             label: ct.label,
             title,
-            fields,
             sections,
         },
     ))

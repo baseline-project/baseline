@@ -2715,3 +2715,27 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .im-problem-links { gap: 8px 12px; }
 .im-progress-note { margin: -4px 0 0; }
 .im-note-h { display: inline-flex; align-items: center; gap: 8px; }
+/* Drag to reorder (sort.js). The grips show only when the script runs; the Position selects stay
+   the keyboard and no-JS path. 44px grips in a left gutter, out of each row's grid. */
+.grip { display: none; }
+.sortable > [data-sort-id] { position: relative; padding-left: var(--target); }
+.sortable .grip {
+  position: absolute; left: 0; top: var(--grip-top, 50%); translate: 0 -50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--target); height: var(--target); color: var(--color-ink-2);
+  cursor: grab; touch-action: none;
+}
+.sortable .grip:hover { color: var(--color-black); }
+.sortable .grip .icon { width: 20px; height: 20px; }
+.sortable > .fm-q { --grip-top: 36px; }
+.sortable > .sb-link-row.sb-sub { padding-left: calc(var(--target) + 32px); }
+@media (width >= 48rem) { .sortable > .sb-link-row.sb-sub { padding-left: var(--target); } }
+.sort-on, .sort-on * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.sort-lift { z-index: 2; background: var(--color-white); box-shadow: 0 0 0 2px var(--color-black), 0 8px 16px rgb(0 0 0 / .18); }
+.sort-busy { opacity: .6; pointer-events: none; }
+/* The canvas grip: drag the selected section by its bar (pointer only; the arrows are the keyboard path). */
+.ie-bar-grip { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--target); height: var(--target); margin-left: -14px; cursor: grab; touch-action: none; }
+.ie-bar-grip .icon { width: 20px; height: 20px; }
+/* Sections list: a long note wraps beside the name instead of running under it. */
+.ie-row-name { flex: 1 0 auto; max-width: 60%; }
+.ie-row-note { flex: 0 1 auto; min-width: 0; }
