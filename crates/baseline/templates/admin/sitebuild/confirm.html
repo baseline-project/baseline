@@ -1,0 +1,16 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+<form method="post" action="{{ action }}">
+{% call ui::header(title, "trash-2") %}
+<div class="sb-narrow">
+  <p style="margin:0">{{ body }}</p>
+  <div class="sb-edit-actions">
+    {% call ui::btn(confirm, icon = "trash-2", danger = true) %}
+    {% call ui::link("Cancel", cancel) %}
+  </div>
+</div>
+</form>
+{% endblock %}

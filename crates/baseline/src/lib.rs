@@ -19,6 +19,8 @@
 //! 0320–0339 structure (`admin::structure`), 0360–0379 MCP and agents, 0400–0419 media and
 //! the job queue.
 //! 0420–0439 the inline editor (`admin::editor`).
+//! 0500–0539 site building: `taxonomy`, `menus`, `listings`, `theme` (the public theme and the
+//! page frame) and their screens in `admin::sitebuild` (S07–S13).
 
 pub mod admin;
 pub mod agents;
@@ -27,10 +29,14 @@ pub mod config;
 pub mod content;
 pub mod db;
 pub mod jobs;
+pub mod listings;
 pub mod manifest;
 pub mod mcp;
 pub mod media;
+pub mod menus;
 pub mod routes;
+pub mod taxonomy;
+pub mod theme;
 pub mod timing;
 
 pub use config::Config;
@@ -47,6 +53,7 @@ pub struct AppState {
 pub async fn app(config: Config) -> anyhow::Result<Router> {
     let db = db::connect(&config.database_url).await?;
     db::migrate(&db).await?;
+    theme::forget_stale_pages(&db).await?;
     content::spawn_scheduler(db.clone());
     admin::editor::spawn_sweeper(db.clone());
     jobs::spawn_worker(

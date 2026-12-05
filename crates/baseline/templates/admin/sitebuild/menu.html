@@ -1,0 +1,96 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+{% call ui::header_open(title, "network") %}
+  {% call ui::btn("Cancel", href = "/admin/structure/menus", variant = "outline") %}
+  {% call ui::btn("Save menu", icon = "check", form = "menu-settings") %}
+{% call ui::header_close() %}
+{%- if saved %}<div class="sb-saved">{% call ui::alert("Saved. Pages showing this menu are up to date.", kind = "saved", live = true) %}</div>{% endif %}
+{%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+<div class="sb-cols">
+<section class="sb-main" aria-labelledby="links-h">
+  <div>
+    <h2 class="sb-h2" id="links-h">{{ title }} <small>{{ lead }}</small></h2>
+    <p class="sb-lead">Edit a link to rename it, point it somewhere else, move it or put it under another link. Menus go one level deep.</p>
+  </div>
+  {%- if rows.is_empty() %}
+  <p class="sb-empty" style="border-top:var(--rule);padding-top:12px">No links yet. Add the first with Add a link.</p>
+  {%- else %}
+  <ul class="sb-tree" aria-label="Links in {{ title }}">
+    {%- for r in rows %}
+    {%- if r.editing %}
+    <li class="sb-row sb-edit" id="l-{{ r.id }}">
+      <span class="sb-grip" aria-hidden="true"></span>
+      <form class="sb-edit-form" method="post" action="{{ base }}/links/{{ r.id }}" novalidate>
+        <div class="sb-edit-row">
+          {% call ui::fld_inp("link-label", "Label", value = r.label, error = errors.get("label"), autocomplete = "off") %}
+          {% call ui::fld_inp("link-url", "Address", value = r.url, help = r.url_help, error = errors.get("url"), mono = true, autocomplete = "off") %}
+        </div>
+        <div class="sb-edit-row">
+          <div class="fld"><label class="lbl" for="link-parent"><span class="lbl-text">Place</span></label><select class="sel" id="link-parent" name="link-parent">{% for o in r.parents %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>{%- if !errors.get("parent_id").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get("parent_id") }}</p>{% endif %}</div>
+          <div class="fld"><label class="lbl" for="link-position"><span class="lbl-text">Position</span></label><select class="sel" id="link-position" name="link-position">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
+        </div>
+        <div class="sb-edit-actions">
+          {% call ui::sbtn("Save", icon = "check") %}
+          {% call ui::link("Cancel", base ~ "#l-" ~ r.id) %}
+        </div>
+      </form>
+    </li>
+    {%- else %}
+    <li class="sb-link-row{% if r.sub %} sb-sub{% endif %}" id="l-{{ r.id }}">
+      <span class="sb-grip" aria-hidden="true"></span>
+      <span class="sb-link-main sb-label-cell"><span class="sb-name top">{% if r.sub %}<span class="sb-arrow" aria-hidden="true">{{ baseline_ui::icon_stroke("corner-down-right", 18, "2") }}</span><span class="sr-only">Under the link above: </span>{% endif %}<span class="sb-link-label">{{ r.label }}</span></span></span>
+      <span class="sb-link-main"><span class="sb-target">{{ r.target }}{% if r.hidden %} <span class="sb-hidden">(not published, so hidden)</span>{% endif %}</span><span class="sb-mono">{{ r.path }}</span></span>
+      <span class="sb-link-acts">
+        <a class="link" href="{{ r.edit_href }}">Edit<span class="sr-only"> {{ r.label }}</span></a>
+        <form method="post" action="{{ base }}/links/{{ r.id }}/delete"><button class="sb-linkbtn" type="submit">Remove<span class="sr-only"> {{ r.label }}</span></button></form>
+      </span>
+    </li>
+    {%- endif %}
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</section>
+<div class="sb-rail">
+  <form method="post" action="{{ base }}/links" novalidate>
+  {% call ui::panel_open("Add a link") %}
+    {%- if found.is_empty() %}
+    {% call ui::fld_inp("add-q", "Page", value = add_q, error = errors.get("q"), placeholder = "Search for a page", icon = "search", autocomplete = "off") %}
+    {%- else %}
+    <fieldset class="sb-pick">
+      <legend>Choose a page</legend>
+      {%- for p in found %}
+      {% call ui::check("pick-" ~ p.id, p.title, "item", value = p.id, kind = "radio", help = p.path, checked = loop.first) %}
+      {%- endfor %}
+    </fieldset>
+    <input type="hidden" name="add-q" value="{{ add_q }}">
+    {%- endif %}
+    <p class="sb-or">or paste an address</p>
+    <label class="sr-only" for="add-url">Address</label>
+    <input class="inp inp-mono" id="add-url" name="add-url" value="{{ add_url }}" placeholder="https://… or /services" spellcheck="false" autocomplete="off"{% if !errors.get("url").is_empty() %} aria-invalid="true" aria-describedby="add-url-error"{% endif %}>
+    {%- if !errors.get("url").is_empty() %}<p class="fld-error" id="add-url-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get("url") }}</p>{% endif %}
+    {% call ui::fld_inp("add-label", "Label", value = add_label, help = "What visitors read. Leave empty to use the page's title.", error = errors.get("label"), autocomplete = "off") %}
+    {% call ui::fld_sel("add-parent", "Place", add_parents) %}
+    {% call ui::btn("Add to menu", icon = "plus", variant = "outline", extra = "btn-wide") %}
+  {% call ui::panel_close() %}
+  </form>
+  {% call ui::panel_open("How it looks") %}
+    <div class="sb-preview" role="img" aria-label="The site header with {{ title }}: {% for p in preview %}{{ p }}{% if !loop.last %}, {% endif %}{% endfor %}">
+      <b>{{ site_name }}</b>
+      <ul>{% for p in preview %}<li>{{ p }}</li>{% endfor %}</ul>
+    </div>
+    {%- if !preview_note.is_empty() %}<p class="help">{{ preview_note }}</p>{% endif %}
+  {% call ui::panel_close() %}
+  <form method="post" action="{{ base }}" id="menu-settings" novalidate>
+  {% call ui::panel_open("Menu settings") %}
+    {% call ui::fld_inp("label", "Name", value = label_value, help = "Screen readers announce the menu by this name.", error = errors.get("label"), autocomplete = "off") %}
+    {% call ui::fld_area("description", "Description", value = description, rows = 2) %}
+    <p class="help">Machine name: <code class="sb-mono">{{ machine_name }}</code></p>
+    {% call ui::link("Delete this menu", base ~ "/delete", icon = "trash-2") %}
+  {% call ui::panel_close() %}
+  </form>
+</div>
+</div>
+{% endblock %}

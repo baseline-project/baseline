@@ -1,0 +1,23 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Menus{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+{% call ui::header_open("Menus", "network") %}
+  {% call ui::btn("New menu", icon = "plus", href = "/admin/structure/menus/new") %}
+{% call ui::header_close() %}
+{% call ui::table_open("Menus") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Name") %}{% call ui::th("Links", class = "hide-m") %}{% call ui::th("Where it appears", class = "hide-m") %}{% call ui::th("Last changed", class = "hide-m") %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main"><a class="row-title sb-tbl-ico" href="{{ r.href }}">{{ baseline_ui::icon_stroke("menu", 22, "2") }}{{ r.label }}</a></td>
+    <td class="hide-m">{{ r.links }}</td>
+    <td class="cell-block cell-muted">{{ r.appears }}<span class="row-sub hide-d">{{ r.links }} · changed {{ r.changed }}</span></td>
+    <td class="hide-m">{{ r.changed }}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+<p class="sb-foot">{{ total }}</p>
+{% endblock %}

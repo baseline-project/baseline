@@ -1,0 +1,30 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Taxonomies{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+{% call ui::header_open("Taxonomies", "network") %}
+  {% call ui::btn("New taxonomy", icon = "plus", href = "/admin/structure/taxonomies/new") %}
+{% call ui::header_close() %}
+{%- if rows.is_empty() %}
+<div class="sb-narrow">
+  <h2 class="h2">Taxonomies sort content into topics, departments or places.</h2>
+  <p class="help" style="margin:0">Make one, add its terms, then give a content type a term field so editors can tag pages.</p>
+</div>
+{%- else %}
+{% call ui::table_open("Taxonomies") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Name") %}{% call ui::th("Description", class = "hide-m") %}{% call ui::th("Terms", class = "hide-m") %}{% call ui::th("Used by", class = "hide-m") %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main"><a class="row-title" href="{{ r.href }}">{{ r.label }}</a></td>
+    <td class="cell-block cell-muted">{{ r.description }}<span class="row-sub hide-d">{{ r.terms }} terms · used by {{ r.used_by }}</span></td>
+    <td class="hide-m">{{ r.terms }}</td>
+    <td class="hide-m">{{ r.used_by }}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+<p class="sb-foot">{{ total }}</p>
+{%- endif %}
+{% endblock %}

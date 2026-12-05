@@ -156,10 +156,12 @@ pub fn blank(code: &str) -> Option<FieldKind> {
         "reference_content" => FieldKind::Reference {
             target: RefTarget::Content,
             content_types: Vec::new(),
+            vocabularies: Vec::new(),
         },
         "reference_term" => FieldKind::Reference {
             target: RefTarget::Term,
             content_types: Vec::new(),
+            vocabularies: Vec::new(),
         },
         "email" => FieldKind::Email,
         _ => return None,
@@ -236,6 +238,7 @@ pub fn rules(f: &FieldDef, types: &HashMap<String, String>) -> String {
         FieldKind::Reference {
             target: RefTarget::Content,
             content_types,
+            ..
         } if !content_types.is_empty() => {
             let names: Vec<&str> = content_types
                 .iter()
@@ -409,6 +412,14 @@ pub fn from_form(form: &Form, code: &str, name: &str) -> Result<FieldDef, Vec<Fi
             target,
             content_types: if target == RefTarget::Content {
                 form.all("content_types")
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            vocabularies: if target == RefTarget::Term {
+                form.all("vocabularies")
                     .into_iter()
                     .map(str::to_owned)
                     .collect()

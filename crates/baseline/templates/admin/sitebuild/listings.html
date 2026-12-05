@@ -1,0 +1,31 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Listings{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+{% call ui::header_open("Listings", "network") %}
+  {% call ui::btn("New listing", icon = "plus", href = "/admin/structure/listings/new") %}
+{% call ui::header_close() %}
+{%- if rows.is_empty() %}
+<div class="sb-narrow">
+  <h2 class="h2">Listings pick pages by a rule: the latest news, every service A to Z.</h2>
+  <p class="help" style="margin:0">Make one, then show it on a page with a Listing section, or in the page frame.</p>
+</div>
+{%- else %}
+{% call ui::table_open("Listings") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Name") %}{% call ui::th("What it shows", class = "hide-m") %}{% call ui::th("Where it is used", class = "hide-m") %}{% call ui::th("Items now", class = "cell-end hide-m") %}{% call ui::th("Actions", class = "cell-act", hidden = true) %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main"><a class="row-title" href="{{ r.href }}">{{ r.label }}</a></td>
+    <td class="cell-block">{{ r.shows }}<span class="row-sub hide-d">Used on {{ r.used }} · {{ r.items }} items now</span></td>
+    <td class="hide-m">{{ r.used }}</td>
+    <td class="hide-m cell-end">{{ r.items }}</td>
+    <td class="cell-act hide-m"><a class="link" href="{{ r.href }}">Edit<span class="sr-only"> {{ r.label }}</span></a></td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+<p class="sb-foot">{{ total }}</p>
+{%- endif %}
+{% endblock %}

@@ -41,7 +41,7 @@ use baseline_ui::{Crumb, Section, Shell};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-pub use form::Form;
+pub use form::{Form, Query};
 
 pub(crate) type PageResult = Result<Response, PageError>;
 

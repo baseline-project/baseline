@@ -117,29 +117,23 @@ pub async fn item_changed(
     item_id: Uuid,
     type_name: &str,
 ) -> Result<Purge> {
-    let purge = invalidate(
+    let mut purge = invalidate(
         conn,
         Some(site_id),
-        &[format!("item:{item_id}"), format!("listing:{type_name}")],
+        &[
+            format!("item:{item_id}"),
+            format!("listing:{type_name}"),
+            "listing:*".to_owned(),
+        ],
     )
     .await?;
+    purge.extend(crate::theme::item_changed(conn, site_id, item_id).await?);
     render_item(conn, item_id).await?;
     Ok(purge)
 }
 
 // ---------------------------------------------------------------------------------------------
 // Rendering
-
-#[derive(askama::Template)]
-#[template(path = "content/page.html")]
-struct PageTemplate<'a> {
-    lang: &'a str,
-    site_name: &'a str,
-    title: &'a str,
-    description: &'a str,
-    path: &'a str,
-    body: &'a str,
-}
 
 /// A stored page.
 #[derive(Debug)]
@@ -160,6 +154,7 @@ struct LiveRow {
     field_values: Value,
     sections: Value,
     site_name: String,
+    origin: String,
 }
 
 /// Renders the published revision of an item and stores it. Returns `None` (and stores
@@ -168,7 +163,8 @@ pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Optio
     let row: Option<LiveRow> = timing::db(
         sqlx::query_as(
             "SELECT i.site_id, i.type AS type_name, i.path, r.id AS revision_id, r.title,
-                    r.field_values, r.sections, s.name AS site_name
+                    r.field_values, r.sections, s.name AS site_name,
+                    s.origin
                FROM content_item i
                JOIN content_revision r ON r.id = i.published_revision_id
                JOIN site s ON s.id = i.site_id
@@ -247,25 +243,26 @@ pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Optio
         ));
     }
 
-    let description = super::html::check(summary)
-        .map(|c| c.text.split_whitespace().collect::<Vec<_>>().join(" "))
+    let summary_text = super::html::check(summary)
+        .map(|c| c.text)
         .unwrap_or_default();
-    let html = timing::render(&PageTemplate {
-        lang: "en",
-        site_name: &row.site_name,
-        title: &row.title,
-        description: &description,
-        path: &row.path,
-        body: &body,
-    })
-    .map_err(|e| {
-        tracing::error!(error = %e, "content: template failed");
-        Problem::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "render",
-            "The page could not be rendered",
-        )
-    })?;
+    let description = crate::theme::description(&summary_text, &body, &row.title);
+    let html = crate::theme::render_page(
+        conn,
+        &crate::theme::PageParts {
+            site_id: row.site_id,
+            site_name: &row.site_name,
+            origin: &row.origin,
+            lang: "en",
+            type_name: &row.type_name,
+            title: &row.title,
+            description: &description,
+            path: &row.path,
+            body: &body,
+        },
+        &mut deps,
+    )
+    .await?;
     let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
     let deps: Vec<String> = deps.into_iter().collect();
     timing::db(
@@ -324,7 +321,7 @@ fn link_html(v: &Value) -> String {
 }
 
 fn heading(id: Uuid, text: &str) -> (String, String) {
-    let hid = format!("s-{}", &id.simple().to_string()[..12]);
+    let hid = format!("s-{}", &id.simple().to_string()[20..]);
     (
         format!(" aria-labelledby=\"{hid}\""),
         format!("<h2 id=\"{hid}\">{}</h2>\n", escape(text)),
@@ -361,19 +358,7 @@ pub async fn render_section(
             format!("<section class=\"steps\"{labelled}>\n{h2}<ol>\n{items}</ol>\n</section>\n")
         }
         "image" => {
-            // TODO(media): the media library is not built yet. Until it is, the image is
-            // left out rather than shown without its description; only the caption renders.
-            let caption = str_of(v, "caption");
-            let media = str_of(v, "image");
-            if caption.is_empty() {
-                format!("<!-- image {} -->\n", escape(media))
-            } else {
-                format!(
-                    "<figure class=\"image\" data-media-id=\"{}\"><figcaption>{}</figcaption></figure>\n",
-                    escape(media),
-                    escape(caption)
-                )
-            }
+            crate::theme::image_html(conn, str_of(v, "image"), str_of(v, "caption"), deps).await?
         }
         "callout" => {
             let tone = str_of(v, "tone");
@@ -425,6 +410,20 @@ pub async fn render_section(
             lines.push_str("</ul>\n");
             format!("<section class=\"contact\"{labelled}>\n{h2}{lines}</section>\n")
         }
+        "listing" if !str_of(v, "listing").is_empty() => {
+            let hid = format!("s-{}", &s.id.simple().to_string()[20..]);
+            // The listing's own "how many" applies; the section's is for type-only listings.
+            crate::listings::public_html(
+                conn,
+                site_id,
+                str_of(v, "listing"),
+                head,
+                &hid,
+                None,
+                deps,
+            )
+            .await?
+        }
         "listing" => {
             let type_name = str_of(v, "content_type");
             let limit = v
@@ -454,13 +453,13 @@ pub async fn render_section(
                     .iter()
                     .map(|(path, title)| {
                         format!(
-                            "<li><a href=\"{}\">{}</a></li>\n",
+                            "<li><p class=\"listing-title\"><a href=\"{}\">{}</a></p></li>\n",
                             escape(path),
                             escape(title)
                         )
                     })
                     .collect();
-                format!("<ul>\n{li}</ul>\n")
+                format!("<ul class=\"listing-items\">\n{li}</ul>\n")
             };
             format!("<section class=\"listing\"{labelled}>\n{h2}{list}</section>\n")
         }
@@ -572,8 +571,20 @@ async fn render_one(
             row.map(|(path, title)| format!("<a href=\"{}\">{}</a>", escape(&path), escape(&title)))
                 .unwrap_or_default()
         }
-        // TODO(taxonomy, media): render once those tables exist.
-        FieldKind::Reference { .. } | FieldKind::Media => String::new(),
+        FieldKind::Reference {
+            target: RefTarget::Term,
+            ..
+        } => crate::theme::term_html(conn, v.as_str().unwrap_or(""), deps).await?,
+        FieldKind::Reference {
+            target: RefTarget::Media,
+            ..
+        }
+        | FieldKind::Media => match v.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+            Some(id) => {
+                crate::theme::picture(conn, id, "(min-width: 48rem) 22rem, 50vw", deps).await?
+            }
+            None => String::new(),
+        },
     })
 }
 

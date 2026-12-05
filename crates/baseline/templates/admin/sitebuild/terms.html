@@ -1,0 +1,62 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+{% call ui::header_open(title, "network") %}
+  {% call ui::btn("Add term", icon = "plus", href = add_href) %}
+{% call ui::header_close() %}
+<div class="sb-meta">
+  {% call ui::link("Taxonomies", back, icon = "arrow-left") %}
+  <p>{{ meta }}</p>
+  {% call ui::link("Settings", base ~ "/settings") %}
+</div>
+{%- if saved %}<div class="sb-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
+{%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+<ul class="sb-tree" aria-label="Terms">
+  {%- if adding %}
+  <li class="sb-row sb-edit sb-new" id="new-term">
+    <form class="sb-edit-form" method="post" action="{{ base }}/terms" novalidate>
+      <div class="sb-edit-row">
+        {% call ui::fld_inp("new-name", "New term", value = new_name, error = errors.get("name"), autocomplete = "off") %}
+        {% call ui::fld_sel("new-parent", "Under", add_parents) %}
+      </div>
+      <div class="sb-edit-actions">
+        {% call ui::sbtn("Save", icon = "check") %}
+        {% call ui::link("Cancel", base) %}
+      </div>
+    </form>
+  </li>
+  {%- endif %}
+  {%- for r in rows %}
+  {%- if r.editing %}
+  <li class="sb-row sb-edit" id="t-{{ r.id }}">
+    <span class="sb-grip" aria-hidden="true"></span>
+    <form class="sb-edit-form" method="post" action="{{ base }}/terms/{{ r.id }}" novalidate>
+      <div class="sb-edit-row">
+        {% call ui::fld_inp("name", "Name", value = r.name, error = errors.get("name"), autocomplete = "off") %}
+      </div>
+      <div class="sb-edit-row">
+        <div class="fld"><label class="lbl" for="parent"><span class="lbl-text">Under</span></label><select class="sel" id="parent" name="parent">{% for o in r.parents %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>{%- if !errors.get("placements").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get("placements") }}</p>{% endif %}</div>
+        <div class="fld"><label class="lbl" for="position"><span class="lbl-text">Position</span><span class="help" id="position-help">Among the terms beside it</span></label><select class="sel" id="position" name="position" aria-describedby="position-help">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
+      </div>
+      <div class="sb-edit-actions">
+        {% call ui::sbtn("Save", icon = "check") %}
+        {% call ui::link("Cancel", base ~ "#t-" ~ r.id) %}
+        <a class="link" style="color:var(--color-red)" href="{{ r.delete_href }}">Delete<span class="sr-only"> {{ r.name }}</span></a>
+      </div>
+    </form>
+  </li>
+  {%- else %}
+  <li class="sb-row" id="t-{{ r.id }}">
+    <span class="sb-grip" aria-hidden="true"></span>
+    <span class="sb-name{% if r.depth == 0 %} top{% endif %}" style="padding-left:{{ r.indent * 28 }}px">{% if r.depth > 0 %}<span class="sb-arrow" aria-hidden="true">{{ baseline_ui::icon_stroke("corner-down-right", 18, "2") }}</span><span class="sr-only">Under the term above: </span>{% endif %}{{ r.name }}</span>
+    <span class="sb-end"><span class="sb-count">{{ r.items }}</span><a class="link" href="{{ r.edit_href }}">Edit<span class="sr-only"> {{ r.name }}</span></a></span>
+  </li>
+  {%- endif %}
+  {%- endfor %}
+</ul>
+{%- if rows.is_empty() && !adding %}
+<p class="sb-empty">No terms yet. Use Add term to make the first.</p>
+{%- endif %}
+{% endblock %}

@@ -1,0 +1,725 @@
+//! Site building against a real Postgres: taxonomies, menus, listings and the page frame, their
+//! screens without script, their JSON API, the public theme and exact invalidation.
+
+use crate::AppState;
+use crate::content::seed;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+struct App {
+    router: Router,
+    db: PgPool,
+    editor: Uuid,
+}
+
+struct Res {
+    status: StatusCode,
+    location: String,
+    body: String,
+}
+
+impl Res {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+async fn app(db: PgPool) -> App {
+    seed::ensure_site(&db).await.unwrap();
+    let state = AppState {
+        db: db.clone(),
+        config: std::sync::Arc::new(crate::Config {
+            bind: "127.0.0.1:0".into(),
+            database_url: String::new(),
+            origin: "http://localhost".into(),
+        }),
+        auth: crate::auth::AuthState::for_tests("http://localhost"),
+    };
+    App {
+        router: crate::routes::router(state),
+        db,
+        editor: Uuid::now_v7(),
+    }
+}
+
+impl App {
+    async fn send(&self, req: Request<Body>) -> Res {
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        Res {
+            status,
+            location,
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
+
+    fn req(&self, method: &str, uri: &str) -> axum::http::request::Builder {
+        Request::builder().method(method).uri(uri).header(
+            crate::content::actor::PRINCIPAL_HEADER,
+            self.editor.to_string(),
+        )
+    }
+
+    async fn api(&self, method: &str, uri: &str, body: Option<Value>) -> Res {
+        let mut r = self.req(method, uri);
+        let body = match body {
+            Some(b) => {
+                r = r.header("content-type", "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        self.send(r.body(body).unwrap()).await
+    }
+
+    async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+        let r = self.api(method, uri, body).await;
+        assert!(
+            r.status.is_success(),
+            "{method} {uri}: {} {}",
+            r.status,
+            r.body
+        );
+        r.json()
+    }
+
+    async fn get(&self, uri: &str) -> Res {
+        self.send(self.req("GET", uri).body(Body::empty()).unwrap())
+            .await
+    }
+
+    async fn post(&self, uri: &str, form: &str) -> Res {
+        self.send(
+            self.req("POST", uri)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(form.to_owned()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    /// A public page, as a visitor.
+    async fn page(&self, path: &str) -> Res {
+        self.send(Request::get(path).body(Body::empty()).unwrap())
+            .await
+    }
+
+    async fn publish(
+        &self,
+        ty: &str,
+        title: &str,
+        path: &str,
+        values: Value,
+        sections: Value,
+    ) -> String {
+        let mut v = values;
+        v["title"] = json!(title);
+        let item = self
+            .ok(
+                "POST",
+                "/api/v1/content",
+                Some(json!({"type": ty, "path": path, "values": v, "sections": sections})),
+            )
+            .await;
+        let id = item["id"].as_str().unwrap().to_owned();
+        self.ok(
+            "POST",
+            &format!("/api/v1/content/{id}/transitions"),
+            Some(json!({"action": "publish"})),
+        )
+        .await;
+        id
+    }
+
+    async fn stored(&self, path: &str) -> bool {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM rendered_page WHERE path = $1)")
+            .bind(path)
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+}
+
+/// Topics with two terms, and a `topics` field on Page.
+async fn topics(a: &App) -> (String, String) {
+    a.ok(
+        "POST",
+        "/api/v1/vocabularies",
+        Some(json!({"label": "Topics", "description": "What a page is about"})),
+    )
+    .await;
+    let permits = a
+        .ok(
+            "POST",
+            "/api/v1/vocabularies/topics/terms",
+            Some(json!({"name": "Permits"})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let building = a
+        .ok(
+            "POST",
+            "/api/v1/vocabularies/topics/terms",
+            Some(json!({"name": "Building", "parent_id": permits})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    a.ok(
+        "POST",
+        "/api/v1/content-types/page/fields",
+        Some(
+            json!({"name": "topics", "label": "Topics", "kind": "reference", "target": "term",
+                    "vocabularies": ["topics"], "cardinality": 3}),
+        ),
+    )
+    .await;
+    (permits, building)
+}
+
+#[sqlx::test]
+async fn terms_nest_reorder_and_count_items(db: PgPool) {
+    let a = app(db).await;
+    let (permits, building) = topics(&a).await;
+    let pets = a
+        .ok(
+            "POST",
+            "/api/v1/vocabularies/topics/terms",
+            Some(json!({"name": "Pets"})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let v = a.ok("GET", "/api/v1/vocabularies/topics", None).await;
+    let names: Vec<(&str, u64)> = v["terms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["name"].as_str().unwrap(), t["depth"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(names, [("Permits", 0), ("Building", 1), ("Pets", 0)]);
+
+    // Pets under Permits, first; then a cycle is refused.
+    a.ok(
+        "PUT",
+        "/api/v1/vocabularies/topics/term-order",
+        Some(json!({"placements": [{"id": pets, "parent_id": permits, "position": 1}]})),
+    )
+    .await;
+    let v = a.ok("GET", "/api/v1/vocabularies/topics", None).await;
+    let names: Vec<&str> = v["terms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Permits", "Pets", "Building"]);
+    let r = a
+        .api(
+            "PUT",
+            &format!("/api/v1/terms/{permits}"),
+            Some(json!({"parent": building})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+
+    // A live item tagged Building counts for Building.
+    a.publish(
+        "page",
+        "Decks",
+        "/decks",
+        json!({"topics": [building]}),
+        json!([]),
+    )
+    .await;
+    let v = a.ok("GET", "/api/v1/vocabularies/topics", None).await;
+    let b = v["terms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Building")
+        .unwrap();
+    assert_eq!(b["items"], 1);
+    let list = a.ok("GET", "/api/v1/vocabularies", None).await;
+    assert_eq!(list["items"][0]["used_by"], json!(["Page"]));
+
+    // The term's name shows on the page, and renaming it rebuilds exactly that page.
+    let p = a.page("/decks").await;
+    assert!(p.body.contains("<dd>Building</dd>"), "{}", p.body);
+    a.publish("page", "Other", "/other", json!({}), json!([]))
+        .await;
+    a.page("/other").await;
+    a.ok(
+        "PUT",
+        &format!("/api/v1/terms/{building}"),
+        Some(json!({"name": "Construction"})),
+    )
+    .await;
+    assert!(
+        !a.stored("/decks").await,
+        "a renamed term drops the pages that show it"
+    );
+    assert!(a.stored("/other").await, "and only those");
+    assert!(
+        a.page("/decks")
+            .await
+            .body
+            .contains("<dd>Construction</dd>")
+    );
+}
+
+#[sqlx::test]
+async fn taxonomy_screens_work_without_script(db: PgPool) {
+    let a = app(db).await;
+    let r = a
+        .post(
+            "/admin/structure/taxonomies",
+            "label=Topics&description=About",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(r.location, "/admin/structure/taxonomies/topics");
+    let r = a.post("/admin/structure/taxonomies", "label=").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Give it a name."));
+
+    let r = a
+        .post(
+            "/admin/structure/taxonomies/topics/terms",
+            "new-name=Permits&new-parent=",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    a.post(
+        "/admin/structure/taxonomies/topics/terms",
+        "new-name=Taxes&new-parent=",
+    )
+    .await;
+    let list = a.get("/admin/structure/taxonomies").await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert!(list.body.contains("Topics") && list.body.contains("1 taxonomy"));
+
+    let v = a.ok("GET", "/api/v1/vocabularies/topics", None).await;
+    let taxes = v["terms"][1]["id"].as_str().unwrap().to_owned();
+    let permits = v["terms"][0]["id"].as_str().unwrap().to_owned();
+    let page = a
+        .get(&format!("/admin/structure/taxonomies/topics?edit={taxes}"))
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("name=\"position\""));
+    // Rename Taxes and put it under Permits.
+    let r = a
+        .post(
+            &format!("/admin/structure/taxonomies/topics/terms/{taxes}"),
+            &format!("name=Property+tax&parent={permits}&position=1"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let v = a.ok("GET", "/api/v1/vocabularies/topics", None).await;
+    assert_eq!(v["terms"][1]["name"], "Property tax");
+    assert_eq!(v["terms"][1]["depth"], 1);
+    // Delete Permits: Property tax moves up.
+    let r = a
+        .post(
+            &format!("/admin/structure/taxonomies/topics/terms/{permits}/delete"),
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let v = a.ok("GET", "/api/v1/vocabularies/topics", None).await;
+    assert_eq!(v["terms"].as_array().unwrap().len(), 1);
+    assert_eq!(v["terms"][0]["depth"], 0);
+    for path in [
+        "/admin/structure/taxonomies/new",
+        "/admin/structure/taxonomies/topics?add=1",
+        "/admin/structure/taxonomies/topics/settings",
+        "/admin/structure/taxonomies/topics/delete",
+    ] {
+        assert_eq!(a.get(path).await.status, StatusCode::OK, "{path}");
+    }
+    let r = a
+        .post("/admin/structure/taxonomies/topics/delete", "")
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        a.get("/admin/structure/taxonomies/topics").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test]
+async fn menus_render_and_invalidate_exactly(db: PgPool) {
+    let a = app(db).await;
+    let about = a
+        .publish("page", "About us", "/about", json!({}), json!([]))
+        .await;
+    a.publish("page", "Elsewhere", "/elsewhere", json!({}), json!([]))
+        .await;
+    // The default frame puts the main menu in the header.
+    let link = a
+        .ok(
+            "POST",
+            "/api/v1/menus/main/links",
+            Some(json!({"label": "About", "item_id": about})),
+        )
+        .await;
+    a.ok(
+        "POST",
+        "/api/v1/menus/main/links",
+        Some(json!({"label": "Team", "url": "/team", "parent_id": link["id"]})),
+    )
+    .await;
+    let p = a.page("/about").await;
+    assert!(p.body.contains("aria-label=\"Main menu\""), "{}", p.body);
+    assert!(
+        p.body
+            .contains("<a href=\"/about\" aria-current=\"page\">About</a>")
+    );
+    assert!(p.body.contains("aria-label=\"Breadcrumb\""));
+    // Its children show as the section menu on its pages.
+    assert!(p.body.contains("class=\"section-nav\""));
+
+    // Changing the menu drops every page that shows it; the footer menu is empty, so a change
+    // there touches none.
+    a.page("/elsewhere").await;
+    assert!(a.stored("/about").await && a.stored("/elsewhere").await);
+    a.ok(
+        "POST",
+        "/api/v1/menus/footer/links",
+        Some(json!({"label": "Mail", "url": "mailto:a@b.org"})),
+    )
+    .await;
+    assert!(!a.stored("/about").await, "every page shows the footer");
+    a.page("/about").await;
+    a.page("/elsewhere").await;
+    let m = a.ok("GET", "/api/v1/menus/main", None).await;
+    assert_eq!(m["links"].as_array().unwrap().len(), 2);
+
+    // A publish that keeps the address leaves pages alone; moving the page rebuilds the menu.
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{about}/transitions"),
+        Some(json!({"action": "unpublish"})),
+    )
+    .await;
+    assert!(
+        !a.stored("/elsewhere").await,
+        "the menu link to /about disappears everywhere"
+    );
+    let p = a.page("/elsewhere").await;
+    assert!(!p.body.contains(">About</a>"), "hidden while not live");
+
+    // Nesting deeper than one level is refused.
+    let team = m["links"][1]["id"].as_str().unwrap();
+    let r = a
+        .api(
+            "POST",
+            "/api/v1/menus/main/links",
+            Some(json!({"label": "Deep", "url": "/d", "parent_id": team})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Screens.
+    assert_eq!(a.get("/admin/structure/menus").await.status, StatusCode::OK);
+    let s10 = a.get("/admin/structure/menus/main").await;
+    assert_eq!(s10.status, StatusCode::OK);
+    assert!(s10.body.contains("Team") && s10.body.contains("How it looks"));
+    // Add by searching for a page: one match is added at once.
+    let r = a
+        .post(
+            "/admin/structure/menus/main/links",
+            "add-q=elsewhere&add-url=&add-label=&add-parent=",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let m = a.ok("GET", "/api/v1/menus/main", None).await;
+    assert!(
+        m["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["label"] == "Elsewhere")
+    );
+    let r = a
+        .post(
+            "/admin/structure/menus/main/links",
+            "add-q=zzz&add-url=&add-label=x",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("No live page matches"));
+    let r = a.post("/admin/structure/menus", "label=Quick+links").await;
+    assert_eq!(r.location, "/admin/structure/menus/quick_links");
+}
+
+#[sqlx::test]
+async fn listings_filter_sort_and_invalidate(db: PgPool) {
+    let a = app(db).await;
+    let (permits, building) = topics(&a).await;
+    a.publish(
+        "page",
+        "Zebra crossings",
+        "/zebra",
+        json!({"topics": [building]}),
+        json!([]),
+    )
+    .await;
+    a.publish(
+        "page",
+        "Apple trees",
+        "/apple",
+        json!({"topics": [permits]}),
+        json!([]),
+    )
+    .await;
+    a.publish("page", "Untagged", "/untagged", json!({}), json!([]))
+        .await;
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        Some(json!({"label": "Permit pages", "content_type": "page",
+                    "filters": {"rules": [{"kind": "term", "term": permits}]},
+                    "sort": "title", "per_page": 10, "fields": ["title", "published", "f:topics"]})),
+    )
+    .await;
+    let r = a
+        .ok("GET", "/api/v1/listings/permit_pages/results", None)
+        .await;
+    let titles: Vec<&str> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        ["Apple trees", "Zebra crossings"],
+        "a term includes the terms under it"
+    );
+    assert_eq!(r["total"], 2);
+    assert_eq!(r["items"][1]["cells"][2]["text"], "Building");
+
+    // On a page, through the Listing section.
+    a.publish(
+        "page",
+        "Permits",
+        "/permits",
+        json!({}),
+        json!([{"type": "listing", "values": {"heading": "All permit pages", "listing": "permit_pages"}}]),
+    )
+    .await;
+    a.publish("page", "Plain", "/plain", json!({}), json!([]))
+        .await;
+    let p = a.page("/permits").await;
+    assert!(
+        p.body.contains("All permit pages") && p.body.contains("Apple trees"),
+        "{}",
+        p.body
+    );
+    assert!(!p.body.contains("Untagged"));
+    a.page("/plain").await;
+
+    // Publishing a page drops pages listing pages, not the others… (`/plain` lists nothing,
+    // but every page shows the frame, which shows no listing.)
+    a.publish(
+        "page",
+        "Another permit",
+        "/another",
+        json!({"topics": [permits]}),
+        json!([]),
+    )
+    .await;
+    assert!(!a.stored("/permits").await);
+    assert!(a.stored("/plain").await, "a page without the listing stays");
+    assert!(a.page("/permits").await.body.contains("Another permit"));
+    // … and saving the listing drops exactly the pages showing it.
+    a.page("/permits").await;
+    a.ok(
+        "PUT",
+        "/api/v1/listings/permit_pages",
+        Some(json!({"label": "Permit pages", "content_type": "page",
+                    "filters": {"rules": [{"kind": "term", "term": building}]},
+                    "sort": "newest", "per_page": 5, "fields": ["title"]})),
+    )
+    .await;
+    assert!(!a.stored("/permits").await);
+    assert!(a.stored("/plain").await);
+    let p = a.page("/permits").await;
+    assert!(p.body.contains("Zebra crossings") && !p.body.contains("Apple trees"));
+
+    // Bad definitions are refused with paths.
+    let r = a
+        .api(
+            "POST",
+            "/api/v1/listing-preview",
+            Some(json!({"label": "X", "fields": ["nope"], "per_page": 0})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let body = r.json();
+    let paths: Vec<&str> = body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["path"].as_str().unwrap())
+        .collect();
+    assert!(
+        paths.contains(&"per_page") && paths.contains(&"fields[0]"),
+        "{paths:?}"
+    );
+
+    // The builder: a GET round trip adds a rule and previews; saving posts.
+    let s11 = a.get("/admin/structure/listings").await;
+    assert!(
+        s11.body.contains("Permit pages") && s11.body.contains("Permits"),
+        "used on /permits"
+    );
+    let r = a
+        .get("/admin/structure/listings/permit_pages?draft=1&label=Permit+pages&type=page&status=published&sort=title&per_page=10&field=title&field_pos=1&then=add_rule&new_rule=published_after")
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.body.contains("type=\"date\""),
+        "the new rule is on screen"
+    );
+    assert!(
+        r.body.contains("<table class=\"sb-results\">"),
+        "with a plain result table"
+    );
+    let r = a
+        .post(
+            "/admin/structure/listings/permit_pages",
+            &format!("label=Permit+pages&type=page&status=published&rule_kind=term&rule_value={permits}&rule_kind=published_after&rule_value=2000-01-01&sort=title&per_page=3&field=title&field_pos=1&field=published&field_pos=1"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let l = a.ok("GET", "/api/v1/listings/permit_pages", None).await;
+    assert_eq!(
+        l["fields"],
+        json!(["published", "title"]),
+        "position 1 moved Published first"
+    );
+    assert_eq!(l["filters"]["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(l["per_page"], 3);
+    let r = a
+        .post(
+            "/admin/structure/listings",
+            "label=&type=page&sort=newest&per_page=10&field=title",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        a.get("/admin/structure/listings/new").await.status,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test]
+async fn page_frame_regions_hold_blocks(db: PgPool) {
+    let a = app(db).await;
+    a.publish("page", "Hello", "/hello", json!({}), json!([{"type": "text", "values": {"body": "<p>Hello there, this is a page about things.</p>"}}])).await;
+    let p = a.page("/hello").await;
+    assert!(
+        !p.body.contains("class=\"side\""),
+        "no side region until it holds something"
+    );
+    assert!(p.body.contains(crate::theme::css_href()));
+    assert!(p.body.contains(
+        "<meta name=\"description\" content=\"Hello there, this is a page about things.\">"
+    ));
+    assert!(!p.body.contains("noindex"));
+
+    let r = a
+        .post(
+            "/admin/structure/page-frame/default/blocks",
+            "region=side&kind=text&heading=Opening+hours&body=%3Cp%3E9+to+5%3C%2Fp%3E",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(!a.stored("/hello").await, "the frame changed");
+    let p = a.page("/hello").await;
+    assert!(p.body.contains("Opening hours") && p.body.contains("<p>9 to 5</p>"));
+    // Bad text is refused on the form.
+    let r = a
+        .post(
+            "/admin/structure/page-frame/default/blocks",
+            "region=side&kind=text&body=%3Cscript%3E",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let f = a.ok("GET", "/api/v1/page-frames/default", None).await;
+    assert_eq!(f["regions"]["header"][0]["menu"], "main");
+    assert_eq!(f["regions"]["side"][0]["heading"], "Opening hours");
+    let s13 = a.get("/admin/structure/page-frame?region=side").await;
+    assert_eq!(s13.status, StatusCode::OK);
+    assert!(s13.body.contains("Opening hours") && s13.body.contains("Editing"));
+    // Replace the side through the API with nothing.
+    a.ok(
+        "PUT",
+        "/api/v1/page-frames/default",
+        Some(json!({"regions": {"side": []}})),
+    )
+    .await;
+    assert!(!a.page("/hello").await.body.contains("Opening hours"));
+}
+
+#[sqlx::test]
+async fn image_sections_use_the_media_library(db: PgPool) {
+    let a = app(db.clone()).await;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, width, height, alt_text, uploaded_by)
+         VALUES ($1, (SELECT id FROM site LIMIT 1), 'image', 'ferry.jpg', 'image/jpeg', 'jpg', 1000, $2, 800, 600,
+                 'The ferry at the dock', $3)",
+    )
+    .bind(id)
+    .bind("ab".repeat(32))
+    .bind(a.editor)
+    .execute(&db)
+    .await
+    .unwrap();
+    a.publish(
+        "page",
+        "Ferry",
+        "/ferry",
+        json!({}),
+        json!([{"type": "image", "values": {"image": id.to_string(), "caption": "Morning crossing"}}]),
+    )
+    .await;
+    let p = a.page("/ferry").await;
+    assert!(
+        p.body.contains("alt=\"The ferry at the dock\""),
+        "{}",
+        p.body
+    );
+    assert!(p.body.contains("width=\"800\" height=\"600\""));
+    assert!(p.body.contains("<figcaption>Morning crossing</figcaption>"));
+    let deps: Vec<String> =
+        sqlx::query_scalar("SELECT unnest(dependencies) FROM rendered_page WHERE path = '/ferry'")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert!(deps.contains(&format!("media:{id}")));
+    assert!(deps.contains(&"frame:default".to_owned()));
+    assert!(deps.contains(&crate::theme::fingerprint_key()));
+}

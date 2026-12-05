@@ -1,0 +1,1107 @@
+//! Listings (S11, S12): saved queries over content, a simple Drupal Views.
+//!
+//! A listing picks items of one content type (or any), keeps those that pass every rule
+//! (a term and everything under it, an author, published after or before a date), sorts them
+//! and shows some of their fields. The Listing section shows one on a public page.
+//!
+//! **Speed.** Every query is one indexed scan: `content_item_live_by_type` (newest first),
+//! `content_item_live_by_type_title` (A to Z), `content_item_term_newest` for term rules. At
+//! the 10,000-item reference seed a preview is well under a millisecond of SQL.
+//!
+//! **Invalidation.** A page showing a listing depends on `listing-def:<name>` (its definition),
+//! `listing:<type>` (or `listing:*` for every type: any publish of a matching item) and
+//! `term:<uuid>` for each term rule (the tree under it can change). Saving a listing
+//! invalidates exactly the pages showing it.
+
+pub mod api;
+pub mod ops;
+
+use crate::content::error::{FieldError, Problem, Result};
+use crate::content::html::escape;
+use crate::content::render::{self, Purge};
+use crate::content::schema::{FieldDef, FieldKind, RefTarget};
+use crate::content::{Actor, audit};
+use crate::taxonomy::{self, check_names, machine};
+use crate::timing;
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sqlx::{PgConnection, Postgres, QueryBuilder};
+use std::collections::{BTreeSet, HashMap};
+use uuid::Uuid;
+
+pub use crate::auth::permissions::STRUCTURE_CHANGE as PERMISSION;
+
+/// What visitors may see, or (for previews and agents) drafts too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    Published,
+    Any,
+}
+
+/// One rule; every rule must hold.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Rule {
+    /// Has this term, or one under it.
+    Term { term: Uuid },
+    /// Made by this person or agent.
+    Author { author: Uuid },
+    /// Published on or after this day.
+    PublishedAfter { date: NaiveDate },
+    /// Published before this day.
+    PublishedBefore { date: NaiveDate },
+}
+
+impl Rule {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Rule::Term { .. } => "term",
+            Rule::Author { .. } => "author",
+            Rule::PublishedAfter { .. } => "published_after",
+            Rule::PublishedBefore { .. } => "published_before",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Filters {
+    #[serde(default)]
+    pub status: Status,
+    #[serde(default)]
+    pub rules: Vec<Rule>,
+}
+
+pub const SORTS: &[(&str, &str)] = &[
+    ("newest", "Newest first"),
+    ("oldest", "Oldest first"),
+    ("title", "Title, A to Z"),
+    ("title_desc", "Title, Z to A"),
+    ("updated", "Recently changed first"),
+];
+
+/// Fields every listing can show.
+pub const BUILT_IN: &[(&str, &str)] = &[
+    ("title", "Title"),
+    ("published", "Date published"),
+    ("summary", "Summary"),
+    ("type", "Content type"),
+    ("author", "Author"),
+    ("updated", "Last changed"),
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Listing {
+    #[serde(skip_deserializing)]
+    pub id: Uuid,
+    #[serde(default)]
+    pub machine_name: String,
+    pub label: String,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub filters: Filters,
+    #[serde(default = "default_sort")]
+    pub sort: String,
+    #[serde(default = "default_per_page")]
+    pub per_page: i32,
+    #[serde(default = "default_fields")]
+    pub fields: Vec<String>,
+}
+
+fn default_sort() -> String {
+    "newest".into()
+}
+fn default_per_page() -> i32 {
+    10
+}
+fn default_fields() -> Vec<String> {
+    vec!["title".into()]
+}
+
+impl Default for Listing {
+    fn default() -> Self {
+        Listing {
+            id: Uuid::nil(),
+            machine_name: String::new(),
+            label: String::new(),
+            content_type: None,
+            filters: Filters::default(),
+            sort: default_sort(),
+            per_page: default_per_page(),
+            fields: default_fields(),
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: Uuid,
+    machine_name: String,
+    label: String,
+    content_type: Option<String>,
+    filters: Value,
+    sort: String,
+    per_page: i32,
+    fields: Value,
+}
+
+impl From<Row> for Listing {
+    fn from(r: Row) -> Self {
+        Listing {
+            id: r.id,
+            machine_name: r.machine_name,
+            label: r.label,
+            content_type: r.content_type,
+            filters: serde_json::from_value(r.filters).unwrap_or_default(),
+            sort: r.sort,
+            per_page: r.per_page,
+            fields: serde_json::from_value(r.fields).unwrap_or_else(|_| default_fields()),
+        }
+    }
+}
+
+const COLUMNS: &str = "id, machine_name, label, content_type, filters, sort, per_page, fields";
+
+pub async fn get(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<Listing> {
+    find(conn, site, name)
+        .await?
+        .ok_or_else(|| Problem::not_found("Listing"))
+}
+
+pub async fn find(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<Option<Listing>> {
+    let row: Option<Row> = timing::db(
+        sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM listing WHERE site_id = $1 AND machine_name = $2"
+        ))
+        .bind(site)
+        .bind(name)
+        .fetch_optional(conn),
+    )
+    .await?;
+    Ok(row.map(Listing::from))
+}
+
+/// A row of S11.
+#[derive(Clone, Debug, Serialize)]
+pub struct ListingSummary {
+    #[serde(flatten)]
+    pub listing: Listing,
+    /// "News, newest first, 10 per page".
+    pub shows: String,
+    /// Pages (and frames) that show it.
+    pub used_on: Vec<String>,
+    pub items_now: i64,
+}
+
+pub async fn list(conn: &mut PgConnection, site: Uuid) -> Result<Vec<ListingSummary>> {
+    let rows: Vec<Row> = timing::db(
+        sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM listing WHERE site_id = $1 ORDER BY label"
+        ))
+        .bind(site)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
+    let ctx = Context::load(conn, site).await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let l = Listing::from(r);
+        let used_on = used_on(conn, site, &l.machine_name).await?;
+        let items_now = count(conn, site, &l, l.filters.status).await?;
+        out.push(ListingSummary {
+            shows: describe(&l, &ctx),
+            used_on,
+            items_now,
+            listing: l,
+        });
+    }
+    Ok(out)
+}
+
+/// Where a listing shows: live pages with a Listing section naming it (from the rendered
+/// store's keys, so only pages built since; then their titles), and frames holding it.
+pub async fn used_on(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<Vec<String>> {
+    let pages: Vec<String> = timing::db(
+        sqlx::query_scalar(
+            "SELECT r.title FROM content_item i
+               JOIN content_revision r ON r.id = i.published_revision_id
+              WHERE i.site_id = $1 AND i.trashed_at IS NULL
+                AND r.sections @> jsonb_build_array(jsonb_build_object('type', 'listing',
+                                    'values', jsonb_build_object('listing', $2::text)))
+              ORDER BY (i.path = '/') DESC, r.title LIMIT 6",
+        )
+        .bind(site)
+        .bind(name)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
+    let frames: Vec<String> = timing::db(
+        sqlx::query_scalar(
+            "SELECT DISTINCT f.label || ' frame' FROM frame_block b
+               JOIN page_frame f ON f.id = b.frame_id
+               JOIN listing l ON l.id = b.listing_id
+              WHERE l.site_id = $1 AND l.machine_name = $2",
+        )
+        .bind(site)
+        .bind(name)
+        .fetch_all(conn),
+    )
+    .await?;
+    Ok(pages.into_iter().chain(frames).collect())
+}
+
+/// Labels the builder and descriptions need: content types and their fields, terms, people.
+pub struct Context {
+    pub types: Vec<(String, String, Vec<FieldDef>)>,
+    pub terms: HashMap<Uuid, String>,
+    pub people: Vec<(Uuid, String)>,
+}
+
+impl Context {
+    pub async fn load(conn: &mut PgConnection, site: Uuid) -> Result<Context> {
+        let rows: Vec<(String, String, Value)> = timing::db(
+            sqlx::query_as("SELECT machine_name, label, fields FROM content_type ORDER BY label")
+                .fetch_all(&mut *conn),
+        )
+        .await?;
+        let types = rows
+            .into_iter()
+            .map(|(m, l, f)| (m, l, serde_json::from_value(f).unwrap_or_default()))
+            .collect();
+        let terms: Vec<(Uuid, String)> = timing::db(
+            sqlx::query_as(
+                "SELECT t.id, t.name FROM term t JOIN vocabulary v ON v.id = t.vocabulary_id
+                  WHERE v.site_id = $1",
+            )
+            .bind(site)
+            .fetch_all(&mut *conn),
+        )
+        .await?;
+        let people: Vec<(Uuid, String)> = timing::db(
+            sqlx::query_as(
+                "SELECT id, name FROM person WHERE name <> '' UNION ALL SELECT id, name FROM agent
+                 ORDER BY 2 LIMIT 500",
+            )
+            .fetch_all(conn),
+        )
+        .await?;
+        Ok(Context {
+            types,
+            terms: terms.into_iter().collect(),
+            people,
+        })
+    }
+
+    pub fn type_label(&self, name: &str) -> String {
+        self.types
+            .iter()
+            .find(|t| t.0 == name)
+            .map_or_else(|| name.to_owned(), |t| t.1.clone())
+    }
+
+    pub fn fields_of(&self, name: Option<&str>) -> &[FieldDef] {
+        name.and_then(|n| self.types.iter().find(|t| t.0 == n))
+            .map_or(&[], |t| t.2.as_slice())
+    }
+
+    pub fn person(&self, id: Uuid) -> String {
+        self.people
+            .iter()
+            .find(|p| p.0 == id)
+            .map_or_else(|| "Someone".to_owned(), |p| p.1.clone())
+    }
+
+    /// The fields a listing of `type_name` can show: the built-ins, then the type's own
+    /// fields that read as a short value.
+    pub fn field_choices(&self, type_name: Option<&str>) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = BUILT_IN
+            .iter()
+            .map(|(k, l)| ((*k).to_owned(), (*l).to_owned()))
+            .collect();
+        for f in self.fields_of(type_name) {
+            if f.name == "title" || f.name == "summary" || !showable(&f.kind) {
+                continue;
+            }
+            out.push((format!("f:{}", f.name), f.label.clone()));
+        }
+        out
+    }
+
+    pub fn field_label(&self, type_name: Option<&str>, key: &str) -> String {
+        self.field_choices(type_name)
+            .into_iter()
+            .find(|(k, _)| k == key)
+            .map_or_else(|| key.to_owned(), |(_, l)| l)
+    }
+}
+
+fn showable(k: &FieldKind) -> bool {
+    matches!(
+        k,
+        FieldKind::Text { .. }
+            | FieldKind::FormattedText { .. }
+            | FieldKind::Number { .. }
+            | FieldKind::Boolean
+            | FieldKind::Date { .. }
+            | FieldKind::Link
+            | FieldKind::Email
+            | FieldKind::List { .. }
+            | FieldKind::Reference {
+                target: RefTarget::Term,
+                ..
+            }
+    )
+}
+
+pub fn sort_label(sort: &str) -> &'static str {
+    SORTS
+        .iter()
+        .find(|(k, _)| *k == sort)
+        .map_or("Newest first", |(_, l)| l)
+}
+
+/// "News about Permits, newest first, 10 per page".
+pub fn describe(l: &Listing, ctx: &Context) -> String {
+    let mut s = match &l.content_type {
+        Some(t) => ctx.type_label(t),
+        None => "All content".to_owned(),
+    };
+    let terms: Vec<String> = l
+        .filters
+        .rules
+        .iter()
+        .filter_map(|r| match r {
+            Rule::Term { term } => ctx.terms.get(term).cloned(),
+            _ => None,
+        })
+        .collect();
+    if !terms.is_empty() {
+        s.push_str(&format!(" about {}", terms.join(" and ")));
+    }
+    s.push_str(", ");
+    s.push_str(&sort_label(&l.sort).to_lowercase());
+    s.push_str(&format!(", {} per page", l.per_page));
+    s
+}
+
+/// Checks a definition against the site; errors use the input's paths.
+pub async fn check(conn: &mut PgConnection, site: Uuid, l: &Listing) -> Result<()> {
+    let mut errors = Vec::new();
+    check_names(&l.label, &l.machine_name, &mut errors);
+    let ctx = Context::load(conn, site).await?;
+    if let Some(t) = &l.content_type
+        && !ctx.types.iter().any(|x| &x.0 == t)
+    {
+        errors.push(FieldError::new(
+            "content_type",
+            "unknown",
+            format!("There is no content type called {t}."),
+        ));
+    }
+    if !SORTS.iter().any(|(k, _)| *k == l.sort) {
+        errors.push(FieldError::new(
+            "sort",
+            "sort",
+            "Sort by newest, oldest, title, title_desc or updated.",
+        ));
+    }
+    if !(1..=100).contains(&l.per_page) {
+        errors.push(FieldError::new(
+            "per_page",
+            "range",
+            "Show between 1 and 100 per page.",
+        ));
+    }
+    if l.fields.is_empty() {
+        errors.push(FieldError::new(
+            "fields",
+            "required",
+            "Show at least one field.",
+        ));
+    }
+    let choices = ctx.field_choices(l.content_type.as_deref());
+    for (i, f) in l.fields.iter().enumerate() {
+        if !choices.iter().any(|(k, _)| k == f) {
+            errors.push(FieldError::new(
+                format!("fields[{i}]"),
+                "unknown",
+                format!("{f} is not a field this listing can show."),
+            ));
+        }
+    }
+    for (i, r) in l.filters.rules.iter().enumerate() {
+        if let Rule::Term { term } = r
+            && !ctx.terms.contains_key(term)
+        {
+            errors.push(FieldError::new(
+                format!("filters.rules[{i}]"),
+                "unknown",
+                "That term is not there any more.",
+            ));
+        }
+    }
+    Problem::from_errors(errors)
+}
+
+/// Creates (`existing = false`) or replaces a listing. Saving invalidates the pages showing it.
+pub async fn save(
+    conn: &mut PgConnection,
+    site: Uuid,
+    actor: &Actor,
+    mut l: Listing,
+    existing: bool,
+) -> Result<(Listing, Purge)> {
+    actor.require(PERMISSION)?;
+    if !existing && l.machine_name.trim().is_empty() {
+        l.machine_name = machine(&l.label);
+    }
+    check(conn, site, &l).await?;
+    let old = find(conn, site, &l.machine_name).await?;
+    match (&old, existing) {
+        (None, true) => return Err(Problem::not_found("Listing")),
+        (Some(_), false) => {
+            return Err(Problem::validation(vec![FieldError::new(
+                "machine_name",
+                "exists",
+                format!("There is already a listing called {}.", l.machine_name),
+            )]));
+        }
+        _ => {}
+    }
+    let filters = serde_json::to_value(&l.filters)?;
+    let fields = serde_json::to_value(&l.fields)?;
+    timing::db(
+        sqlx::query(
+            "INSERT INTO listing (id, site_id, machine_name, label, content_type, filters, sort, per_page, fields, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (site_id, machine_name) DO UPDATE SET
+                label = excluded.label, content_type = excluded.content_type, filters = excluded.filters,
+                sort = excluded.sort, per_page = excluded.per_page, fields = excluded.fields,
+                updated_by = excluded.updated_by, updated_at = now()",
+        )
+        .bind(Uuid::now_v7())
+        .bind(site)
+        .bind(&l.machine_name)
+        .bind(l.label.trim())
+        .bind(&l.content_type)
+        .bind(filters)
+        .bind(&l.sort)
+        .bind(l.per_page)
+        .bind(fields)
+        .bind(actor.id)
+        .execute(&mut *conn),
+    )
+    .await?;
+    audit::record(
+        conn,
+        actor.id,
+        if existing {
+            "listing.update"
+        } else {
+            "listing.create"
+        },
+        "listing",
+        &l.machine_name,
+        old.as_ref()
+            .map(|o| serde_json::to_value(o).unwrap_or(Value::Null)),
+        Some(serde_json::to_value(&l)?),
+    )
+    .await?;
+    let purge = render::invalidate(
+        conn,
+        Some(site),
+        &[format!("listing-def:{}", l.machine_name)],
+    )
+    .await?;
+    Ok((get(conn, site, &l.machine_name).await?, purge))
+}
+
+pub async fn delete(
+    conn: &mut PgConnection,
+    site: Uuid,
+    actor: &Actor,
+    name: &str,
+) -> Result<Purge> {
+    actor.require(PERMISSION)?;
+    let l = get(conn, site, name).await?;
+    let frames: Vec<String> = timing::db(
+        sqlx::query_scalar(
+            "SELECT DISTINCT f.machine_name FROM frame_block b JOIN page_frame f ON f.id = b.frame_id
+              WHERE b.listing_id = $1",
+        )
+        .bind(l.id)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
+    timing::db(
+        sqlx::query("DELETE FROM listing WHERE id = $1")
+            .bind(l.id)
+            .execute(&mut *conn),
+    )
+    .await?;
+    audit::record(
+        conn,
+        actor.id,
+        "listing.delete",
+        "listing",
+        name,
+        Some(serde_json::to_value(&l)?),
+        None,
+    )
+    .await?;
+    let mut keys = vec![format!("listing-def:{name}")];
+    keys.extend(frames.iter().map(|f| format!("frame:{f}")));
+    render::invalidate(conn, Some(site), &keys).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// Running a listing
+
+/// One value in a result row.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Cell {
+    /// Plain text (the preview table, agents).
+    pub text: String,
+    /// For the public page: safe HTML. Empty means "use the text".
+    #[serde(skip)]
+    pub html: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ResultRow {
+    pub id: Uuid,
+    pub title: String,
+    pub path: String,
+    pub status: String,
+    pub live: bool,
+    /// In `fields` order.
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Results {
+    /// `(key, label)` in order.
+    pub columns: Vec<(String, String)>,
+    pub rows: Vec<ResultRow>,
+    pub total: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct ItemRow {
+    id: Uuid,
+    path: String,
+    type_name: String,
+    status: String,
+    created_by: Uuid,
+    title: String,
+    field_values: Value,
+    live: bool,
+    published_day: Option<String>,
+    updated_day: String,
+}
+
+/// Adds the shared `FROM … WHERE …` for a listing.
+async fn push_where(
+    conn: &mut PgConnection,
+    q: &mut QueryBuilder<'_, Postgres>,
+    site: Uuid,
+    l: &Listing,
+    status: Status,
+) -> Result<()> {
+    // The site row gives dates in the site's own time zone.
+    q.push(" FROM content_item i JOIN site s ON s.id = i.site_id");
+    q.push(match status {
+        Status::Published => " JOIN content_revision r ON r.id = i.published_revision_id",
+        Status::Any => {
+            " JOIN content_revision r ON r.id = coalesce(i.published_revision_id, i.latest_revision_id)"
+        }
+    });
+    q.push(" WHERE i.site_id = ").push_bind(site);
+    q.push(" AND i.trashed_at IS NULL");
+    if status == Status::Published {
+        q.push(" AND i.published_revision_id IS NOT NULL");
+    }
+    if let Some(t) = &l.content_type {
+        q.push(" AND i.type = ").push_bind(t.clone());
+    }
+    for r in &l.filters.rules {
+        match r {
+            Rule::Term { term } => {
+                let ids = taxonomy::with_descendants(conn, &[*term]).await?;
+                q.push(" AND EXISTS (SELECT 1 FROM content_item_term ct WHERE ct.item_id = i.id AND ct.term_id = ANY (")
+                    .push_bind(ids)
+                    .push("))");
+            }
+            Rule::Author { author } => {
+                q.push(" AND i.created_by = ").push_bind(*author);
+            }
+            Rule::PublishedAfter { date } => {
+                q.push(" AND i.published_at >= ")
+                    .push_bind(*date)
+                    .push("::date");
+            }
+            Rule::PublishedBefore { date } => {
+                q.push(" AND i.published_at < ")
+                    .push_bind(*date)
+                    .push("::date");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// How many items the listing holds now.
+pub async fn count(
+    conn: &mut PgConnection,
+    site: Uuid,
+    l: &Listing,
+    status: Status,
+) -> Result<i64> {
+    let mut q = QueryBuilder::new("SELECT count(*)");
+    push_where(conn, &mut q, site, l, status).await?;
+    Ok(timing::db(q.build_query_scalar().fetch_one(&mut *conn)).await?)
+}
+
+/// Runs a listing: the first `limit` items after `offset`, with the chosen fields. `status`
+/// is the listing's own for previews and agents, and always `Published` for visitors.
+pub async fn run(
+    conn: &mut PgConnection,
+    site: Uuid,
+    l: &Listing,
+    status: Status,
+    limit: i64,
+    offset: i64,
+) -> Result<Results> {
+    let mut q = QueryBuilder::new(
+        "SELECT i.id, i.path, i.type AS type_name, i.status, i.created_by,
+                r.title, r.field_values, (i.published_revision_id IS NOT NULL) AS live,
+                to_char(i.published_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS published_day,
+                to_char(i.updated_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day",
+    );
+    push_where(conn, &mut q, site, l, status).await?;
+    q.push(match l.sort.as_str() {
+        "oldest" => " ORDER BY i.published_at ASC NULLS LAST, i.id",
+        "title" => " ORDER BY lower(r.title), i.id",
+        "title_desc" => " ORDER BY lower(r.title) DESC, i.id",
+        "updated" => " ORDER BY i.updated_at DESC, i.id",
+        _ => " ORDER BY i.published_at DESC NULLS LAST, i.id",
+    });
+    q.push(" LIMIT ").push_bind(limit.clamp(0, 500));
+    q.push(" OFFSET ").push_bind(offset.max(0));
+    let rows: Vec<ItemRow> = timing::db(q.build_query_as().fetch_all(&mut *conn)).await?;
+    let total = count(conn, site, l, status).await?;
+    rows_to_results(conn, site, l, rows, total).await
+}
+
+async fn rows_to_results(
+    conn: &mut PgConnection,
+    site: Uuid,
+    l: &Listing,
+    rows: Vec<ItemRow>,
+    total: i64,
+) -> Result<Results> {
+    let ctx_types: Vec<(String, String, Value)> = timing::db(
+        sqlx::query_as("SELECT machine_name, label, fields FROM content_type")
+            .fetch_all(&mut *conn),
+    )
+    .await?;
+    let types: HashMap<String, (String, Vec<FieldDef>)> = ctx_types
+        .into_iter()
+        .map(|(m, lb, f)| (m, (lb, serde_json::from_value(f).unwrap_or_default())))
+        .collect();
+    // Names for authors and terms, in two queries.
+    let mut authors: Vec<Uuid> = rows.iter().map(|r| r.created_by).collect();
+    authors.sort();
+    authors.dedup();
+    let names: HashMap<Uuid, String> = if l.fields.iter().any(|f| f == "author") {
+        timing::db(
+            sqlx::query_as::<_, (Uuid, String)>(
+                "SELECT id, name FROM person WHERE id = ANY ($1) AND name <> ''
+                 UNION ALL SELECT id, name FROM agent WHERE id = ANY ($1)",
+            )
+            .bind(&authors)
+            .fetch_all(&mut *conn),
+        )
+        .await?
+        .into_iter()
+        .collect()
+    } else {
+        HashMap::new()
+    };
+    let mut term_ids = Vec::new();
+    for r in &rows {
+        let fields = types
+            .get(&r.type_name)
+            .map(|t| t.1.as_slice())
+            .unwrap_or(&[]);
+        for key in &l.fields {
+            if let Some(name) = key.strip_prefix("f:")
+                && let Some(f) = fields.iter().find(|f| f.name == name)
+                && matches!(
+                    f.kind,
+                    FieldKind::Reference {
+                        target: RefTarget::Term,
+                        ..
+                    }
+                )
+            {
+                collect_ids(r.field_values.get(name), &mut term_ids);
+            }
+        }
+    }
+    let terms = taxonomy::names(conn, &term_ids).await?;
+    let _ = site;
+    let columns: Vec<(String, String)> = l
+        .fields
+        .iter()
+        .map(|k| {
+            let label = BUILT_IN
+                .iter()
+                .find(|(b, _)| b == k)
+                .map(|(_, lb)| (*lb).to_owned())
+                .or_else(|| {
+                    let name = k.strip_prefix("f:")?;
+                    let fields = l.content_type.as_ref().and_then(|t| types.get(t))?;
+                    fields
+                        .1
+                        .iter()
+                        .find(|f| f.name == name)
+                        .map(|f| f.label.clone())
+                })
+                .unwrap_or_else(|| k.clone());
+            (k.clone(), label)
+        })
+        .collect();
+    let out = rows
+        .into_iter()
+        .map(|r| {
+            let values: Map<String, Value> = match &r.field_values {
+                Value::Object(m) => m.clone(),
+                _ => Map::new(),
+            };
+            let fields = types
+                .get(&r.type_name)
+                .map(|t| t.1.as_slice())
+                .unwrap_or(&[]);
+            let cells = l
+                .fields
+                .iter()
+                .map(|k| match k.as_str() {
+                    "title" => Cell {
+                        text: r.title.clone(),
+                        html: format!("<a href=\"{}\">{}</a>", escape(&r.path), escape(&r.title)),
+                    },
+                    "published" => day_cell(r.published_day.as_deref()),
+                    "updated" => day_cell(Some(&r.updated_day)),
+                    "summary" => formatted(values.get("summary")),
+                    "type" => Cell {
+                        text: types
+                            .get(&r.type_name)
+                            .map_or(r.type_name.clone(), |t| t.0.clone()),
+                        html: String::new(),
+                    },
+                    "author" => Cell {
+                        text: names
+                            .get(&r.created_by)
+                            .cloned()
+                            .unwrap_or_else(|| "Someone".into()),
+                        html: String::new(),
+                    },
+                    other => {
+                        let name = other.strip_prefix("f:").unwrap_or(other);
+                        match fields.iter().find(|f| f.name == name) {
+                            Some(f) => field_cell(f, values.get(name), &terms),
+                            None => Cell::default(),
+                        }
+                    }
+                })
+                .collect();
+            ResultRow {
+                id: r.id,
+                title: r.title,
+                path: r.path,
+                status: r.status,
+                live: r.live,
+                cells,
+            }
+        })
+        .collect();
+    Ok(Results {
+        columns,
+        rows: out,
+        total,
+    })
+}
+
+fn collect_ids(v: Option<&Value>, out: &mut Vec<Uuid>) {
+    match v {
+        Some(Value::String(s)) => out.extend(Uuid::parse_str(s).ok()),
+        Some(Value::Array(a)) => {
+            for x in a {
+                collect_ids(Some(x), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// `2026-12-09` → `Dec 9, 2026`.
+pub fn human_day(d: &str) -> String {
+    match NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+        Ok(day) => {
+            use chrono::Datelike;
+            format!(
+                "{} {}, {}",
+                MONTHS[day.month0() as usize],
+                day.day(),
+                day.year()
+            )
+        }
+        Err(_) => d.to_owned(),
+    }
+}
+
+fn day_cell(d: Option<&str>) -> Cell {
+    match d {
+        Some(d) => Cell {
+            text: human_day(d),
+            html: format!(
+                "<time datetime=\"{}\">{}</time>",
+                escape(d),
+                escape(&human_day(d))
+            ),
+        },
+        None => Cell {
+            text: "Not published".into(),
+            html: String::new(),
+        },
+    }
+}
+
+fn formatted(v: Option<&Value>) -> Cell {
+    let html = v.and_then(Value::as_str).unwrap_or("");
+    let text = crate::content::html::check(html)
+        .map(|c| c.text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
+    Cell {
+        text,
+        html: html.to_owned(),
+    }
+}
+
+fn field_cell(f: &FieldDef, v: Option<&Value>, terms: &HashMap<Uuid, String>) -> Cell {
+    let Some(v) = v.filter(|v| !v.is_null()) else {
+        return Cell::default();
+    };
+    let one = |x: &Value| -> String {
+        match &f.kind {
+            FieldKind::Number { decimals, .. } => x
+                .as_f64()
+                .map(|n| format!("{n:.prec$}", prec = usize::from(*decimals)))
+                .unwrap_or_default(),
+            FieldKind::Boolean => if x.as_bool() == Some(true) {
+                "Yes"
+            } else {
+                "No"
+            }
+            .into(),
+            FieldKind::Date { .. } => {
+                let s = x.as_str().unwrap_or("");
+                human_day(s.get(..10).unwrap_or(s))
+            }
+            FieldKind::Link => x
+                .get("title")
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .or_else(|| x.get("url").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_owned(),
+            FieldKind::List { options } => {
+                let s = x.as_str().unwrap_or("");
+                options
+                    .iter()
+                    .find(|o| o.value == s)
+                    .map_or(s, |o| o.label.as_str())
+                    .to_owned()
+            }
+            FieldKind::Reference { .. } => x
+                .as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .and_then(|id| terms.get(&id).cloned())
+                .unwrap_or_default(),
+            FieldKind::FormattedText { .. } => formatted(Some(x)).text,
+            _ => x.as_str().unwrap_or("").to_owned(),
+        }
+    };
+    let text = match v {
+        Value::Array(a) => a
+            .iter()
+            .map(one)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        x => one(x),
+    };
+    Cell {
+        text,
+        html: String::new(),
+    }
+}
+
+/// The dependency keys of a page that shows `l`.
+pub fn keys(l: &Listing, deps: &mut BTreeSet<String>) {
+    deps.insert(format!("listing-def:{}", l.machine_name));
+    deps.insert(match &l.content_type {
+        Some(t) => format!("listing:{t}"),
+        None => "listing:*".into(),
+    });
+    for r in &l.filters.rules {
+        if let Rule::Term { term } = r {
+            deps.insert(format!("term:{term}"));
+        }
+    }
+}
+
+/// A listing as visitors see it: a list of the first `per_page` live items. `heading` is the
+/// section's own (or the listing's name when the section has none and `named` is set).
+pub async fn public_html(
+    conn: &mut PgConnection,
+    site: Uuid,
+    name: &str,
+    heading: &str,
+    heading_id: &str,
+    limit: Option<i64>,
+    deps: &mut BTreeSet<String>,
+) -> Result<String> {
+    deps.insert(format!("listing-def:{name}"));
+    let Some(l) = find(conn, site, name).await? else {
+        return Ok(String::new());
+    };
+    keys(&l, deps);
+    let per = limit.unwrap_or(l.per_page as i64);
+    let res = run(conn, site, &l, Status::Published, per, 0).await?;
+    Ok(list_html(&res, heading, heading_id))
+}
+
+/// The list markup the default theme styles (`.listing`).
+pub fn list_html(res: &Results, heading: &str, heading_id: &str) -> String {
+    let (labelled, h2) = if heading.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (
+            format!(" aria-labelledby=\"{heading_id}\""),
+            format!("<h2 id=\"{heading_id}\">{}</h2>\n", escape(heading)),
+        )
+    };
+    if res.rows.is_empty() {
+        return format!(
+            "<section class=\"listing\"{labelled}>\n{h2}<p>Nothing here yet.</p>\n</section>\n"
+        );
+    }
+    let mut li = String::new();
+    for r in &res.rows {
+        li.push_str("<li>");
+        let mut meta = Vec::new();
+        let mut body = String::new();
+        let mut extra = String::new();
+        let mut has_title = false;
+        for ((key, label), cell) in res.columns.iter().zip(&r.cells) {
+            if cell.text.is_empty() && cell.html.is_empty() {
+                continue;
+            }
+            let html = if cell.html.is_empty() {
+                escape(&cell.text)
+            } else {
+                cell.html.clone()
+            };
+            match key.as_str() {
+                "title" => {
+                    has_title = true;
+                    li.push_str(&format!("<p class=\"listing-title\">{html}</p>"));
+                }
+                "published" | "updated" | "type" | "author" => meta.push(html),
+                "summary" => body.push_str(&format!("<div class=\"listing-summary\">{html}</div>")),
+                _ => extra.push_str(&format!("<dt>{}</dt><dd>{html}</dd>", escape(label))),
+            }
+        }
+        if !has_title {
+            li.push_str(&format!(
+                "<p class=\"listing-title\"><a href=\"{}\">{}</a></p>",
+                escape(&r.path),
+                escape(&r.title)
+            ));
+        }
+        if !meta.is_empty() {
+            li.push_str(&format!(
+                "<p class=\"listing-meta\">{}</p>",
+                meta.join(" · ")
+            ));
+        }
+        li.push_str(&body);
+        if !extra.is_empty() {
+            li.push_str(&format!("<dl class=\"listing-fields\">{extra}</dl>"));
+        }
+        li.push_str("</li>\n");
+    }
+    format!(
+        "<section class=\"listing\"{labelled}>\n{h2}<ul class=\"listing-items\">\n{li}</ul>\n</section>\n"
+    )
+}
+
+/// The local day `at` falls on, for date inputs.
+pub fn day_of(at: DateTime<Utc>) -> String {
+    at.format("%Y-%m-%d").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_read_well() {
+        assert_eq!(human_day("2026-12-09"), "Dec 9, 2026");
+        assert_eq!(human_day("nope"), "nope");
+    }
+
+    #[test]
+    fn rules_round_trip() {
+        let f = Filters {
+            status: Status::Any,
+            rules: vec![
+                Rule::Term { term: Uuid::nil() },
+                Rule::PublishedAfter {
+                    date: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+                },
+            ],
+        };
+        let v = serde_json::to_value(&f).unwrap();
+        assert_eq!(v["rules"][1]["kind"], "published_after");
+        assert_eq!(v["rules"][1]["date"], "2026-01-02");
+        assert_eq!(serde_json::from_value::<Filters>(v).unwrap(), f);
+    }
+
+    #[test]
+    fn keys_cover_definition_type_and_terms() {
+        let l = Listing {
+            machine_name: "news".into(),
+            content_type: Some("news".into()),
+            filters: Filters {
+                status: Status::Published,
+                rules: vec![Rule::Term { term: Uuid::nil() }],
+            },
+            ..Listing::default()
+        };
+        let mut d = BTreeSet::new();
+        keys(&l, &mut d);
+        assert!(d.contains("listing-def:news"));
+        assert!(d.contains("listing:news"));
+        assert!(d.contains(&format!("term:{}", Uuid::nil())));
+    }
+}

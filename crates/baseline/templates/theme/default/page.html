@@ -1,0 +1,124 @@
+{#- The default public theme: the frame around every page. See crate::theme. No script. -#}
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if home %}{{ site_name }}{% else %}{{ title }} | {{ site_name }}{% endif %}</title>
+<meta name="description" content="{{ description }}">
+<link rel="canonical" href="{{ canonical }}">
+<link rel="stylesheet" href="{{ css }}">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%230f2350%27/%3E%3C/svg%3E">
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<header class="site-head">
+  <div class="wrap head-row">
+    <a class="site-name" href="/"{% if home %} aria-current="page"{% endif %}>{{ site_name }}</a>
+    {%- for b in frame.header %}
+    {%- if let Some(nav) = b.nav %}
+    <nav class="head-nav" aria-label="{{ b.nav_label }}">
+      <ul>
+        {%- for l in nav.links %}
+        <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% else if l.active %} aria-current="true"{% endif %}>{{ l.label }}</a></li>
+        {%- endfor %}
+      </ul>
+    </nav>
+    {%- else %}
+    <div class="head-block">{% if !b.heading.is_empty() %}<p class="block-title">{{ b.heading }}</p>{% endif %}{{ b.html|safe }}</div>
+    {%- endif %}
+    {%- endfor %}
+  </div>
+</header>
+{%- if let Some(s) = section %}
+<nav class="section-nav" aria-label="{{ s.label }}">
+  <div class="wrap">
+    <ul>
+      <li><a href="{{ s.href }}"{% if s.current %} aria-current="page"{% endif %}>{{ s.label }}</a></li>
+      {%- for l in s.links %}
+      <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
+      {%- endfor %}
+    </ul>
+  </div>
+</nav>
+{%- endif %}
+<div class="wrap page{% if !frame.side.is_empty() %} has-side{% endif %}">
+<main id="main" tabindex="-1">
+{%- if !crumbs.is_empty() %}
+<nav class="crumbs" aria-label="Breadcrumb">
+  <ol>
+    {%- for c in crumbs %}
+    {%- if c.href.is_empty() %}
+    <li><span aria-current="page">{{ c.label }}</span></li>
+    {%- else %}
+    <li><a href="{{ c.href }}">{{ c.label }}</a></li>
+    {%- endif %}
+    {%- endfor %}
+  </ol>
+</nav>
+{%- endif %}
+<article>
+{{ body|safe }}
+</article>
+</main>
+{%- if !frame.side.is_empty() %}
+<aside class="side" aria-label="More on this site">
+  {%- for b in frame.side %}
+  {%- if let Some(nav) = b.nav %}
+  <nav class="block" aria-labelledby="{{ b.heading_id }}">
+    <h2 id="{{ b.heading_id }}">{{ b.nav_label }}</h2>
+    <ul>
+      {%- for l in nav.links %}
+      <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a>
+        {%- if !l.children.is_empty() %}
+        <ul>
+          {%- for c in l.children %}
+          <li><a href="{{ c.href }}"{% if c.current %} aria-current="page"{% endif %}>{{ c.label }}</a></li>
+          {%- endfor %}
+        </ul>
+        {%- endif %}
+      </li>
+      {%- endfor %}
+    </ul>
+  </nav>
+  {%- else if b.kind == "listing" %}
+  <div class="block">{{ b.html|safe }}</div>
+  {%- else %}
+  <div class="block">
+    {%- if !b.heading.is_empty() %}<h2>{{ b.heading }}</h2>{% endif %}
+    <div class="text">{{ b.html|safe }}</div>
+  </div>
+  {%- endif %}
+  {%- endfor %}
+</aside>
+{%- endif %}
+</div>
+<footer class="site-foot">
+  <div class="wrap foot-grid">
+    {%- for b in frame.footer %}
+    {%- if let Some(nav) = b.nav %}
+    <nav class="block" aria-labelledby="{{ b.heading_id }}">
+      <h2 id="{{ b.heading_id }}">{{ b.nav_label }}</h2>
+      <ul>
+        {%- for l in nav.links %}
+        <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
+        {%- for c in l.children %}
+        <li><a href="{{ c.href }}"{% if c.current %} aria-current="page"{% endif %}>{{ c.label }}</a></li>
+        {%- endfor %}
+        {%- endfor %}
+      </ul>
+    </nav>
+    {%- else if b.kind == "listing" %}
+    <div class="block">{{ b.html|safe }}</div>
+    {%- else %}
+    <div class="block">
+      {%- if !b.heading.is_empty() %}<h2>{{ b.heading }}</h2>{% endif %}
+      <div class="text">{{ b.html|safe }}</div>
+    </div>
+    {%- endif %}
+    {%- endfor %}
+  </div>
+  <div class="wrap"><p class="site-copy">{{ site_name }}</p></div>
+</footer>
+</body>
+</html>

@@ -135,7 +135,7 @@ pub mod permissions {
         (
             "Structure",
             STRUCTURE_CHANGE,
-            "Change content types, sections and addresses",
+            "Change content types, sections, taxonomies, menus, listings, the page frame and addresses",
         ),
     ];
 }

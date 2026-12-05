@@ -11,6 +11,7 @@
 //! - `sso`: Settings › Single sign-on and People › Role mapping (T12, P12)
 //! - `media`: the media library, upload, one file, replace and the picker (M01–M04, M06)
 //! - `structure`: content types, fields, sections, addresses and redirects (S01–S06, S14)
+//! - `sitebuild`: taxonomies, menus, listings and the page frame (S07–S13)
 use crate::manifest::Routes;
 
 pub mod account;
@@ -19,6 +20,7 @@ pub mod editor;
 pub mod gate;
 pub mod install;
 pub mod media;
+pub mod sitebuild;
 pub mod sso;
 pub mod structure;
 
@@ -30,5 +32,6 @@ pub fn routes(r: Routes) -> Routes {
     let r = editor::routes(r);
     let r = sso::routes(r);
     let r = media::routes(r);
+    let r = sitebuild::routes(r);
     structure::routes(r)
 }

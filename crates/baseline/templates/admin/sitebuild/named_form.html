@@ -1,0 +1,29 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+<form method="post" action="{{ action }}" novalidate>
+{% call ui::header_open(title, icon) %}
+  {% call ui::btn("Cancel", href = cancel, variant = "outline") %}
+  {% call ui::btn(save_label, icon = "check") %}
+{% call ui::header_close() %}
+{%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
+<div class="sb-narrow">
+  {% call ui::fld_inp("label", "Name", value = label_value, error = self.err("label"), autocomplete = "off") %}
+  {% call ui::fld_area("description", "Description", value = description, help = "For people building the site. Visitors never see it.", error = self.err("description"), rows = 2) %}
+  {%- if is_new %}
+  {% call ui::fld_inp("machine_name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the name. It cannot change later.", error = self.err("machine_name"), mono = true, autocomplete = "off") %}
+  {%- else %}
+  <p class="help" style="margin:0">Machine name: <code class="sb-mono">{{ machine_name }}</code></p>
+  {%- endif %}
+  {%- if !delete_href.is_empty() %}
+  <section class="sb-danger" aria-labelledby="danger-h">
+    <h2 id="danger-h">Delete</h2>
+    <p class="help" style="margin:0">{{ delete_help }}</p>
+    {% call ui::sbtn(self.delete_label(), icon = "trash-2", href = delete_href, danger = true) %}
+  </section>
+  {%- endif %}
+</div>
+</form>
+{% endblock %}

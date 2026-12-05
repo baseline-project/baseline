@@ -12,7 +12,7 @@
 //! | C11 preview | `GET /admin/content/{id}/preview` |
 //!
 //! **The canvas.** The page is drawn by the site's own public template
-//! (`templates/content/page.html`) and section renderer (`content::render::render_section`),
+//! (`crate::theme`, `templates/theme/default/page.html`, with the page frame) and section renderer (`content::render::render_section`),
 //! from the working copy or the latest revision, into a same-origin `<iframe srcdoc>`. An
 //! iframe rather than a shadow root because "as visitors see it" is literal: the theme's
 //! `html`/`body` rules, its media queries (which follow the iframe's width, so C11's phone and
@@ -646,6 +646,8 @@ fn icons(sts: &HashMap<String, SectionType>) -> HashMap<&'static str, String> {
 #[derive(Deserialize)]
 struct ItemLite {
     site_id: Uuid,
+    #[serde(rename = "type")]
+    type_name: String,
     status: String,
     path: String,
     trashed: bool,
@@ -670,6 +672,7 @@ impl ItemLite {
 #[derive(Deserialize)]
 struct SiteLite {
     name: String,
+    origin: String,
 }
 
 #[derive(Deserialize)]
@@ -723,7 +726,7 @@ const LOAD_SQL: &str = concat!(
                 i.publish_at, r.id AS revision_id, r.number, r.title, r.field_values, r.sections,
                 (SELECT p.number FROM content_revision p WHERE p.id = i.published_revision_id) AS published
            FROM i, r) x) AS item,
-      (SELECT row_to_json(x) FROM (SELECT name FROM site ORDER BY created_at, id LIMIT 1) x) AS site,
+      (SELECT row_to_json(x) FROM (SELECT name, origin FROM site ORDER BY created_at, id LIMIT 1) x) AS site,
       (SELECT row_to_json(x) FROM (
          SELECT c.machine_name, c.label, c.description, c.icon, c.fields, c.default_sections, c.url_pattern,
                 ARRAY(SELECT s.machine_name FROM section_type s
@@ -833,45 +836,34 @@ fn content(l: &Loaded) -> Result<Shown, Problem> {
     })
 }
 
-#[derive(Template)]
-#[template(path = "content/page.html")]
-struct Canvas<'a> {
-    lang: &'a str,
-    site_name: &'a str,
-    title: &'a str,
-    description: &'a str,
-    path: &'a str,
-    body: &'a str,
-}
-
-fn canvas_html(
-    site_name: &str,
+/// The page as visitors would see it, drawn by the public theme with its page frame (menus,
+/// breadcrumbs, footer), so the canvas is literally the public page.
+async fn canvas_html(
+    conn: &mut PgConnection,
+    l: &Loaded,
     title: &str,
     values: &Map<String, Value>,
-    path: &str,
     body: &str,
 ) -> Result<String, Problem> {
     let summary = values.get("summary").and_then(Value::as_str).unwrap_or("");
-    let description = visible(summary)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    crate::timing::render(&Canvas {
-        lang: "en",
-        site_name,
-        title,
-        description: &description,
-        path,
-        body,
-    })
-    .map_err(|e| {
-        tracing::error!(error = %e, "editor: canvas template failed");
-        Problem::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "render",
-            "The page could not be drawn",
-        )
-    })
+    let description = crate::theme::description(&visible(summary), body, title);
+    let mut deps = std::collections::BTreeSet::new();
+    crate::theme::render_page(
+        conn,
+        &crate::theme::PageParts {
+            site_id: l.item.site_id,
+            site_name: &l.site.name,
+            origin: &l.site.origin,
+            lang: "en",
+            type_name: &l.item.type_name,
+            title,
+            description: &description,
+            path: &l.item.path,
+            body,
+        },
+        &mut deps,
+    )
+    .await
 }
 
 /// `<script type="application/json">` content: nothing in it can close the element.
@@ -957,7 +949,7 @@ pub async fn page(
     let mut c = s.db.acquire().await?;
     let (body, _, report) =
         check(&mut c, l.item.site_id, &title, &values, &sections, &l.sts).await?;
-    let canvas = canvas_html(&l.site.name, &title, &values, &l.item.path, &body)?;
+    let canvas = canvas_html(&mut c, &l, &title, &values, &body).await?;
 
     drop(c);
     let sugg: Vec<SuggestionOut> = l
@@ -1343,7 +1335,7 @@ pub async fn preview(
     let mut c = s.db.acquire().await?;
     let (body, _, _) = check(&mut c, l.item.site_id, &title, &values, &sections, &l.sts).await?;
     // Visitors see no editing wrappers' attributes either: they are plain divs.
-    let canvas = canvas_html(&l.site.name, &title, &values, &l.item.path, &body)?;
+    let canvas = canvas_html(&mut c, &l, &title, &values, &body).await?;
     render_page(&PreviewPage {
         title: if title.trim().is_empty() {
             "Untitled".into()

@@ -307,6 +307,7 @@ struct FieldPage {
     with_time: bool,
     options: String,
     ref_types: Vec<Choice>,
+    ref_vocabularies: Vec<Choice>,
     cardinality: Vec<Choice>,
     default: String,
     default_choices: Vec<Choice>,
@@ -330,6 +331,7 @@ struct Ctx {
     shell: Shell,
     def: Def,
     types: Vec<(String, String)>,
+    vocabularies: Vec<(String, String)>,
 }
 
 async fn context(
@@ -356,7 +358,13 @@ async fn context(
             .fetch_all(&mut *c),
     )
     .await?;
-    Ok(Ctx { shell, def, types })
+    let vocabularies = crate::taxonomy::choices(c).await?;
+    Ok(Ctx {
+        shell,
+        def,
+        types,
+        vocabularies,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -423,9 +431,23 @@ fn field_page(
         FieldKind::Reference {
             target: RefTarget::Content,
             content_types,
+            ..
         } => content_types,
         _ => &[],
     };
+    let chosen_vocabularies: &[String] = match &f.kind {
+        FieldKind::Reference {
+            target: RefTarget::Term,
+            vocabularies,
+            ..
+        } => vocabularies,
+        _ => &[],
+    };
+    let ref_vocabularies = ctx
+        .vocabularies
+        .iter()
+        .map(|(m, l)| Choice::new(m, l, &format!("voc-{m}"), chosen_vocabularies.contains(m)))
+        .collect();
     let ref_types = ctx
         .types
         .iter()
@@ -509,6 +531,7 @@ fn field_page(
         with_time,
         options: kinds::options_text(f),
         ref_types,
+        ref_vocabularies,
         cardinality,
         default,
         default_choices,

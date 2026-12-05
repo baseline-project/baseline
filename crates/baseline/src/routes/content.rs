@@ -85,7 +85,7 @@ pub fn routes(r: Routes) -> Routes {
     r.add(
         Route {
             path: "/",
-            templates: &["crates/baseline/templates/content/page.html"],
+            templates: &["crates/baseline/templates/theme/default/page.html"],
             ..Route::GET
         },
         get(render::serve),
@@ -94,7 +94,7 @@ pub fn routes(r: Routes) -> Routes {
         Route {
             path: "/{*path}",
             params: &[("path", "about")],
-            templates: &["crates/baseline/templates/content/page.html"],
+            templates: &["crates/baseline/templates/theme/default/page.html"],
             ..Route::GET
         },
         get(render::serve),
