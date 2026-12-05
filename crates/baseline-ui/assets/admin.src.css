@@ -1167,7 +1167,7 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
   display: flex; align-items: stretch; min-height: var(--control); border: var(--border);
   user-select: all; -webkit-user-select: all; cursor: text;
 }
-.pp-copy-val { flex: 1; min-width: 0; display: flex; align-items: center; padding: 10px 14px; font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.pp-copy-val { flex: 1; min-width: 0; display: flex; align-items: center; padding: 10px 14px; font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; word-break: break-all; }
 .pp-copy-btn {
   display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 0 16px; min-height: var(--target);
   background: transparent; border: 0; font: inherit; font-size: var(--text-sm); font-weight: 700; color: var(--color-black); cursor: pointer;
@@ -1177,11 +1177,11 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 
 /* P01 */
 .pp-listbar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
-.pp-chips .chips { display: flex; flex-wrap: nowrap; margin: 0; }
+.pp-chips .chips, .pp-chips .show-m { margin: 0; }
 .pp-filter-note { margin: 0 0 18px; }
 .pp-count { margin: 18px 0 0; }
-.pp-people tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; padding: 16px 0 16px 54px; }
-.pp-people .pp-person .pp-av { position: absolute; left: 0; top: 18px; }
+.pp-people tr, .pp-agents tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; padding: 16px 0 16px 54px; }
+.pp-people .pp-person .pp-av, .pp-agents .pp-person .pp-av { position: absolute; left: 0; top: 18px; }
 .pp-person-text { display: flex; flex-direction: column; min-width: 0; }
 .pp-person-text .row-title { overflow-wrap: anywhere; }
 .pp-people .pp-person, .pp-people .pp-roles, .pp-people .pp-signin { flex-basis: 100%; }
@@ -1295,7 +1295,8 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-wait { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--color-black); }
 .pp-wait-text { margin: 0; line-height: 1.45; }
 .pp-wait-text .pp-sub { margin-top: 2px; }
-.pp-agents .pp-a-role, .pp-agents .pp-a-alone, .pp-agents .pp-a-last { flex-basis: 100%; order: 1; }
+.pp-agents .pp-person, .pp-agents .pp-a-role, .pp-agents .pp-a-alone, .pp-agents .pp-a-last { flex-basis: 100%; }
+.pp-agents .pp-a-role, .pp-agents .pp-a-alone, .pp-agents .pp-a-last { order: 1; }
 .pp-agents .pp-a-access { order: 2; }
 .pp-agents .pp-a-when { order: 3; font-size: var(--text-sm); }
 
@@ -1395,7 +1396,8 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
   .pp-audit .pp-from::before { content: none; }
   .pp-listbar { flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 22px; }
   .pp-search { width: 21.25rem; }
-  .pp-people tr { padding: 0; }
+  .pp-people tr, .pp-agents tr { padding: 0; }
+  .pp-agents .pp-person .pp-av { position: static; }
   .pp-people td { height: 76px; }
   .pp-people .pp-person { display: table-cell; }
   .pp-people .pp-person .pp-av { position: static; }

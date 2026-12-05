@@ -8,7 +8,7 @@
   {%- if can_invite %}{% call ui::btn("Invite people", icon = "user-plus", href = "/admin/people/invite") %}{% endif %}
 {% call ui::header_close() %}
 <div class="pp-listbar">
-  <div class="pp-chips">{% call ui::chips(chips, label = "Show people", phone = false) %}</div>
+  <div class="pp-chips">{% call ui::chips(chips, label = "Show people") %}</div>
   <form class="pp-search" method="get" action="{{ crate::admin::people::list::BASE }}" role="search" aria-label="People">
     {%- if !status.is_empty() %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
     {%- if !role.is_empty() %}<input type="hidden" name="role" value="{{ role }}">{% endif %}

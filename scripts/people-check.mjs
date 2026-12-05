@@ -32,9 +32,10 @@ const force = (sel, states) => async (page, cdp) => {
   const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: sel });
   for (const nodeId of nodeIds) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: states });
 };
-const submit = (fill) => async (page) => {
+const submit = (fill, button) => async (page) => {
   await fill(page);
-  await Promise.all([page.waitForLoadState('networkidle'), page.waitForNavigation()]);
+  await Promise.all([page.waitForNavigation(), page.click(button)]);
+  await page.waitForLoadState('networkidle');
 };
 
 const SCREENS = [
@@ -47,8 +48,7 @@ const SCREENS = [
   ['P03-focus', `${P}/invite`, async (page, cdp) => { await page.focus('#emails'); await force('#emails, .pp-actions .btn:first-child', ['focus', 'focus-visible'])(page, cdp); }],
   ['P03-error', `${P}/invite`, submit(async (page) => {
     await page.fill('#emails', 'aisha.karim@portalder.gov, jon.pruitt');
-    await page.click('.pp-actions button[type=submit]');
-  })],
+  }, '.pp-actions button[type=submit]')],
   ['P04', `${P}/roles`],
   ['P05', `${P}/roles/01938a00-0000-7000-8000-00000000e001`],
   ['P05-new', `${P}/roles/new`],
@@ -60,9 +60,7 @@ const SCREENS = [
   ['P10-open', `${P}/waiting-for-approval?show=${ids.approval0}`, async (page) => { await page.click('.pp-req-open details.actions > summary'); }],
   ['P10-hover', `${P}/waiting-for-approval`, force('details.actions > summary, .chip:not([aria-current])', ['hover'])],
   ['P10-focus', `${P}/waiting-for-approval`, force('details.actions > summary, .pp-req-title a', ['focus', 'focus-visible'])],
-  ['P10-error', `${P}/waiting-for-approval?decline=${ids.approval0}`, submit(async (page) => {
-    await page.click('.pp-decline button[type=submit]');
-  })],
+  ['P10-error', `${P}/waiting-for-approval?decline=${ids.approval0}`, submit(async () => {}, '.pp-decline button[type=submit]')],
   ['P11', `${P}/audit-log`],
   ['P11-filtered', `${P}/audit-log?who=agents&days=7`],
   ['R07', '/admin/reports/agent-activity'],
@@ -75,13 +73,13 @@ const INTERACTIVE = 'a[href], button, input, select, textarea, summary, label';
 const STATES = process.env.NO_STATES ? [[]] : [[], ['hover'], ['focus', 'focus-visible']];
 fs.mkdirSync(out, { recursive: true });
 
-// Text that does not fit its box: an element that hides overflow and whose content is wider
+// Text that does not fit its box (the kit band's site name is shortened on purpose): an element that hides overflow and whose content is wider
 // or taller than it, or a text input whose value is wider than the input.
 const CLIPPED = () => {
   const bad = [];
   for (const el of document.querySelectorAll('body *')) {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('.sr-only, [hidden], .pp-default')) continue;
+    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('.sr-only, [hidden], .pp-default, .band-name')) continue;
     if (!el.childNodes.length || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
     const hides = ['hidden', 'clip'].includes(cs.overflowX) || ['hidden', 'clip'].includes(cs.overflowY) || cs.textOverflow === 'ellipsis';
     if (hides && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
