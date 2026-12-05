@@ -198,10 +198,17 @@ pub async fn update_me(
             ));
         }
     }
-    crate::timing::db(sqlx::query!(
-        "UPDATE person SET name = COALESCE($2, name), email = COALESCE($3, email), updated_at = now() WHERE id = $1",
+    let name = input
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    // Only write (and audit) a real change: saving an unchanged form costs one read.
+    let changed = crate::timing::db(sqlx::query!(
+        "UPDATE person SET name = COALESCE($2, name), email = COALESCE($3, email), updated_at = now()
+         WHERE id = $1 AND (name, email) IS DISTINCT FROM (COALESCE($2, name), COALESCE($3, email))",
         me.id,
-        input.name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        name,
         email
     )
     .execute(&state.db))
@@ -209,7 +216,11 @@ pub async fn update_me(
     .map_err(|e| match ApiError::from(e) {
         e if e.code == "already_exists" => ApiError::conflict("email_taken", "Someone else uses that email."),
         e => e,
-    })?;
+    })?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     super::audit::record(
         &state.db,
         me.id,
