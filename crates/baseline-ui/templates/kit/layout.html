@@ -1,0 +1,22 @@
+{#- The admin shell: band, main menu, crumbs and the page. The template struct needs
+    `shell: baseline_ui::Shell`. Blocks: title, main. -#}
+{%- import "kit/ui.html" as ui -%}
+<!doctype html>
+<html lang="en">
+<head>
+{% include "kit/head.html" %}
+<title>{% block title %}{% endblock %} · {{ shell.site_name }}</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<div{% block inert %}{% endblock %}>
+{% call ui::band(shell) %}
+{% call ui::menu(shell) %}
+<main id="main" class="page" tabindex="-1">
+{% call ui::crumbs(shell.crumbs) %}
+{% block main %}{% endblock %}
+</main>
+</div>
+{% block after %}{% endblock %}
+</body>
+</html>

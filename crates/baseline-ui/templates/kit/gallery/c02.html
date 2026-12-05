@@ -1,0 +1,17 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Filters{% endblock %}
+{% block main %}
+{% call ui::filter_sheet_open("c02-sheet", "#", title = "Filters", demo = true) %}
+  {% call ui::group_open("Saved view") %}{% call ui::sel("c02-view", "view", views, label = "Saved view") %}{% call ui::group_close() %}
+  {% call ui::group_open("Status") %}{% call ui::radio_rows("status", status_choices) %}{% call ui::group_close() %}
+  {% call ui::group_open("Type") %}{% call ui::sel("c02-type", "type", types, label = "Type") %}{% call ui::group_close() %}
+  {% call ui::group_open("Author") %}{% call ui::sel("c02-author", "author", authors, label = "Author") %}{% call ui::group_close() %}
+  {% call ui::group_open("Updated") %}{% call ui::sel("c02-updated", "updated", updated, label = "Updated") %}{% call ui::group_close() %}
+  {% call ui::group_open("Keep these filters") %}
+    {% call ui::check("c02-save", "Save as a view", "save", checked = true) %}
+    {% call ui::fld_inp("c02-name", "Name", value = "Draft services, last 30 days") %}
+    {% call ui::fld_sel("c02-role", "Share with role", roles, help = "Everyone in this role sees the view in their list.") %}
+  {% call ui::group_close() %}
+{% call ui::filter_sheet_close("Show 5 items", "#") %}
+{% endblock %}

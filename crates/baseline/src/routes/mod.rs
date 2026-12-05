@@ -3,11 +3,13 @@ use crate::manifest::{Route, Routes};
 use axum::{Router, middleware};
 
 pub mod health;
+pub mod kit;
 
 /// Every module's routes. Add yours here: `let r = my_module::routes(r);`.
 /// See `crate::manifest` and docs/performance.md.
 pub fn register(r: Routes) -> Routes {
-    health::routes(r)
+    let r = health::routes(r);
+    kit::routes(r)
 }
 
 /// The route manifest, as `baseline routes` prints it.

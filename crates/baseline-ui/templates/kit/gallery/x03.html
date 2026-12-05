@@ -1,0 +1,16 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Domains{% endblock %}
+{% block main %}
+{% call ui::header("Domains", "settings") %}
+{% call ui::chips(chips, label = "Site basics pages") %}
+<div class="box box-lg" style="max-width:40rem;display:flex;flex-direction:column;gap:16px;padding:28px">
+  <h2 class="h2" style="display:flex;align-items:center;gap:12px">{{ baseline_ui::icon_stroke("lock", 26, "2.2") }}You cannot change domains</h2>
+  <p style="margin:0;line-height:26px">Your role, Editor, can edit content but not the addresses that point to Port Alder. Only a site administrator can add or remove them.</p>
+  <p style="margin:0"><strong>Tom Whitlock</strong>, Site administrator, can give you access.</p>
+  <form method="post" action="#ask" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
+    {% call ui::btn("Ask Tom for access") %}
+    <p class="help" style="margin:0">Tom gets a message with this page and your role.</p>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Media{% endblock %}
+{% block main %}
+{% call ui::header("Media", "image") %}
+{% call ui::chips(chips, label = "Filter by kind") %}
+<div style="display:flex;flex-direction:column;gap:20px;align-items:flex-start;margin-top:20px">
+  <div class="empty-tile">{{ baseline_ui::icon("image", 36) }}</div>
+  <h2 class="h2">Photos, documents and files for your pages go here.</h2>
+  {% call ui::btn("Upload media", icon = "upload", href = "#upload") %}
+  <p class="help" style="margin:0">You can add JPG, PNG, PDF and MP4 files up to 25 MB.</p>
+</div>
+{% endblock %}

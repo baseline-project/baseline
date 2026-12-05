@@ -1,0 +1,15 @@
+{#- Screens with no menu (sign in, install, problem pages): black band with the product name. Blocks: title, main. -#}
+{%- import "kit/ui.html" as ui -%}
+<!doctype html>
+<html lang="en">
+<head>
+{% include "kit/head.html" %}
+<title>{% block title %}{% endblock %} · Baseline</title>
+</head>
+<body>
+{% call ui::bare_band("Baseline") %}
+<main id="main" class="page page-bare">
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>
