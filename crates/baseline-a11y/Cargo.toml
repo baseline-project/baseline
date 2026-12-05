@@ -1,0 +1,10 @@
+[package]
+name = "baseline-a11y"
+description = "Baseline's built-in accessibility checker for rendered HTML"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

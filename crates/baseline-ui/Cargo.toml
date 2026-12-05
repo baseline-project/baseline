@@ -1,0 +1,11 @@
+[package]
+name = "baseline-ui"
+description = "Baseline admin components: templates, styles, fonts and icons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+askama.workspace = true

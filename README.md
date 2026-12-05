@@ -1,0 +1,34 @@
+# Baseline
+
+Baseline is an open-source content management system, inspired by Drupal and written in Rust.
+
+- **Fast:** every page answers in under 50ms in the browser, in the site's own region.
+- **Single sign-on built in:** OpenID Connect sits alongside passkeys and passwords.
+- **Accessibility checking built in:** every save is checked against WCAG 2.2, in the editor, as you work.
+- **Inline editing:** edit the page as visitors see it, in sections.
+- **Agents are first-class:** every admin screen has a matching MCP tool, and agents work under roles and approvals, just like people.
+
+Status: early development. Not ready for production.
+
+## Develop
+
+Requirements: Rust 1.93, PostgreSQL 17.
+
+```sh
+export DATABASE_URL=postgres://baseline:baseline@127.0.0.1:5432/baseline
+cargo run -p baseline
+```
+
+Then open http://localhost:8090.
+
+## Layout
+
+| Crate | What |
+|---|---|
+| `crates/baseline` | The server: routes, database, migrations, page templates |
+| `crates/baseline-ui` | Admin components (Askama), styles from the design tokens, fonts and icons |
+| `crates/baseline-a11y` | The built-in accessibility checker for rendered HTML |
+
+## Licence
+
+GPL-2.0-or-later. See [LICENSE](LICENSE).
