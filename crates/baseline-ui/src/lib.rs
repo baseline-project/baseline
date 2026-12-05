@@ -152,6 +152,12 @@ pub fn status_label(kind: &str) -> String {
     }
 }
 
+/// String equality for templates, where macro arguments arrive behind extra references.
+#[doc(hidden)]
+pub fn is(a: &str, b: &str) -> bool {
+    a == b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,10 +167,4 @@ mod tests {
         assert_eq!(status_label("in-review"), "In review");
         assert_eq!(mark_class("scheduled"), "mark-diamond mark-blue");
     }
-}
-
-/// String equality for templates, where macro arguments arrive behind extra references.
-#[doc(hidden)]
-pub fn is(a: &str, b: &str) -> bool {
-    a == b
 }
