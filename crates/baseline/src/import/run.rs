@@ -1512,7 +1512,6 @@ impl Ctx<'_> {
         }
         let doc = self.page(cursor, &mm.href, &params).await?;
         let inc = included(&doc);
-        let mut not_here = 0;
         for r in doc
             .get("data")
             .and_then(Value::as_array)
@@ -1523,8 +1522,49 @@ impl Ctx<'_> {
             self.count().read += 1;
             let id = s(&r, "id");
             let Some(sf) = &mm.source_field else {
-                not_here += 1;
                 self.count().skipped += 1;
+                let a = attrs(&r);
+                let name = html::plain_text(&s(a, "name"), false);
+                // Where it lives (YouTube, Vimeo), from the address Drupal keeps for it.
+                let from = a
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(_, v)| v.as_str())
+                    .filter_map(|v| Url::parse(v).ok())
+                    .find_map(|u| {
+                        let h = u.host_str()?.trim_start_matches("www.").to_string();
+                        Some(match h.as_str() {
+                            "youtube.com" | "youtu.be" | "m.youtube.com" => "YouTube".to_string(),
+                            "vimeo.com" | "player.vimeo.com" => "Vimeo".to_string(),
+                            _ => h,
+                        })
+                    });
+                let what = match (name.is_empty(), from) {
+                    (false, Some(f)) => format!("“{name}” ({f})"),
+                    (false, None) => format!("“{name}”"),
+                    (true, Some(f)) => format!("A {f} video"),
+                    (true, None) => format!("A {} item", mm.label.to_lowercase()),
+                };
+                let mid = s(a, "drupal_internal__mid");
+                let url = if mid.is_empty() {
+                    String::new()
+                } else {
+                    self.client
+                        .base
+                        .join(&format!("media/{mid}"))
+                        .map(|u| u.to_string())
+                        .unwrap_or_default()
+                };
+                let message = format!(
+                    "{what} {}.",
+                    if self.dry {
+                        "will be left out"
+                    } else {
+                        "was left out"
+                    }
+                );
+                self.problem("unmappable", mm.label.clone(), message, url);
                 continue;
             };
             if self.maps.get("media", &id).is_some() {
@@ -1566,22 +1606,6 @@ impl Ctx<'_> {
                 }
                 None => self.count().skipped += 1,
             }
-        }
-        if not_here > 0 {
-            self.problem(
-                "unmappable",
-                mm.label.clone(),
-                format!(
-                    "{not_here} {} {}.",
-                    if not_here == 1 { "item" } else { "items" },
-                    if self.dry {
-                        "will not come across"
-                    } else {
-                        "did not come across"
-                    }
-                ),
-                "",
-            );
         }
         Ok(())
     }
@@ -2426,12 +2450,20 @@ impl Ctx<'_> {
             }
             (top, depth)
         };
-        let mut disabled = 0;
         let mut deep: BTreeMap<String, usize> = BTreeMap::new();
         let mut order: Vec<(&Value, Option<String>)> = Vec::new();
         for l in &all {
             if attrs(l).get("enabled").and_then(Value::as_bool) == Some(false) {
-                disabled += 1;
+                let title = html::plain_text(&s(attrs(l), "title"), false);
+                let message = format!(
+                    "“{title}” is turned off in Drupal, so it {}.",
+                    if self.dry {
+                        "will be left out"
+                    } else {
+                        "was left out"
+                    }
+                );
+                self.problem("unmappable", "Menu links", message, "");
                 continue;
             }
             let (top, depth) = top_of(l);
@@ -2545,22 +2577,6 @@ impl Ctx<'_> {
                     self.problem("error", format!("Menu link {label}"), plain_problem(&p), "")
                 }
             }
-        }
-        if disabled > 0 {
-            self.problem(
-                "warning",
-                "Menus",
-                format!(
-                    "{disabled} disabled menu {} {}.",
-                    if disabled == 1 { "link" } else { "links" },
-                    if self.dry {
-                        "will not come across"
-                    } else {
-                        "did not come across"
-                    }
-                ),
-                "",
-            );
         }
         for (menu, n) in deep {
             let label = self

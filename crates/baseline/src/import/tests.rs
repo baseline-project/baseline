@@ -813,7 +813,7 @@ async fn plan_then_import_then_import_again() {
     assert!(
         unmappable
             .iter()
-            .any(|p| p.kind == "media_type" && p.message.contains("will not come across")),
+            .any(|p| p.kind == "media_type" && p.message == "“Tour” (YouTube) will be left out."),
         "{unmappable:?}"
     );
     assert!(
@@ -824,6 +824,12 @@ async fn plan_then_import_then_import_again() {
     );
     assert!(
         probs.iter().any(|p| p.message.contains("maps.example.com")),
+        "{probs:?}"
+    );
+    assert!(
+        probs.iter().any(|p| p.severity == "unmappable"
+            && p.kind == "menu_off"
+            && p.message.starts_with("“Old” is turned off")),
         "{probs:?}"
     );
     assert_eq!(

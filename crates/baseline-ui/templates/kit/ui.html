@@ -386,7 +386,7 @@
     live = true announces it (role=status, or role=alert for failed/error). -#}
 {% macro alert(text, kind = "warning", action = "", href = "", live = false) %}
 <div class="alert"{% if live %}{% if baseline_ui::is(kind, "failed") || baseline_ui::is(kind, "error") %} role="alert"{% else %} role="status"{% endif %}{% endif %}>
-  <p class="alert-text"><span class="mark {{ baseline_ui::mark_class(kind) }}" aria-hidden="true"></span>{{ text }}</p>
+  <p class="alert-text"><span class="mark {{ baseline_ui::mark_class(kind) }}" aria-hidden="true"></span><span>{{ baseline_ui::text_breaks(text)|safe }}</span></p>
   {%- if !action.is_empty() %}<a href="{{ href }}">{{ action }}</a>{% endif %}
 </div>
 {% endmacro %}

@@ -80,7 +80,7 @@
         <div class="fld">
           <p class="lbl" id="redirect-label"><span class="lbl-text">Redirect address</span><span class="help">Give this to your provider when you register Baseline there.</span></p>
           <div class="copy-row" role="group" aria-labelledby="redirect-label">
-            <code class="copy-addr" id="redirect-url">{{ e.redirect_url }}</code>
+            <code class="copy-addr" id="redirect-url"><span>{{ baseline_ui::url_breaks(e.redirect_url)|safe }}</span></code>
             <button class="btn btn-s btn-outline" type="button" data-copy="redirect-url" aria-label="Copy the redirect address">{{ baseline_ui::icon_stroke("copy", 18, "2.4") }}<span class="btn-label" data-label="Copy"></span></button>
           </div>
           <span class="sr-only" aria-live="polite" id="redirect-url-live"></span>

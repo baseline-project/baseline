@@ -332,8 +332,11 @@ pub fn problem_kind(severity: &str, subject: &str, message: &str) -> &'static st
         _ if subject == "Field settings" => "field_settings",
         _ if subject == "People" => "people",
         _ if severity == "unmappable" && subject.contains(" field on ") => "field",
+        _ if subject == "Menu links" => "menu_off",
         _ if severity == "unmappable"
-            && (subject.ends_with(" media") || m.ends_with("come across.")) =>
+            && (subject.ends_with(" media")
+                || m.ends_with("come across.")
+                || m.ends_with("left out.") && !m.contains("paragraph")) =>
         {
             "media_type"
         }
@@ -468,6 +471,12 @@ pub fn next_step(kind: &str) -> NextStep {
             "Add the redirect by hand.",
             "Addresses",
             "/admin/structure/addresses",
+        ),
+        "menu_off" => n(
+            "Menu links turned off",
+            "Add them to the menu by hand if you still want them.",
+            "Menus",
+            "/admin/structure/menus",
         ),
         "menu" => n(
             "Menus",
