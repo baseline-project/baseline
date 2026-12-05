@@ -346,3 +346,79 @@ async fn bulk_trash_restore_and_delete(db: PgPool) {
             .unwrap();
     assert_eq!(left, 1);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn missing_permissions_show_x03(db: PgPool) {
+    let a = app(db).await;
+    let (_, loc, _) = a
+        .send("POST", "/admin/content/new/page", &[("v.title", "Permits")])
+        .await;
+    let id = loc
+        .trim_start_matches("/admin/content/")
+        .split('?')
+        .next()
+        .unwrap()
+        .to_string();
+    let as_ = |perms: &'static str, method: &'static str, uri: String, body: &'static str| {
+        let router = a.router.clone();
+        let editor = a.editor;
+        async move {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(crate::content::actor::PRINCIPAL_HEADER, editor.to_string())
+                .header(crate::content::actor::PERMISSIONS_HEADER, perms)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap();
+            let res = router.oneshot(req).await.unwrap();
+            let status = res.status();
+            let bytes = axum::body::to_bytes(res.into_body(), 1 << 22)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        }
+    };
+    // Without content.view: the list is an X03 page, not JSON.
+    let (s, html) = as_("people.view", "GET", "/admin/content".into(), "").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(
+        html.contains("You cannot see content") && html.contains("content.view"),
+        "{html}"
+    );
+    // A viewer sees the list without the New content button, and can't open the new form.
+    let (s, html) = as_("content.view", "GET", "/admin/content".into(), "").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!html.contains("href=\"/admin/content/new\""));
+    let (s, html) = as_("content.view", "GET", "/admin/content/new".into(), "").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(html.contains("You cannot change content"));
+    // An editor's form has no Publish; posting publish anyway is refused by the service.
+    let (s, html) = as_(
+        "content.view,content.edit",
+        "GET",
+        format!("/admin/content/{id}"),
+        "",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!html.contains("value=\"publish\""));
+    let (s, html) = as_(
+        "content.view,content.edit",
+        "POST",
+        format!("/admin/content/{id}"),
+        "v.title=Permits&op=publish",
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(html.contains("You cannot publish"), "{html}");
+    // Deleting for good needs content.delete.
+    let (s, _) = as_(
+        "content.view,content.edit,content.publish",
+        "POST",
+        format!("/admin/content/trash/{id}/delete"),
+        "",
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+}

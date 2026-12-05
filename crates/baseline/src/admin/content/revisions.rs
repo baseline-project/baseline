@@ -158,6 +158,7 @@ pub async fn page(
     Path(id): Path<Uuid>,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
     let q = pairs(q.as_deref().unwrap_or(""));
     let num = |k: &str| {
         q.iter()
@@ -165,7 +166,7 @@ pub async fn page(
             .and_then(|(_, v)| v.parse::<i32>().ok())
     };
     let (site, revs) = tokio::try_join!(async { super::site(&s.db).await }, async {
-        Ok::<_, super::AdminError>(items::revisions(&s.db, id).await?)
+        Ok::<_, super::AdminError>(items::revisions(&s.db, &me.actor, id).await?)
     },)?;
     let latest = revs.first().map_or(1, |r| r.number);
     let to = num("to")
@@ -183,7 +184,7 @@ pub async fn page(
     let diff = if single {
         Value::Null
     } else {
-        items::compare(&s.db, id, from, to).await?
+        items::compare(&s.db, &me.actor, id, from, to).await?
     };
     let mut ids: Vec<Uuid> = revs.iter().map(|r| r.author_id).collect();
     ids.sort();
@@ -301,7 +302,8 @@ pub async fn restore(
     me: Editor,
     Path((id, n)): Path<(Uuid, i32)>,
 ) -> AdminResult<Response> {
-    items::restore(&s.db, me.id, id, n).await?;
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    items::restore(&s.db, &me.actor, id, n).await?;
     Ok(see_other(&format!("/admin/content/{id}?done=restore")))
 }
 

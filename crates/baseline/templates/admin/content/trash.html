@@ -3,7 +3,6 @@
 {% block title %}{% if confirm.is_some() %}Delete for good?{% else %}Trash{% endif %}{% endblock %}
 {% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
 {% call ui::header("Trash", "trash-2") %}
 <p class="lead">Deleted items stay here for {{ days }} days. After that they are deleted for good.</p>
 {%- if !notice.is_empty() %}<div class="ed-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>{% endif %}
@@ -25,7 +24,7 @@
     <td class="hide-m">{{ r.deleted }}</td>
     <td class="hide-m">{{ r.left }}</td>
     <td class="cell-block hide-d tr-line">Deleted {{ r.deleted }} · {{ r.left_lower }}</td>
-    <td class="cell-act cell-block">{% call ui::actions(r.actions.as_slice(), row = r.title) %}</td>
+    <td class="cell-act cell-block">{% if !r.actions.is_empty() %}{% call ui::actions(r.actions.as_slice(), row = r.title) %}{% endif %}</td>
   </tr>
 {%- endfor %}
 {% call ui::table_close() %}

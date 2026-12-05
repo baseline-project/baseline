@@ -36,17 +36,16 @@ pub use checks::{forget as forget_checks, record as record_checks};
 
 use crate::AppState;
 use crate::auth::CurrentPrincipal;
-use crate::content::Problem;
-use crate::manifest::{Auth, Body, Kind, Route, Routes};
+use crate::content::{Actor, Problem};
+use crate::manifest::{Auth, Body, Route, Routes};
 use askama::Template;
 use axum::{
-    extract::{FromRequestParts, Path},
-    http::{StatusCode, header, request::Parts},
+    extract::FromRequestParts,
+    http::{StatusCode, request::Parts},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use baseline_ui::{Section, Shell};
-use std::sync::LazyLock;
 use uuid::Uuid;
 
 // --- Who is acting -------------------------------------------------------------------------
@@ -60,6 +59,27 @@ use uuid::Uuid;
 pub struct Editor {
     pub id: Uuid,
     pub name: String,
+    /// What the service layer checks permissions against.
+    pub actor: Actor,
+}
+
+impl Editor {
+    pub fn can(&self, permission: &str) -> bool {
+        self.actor.can(permission)
+    }
+
+    /// The screen's own permission, checked before any work so a refusal is a whole X03 page.
+    /// (The service layer checks again: that is the rule; this is the courtesy.)
+    pub fn need(&self, permission: &str) -> Result<(), AdminError> {
+        if self.can(permission) {
+            Ok(())
+        } else {
+            Err(AdminError::Forbidden {
+                user: self.name.clone(),
+                permission: permission.to_string(),
+            })
+        }
+    }
 }
 
 impl FromRequestParts<AppState> for Editor {
@@ -78,13 +98,15 @@ impl FromRequestParts<AppState> for Editor {
         if let Some(p) = found {
             return Ok(Editor {
                 id: p.id,
+                actor: Actor::from_principal(&p),
                 name: p.name,
             });
         }
-        if let Some(id) = dev_principal(parts) {
+        if let Some(actor) = dev_principal(parts) {
             return Ok(Editor {
-                id,
+                id: actor.id,
                 name: "Dev editor".into(),
+                actor,
             });
         }
         let next = parts
@@ -98,35 +120,26 @@ impl FromRequestParts<AppState> for Editor {
     }
 }
 
-/// Dev and test builds only: content's placeholder header, or the same as a cookie.
+/// Dev and test builds only: content's placeholder headers, or a `baseline_principal` cookie
+/// (every permission) for a browser.
 #[cfg(any(test, feature = "dev-principal"))]
-fn dev_principal(parts: &Parts) -> Option<Uuid> {
-    use crate::content::actor::PRINCIPAL_HEADER;
-    let header = parts
-        .headers
-        .get(PRINCIPAL_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let cookie = || {
+fn dev_principal(parts: &Parts) -> Option<Actor> {
+    use axum::http::header;
+    crate::content::actor::dev_actor(&parts.headers).or_else(|| {
         parts
             .headers
             .get_all(header::COOKIE)
             .iter()
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(';'))
-            .find_map(|c| {
-                c.trim()
-                    .strip_prefix("baseline_principal=")
-                    .map(str::to_owned)
-            })
-    };
-    header
-        .or_else(cookie)
-        .and_then(|v| Uuid::parse_str(v.trim()).ok())
+            .find_map(|c| c.trim().strip_prefix("baseline_principal="))
+            .and_then(|v| Uuid::parse_str(v.trim()).ok())
+            .map(Actor::system)
+    })
 }
 
 #[cfg(not(any(test, feature = "dev-principal")))]
-fn dev_principal(_parts: &Parts) -> Option<Uuid> {
+fn dev_principal(_parts: &Parts) -> Option<Actor> {
     None
 }
 
@@ -138,10 +151,29 @@ pub enum AdminError {
     Problem(Problem),
     /// Signed out: 303 here.
     SignIn(String),
+    /// Missing a permission: X03.
+    Forbidden {
+        user: String,
+        permission: String,
+    },
 }
 
 impl From<Problem> for AdminError {
     fn from(p: Problem) -> Self {
+        if p.status == StatusCode::FORBIDDEN {
+            // From the service layer: the permission is named in the detail.
+            let permission = p
+                .detail
+                .as_deref()
+                .and_then(|d| d.strip_prefix("This needs the "))
+                .and_then(|d| d.split(' ').next())
+                .unwrap_or("")
+                .to_string();
+            return AdminError::Forbidden {
+                user: String::new(),
+                permission,
+            };
+        }
         AdminError::Problem(p)
     }
 }
@@ -182,6 +214,7 @@ impl IntoResponse for AdminError {
         let p = match self {
             AdminError::Problem(p) => p,
             AdminError::SignIn(to) => return see_other(&to),
+            AdminError::Forbidden { user, permission } => return no_permission(&user, &permission),
         };
         let detail = p
             .detail
@@ -201,6 +234,53 @@ impl IntoResponse for AdminError {
 }
 
 pub type AdminResult<T = Response> = Result<T, AdminError>;
+
+/// X03 No permission: what you can't do, and who can give you access.
+#[derive(Template)]
+#[template(path = "admin/content/no_permission.html")]
+struct NoPermission {
+    shell: Shell,
+    what: &'static str,
+    permission: String,
+}
+
+fn no_permission(user: &str, permission: &str) -> Response {
+    use crate::auth::permissions as perm;
+    let what = match permission {
+        perm::CONTENT_VIEW => "see content",
+        perm::CONTENT_EDIT => "change content",
+        perm::CONTENT_REVIEW => "send content back from review",
+        perm::CONTENT_PUBLISH => "publish, schedule or archive content",
+        perm::CONTENT_DELETE => "delete content for good",
+        _ => "do this",
+    };
+    let site = SITE_NAME.read().map(|s| s.clone()).unwrap_or_default();
+    let mut shell = Shell::new(
+        if site.0.is_empty() {
+            "Baseline"
+        } else {
+            site.0.as_str()
+        },
+        if user.is_empty() { "You" } else { user },
+    )
+    .at(Section::Content, "All content");
+    if !site.1.is_empty() {
+        shell = shell.site(&site.1, &site.2);
+    }
+    let page = NoPermission {
+        shell,
+        what,
+        permission: permission.to_string(),
+    };
+    match crate::timing::render(&page) {
+        Ok(html) => (StatusCode::FORBIDDEN, Html(html)).into_response(),
+        Err(_) => crate::content::actor::forbidden(permission).into_response(),
+    }
+}
+
+/// The site's name and address, kept from the last `site()` read for pages drawn without one.
+static SITE_NAME: std::sync::RwLock<(String, String, String)> =
+    std::sync::RwLock::new((String::new(), String::new(), String::new()));
 
 /// An HTML page from a template, timed as `tpl`.
 pub fn render_page<T: Template>(t: &T) -> AdminResult {
@@ -245,6 +325,11 @@ pub async fn site(db: &sqlx::PgPool) -> AdminResult<Site> {
         .map_or(origin.as_str(), |(_, h)| h)
         .trim_end_matches('/')
         .to_string();
+    if SITE_NAME.read().is_ok_and(|r| r.0 != name)
+        && let Ok(mut w) = SITE_NAME.write()
+    {
+        *w = (name.clone(), host.clone(), origin.clone());
+    }
     Ok(Site { name, host, origin })
 }
 
@@ -262,41 +347,6 @@ pub fn icon_or(name: &str, fallback: &str) -> String {
     } else {
         fallback.to_string()
     }
-}
-
-// --- The stylesheet ------------------------------------------------------------------------
-
-/// Styles for these screens that the kit doesn't have yet. Served with a content hash.
-const CSS: &str = include_str!("content.css");
-
-static CSS_NAME: LazyLock<String> = LazyLock::new(|| {
-    let h = CSS.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    format!("content.{:012x}.css", h >> 16)
-});
-
-/// The stylesheet's address, for templates.
-pub fn css_href() -> String {
-    format!("/admin/content/assets/{}", *CSS_NAME)
-}
-
-async fn css(Path(file): Path<String>) -> Response {
-    let cache = if file == *CSS_NAME {
-        baseline_ui::assets::CACHE_CONTROL
-    } else if file == "content.css" {
-        "no-cache"
-    } else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    (
-        [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, cache),
-        ],
-        CSS,
-    )
-        .into_response()
 }
 
 // --- Routes --------------------------------------------------------------------------------
@@ -468,14 +518,5 @@ pub fn routes(r: Routes) -> Routes {
     .add(
         write("/admin/reports/accessibility/run", &[]),
         post(checks::run),
-    )
-    .add(
-        Route {
-            path: "/admin/content/assets/{file}",
-            params: &[("file", "content.css")],
-            kind: Kind::Asset,
-            ..Route::GET
-        },
-        get(css),
     )
 }

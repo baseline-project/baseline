@@ -3,9 +3,8 @@
 {% block title %}{% if let Some(c) = confirm %}{{ c.title }}{% else %}Content{% endif %}{% endblock %}
 {% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
 {% call ui::header_open("Content", "file-text") %}
-  {% call ui::btn("New content", href = "/admin/content/new", extra = "cl-new") %}
+  {%- if can_edit %}{% call ui::btn("New content", href = "/admin/content/new", extra = "cl-new") %}{% endif %}
 {% call ui::header_close() %}
 {%- if let Some(n) = notice %}
 <div class="cl-notice">{% call ui::alert(n.text, kind = n.kind, action = n.link_label, href = n.link, live = true) %}</div>
@@ -39,17 +38,21 @@
   {%- endif %}
 </div>
 {%- else %}
-<form class="bulk" method="get" action="/admin/content">
+<form class="bulk{% if !can_edit && !can_publish %} bulk-off{% endif %}" method="get" action="/admin/content">
   {%- for (k, v) in keep %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
   <div class="bulk-bar on-black" role="group" aria-labelledby="bulk-label">
     <span class="sr-only" id="bulk-label">Selected items</span>
     <span class="bulk-slot" aria-hidden="true"></span>
     <div class="bulk-ops">
+      {%- if can_publish %}
       <button class="bulk-op" type="submit" name="confirm" value="publish">{{ baseline_ui::icon_stroke("globe", 18, "2.2") }}<span>Publish</span></button>
       <button class="bulk-op" type="submit" name="confirm" value="archive">{{ baseline_ui::icon_stroke("archive", 18, "2.2") }}<span>Archive</span></button>
+      {%- endif %}
+      {%- if can_edit %}
       <button class="bulk-op" type="submit" name="confirm" value="assign">{{ baseline_ui::icon_stroke("user-plus", 18, "2.2") }}<span>Assign</span></button>
       <span class="bulk-sep" aria-hidden="true"></span>
       <button class="bulk-op" type="submit" name="confirm" value="trash">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span>Delete</span></button>
+      {%- endif %}
     </div>
     <button class="bulk-clear" type="reset">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}<span>Clear</span><span class="sr-only"> selection</span></button>
   </div>

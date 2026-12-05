@@ -372,11 +372,11 @@ async fn get_content_type(
 
 async fn create_content_type(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Json(t): Json<ContentType>,
 ) -> ApiResult {
     let mut tx = s.db.begin().await?;
-    let (t, purge) = types::save_content_type(&mut tx, a, t, false).await?;
+    let (t, purge) = types::save_content_type(&mut tx, a.id, t, false).await?;
     tx.commit().await?;
     purge.send();
     Ok(created(t))
@@ -384,7 +384,7 @@ async fn create_content_type(
 
 async fn put_content_type(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Path(name): Path<String>,
     Json(t): Json<ContentType>,
 ) -> ApiResult {
@@ -394,7 +394,7 @@ async fn put_content_type(
         ));
     }
     let mut tx = s.db.begin().await?;
-    let (t, purge) = types::save_content_type(&mut tx, a, t, true).await?;
+    let (t, purge) = types::save_content_type(&mut tx, a.id, t, true).await?;
     tx.commit().await?;
     purge.send();
     Ok(Json(t).into_response())
@@ -424,11 +424,11 @@ async fn get_section_type(
 
 async fn create_section_type(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Json(t): Json<SectionType>,
 ) -> ApiResult {
     let mut tx = s.db.begin().await?;
-    let (t, purge) = types::save_section_type(&mut tx, a, t, false).await?;
+    let (t, purge) = types::save_section_type(&mut tx, a.id, t, false).await?;
     tx.commit().await?;
     purge.send();
     Ok(created(t))
@@ -436,7 +436,7 @@ async fn create_section_type(
 
 async fn put_section_type(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Path(name): Path<String>,
     Json(t): Json<SectionType>,
 ) -> ApiResult {
@@ -446,7 +446,7 @@ async fn put_section_type(
         ));
     }
     let mut tx = s.db.begin().await?;
-    let (t, purge) = types::save_section_type(&mut tx, a, t, true).await?;
+    let (t, purge) = types::save_section_type(&mut tx, a.id, t, true).await?;
     tx.commit().await?;
     purge.send();
     Ok(Json(t).into_response())
@@ -456,57 +456,57 @@ async fn put_section_type(
 
 async fn list_content(
     State(s): State<AppState>,
-    _a: Actor,
+    a: Actor,
     Query(q): Query<items::ListQuery>,
 ) -> ApiResult {
-    Ok(Json(items::list(&s.db, &q).await?).into_response())
+    Ok(Json(items::list(&s.db, &a, &q).await?).into_response())
 }
 
-async fn content_counts(State(s): State<AppState>, _a: Actor) -> ApiResult {
-    Ok(Json(items::counts(&s.db).await?).into_response())
+async fn content_counts(State(s): State<AppState>, a: Actor) -> ApiResult {
+    Ok(Json(items::counts(&s.db, &a).await?).into_response())
 }
 
 async fn create_content(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Json(input): Json<items::CreateInput>,
 ) -> ApiResult {
-    Ok(created(items::create(&s.db, a, input).await?))
+    Ok(created(items::create(&s.db, &a, input).await?))
 }
 
-async fn get_content(State(s): State<AppState>, _a: Actor, Path(id): Path<Uuid>) -> ApiResult {
+async fn get_content(State(s): State<AppState>, a: Actor, Path(id): Path<Uuid>) -> ApiResult {
     let mut c = s.db.acquire().await?;
-    Ok(Json(items::view(&mut c, id).await?).into_response())
+    Ok(Json(items::get(&mut c, &a, id).await?).into_response())
 }
 
 async fn save_draft(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Path(id): Path<Uuid>,
     Json(input): Json<items::SaveInput>,
 ) -> ApiResult {
-    Ok(Json(items::save_draft(&s.db, a, id, input).await?).into_response())
+    Ok(Json(items::save_draft(&s.db, &a, id, input).await?).into_response())
 }
 
-async fn list_revisions(State(s): State<AppState>, _a: Actor, Path(id): Path<Uuid>) -> ApiResult {
-    Ok(Json(json!({"items": items::revisions(&s.db, id).await?})).into_response())
+async fn list_revisions(State(s): State<AppState>, a: Actor, Path(id): Path<Uuid>) -> ApiResult {
+    Ok(Json(json!({"items": items::revisions(&s.db, &a, id).await?})).into_response())
 }
 
 async fn get_revision(
     State(s): State<AppState>,
-    _a: Actor,
+    a: Actor,
     Path((id, n)): Path<(Uuid, i32)>,
 ) -> ApiResult {
     let mut c = s.db.acquire().await?;
-    Ok(Json(items::revision_by_number(&mut c, id, n).await?).into_response())
+    Ok(Json(items::revision(&mut c, &a, id, n).await?).into_response())
 }
 
 async fn restore_revision(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Path((id, n)): Path<(Uuid, i32)>,
 ) -> ApiResult {
-    Ok(Json(items::restore(&s.db, a, id, n).await?).into_response())
+    Ok(Json(items::restore(&s.db, &a, id, n).await?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -517,20 +517,20 @@ struct CompareQuery {
 
 async fn compare(
     State(s): State<AppState>,
-    _a: Actor,
+    a: Actor,
     Path(id): Path<Uuid>,
     Query(q): Query<CompareQuery>,
 ) -> ApiResult {
-    Ok(Json(items::compare(&s.db, id, q.from, q.to).await?).into_response())
+    Ok(Json(items::compare(&s.db, &a, id, q.from, q.to).await?).into_response())
 }
 
 async fn transition(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Path(id): Path<Uuid>,
     Json(input): Json<items::TransitionInput>,
 ) -> ApiResult {
-    let (v, purge) = items::transition(&s.db, a, id, input).await?;
+    let (v, purge) = items::transition(&s.db, &a, id, input).await?;
     purge.send();
     Ok(Json(v).into_response())
 }
@@ -542,38 +542,34 @@ struct PathInput {
 
 async fn set_path(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Path(id): Path<Uuid>,
     Json(input): Json<PathInput>,
 ) -> ApiResult {
-    let (v, purge) = items::set_path(&s.db, a, id, &input.path).await?;
+    let (v, purge) = items::set_path(&s.db, &a, id, &input.path).await?;
     purge.send();
     Ok(Json(v).into_response())
 }
 
-async fn trash(State(s): State<AppState>, Actor(a): Actor, Path(id): Path<Uuid>) -> ApiResult {
-    let (v, purge) = items::trash(&s.db, a, id).await?;
+async fn trash(State(s): State<AppState>, a: Actor, Path(id): Path<Uuid>) -> ApiResult {
+    let (v, purge) = items::trash(&s.db, &a, id).await?;
     purge.send();
     Ok(Json(v).into_response())
 }
 
-async fn untrash(State(s): State<AppState>, Actor(a): Actor, Path(id): Path<Uuid>) -> ApiResult {
-    let (v, purge) = items::untrash(&s.db, a, id).await?;
+async fn untrash(State(s): State<AppState>, a: Actor, Path(id): Path<Uuid>) -> ApiResult {
+    let (v, purge) = items::untrash(&s.db, &a, id).await?;
     purge.send();
     Ok(Json(v).into_response())
 }
 
-async fn delete_content(
-    State(s): State<AppState>,
-    Actor(a): Actor,
-    Path(id): Path<Uuid>,
-) -> ApiResult {
-    items::delete_for_good(&s.db, a, id).await?.send();
+async fn delete_content(State(s): State<AppState>, a: Actor, Path(id): Path<Uuid>) -> ApiResult {
+    items::delete_for_good(&s.db, &a, id).await?.send();
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn trash_list(State(s): State<AppState>, _a: Actor) -> ApiResult {
-    Ok(Json(json!({"items": items::trash_list(&s.db).await?})).into_response())
+async fn trash_list(State(s): State<AppState>, a: Actor) -> ApiResult {
+    Ok(Json(json!({"items": items::trash_list(&s.db, &a).await?})).into_response())
 }
 
 // --- Suggestions --------------------------------------------------------------------------
@@ -585,68 +581,60 @@ struct SuggestionQuery {
 
 async fn list_suggestions(
     State(s): State<AppState>,
-    _a: Actor,
+    a: Actor,
     Path(id): Path<Uuid>,
     Query(q): Query<SuggestionQuery>,
 ) -> ApiResult {
-    let items = suggestions::list(&s.db, id, q.status.as_deref()).await?;
+    let items = suggestions::list(&s.db, &a, id, q.status.as_deref()).await?;
     Ok(Json(json!({"items": items})).into_response())
 }
 
 async fn create_suggestion(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Path(id): Path<Uuid>,
     Json(input): Json<suggestions::SuggestInput>,
 ) -> ApiResult {
-    Ok(created(suggestions::create(&s.db, a, id, input).await?))
+    Ok(created(suggestions::create(&s.db, &a, id, input).await?))
 }
 
-async fn accept_suggestion(
-    State(s): State<AppState>,
-    Actor(a): Actor,
-    Path(id): Path<Uuid>,
-) -> ApiResult {
-    let (sug, item) = suggestions::accept(&s.db, a, id).await?;
+async fn accept_suggestion(State(s): State<AppState>, a: Actor, Path(id): Path<Uuid>) -> ApiResult {
+    let (sug, item) = suggestions::accept(&s.db, &a, id).await?;
     Ok(Json(json!({"suggestion": sug, "item": item})).into_response())
 }
 
 async fn dismiss_suggestion(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Path(id): Path<Uuid>,
     Json(input): Json<suggestions::DismissInput>,
 ) -> ApiResult {
-    Ok(Json(suggestions::dismiss(&s.db, a, id, input).await?).into_response())
+    Ok(Json(suggestions::dismiss(&s.db, &a, id, input).await?).into_response())
 }
 
 // --- Redirects ----------------------------------------------------------------------------
 
 async fn list_redirects(
     State(s): State<AppState>,
-    _a: Actor,
+    a: Actor,
     Query(q): Query<redirects::ListQuery>,
 ) -> ApiResult {
-    Ok(Json(redirects::list(&s.db, &q).await?).into_response())
+    Ok(Json(redirects::list(&s.db, &a, &q).await?).into_response())
 }
 
 async fn create_redirect(
     State(s): State<AppState>,
-    Actor(a): Actor,
+    a: Actor,
     Json(input): Json<redirects::CreateInput>,
 ) -> ApiResult {
-    Ok(created(redirects::create(&s.db, a, input).await?))
+    Ok(created(redirects::create(&s.db, &a, input).await?))
 }
 
-async fn delete_redirect(
-    State(s): State<AppState>,
-    Actor(a): Actor,
-    Path(id): Path<Uuid>,
-) -> ApiResult {
-    redirects::delete(&s.db, a, id).await?;
+async fn delete_redirect(State(s): State<AppState>, a: Actor, Path(id): Path<Uuid>) -> ApiResult {
+    redirects::delete(&s.db, &a, id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn redirect_conflicts(State(s): State<AppState>, _a: Actor) -> ApiResult {
-    Ok(Json(json!({"items": redirects::conflicts(&s.db).await?})).into_response())
+async fn redirect_conflicts(State(s): State<AppState>, a: Actor) -> ApiResult {
+    Ok(Json(json!({"items": redirects::conflicts(&s.db, &a).await?})).into_response())
 }

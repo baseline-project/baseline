@@ -3,7 +3,6 @@
 {%- import "admin/content/fields.html" as fx -%}
 {% block title %}New {{ label }}{% endblock %}
 {% block main %}
-<link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
 {% call ui::header(heading, "file-plus") %}
 <form class="ed-new" method="post" action="{{ action }}">
   {% call fx::field(title) %}

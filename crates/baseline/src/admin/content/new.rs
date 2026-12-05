@@ -48,6 +48,7 @@ fn crumbs(shell: Shell, last: Option<&str>) -> Shell {
 }
 
 pub async fn choose(State(s): State<AppState>, me: Editor) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
     let site = site(&s.db).await?;
     let mut c = s.db.acquire().await?;
     let all = types::content_types(&mut c).await?;
@@ -136,6 +137,7 @@ pub async fn form(
     me: Editor,
     Path(type_name): Path<String>,
 ) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
     let (_, p) = draw(&s, &me, &type_name, None).await?;
     render_page(&p)
 }
@@ -146,6 +148,7 @@ pub async fn create(
     Path(type_name): Path<String>,
     body: String,
 ) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_EDIT)?;
     let posted = Posted::parse(&body);
     let mut c = s.db.acquire().await?;
     let ct = types::content_type(&mut c, &type_name)
@@ -155,7 +158,7 @@ pub async fn create(
     let values = read_values(&posted, "v.", &ct.fields);
     match items::create(
         &s.db,
-        me.id,
+        &me.actor,
         CreateInput {
             type_name: ct.machine_name.clone(),
             values,
