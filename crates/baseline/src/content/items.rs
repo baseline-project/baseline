@@ -400,8 +400,10 @@ async fn save_revision(
     };
     let ct = load_type(conn, &item.type_name).await?;
     let sts = types::section_types(conn).await?;
-    let checked =
-        validate::check_revision(&ct, &sts, rev.values, rev.sections, validate::Mode::Draft)?;
+    let (mut values, mut sections) = (rev.values, rev.sections);
+    let base = revision_by_id(conn, rev.restored_from.unwrap_or(item.latest_revision_id)).await?;
+    validate::drop_orphans(&ct, &sts, &mut values, &mut sections, &base.values, &base.sections);
+    let checked = validate::check_revision(&ct, &sts, values, sections, validate::Mode::Draft)?;
     let number = item.revision_count + 1;
     let rev_id = Uuid::now_v7();
     crate::timing::db(sqlx::query("INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id,

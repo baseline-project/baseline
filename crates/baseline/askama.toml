@@ -1,0 +1,3 @@
+# Askama looks here for templates: this crate's own, then the admin kit's (`kit/...`).
+[general]
+dirs = ["templates", "../baseline-ui/templates"]

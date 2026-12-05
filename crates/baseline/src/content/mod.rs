@@ -7,6 +7,7 @@
 //! - `schema`: field kinds and the shape of content and section type definitions
 //! - `validate`, `html`: checking values (formatted text is a strict HTML subset)
 //! - `types`: storing content and section types
+//! - `fields`: one field at a time, and what deleting or re-kinding one would lose (S02–S04)
 //! - `items`: items, revisions, workflow transitions, addresses, trash, lists and counts
 //! - `workflow`: the fixed v1 workflow
 //! - `suggestions`: agent suggestions on a section (C08)
@@ -22,6 +23,7 @@ pub mod actor;
 pub mod audit;
 pub mod diff;
 pub mod error;
+pub mod fields;
 pub mod html;
 pub mod items;
 pub mod path;
