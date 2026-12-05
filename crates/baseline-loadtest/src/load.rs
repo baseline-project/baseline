@@ -37,6 +37,8 @@ pub struct Options {
     pub duration: Duration,
     pub budget_ms: f64,
     pub cookie: Option<String>,
+    /// For `auth: agent` routes (`/mcp`): an agent token, sent as `Authorization: Bearer`.
+    pub agent_token: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,6 +82,7 @@ const KNOWN: &[&str] = &[
     "budget-ms",
     "route",
     "cookie",
+    "agent-token",
     "json",
     "format",
 ];
@@ -97,6 +100,7 @@ pub async fn main(argv: impl Iterator<Item = String>) -> anyhow::Result<i32> {
         duration: Duration::from_secs_f64(args.get("duration", 3.0)?),
         budget_ms: args.get("budget-ms", 15.0)?,
         cookie: args.str_or_env("cookie", "BASELINE_SESSION_COOKIE"),
+        agent_token: args.str_or_env("agent-token", "BASELINE_AGENT_TOKEN"),
     };
     let format = args.str("format").unwrap_or("table");
 
@@ -189,15 +193,15 @@ fn request(
     authority: &str,
     route: &RouteSpec,
     body: &Bytes,
-    cookie: Option<&str>,
+    credential: Option<&(&'static str, String)>,
 ) -> anyhow::Result<hyper::Request<Full<Bytes>>> {
     let mut b = hyper::Request::builder()
         .method(route.method.as_str())
         .uri(&route.sample_path)
         .header("host", authority)
         .header("accept", "*/*");
-    if let Some(c) = cookie {
-        b = b.header("cookie", c);
+    if let Some((name, value)) = credential {
+        b = b.header(*name, value);
     }
     if let Some(spec) = &route.body {
         b = b.header("content-type", &spec.content_type);
@@ -212,7 +216,7 @@ fn us(ms: Option<f64>) -> u32 {
 async fn worker(
     authority: String,
     route: RouteSpec,
-    cookie: Option<String>,
+    credential: Option<(&'static str, String)>,
     measure_from: Instant,
     end: Instant,
 ) -> WorkerOut {
@@ -240,7 +244,7 @@ async fn worker(
                 }
             }
         }
-        let req = match request(&authority, &route, &body, cookie.as_deref()) {
+        let req = match request(&authority, &route, &body, credential.as_ref()) {
             Ok(r) => r,
             Err(e) => {
                 fail(&mut out, format!("{e:#}"));
@@ -309,14 +313,32 @@ pub async fn drive(authority: &str, route: &RouteSpec, opts: &Options) -> RouteR
         result.reason = Some("load_test: false in the manifest".into());
         return result;
     }
-    if route.auth != "public" && opts.cookie.is_none() {
-        result.status = "fail";
-        result.reason = Some(format!(
-            "needs a {} session: pass --cookie or set BASELINE_SESSION_COOKIE",
-            route.auth
-        ));
-        return result;
-    }
+    let credential = match route.auth.as_str() {
+        "public" => None,
+        "agent" => match &opts.agent_token {
+            Some(t) => Some(("authorization", format!("Bearer {t}"))),
+            None => {
+                result.status = "fail";
+                result.reason = Some(
+                    "needs an agent token: pass --agent-token or set BASELINE_AGENT_TOKEN \
+                     (`baseline agent-token`)"
+                        .into(),
+                );
+                return result;
+            }
+        },
+        _ => match &opts.cookie {
+            Some(c) => Some(("cookie", c.clone())),
+            None => {
+                result.status = "fail";
+                result.reason = Some(format!(
+                    "needs a {} session: pass --cookie or set BASELINE_SESSION_COOKIE",
+                    route.auth
+                ));
+                return result;
+            }
+        },
+    };
     let measure_from = Instant::now() + opts.warmup;
     let end = measure_from + opts.duration;
     let tasks: Vec<_> = (0..opts.concurrency)
@@ -324,11 +346,7 @@ pub async fn drive(authority: &str, route: &RouteSpec, opts: &Options) -> RouteR
             tokio::spawn(worker(
                 authority.to_owned(),
                 route.clone(),
-                if route.auth == "public" {
-                    None
-                } else {
-                    opts.cookie.clone()
-                },
+                credential.clone(),
                 measure_from,
                 end,
             ))

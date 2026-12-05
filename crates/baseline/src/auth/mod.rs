@@ -76,6 +76,8 @@ pub mod permissions {
     pub const AGENTS_CONNECT: &str = "agents.connect";
     /// Site settings, including roles and single sign-on.
     pub const SETTINGS_CHANGE: &str = "settings.change";
+    /// See agent requests and activity, and decide on requests (P10, R07).
+    pub const AGENTS_REVIEW: &str = "agents.review";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -84,6 +86,18 @@ pub mod permissions {
         ("People", PEOPLE_MANAGE, "Change roles and departments"),
         ("Settings", AGENTS_CONNECT, "Connect agents"),
         ("Settings", SETTINGS_CHANGE, "Change site settings"),
+        ("Settings", AGENTS_REVIEW, "Review what agents ask to do"),
+        // Content (crate::mcp::ops_content). Content routes don't check these for people yet.
+        ("Content", "content.view", "See content"),
+        ("Content", "content.edit", "Write drafts and suggestions"),
+        ("Content", "content.publish", "Publish and change addresses"),
+        ("Content", "content.delete", "Trash and delete content"),
+        ("Content", "redirects.manage", "Add and remove redirects"),
+        (
+            "Structure",
+            "structure.change",
+            "Change content and section types",
+        ),
     ];
 }
 

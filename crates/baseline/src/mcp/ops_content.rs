@@ -1,0 +1,474 @@
+//! Content operations (`routes::content`), for the registry. See `crate::mcp::registry`.
+use super::registry::{Class, Effect, Op, array, integer, obj, object, one_of, string, uuid};
+use crate::manifest::Method;
+use serde_json::{Map, Value, json};
+
+pub const VIEW: &str = "content.view";
+pub const EDIT: &str = "content.edit";
+pub const PUBLISH: &str = "content.publish";
+pub const DELETE: &str = "content.delete";
+pub const STRUCTURE: &str = "structure.change";
+pub const REDIRECTS: &str = "redirects.manage";
+
+const STATUSES: &[&str] = &["draft", "in_review", "scheduled", "published", "archived"];
+const ACTIONS: &[&str] = &[
+    "submit",
+    "return",
+    "schedule",
+    "unschedule",
+    "publish",
+    "unpublish",
+    "archive",
+    "unarchive",
+];
+
+fn item_id() -> Value {
+    uuid("The content item's id")
+}
+
+fn sections() -> Value {
+    array(
+        "Sections in order. Keep each existing section's id; leave id out for a new one.",
+        json!({"type": "object", "properties": {
+            "id": uuid("The section's id, from the latest revision"),
+            "type": string("Section type machine name"),
+            "values": object("Field values, by field name"),
+        }, "required": ["type"]}),
+    )
+}
+
+fn type_definition(kind: &str) -> Value {
+    obj(
+        json!({
+            "machine_name": string(&format!("The {kind} type's machine name, e.g. `news`")),
+            "label": string("Shown to editors"),
+            "description": string("One line for editors"),
+            "icon": string("A Lucide icon name, e.g. `file-text`"),
+            "fields": array("Field definitions", json!({"type": "object"})),
+        }),
+        &["machine_name", "label", "fields"],
+    )
+}
+
+/// `submit` and `return` move work between people; the rest change what visitors see.
+fn classify_transition(args: &Map<String, Value>) -> Class {
+    match args.get("action").and_then(Value::as_str) {
+        Some("submit" | "return") => Class {
+            effect: Effect::Draft,
+            verb: "change",
+            permission: Some(EDIT),
+        },
+        Some(a @ ("unpublish" | "archive" | "unarchive" | "schedule" | "unschedule")) => Class {
+            effect: Effect::Publish,
+            verb: match a {
+                "unpublish" => "unpublish",
+                "archive" => "archive",
+                "unarchive" => "unarchive",
+                "schedule" => "schedule",
+                _ => "unschedule",
+            },
+            permission: Some(PUBLISH),
+        },
+        _ => Class {
+            effect: Effect::Publish,
+            verb: "publish",
+            permission: Some(PUBLISH),
+        },
+    }
+}
+
+const VIEW_GET: Op = Op {
+    permission: Some(VIEW),
+    ..Op::GET
+};
+
+pub const OPS: &[Op] = &[
+    // --- Content types and section types (Structure) -------------------------------------
+    Op {
+        name: "content.types.list",
+        title: "List content types",
+        description: "Every content type with its label, icon and how many items use it.",
+        path: "/api/v1/content-types",
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.types.get",
+        title: "Get a content type",
+        description: "One content type: its fields, default sections and allowed section types. Read this before creating or saving items of the type.",
+        path: "/api/v1/content-types/{name}",
+        input: || {
+            obj(
+                json!({"name": string("Machine name, e.g. `page`")}),
+                &["name"],
+            )
+        },
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.types.create",
+        title: "Create a content type",
+        description: "Adds a content type.",
+        path: "/api/v1/content-types",
+        permission: Some(STRUCTURE),
+        input: || type_definition("content"),
+        ..Op::write(Effect::Admin, "create")
+    },
+    Op {
+        name: "content.types.replace",
+        title: "Change a content type",
+        description: "Replaces a content type's definition. `name` and `machine_name` must match.",
+        method: Method::Put,
+        path: "/api/v1/content-types/{name}",
+        permission: Some(STRUCTURE),
+        input: || {
+            let mut s = type_definition("content");
+            s["properties"]["name"] = string("The machine name being changed");
+            s["required"] = json!(["name", "machine_name", "label", "fields"]);
+            s
+        },
+        ..Op::write(Effect::Admin, "change")
+    },
+    Op {
+        name: "content.section_types.list",
+        title: "List section types",
+        description: "Every section type (Drupal's Paragraphs) with its fields.",
+        path: "/api/v1/section-types",
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.section_types.get",
+        title: "Get a section type",
+        description: "One section type and its fields.",
+        path: "/api/v1/section-types/{name}",
+        input: || {
+            obj(
+                json!({"name": string("Machine name, e.g. `text`")}),
+                &["name"],
+            )
+        },
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.section_types.create",
+        title: "Create a section type",
+        description: "Adds a section type.",
+        path: "/api/v1/section-types",
+        permission: Some(STRUCTURE),
+        input: || type_definition("section"),
+        ..Op::write(Effect::Admin, "create")
+    },
+    Op {
+        name: "content.section_types.replace",
+        title: "Change a section type",
+        description: "Replaces a section type's definition. `name` and `machine_name` must match.",
+        method: Method::Put,
+        path: "/api/v1/section-types/{name}",
+        permission: Some(STRUCTURE),
+        input: || {
+            let mut s = type_definition("section");
+            s["properties"]["name"] = string("The machine name being changed");
+            s["required"] = json!(["name", "machine_name", "label", "fields"]);
+            s
+        },
+        ..Op::write(Effect::Admin, "change")
+    },
+    // --- Items ------------------------------------------------------------------------------
+    Op {
+        name: "content.list",
+        title: "List content",
+        description: "Content items, most recently changed first, 50 at a time. Filter by status, type or author; pass `next_cursor` back as `cursor` for the next page.",
+        path: "/api/v1/content",
+        input: || {
+            obj(
+                json!({
+                    "status": one_of("Only items in this status", STATUSES),
+                    "type": string("Only this content type (machine name)"),
+                    "author": uuid("Only items created by this person or agent"),
+                    "cursor": string("From the previous page's next_cursor"),
+                    "limit": integer("1 to 200; default 50"),
+                }),
+                &[],
+            )
+        },
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.counts",
+        title: "Count content",
+        description: "How many items are in each status, plus all and the trash.",
+        path: "/api/v1/content/counts",
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.get",
+        title: "Get a content item",
+        description: "One item with its latest revision in full (values and sections), what visitors see, and the workflow actions allowed now.",
+        path: "/api/v1/content/{id}",
+        input: || obj(json!({"id": item_id()}), &["id"]),
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.create",
+        title: "Create a content item",
+        description: "Creates a draft item (revision 1). Visitors see nothing until it is published.",
+        path: "/api/v1/content",
+        permission: Some(EDIT),
+        input: || {
+            obj(
+                json!({
+                    "type": string("Content type machine name"),
+                    "values": object("Field values, by field name; `title` is usually required"),
+                    "sections": sections(),
+                    "path": string("The address, e.g. `/news/holiday-hours`; leave out for the type's pattern"),
+                    "message": string("A revision note"),
+                }),
+                &["type", "values"],
+            )
+        },
+        ..Op::write(Effect::Draft, "create")
+    },
+    Op {
+        name: "content.draft.save",
+        title: "Save a draft",
+        description: "Saves a new revision of an item. Visitors keep seeing the published revision until it is published. Send every section you want to keep. Agents that may only suggest get a suggestion per changed section instead.",
+        method: Method::Put,
+        path: "/api/v1/content/{id}/draft",
+        permission: Some(EDIT),
+        input: || {
+            obj(
+                json!({
+                    "id": item_id(),
+                    "values": object("Field values, by field name"),
+                    "sections": sections(),
+                    "message": string("A revision note: what changed and why"),
+                    "base_revision_id": uuid("The revision you started from; the save is refused if someone saved since"),
+                }),
+                &["id", "values"],
+            )
+        },
+        ..Op::write(Effect::Draft, "change")
+    },
+    Op {
+        name: "content.revisions.list",
+        title: "List revisions",
+        description: "An item's revisions, newest first, with who made each and which is published.",
+        path: "/api/v1/content/{id}/revisions",
+        input: || obj(json!({"id": item_id()}), &["id"]),
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.revisions.get",
+        title: "Get a revision",
+        description: "One revision of an item, by number.",
+        path: "/api/v1/content/{id}/revisions/{n}",
+        input: || {
+            obj(
+                json!({"id": item_id(), "n": string("Revision number")}),
+                &["id", "n"],
+            )
+        },
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.revisions.restore",
+        title: "Restore a revision",
+        description: "Copies an old revision as the newest draft revision.",
+        path: "/api/v1/content/{id}/revisions/{n}/restore",
+        permission: Some(EDIT),
+        input: || {
+            obj(
+                json!({"id": item_id(), "n": string("Revision number")}),
+                &["id", "n"],
+            )
+        },
+        ..Op::write(Effect::Draft, "change")
+    },
+    Op {
+        name: "content.compare",
+        title: "Compare revisions",
+        description: "A structured diff of two revisions, per field and section, with word-level changes in text.",
+        path: "/api/v1/content/{id}/compare",
+        input: || {
+            obj(
+                json!({"id": item_id(), "from": integer("Older revision number"), "to": integer("Newer revision number")}),
+                &["id", "from", "to"],
+            )
+        },
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.transition",
+        title: "Move through the workflow",
+        description: "Submit for review, return, schedule (with publish_at), publish, unpublish, archive or unarchive. `content.get` lists the actions allowed now.",
+        path: "/api/v1/content/{id}/transitions",
+        permission: Some(PUBLISH),
+        classify: Some(classify_transition),
+        input: || {
+            obj(
+                json!({
+                    "id": item_id(),
+                    "action": one_of("The workflow action", ACTIONS),
+                    "publish_at": string("For schedule: when it goes live, RFC 3339"),
+                    "message": string("A note for the audit log"),
+                }),
+                &["id", "action"],
+            )
+        },
+        ..Op::write(Effect::Publish, "publish")
+    },
+    Op {
+        name: "content.path.set",
+        title: "Change an address",
+        description: "Changes an item's address. The old address redirects to the new one.",
+        method: Method::Put,
+        path: "/api/v1/content/{id}/path",
+        permission: Some(PUBLISH),
+        input: || {
+            obj(
+                json!({"id": item_id(), "path": string("The new address, e.g. `/services/permits`")}),
+                &["id", "path"],
+            )
+        },
+        ..Op::write(Effect::Publish, "change")
+    },
+    Op {
+        name: "content.trash",
+        title: "Move to the trash",
+        description: "Takes an item off the site and puts it in the trash, where it can be restored.",
+        path: "/api/v1/content/{id}/trash",
+        permission: Some(DELETE),
+        input: || obj(json!({"id": item_id()}), &["id"]),
+        ..Op::write(Effect::Delete, "delete")
+    },
+    Op {
+        name: "content.untrash",
+        title: "Restore from the trash",
+        description: "Brings an item back from the trash as it was.",
+        path: "/api/v1/content/{id}/untrash",
+        permission: Some(DELETE),
+        input: || obj(json!({"id": item_id()}), &["id"]),
+        ..Op::write(Effect::Publish, "restore")
+    },
+    Op {
+        name: "content.delete",
+        title: "Delete for good",
+        description: "Deletes an item that is in the trash, with all its revisions. Cannot be undone.",
+        method: Method::Delete,
+        path: "/api/v1/content/{id}",
+        permission: Some(DELETE),
+        input: || obj(json!({"id": item_id()}), &["id"]),
+        ..Op::write(Effect::Delete, "delete")
+    },
+    Op {
+        name: "content.trash.list",
+        title: "List the trash",
+        description: "Items in the trash, most recently trashed first.",
+        path: "/api/v1/trash",
+        ..VIEW_GET
+    },
+    // --- Suggestions (C08) ------------------------------------------------------------------
+    Op {
+        name: "content.suggestions.list",
+        title: "List suggestions",
+        description: "Suggestions on an item, newest first.",
+        path: "/api/v1/content/{id}/suggestions",
+        input: || {
+            obj(
+                json!({"id": item_id(), "status": one_of("Only this status", &["pending", "accepted", "dismissed"])}),
+                &["id"],
+            )
+        },
+        ..VIEW_GET
+    },
+    Op {
+        name: "content.suggestions.create",
+        title: "Suggest a change",
+        description: "Proposes new values for one section of the latest revision. A person accepts or dismisses it; it shows as a tracked change in the editor.",
+        path: "/api/v1/content/{id}/suggestions",
+        permission: Some(EDIT),
+        input: || {
+            obj(
+                json!({
+                    "id": item_id(),
+                    "section_id": uuid("The section, from the latest revision"),
+                    "values": object("The section's complete new values"),
+                    "note": string("Why, in a sentence"),
+                }),
+                &["id", "section_id", "values"],
+            )
+        },
+        ..Op::write(Effect::Suggest, "suggest")
+    },
+    Op {
+        name: "content.suggestions.accept",
+        title: "Accept a suggestion",
+        description: "Saves a new revision with the suggested values. The suggester is credited.",
+        path: "/api/v1/suggestions/{id}/accept",
+        permission: Some(EDIT),
+        input: || obj(json!({"id": uuid("The suggestion's id")}), &["id"]),
+        ..Op::write(Effect::Draft, "change")
+    },
+    Op {
+        name: "content.suggestions.dismiss",
+        title: "Dismiss a suggestion",
+        description: "Turns a suggestion down, with a reason.",
+        path: "/api/v1/suggestions/{id}/dismiss",
+        permission: Some(EDIT),
+        input: || {
+            obj(
+                json!({"id": uuid("The suggestion's id"), "reason": string("Why")}),
+                &["id", "reason"],
+            )
+        },
+        ..Op::write(Effect::Draft, "change")
+    },
+    // --- Redirects (S14) --------------------------------------------------------------------
+    Op {
+        name: "redirects.list",
+        title: "List redirects",
+        description: "Redirects, newest first. Pass the last id as `after` for the next page.",
+        path: "/api/v1/redirects",
+        input: || {
+            obj(
+                json!({"after": uuid("Show redirects older than this one"), "limit": integer("1 to 200")}),
+                &[],
+            )
+        },
+        ..VIEW_GET
+    },
+    Op {
+        name: "redirects.conflicts",
+        title: "Find clashing addresses",
+        description: "Addresses where a redirect and a page clash, or redirects chain.",
+        path: "/api/v1/redirects/conflicts",
+        ..VIEW_GET
+    },
+    Op {
+        name: "redirects.create",
+        title: "Add a redirect",
+        description: "Sends visitors from an old address to a page on this site or a full https:// address.",
+        path: "/api/v1/redirects",
+        permission: Some(REDIRECTS),
+        input: || {
+            obj(
+                json!({
+                    "from_path": string("The old address"),
+                    "to_path": string("Where to send visitors"),
+                    "status_code": integer("301 (default) or 302"),
+                }),
+                &["from_path", "to_path"],
+            )
+        },
+        ..Op::write(Effect::Publish, "create")
+    },
+    Op {
+        name: "redirects.delete",
+        title: "Remove a redirect",
+        description: "Removes a redirect.",
+        method: Method::Delete,
+        path: "/api/v1/redirects/{id}",
+        permission: Some(REDIRECTS),
+        input: || obj(json!({"id": uuid("The redirect's id")}), &["id"]),
+        ..Op::write(Effect::Delete, "delete")
+    },
+];

@@ -40,14 +40,16 @@ pub enum Method {
     Delete,
 }
 
-/// Who may load the route. Anything but `Public` needs a session cookie in
-/// the load test and the browser checks.
+/// Who may load the route. `Editor` and `Admin` need a session cookie in the
+/// load test and the browser checks; `Agent` needs an agent token
+/// (`BASELINE_AGENT_TOKEN`, from `baseline agent-token`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Auth {
     Public,
     Editor,
     Admin,
+    Agent,
 }
 
 /// What the route returns. `Html` routes are scanned by axe and Lighthouse.
