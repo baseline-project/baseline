@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 
 // Where to find a package: $<NAME>_MODULE, then tools/node_modules (CI),
 // then a maintainer's shared local install.
-const LOCAL_NODE_MODULES = '/Users/matthewcrist/Dev/WFA/civic-match-wt-owner/node_modules';
+const LOCAL_NODE_MODULES = '/Users/matthewcrist/Dev/WFA/civic-match/node_modules';
 
 export function requirePackage(name) {
   const envName = name.replace(/[^a-z0-9]/gi, '_').toUpperCase() + '_MODULE';

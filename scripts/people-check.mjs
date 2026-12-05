@@ -14,8 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
-const PW = process.env.PLAYWRIGHT || '/Users/matthewcrist/Dev/WFA/civic-match-wt-owner/node_modules/playwright';
-const AXE = process.env.AXE || '/Users/matthewcrist/Dev/WFA/civic-match-wt-owner/node_modules/axe-core/axe.min.js';
+const PW = process.env.PLAYWRIGHT || '/Users/matthewcrist/Dev/WFA/civic-match/node_modules/playwright';
+const AXE = process.env.AXE || '/Users/matthewcrist/Dev/WFA/civic-match/node_modules/axe-core/axe.min.js';
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const { chromium } = require(PW);
 const axeSrc = fs.readFileSync(AXE, 'utf8');
