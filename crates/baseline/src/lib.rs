@@ -27,6 +27,7 @@
 //! 0500–0539 site building: `taxonomy`, `menus`, `listings`, `theme` (the public theme and the
 //! page frame) and their screens in `admin::sitebuild` (S07–S13).
 //! 0540–0579 home, search, notifications, settings and reports (`checks` and friends).
+//! 0620–0639 import from Drupal (`import`, `admin::import`).
 
 pub mod admin;
 pub mod agents;
@@ -35,6 +36,7 @@ pub mod checks;
 pub mod config;
 pub mod content;
 pub mod db;
+pub mod import;
 pub mod jobs;
 pub mod listings;
 pub mod manifest;
@@ -65,13 +67,16 @@ pub async fn app(config: Config) -> anyhow::Result<Router> {
     theme::forget_stale_pages(&db).await?;
     content::spawn_scheduler(db.clone());
     admin::editor::spawn_sweeper(db.clone());
+    let auth = auth::AuthState::from_env(&config)?;
     jobs::spawn_worker(
         db.clone(),
-        checks::handlers(media::handlers(jobs::Handlers::new()), &config),
+        import::handlers(
+            checks::handlers(media::handlers(jobs::Handlers::new()), &config),
+            auth.config.secret_key,
+        ),
         jobs::WorkerConfig::default(),
     );
     checks::spawn(db.clone());
-    let auth = auth::AuthState::from_env(&config)?;
     let state = AppState {
         db,
         config: std::sync::Arc::new(config),

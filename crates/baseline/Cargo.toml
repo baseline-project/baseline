@@ -41,6 +41,7 @@ jiff = "1.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "avif"] }
 hmac = "0.12"
 lopdf = { version = "0.48.0", default-features = false }
+ego-tree = "0.11"
 
 [features]
 # TODO(auth): trusts the x-baseline-principal header. Development only; see content::actor.

@@ -15,6 +15,7 @@
 //! - `settings`: Settings (T01, T03–T08, T11; T12 is `sso`)
 //! - `reports`: Site status, activity, broken links, not found, PDFs, pages with issues
 //!   (R01–R03, R05, R08, R09; R04 is `content`)
+//! - `import`: Content › Import, import from Drupal (G07's third choice starts it too)
 //! - `sitebuild`: taxonomies, menus, listings and the page frame (S07–S13)
 use crate::manifest::Routes;
 
@@ -24,6 +25,7 @@ pub mod content;
 pub mod editor;
 pub mod gate;
 pub mod home;
+pub mod import;
 pub mod install;
 pub mod media;
 pub mod people;
@@ -38,6 +40,7 @@ pub fn routes(r: Routes) -> Routes {
     let r = account::routes(r);
     let r = install::routes(r);
     let r = content::routes(r);
+    let r = import::routes(r);
     let r = editor::routes(r);
     let r = sso::routes(r);
     let r = media::routes(r);

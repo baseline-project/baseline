@@ -1,0 +1,189 @@
+//! JSON API for the Drupal import. Every call needs `settings.change`.
+//!
+//! | Method and path | What |
+//! |---|---|
+//! | `GET /api/v1/import` | the source (no secret), the newest run and the newest finished plan |
+//! | `POST /api/v1/import/source` | `{url, username?, password?, token?}`: set the source and start a plan |
+//! | `POST /api/v1/import/plan` | make the plan again |
+//! | `POST /api/v1/import/run` | import (or import again: changed things are updated) |
+//! | `POST /api/v1/import/cancel` | stop the running plan or import after its current page |
+//! | `GET /api/v1/import/runs/{id}/problems?page=` | what could not be brought across, 50 a page |
+
+use super::{PERMISSION, SourceInput};
+use crate::AppState;
+use crate::auth::permissions::SETTINGS_CHANGE;
+use crate::content::{Actor, Problem};
+use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
+use crate::mcp::registry::{Effect, Op, integer, obj, string, uuid};
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+type ApiResult = Result<Response, Problem>;
+
+const API: Route = Route {
+    auth: Auth::Editor,
+    kind: Kind::Json,
+    ..Route::GET
+};
+
+/// A write: sent once by the route check, never by the load test (it would start an import).
+const fn write(path: &'static str, data: &'static str, expect: u16) -> Route {
+    Route {
+        method: Method::Post,
+        path,
+        body: Some(Body {
+            content_type: "application/json",
+            data,
+        }),
+        load_test: false,
+        expect_status: expect,
+        ..API
+    }
+}
+
+pub fn routes(r: Routes) -> Routes {
+    r.add(
+        Route {
+            path: "/api/v1/import",
+            ..API
+        },
+        get(status),
+    )
+    .add(write("/api/v1/import/source", "{}", 422), post(source))
+    .add(write("/api/v1/import/plan", "{}", 409), post(plan))
+    .add(write("/api/v1/import/run", "{}", 409), post(run))
+    .add(write("/api/v1/import/cancel", "{}", 200), post(cancel))
+    .add(
+        Route {
+            path: "/api/v1/import/runs/{id}/problems",
+            params: &[("id", "01938a00-0000-7000-8000-0000000000ff")],
+            ..API
+        },
+        get(problems),
+    )
+}
+
+async fn status(State(s): State<AppState>, actor: Actor) -> ApiResult {
+    Ok(Json(super::status(&s.db, &actor).await?).into_response())
+}
+
+async fn source(
+    State(s): State<AppState>,
+    actor: Actor,
+    Json(input): Json<SourceInput>,
+) -> ApiResult {
+    let secrets = s.auth.secrets().ok();
+    let (source, run) = super::save_source(&s.db, &actor, secrets, input).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"source": source, "run": run})),
+    )
+        .into_response())
+}
+
+async fn plan(State(s): State<AppState>, actor: Actor) -> ApiResult {
+    let run = super::start(&s.db, &actor, "plan").await?;
+    Ok((StatusCode::ACCEPTED, Json(run)).into_response())
+}
+
+async fn run(State(s): State<AppState>, actor: Actor) -> ApiResult {
+    let run = super::start(&s.db, &actor, "import").await?;
+    Ok((StatusCode::ACCEPTED, Json(run)).into_response())
+}
+
+async fn cancel(State(s): State<AppState>, actor: Actor) -> ApiResult {
+    let stopped = super::cancel(&s.db, &actor).await?;
+    Ok(Json(json!({"cancelled": stopped})).into_response())
+}
+
+#[derive(Deserialize)]
+struct PageQ {
+    #[serde(default)]
+    page: Option<i64>,
+}
+
+async fn problems(
+    State(s): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Query(q): Query<PageQ>,
+) -> ApiResult {
+    let page = q.page.unwrap_or(1).max(1);
+    let (items, total) = super::problems(&s.db, &actor, id, page, 50).await?;
+    Ok(Json(json!({"items": items, "total": total, "page": page})).into_response())
+}
+
+/// Operations for agents (`crate::mcp::registry`).
+pub const OPS: &[Op] = &[
+    Op {
+        name: "import.status",
+        title: "See the Drupal import",
+        description: "The Drupal site being imported from, the newest plan or import (status, progress, counts, the mapping) and the newest finished plan.",
+        path: "/api/v1/import",
+        permission: Some(PERMISSION),
+        ..Op::GET
+    },
+    Op {
+        name: "import.source",
+        title: "Set the Drupal site to import from",
+        description: "Saves the Drupal site's address (its core JSON:API module must be on) and starts a read-only plan. Optionally a Drupal account (username and password) or an OAuth token, so field settings and email addresses can be read; they are stored encrypted.",
+        path: "/api/v1/import/source",
+        permission: Some(SETTINGS_CHANGE),
+        input: || {
+            obj(
+                json!({
+                    "url": string("The Drupal site's address, e.g. https://old.portalder.gov"),
+                    "username": string("A Drupal account to read as (optional)"),
+                    "password": string("Its password"),
+                    "token": string("Or an OAuth access token"),
+                }),
+                &["url"],
+            )
+        },
+        ..Op::write(Effect::Admin, "change")
+    },
+    Op {
+        name: "import.plan",
+        title: "Plan the Drupal import",
+        description: "Reads the Drupal site again and works out what would be made and what cannot be brought across. Writes nothing but the plan.",
+        path: "/api/v1/import/plan",
+        permission: Some(SETTINGS_CHANGE),
+        ..Op::write(Effect::Admin, "change")
+    },
+    Op {
+        name: "import.run",
+        title: "Import from Drupal",
+        description: "Starts the import in the background: types, people, terms, media, pages, menus and redirects. Running it again updates what changed in Drupal and makes no copies.",
+        path: "/api/v1/import/run",
+        permission: Some(SETTINGS_CHANGE),
+        ..Op::write(Effect::Admin, "create")
+    },
+    Op {
+        name: "import.cancel",
+        title: "Stop the Drupal import",
+        description: "Stops the running plan or import after the page it is on. What was written stays.",
+        path: "/api/v1/import/cancel",
+        permission: Some(SETTINGS_CHANGE),
+        ..Op::write(Effect::Admin, "change")
+    },
+    Op {
+        name: "import.problems",
+        title: "List import problems",
+        description: "What a plan or import could not bring across, or changed on the way, in plain words, 50 a page.",
+        path: "/api/v1/import/runs/{id}/problems",
+        permission: Some(PERMISSION),
+        input: || {
+            obj(
+                json!({"id": uuid("The run"), "page": integer("Page, from 1")}),
+                &["id"],
+            )
+        },
+        ..Op::GET
+    },
+];
