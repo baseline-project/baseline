@@ -1,0 +1,118 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+<form method="post" action="{{ action }}" id="form-builder" novalidate>
+<input type="hidden" name="open" value="{{ open }}">
+{% call ui::header_open(title, "network") %}
+  {% call ui::btn("Cancel", href = cancel, variant = "outline") %}
+  {%- if is_new %}{% call ui::btn("Create form", icon = "check", name = "then", value = "save") %}{% else %}{% call ui::btn("Save form", icon = "check", name = "then", value = "save") %}{% endif %}
+{% call ui::header_close() %}
+{%- if saved %}<div class="fm-note">{% call ui::alert("Saved. Pages showing this form are up to date.", kind = "saved", live = true) %}</div>{% endif %}
+{%- if draft && !errors.any() %}<div class="fm-note">{% call ui::alert("Not saved yet. Press Save form to keep your changes.", kind = "warning", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors) %}
+<div class="fm-cols">
+<section class="fm-main" aria-labelledby="questions-h">
+  <h2 class="fm-h2" id="questions-h" tabindex="-1">Questions <small>{{ questions.len() }}</small></h2>
+  {%- if questions.is_empty() %}
+  <p class="fm-empty">No questions yet. Choose a type below and add the first.</p>
+  {%- else %}
+  <ul class="fm-qs" aria-label="Questions">
+    {%- for q in questions %}
+    <li class="fm-q{% if q.open %} fm-open{% endif %}{% if q.has_error %} fm-q-err{% endif %}" id="q-{{ q.id }}">
+      <input type="hidden" name="qid" value="{{ q.id }}">
+      <div class="fm-q-head">
+        <span class="fm-q-text"><span class="fm-q-label">{{ q.label }}</span><span class="fm-q-sub">{% if q.has_error %}<span class="mark mark-triangle mark-red" aria-hidden="true"></span>Needs fixing · {% endif %}{{ q.summary }}</span></span>
+        {%- if q.open %}
+        <button class="fm-linkbtn" type="submit" name="edit" value="" formnovalidate>Done<span class="sr-only"> with {{ q.label }}</span></button>
+        {%- else %}
+        <button class="fm-linkbtn" type="submit" name="edit" value="{{ q.id }}" formnovalidate>Edit<span class="sr-only"> {{ q.label }}</span></button>
+        {%- endif %}
+      </div>
+      {%- if q.open %}
+      <div class="fm-q-body">
+        <input type="hidden" name="q.{{ q.id }}.kind" value="{{ q.kind }}">
+        {% call ui::fld_area("q-" ~ q.id ~ "-label", "Question", value = q.label, error = self.err("q-" ~ q.id ~ "-label"), rows = 1, fit = true) %}
+        {% call ui::fld_area("q-" ~ q.id ~ "-help", "Help text", value = q.help, help = "Shown under the question.", error = self.err("q-" ~ q.id ~ "-help"), rows = 1, fit = true) %}
+        {%- if q.kind == "single" || q.kind == "multiple" %}
+        {% call ui::fld_area("q-" ~ q.id ~ "-options", "Choices", value = q.options, help = "One per line, in order.", error = self.err("q-" ~ q.id ~ "-options"), rows = 4) %}
+        {%- endif %}
+        {%- if q.kind == "file" %}
+        <div class="fld fm-mb">
+          <label class="lbl" for="q-{{ q.id }}-max_mb"><span class="lbl-text">Largest file</span><span class="help" id="q-{{ q.id }}-max_mb-help">In MB, 1 to 25. Photos, PDFs and Office files are accepted.</span></label>
+          <span class="fm-mb-row"><input class="inp" id="q-{{ q.id }}-max_mb" name="q.{{ q.id }}.max_mb" type="number" min="1" max="25" inputmode="numeric" value="{{ q.max_mb }}" aria-describedby="q-{{ q.id }}-max_mb-help{% if !self.err("q-" ~ q.id ~ "-max_mb").is_empty() %} q-{{ q.id }}-max_mb-error{% endif %}"{% if !self.err("q-" ~ q.id ~ "-max_mb").is_empty() %} aria-invalid="true"{% endif %}><span aria-hidden="true">MB</span></span>
+          {%- if !self.err("q-" ~ q.id ~ "-max_mb").is_empty() %}<p class="fld-error" id="q-{{ q.id }}-max_mb-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("q-" ~ q.id ~ "-max_mb") }}</p>{% endif %}
+        </div>
+        {%- endif %}
+        <label class="switch-row fm-switch" for="q-{{ q.id }}-required"><input class="switch" type="checkbox" role="switch" id="q-{{ q.id }}-required" name="q.{{ q.id }}.required"{% if q.required %} checked{% endif %} aria-describedby="q-{{ q.id }}-required-help"><span class="switch-text"><span class="lbl-text">Required</span><span class="help" id="q-{{ q.id }}-required-help">People must answer before they can send.</span></span></label>
+        <div class="fld">
+          <label class="lbl" for="q-{{ q.id }}-rule"><span class="lbl-text">Show this question</span><span class="help" id="q-{{ q.id }}-rule-help">A rule looks at an answer above this question. Without script, the question shows with a line saying when to answer it.</span></label>
+          <select class="sel" id="q-{{ q.id }}-rule" name="q.{{ q.id }}.rule" aria-describedby="q-{{ q.id }}-rule-help{% if !self.err("q-" ~ q.id ~ "-rule").is_empty() %} q-{{ q.id }}-rule-error{% endif %}"{% if !self.err("q-" ~ q.id ~ "-rule").is_empty() %} aria-invalid="true"{% endif %}>
+            {%- for o in q.rules %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+          </select>
+          {%- if !self.err("q-" ~ q.id ~ "-rule").is_empty() %}<p class="fld-error" id="q-{{ q.id }}-rule-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("q-" ~ q.id ~ "-rule") }}</p>{% endif %}
+        </div>
+        {%- if q.eq_possible %}
+        <div class="fld">
+          <label class="lbl" for="q-{{ q.id }}-eq"><span class="lbl-text">The answer below</span><span class="help" id="q-{{ q.id }}-eq-help">For a rule on a typed answer: show this question when that answer is this (capitals don't matter).</span></label>
+          <input class="inp" id="q-{{ q.id }}-eq" name="q.{{ q.id }}.eq" value="{{ q.eq }}" aria-describedby="q-{{ q.id }}-eq-help" autocomplete="off">
+        </div>
+        {%- endif %}
+        <div class="fld fm-pos">
+          <label class="lbl" for="q-{{ q.id }}-pos"><span class="lbl-text">Position</span></label>
+          <select class="sel" id="q-{{ q.id }}-pos" name="q.{{ q.id }}.pos">{% for o in q.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+        </div>
+        <div class="fm-q-foot">
+          <span>Type: {{ q.kind_label }}</span>
+          <button class="fm-linkbtn" type="submit" name="remove" value="{{ q.id }}" formnovalidate>Remove question<span class="sr-only">: {{ q.label }}</span></button>
+        </div>
+      </div>
+      {%- else %}
+      {%- for (k, v) in q.hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  <div class="fm-add">
+    {% call ui::fld_sel("new_kind", "New question type", kinds) %}
+    {% call ui::btn("Add question", icon = "plus", variant = "outline", name = "then", value = "add") %}
+  </div>
+</section>
+<div class="fm-rail">
+  {% call ui::panel_open("Form") %}
+    {% call ui::fld_inp("label", "Name", value = name_value, help = "Visitors see it as the form's heading.", error = self.err("label"), autocomplete = "off") %}
+    {%- if is_new %}
+    {% call ui::fld_inp("machine_name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the name.", error = self.err("machine_name"), mono = true, autocomplete = "off") %}
+    {%- else %}
+    <p class="help fm-machine">Machine name: <code class="fm-mono">{{ machine_name }}</code>. Put the form on a page with a Form section that names it.</p>
+    {%- endif %}
+    <fieldset class="fm-status">
+      <legend class="lbl-text">Status</legend>
+      {% call ui::check("status-draft", "Draft", "status", value = "draft", checked = !published, kind = "radio", help = "Pages show nothing in its place.") %}
+      {% call ui::check("status-published", "Published", "status", value = "published", checked = published, kind = "radio", help = "Pages with a Form section naming it show it.") %}
+    </fieldset>
+    {% call ui::fld_inp("submit_label", "Send button", value = submit_label, error = self.err("submit_label"), autocomplete = "off") %}
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("Where answers go") %}
+    {% call ui::fld_inp("email_to", "Email to", value = email_to, help = "Separate addresses with commas. Each answer is emailed; files are not.", error = self.err("email_to"), mono = true, autocomplete = "off") %}
+    <label class="switch-row fm-switch" for="store"><input class="switch" type="checkbox" role="switch" id="store" name="store"{% if store %} checked{% endif %} aria-describedby="store-help{% if !self.err("store").is_empty() %} store-error{% endif %}"{% if !self.err("store").is_empty() %} aria-invalid="true"{% endif %}><span class="switch-text"><span class="lbl-text">Save answers here</span><span class="help" id="store-help">Read them under Forms, any time.</span></span></label>
+    {%- if !self.err("store").is_empty() %}<p class="fld-error" id="store-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("store") }}</p>{% endif %}
+    {% call ui::fld_sel("keep_days", "Keep answers for", keep, help = keep_help, error = self.err("keep_days")) %}
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("After sending") %}
+    {% call ui::fld_area("confirmation", "Message", value = confirmation, help = "Shown in place of the form. A blank line starts a new paragraph.", error = self.err("confirmation"), rows = 4) %}
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("Spam protection") %}
+    <label class="switch-row fm-switch" for="spam_check"><input class="switch" type="checkbox" role="switch" id="spam_check" name="spam_check"{% if spam_check %} checked{% endif %} aria-describedby="spam_check-help"><span class="switch-text"><span class="lbl-text">Block automated sending</span><span class="help" id="spam_check-help">Checks the sender is a person. Nobody solves a puzzle.</span></span></label>
+  {% call ui::panel_close() %}
+  {%- if !is_new %}
+  {% call ui::panel_open("Answers") %}
+    <p class="fm-side-p">{% call ui::link(answers, answers_href) %}</p>
+    <p class="fm-side-p">{% call ui::link("Delete this form", delete_href, icon = "trash-2") %}</p>
+  {% call ui::panel_close() %}
+  {%- endif %}
+</div>
+</div>
+</form>
+{% endblock %}

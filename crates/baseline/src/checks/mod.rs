@@ -79,6 +79,16 @@ pub const TASKS: &[Task] = &[
         job: retention::JOB,
         when: When::Daily(4, 0),
     },
+    Task {
+        name: "forms.retention",
+        job: crate::forms::work::RETENTION_JOB,
+        when: When::Daily(4, 15),
+    },
+    Task {
+        name: "forms.refresh",
+        job: crate::forms::work::REFRESH_JOB,
+        when: When::Daily(4, 30),
+    },
 ];
 
 /// Whether `task` is due at `now`, given when it last ran.

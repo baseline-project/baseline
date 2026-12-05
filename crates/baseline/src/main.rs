@@ -13,6 +13,9 @@ commands:
   agent-token
             print a one-day token for the read-only load-test agent, for
             BASELINE_AGENT_TOKEN in the gates (drives /mcp); needs DATABASE_URL
+  form-token [form]
+            print a fresh public-form token for a form (machine name, default
+            website_feedback), for BASELINE_FORM_TOKEN in the gates; needs DATABASE_URL
 ";
 
 #[tokio::main]
@@ -49,6 +52,16 @@ async fn main() -> anyhow::Result<()> {
             let db = baseline::db::connect(&config.database_url).await?;
             baseline::db::migrate(&db).await?;
             println!("{}", baseline::agents::dev::loadtest_token(&db).await?);
+            Ok(())
+        }
+        Some("form-token") => {
+            let config = baseline::Config::from_env()?;
+            let db = baseline::db::connect(&config.database_url).await?;
+            baseline::db::migrate(&db).await?;
+            let name = std::env::args()
+                .nth(2)
+                .unwrap_or_else(|| "website_feedback".into());
+            println!("{}", baseline::forms::public::cli_token(&db, &name).await?);
             Ok(())
         }
         Some("help" | "--help" | "-h") => {

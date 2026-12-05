@@ -1,0 +1,27 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Answers: {{ title }}{% endblock %}
+{% block main %}
+{% call ui::header_open(title, "network") %}
+  {%- if !edit.is_empty() %}{% call ui::btn("Edit form", href = edit, variant = "outline") %}{% endif %}
+  {%- if total > 0 %}{% call ui::btn("Download CSV", icon = "download", href = csv) %}{% endif %}
+{% call ui::header_close() %}
+<p class="fm-lead">Newest first. Times are {{ zone }}. Opening an answer marks it read.</p>
+{%- if lines.is_empty() %}
+<p class="fm-empty">No one has sent this form yet.</p>
+{%- else %}
+{% call ui::table_open("Answers to " ~ title) %}
+{% call ui::thead_open() %}
+  {% call ui::th("Sent") %}{% call ui::th(first_q, class = "hide-m") %}{% call ui::th("Status", class = "hide-m") %}
+{% call ui::thead_close() %}
+{%- for l in lines %}
+  <tr>
+    <td class="cell-main fm-when"><a class="row-title" href="{{ l.href }}">{{ l.when }}</a></td>
+    <td class="cell-block fm-gist">{{ l.first }}{% if !l.rest.is_empty() %}<span class="row-sub">{{ l.rest }}</span>{% endif %}<span class="hide-d fm-st">{% if l.unread %}{% call ui::status("in-review", "New") %}{% else %}{% call ui::status("draft", "Read") %}{% endif %}</span></td>
+    <td class="hide-m">{% if l.unread %}{% call ui::status("in-review", "New") %}{% else %}{% call ui::status("draft", "Read") %}{% endif %}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{% call ui::pager(summary, no_pages, next_href = next, prev_href = prev, label = "Pages of answers") %}
+{%- endif %}
+{% endblock %}

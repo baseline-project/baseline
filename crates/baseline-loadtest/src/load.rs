@@ -209,6 +209,15 @@ fn request(
     Ok(b.body(Full::new(body.clone()))?)
 }
 
+/// A sample body with `$BASELINE_FORM_TOKEN` filled in from the environment (a fresh public
+/// form token from `baseline form-token`), so the form post measures a real submission.
+pub fn fill_body(data: &str) -> String {
+    match std::env::var("BASELINE_FORM_TOKEN") {
+        Ok(t) if data.contains("$BASELINE_FORM_TOKEN") => data.replace("$BASELINE_FORM_TOKEN", t.trim()),
+        _ => data.to_owned(),
+    }
+}
+
 fn us(ms: Option<f64>) -> u32 {
     ms.map(|v| (v * 1000.0).round() as u32).unwrap_or(0)
 }
@@ -225,7 +234,7 @@ async fn worker(
         route
             .body
             .as_ref()
-            .map(|b| b.data.clone())
+            .map(|b| fill_body(&b.data))
             .unwrap_or_default(),
     );
     let fail = |out: &mut WorkerOut, msg: String| {

@@ -55,6 +55,8 @@ advisory lock; times are UTC). Add a task to `checks::TASKS`.
 | Notifications | every 20 seconds | `notifications.sweep` |
 | Traffic roll-up (R01, R05, visits) | every 5 minutes | `traffic.rollup` |
 | Link checker (R03) | 2:00 | `links.check_all` |
+| Form answers past their retention | 4:15 | `forms.retention` |
+| Pages whose form token is a week old | 4:30 | `forms.refresh` |
 | PDF check (R08) | 2:30 | `pdf.check_all` |
 | Browser accessibility scan (R04, R09) | 3:00 | `axe.scan_all`, 15 pages a job |
 | Privacy and retention (T11) | 4:00 | `retention.enforce` |

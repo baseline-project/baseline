@@ -1,0 +1,22 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }}: {{ form }}{% endblock %}
+{% block main %}
+{% call ui::header_open(title, "network") %}
+  {% call ui::btn("All answers", icon = "arrow-left", href = back, variant = "outline") %}
+{% call ui::header_close() %}
+<p class="fm-lead">{{ form }}{% if !page.is_empty() %}, sent from <span class="fm-mono">{{ page }}</span>{% endif %}. Times are {{ zone }}.</p>
+<dl class="fm-answer">
+{%- for i in items %}
+  <div>
+    <dt>{{ i.question }}</dt>
+    <dd>{% if !i.file.is_empty() %}<a class="link" href="{{ i.file }}">{{ baseline_ui::icon_stroke("download", 18, "2.2") }}{{ i.answer }}</a>{% else if i.answer.is_empty() %}<span class="fm-none">No answer</span>{% else %}{{ i.answer }}{% endif %}</dd>
+  </div>
+{%- endfor %}
+</dl>
+<form method="post" action="{{ delete }}" class="fm-danger">
+  <h2>Delete</h2>
+  <p class="help">Deletes this answer and its files for good.</p>
+  {% call ui::sbtn("Delete this answer", icon = "trash-2", danger = true) %}
+</form>
+{% endblock %}

@@ -16,12 +16,14 @@
 //! - `reports`: Site status, activity, broken links, not found, PDFs, pages with issues
 //!   (R01–R03, R05, R08, R09; R04 is `content`)
 //! - `sitebuild`: taxonomies, menus, listings and the page frame (S07–S13)
+//! - `forms`: the forms list, the form builder and the answers (S15, S16)
 use crate::manifest::Routes;
 
 pub mod account;
 pub mod agents;
 pub mod content;
 pub mod editor;
+pub mod forms;
 pub mod gate;
 pub mod home;
 pub mod install;
@@ -47,5 +49,6 @@ pub fn routes(r: Routes) -> Routes {
     let r = settings::routes(r);
     let r = reports::routes(r);
     let r = sitebuild::routes(r);
+    let r = forms::routes(r);
     structure::routes(r)
 }

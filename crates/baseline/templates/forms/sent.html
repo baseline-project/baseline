@@ -1,0 +1,11 @@
+{#- A form's confirmation, in the form's place on the page (crate::forms::public::sent). -#}
+<!--form:{{ id }}--><section class="form" id="form-{{ id }}" aria-labelledby="{{ heading_id }}">
+<h2 id="{{ heading_id }}">{{ heading }}</h2>
+<div class="form-done" role="status" tabindex="-1" autofocus>
+<h3>Sent</h3>
+{%- for p in message %}
+<p>{{ p }}</p>
+{%- endfor %}
+</div>
+<p><a href="{{ again|safe }}">Send another answer</a></p>
+</section><!--/form:{{ id }}-->
