@@ -31,6 +31,7 @@
   {%- else %}
   <input class="inp{% if f.mono %} inp-mono{% endif %}" id="{{ f.id }}" name="{{ f.name }}" type="{{ f.itype }}" value="{{ f.value }}"{% if !f.step.is_empty() %} step="{{ f.step }}"{% endif %}{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}{% if !f.error.is_empty() %} aria-invalid="true"{% endif %}{% if f.mono %} spellcheck="false"{% endif %}>
   {%- endif %}
+  {%- if !f.pick_href.is_empty() %}<a class="link ed-pick" href="{{ f.pick_href }}">{{ baseline_ui::icon_stroke("image", 18, "2.2") }}Choose from the library<span class="sr-only"> for {{ f.label }}</span></a>{% endif %}
   {% call error(f) %}
 </div>
 {%- endif %}

@@ -54,6 +54,11 @@ const OTHER: &[Source] = &[
         content_type: "text/javascript; charset=utf-8",
     },
     Source {
+        name: "media.js",
+        bytes: include_bytes!("../assets/media.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
+    Source {
         name: "favicon.svg",
         bytes: include_bytes!("../assets/favicon.svg"),
         content_type: "image/svg+xml",

@@ -51,6 +51,8 @@ pub struct FieldView {
     pub step: String,
     /// `aria-describedby`: help and error ids.
     pub described: String,
+    /// Media fields: the picker (M06), returning here with the chosen id. Set by `with_return`.
+    pub pick_href: String,
 }
 
 pub struct LinkRow {
@@ -84,6 +86,71 @@ fn link_of(v: Option<&Value>) -> (String, String) {
             .to_string()
     };
     (get("url"), get("title"))
+}
+
+/// The media picker (M06) for the form field `name`: images only when the field is named
+/// like one. `with_return` adds where to come back to.
+fn pick_href(name: &str, field: &str) -> String {
+    let kind = if field.contains("image") || field.contains("photo") || field.contains("picture") {
+        "&kind=image"
+    } else {
+        ""
+    };
+    format!("/admin/media/picker?field={}{kind}", super::fmt::q(name))
+}
+
+/// Point every media field's picker back at `to` (this page).
+pub fn with_return<'a>(fields: impl IntoIterator<Item = &'a mut FieldView>, to: &str) {
+    for f in fields {
+        if !f.pick_href.is_empty() && !f.pick_href.contains("&return_to=") {
+            f.pick_href.push_str(&format!(
+                "&return_to={}",
+                super::fmt::q(&format!("{to}#{}", f.id))
+            ));
+        }
+    }
+}
+
+/// `?pick=<form name>&media=<id>`, from the picker: the field to fill and the chosen id.
+fn picked(q: &str) -> Option<(String, Uuid)> {
+    let p = super::form::pairs(q);
+    let get = |k: &str| p.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone());
+    Some((get("pick")?, Uuid::parse_str(&get("media")?).ok()?))
+}
+
+/// Put a chosen media id into a field's values (added to the list for a many-valued field).
+fn put_pick(values: &mut Map<String, Value>, defs: &[FieldDef], field: &str, id: Uuid) -> bool {
+    let Some(def) = defs.iter().find(|d| d.name == field) else {
+        return false;
+    };
+    let is_media = matches!(
+        def.kind,
+        FieldKind::Media
+            | FieldKind::Reference {
+                target: RefTarget::Media,
+                ..
+            }
+    );
+    if !is_media {
+        return false;
+    }
+    let v = Value::String(id.to_string());
+    if def.cardinality == 1 {
+        values.insert(field.to_string(), v);
+    } else {
+        let list = values
+            .entry(field.to_string())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        match list {
+            Value::Array(a) => {
+                if !a.contains(&v) {
+                    a.push(v);
+                }
+            }
+            other => *other = Value::Array(vec![v]),
+        }
+    }
+    true
 }
 
 /// A widget for one field definition and its current value.
@@ -123,6 +190,7 @@ pub fn field_view(
         grow: false,
         step: String::new(),
         described: String::new(),
+        pick_href: String::new(),
     };
     match &f.kind {
         FieldKind::Link => {
@@ -185,6 +253,9 @@ pub fn field_view(
                 + 1)
             .clamp(3, 40);
             v.mono = matches!(kind, FieldKind::Reference { .. } | FieldKind::Media);
+            if matches!(kind, FieldKind::Media) {
+                v.pick_href = pick_href(&name, &f.name);
+            }
             add_help(&mut help, "One per line.");
         }
         FieldKind::Text { max_length, .. } => {
@@ -253,6 +324,9 @@ pub fn field_view(
         FieldKind::Reference { target, .. } => {
             v.mono = true;
             v.value = text_of(value);
+            if *target == RefTarget::Media && !many {
+                v.pick_href = pick_href(&name, &f.name);
+            }
             let what = match target {
                 RefTarget::Content => "item",
                 RefTarget::Term => "term",
@@ -263,10 +337,10 @@ pub fn field_view(
         FieldKind::Media => {
             v.mono = true;
             v.value = text_of(value);
-            // TODO(media): a picker (M06) once the media library exists.
+            v.pick_href = pick_href(&name, &f.name);
             add_help(
                 &mut help,
-                "The media item's id. Choosing from the library comes with Media.",
+                "The media item's id. Choose it from the library, or paste it.",
             );
         }
         FieldKind::List { options } => {
@@ -613,7 +687,7 @@ async fn draw(
         Some(x) => x,
         None => (Draft::from_saved(item)?, HashMap::new(), String::new()),
     };
-    let (title, fields) = field_views(&l.ct.fields, &d.values, "v.", &errors, true);
+    let (mut title, mut fields) = field_views(&l.ct.fields, &d.values, "v.", &errors, true);
     let title_rows = (title.value.chars().count() / 18 + 1).clamp(1, 8);
 
     let head_id = d
@@ -630,7 +704,7 @@ async fn draw(
             .collect()
     };
     let n = d.sections.len();
-    let sections: Vec<SectionView> = d
+    let mut sections: Vec<SectionView> = d
         .sections
         .iter()
         .enumerate()
@@ -752,6 +826,12 @@ async fn draw(
             item.title.clone()
         }),
     ]);
+    let here = format!("/admin/content/{}", item.id);
+    with_return(std::iter::once(&mut title), &here);
+    with_return(fields.iter_mut(), &here);
+    for x in sections.iter_mut() {
+        with_return(x.fields.iter_mut(), &here);
+    }
     Ok(EditPage {
         shell: sh,
         action: format!("/admin/content/{}", item.id),
@@ -802,6 +882,13 @@ fn lower_first(s: &str) -> String {
     }
 }
 
+fn picked_notice() -> Notice {
+    Notice {
+        kind: "draft",
+        text: "File chosen. Save to keep it.".into(),
+    }
+}
+
 fn notice_from(q: &str) -> Option<Notice> {
     let p = super::form::pairs(q);
     let get = |k: &str| p.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str());
@@ -848,7 +935,37 @@ pub async fn page(
 ) -> AdminResult<Response> {
     me.need(crate::auth::permissions::CONTENT_VIEW)?;
     let l = load(&s, &me, id).await?;
-    let p = draw(&s, &me, &l, None, notice_from(q.as_deref().unwrap_or(""))).await?;
+    let q = q.as_deref().unwrap_or("");
+    // Back from the media picker (M06): the chosen file fills the field, unsaved.
+    if let Some((name, media)) = picked(q) {
+        let mut d = Draft::from_saved(&l.item)?;
+        let done = match name.strip_prefix("v.") {
+            Some(field) => put_pick(&mut d.values, &l.ct.fields, field, media),
+            None => name
+                .strip_prefix("s.")
+                .and_then(|r| r.split_once('.'))
+                .and_then(|(i, field)| Some((i.parse::<usize>().ok()?, field)))
+                .is_some_and(|(i, field)| match d.sections.get_mut(i) {
+                    Some(sec) => l
+                        .sts
+                        .get(&sec.section_type)
+                        .is_some_and(|st| put_pick(&mut sec.values, &st.fields, field, media)),
+                    None => false,
+                }),
+        };
+        if done {
+            let p = draw(
+                &s,
+                &me,
+                &l,
+                Some((d, HashMap::new(), String::new())),
+                Some(picked_notice()),
+            )
+            .await?;
+            return super::render_page(&p);
+        }
+    }
+    let p = draw(&s, &me, &l, None, notice_from(q)).await?;
     super::render_page(&p)
 }
 
@@ -1072,6 +1189,7 @@ async fn section_draw(
     sid: Uuid,
     posted: Option<(&Posted, HashMap<String, String>, String)>,
     notice: Option<Notice>,
+    pick: Option<(String, Uuid)>,
 ) -> AdminResult<SectionPage> {
     let d = Draft::from_saved(&l.item)?;
     let idx = d
@@ -1085,16 +1203,29 @@ async fn section_draw(
         .get(&sec.section_type)
         .ok_or_else(|| Problem::not_found("Section type"))?;
     let (report, each) = check_saved(s, l).await?;
-    let (values, errors, form_error) = match posted {
+    let (mut values, errors, form_error) = match posted {
         Some((p, e, m)) => (read_values(p, "f.", &st.fields), e, m),
         None => (sec.values.clone(), HashMap::new(), String::new()),
     };
-    // TODO(inline editor): the text moves into the rendered section, edited in place.
-    let (text_fields, fields): (Vec<FieldView>, Vec<FieldView>) = st
+    let mut notice = notice;
+    if let Some((name, id)) = &pick
+        && let Some(field) = name.strip_prefix("f.")
+        && put_pick(&mut values, &st.fields, field, *id)
+    {
+        notice = Some(picked_notice());
+    }
+    let mut fields: Vec<FieldView> = st
         .fields
         .iter()
         .map(|f| field_view(f, values.get(&f.name), "f.", &errors))
-        .partition(|v| v.grow);
+        .collect();
+    with_return(
+        fields.iter_mut(),
+        &format!("/admin/content/{}/sections/{sid}", l.item.id),
+    );
+    // TODO(inline editor): the text moves into the rendered section, edited in place.
+    let (text_fields, fields): (Vec<FieldView>, Vec<FieldView>) =
+        fields.into_iter().partition(|v| v.grow);
     let mut parts = Vec::new();
     if !d.sections.iter().any(|x| x.section_type == "page_head") {
         parts.push(PreviewPart {
@@ -1161,7 +1292,8 @@ pub async fn section_page(
 ) -> AdminResult<Response> {
     me.need(crate::auth::permissions::CONTENT_VIEW)?;
     let l = load(&s, &me, id).await?;
-    let p = section_draw(&s, &l, sid, None, notice_from(q.as_deref().unwrap_or(""))).await?;
+    let q = q.as_deref().unwrap_or("");
+    let p = section_draw(&s, &l, sid, None, notice_from(q), picked(q)).await?;
     super::render_page(&p)
 }
 
@@ -1236,7 +1368,7 @@ pub async fn section_save(
                 })
                 .collect();
             let msg = format!("Nothing was saved. {}", p.title);
-            let page = section_draw(&s, &l, sid, Some((&posted, errors, msg)), None).await?;
+            let page = section_draw(&s, &l, sid, Some((&posted, errors, msg)), None, None).await?;
             page_with(p.status, &page)
         }
     }

@@ -56,7 +56,7 @@
     return true;
   };
 
-  const drawn = document.querySelector("body > .overlay:not(.overlay-demo)");
+  const drawn = document.querySelector("body > .overlay:not(.overlay-demo):not(.md-pick-overlay)");
   if (drawn) {
     const cancel = drawn.querySelector(".dialog-foot a[href]");
     open(drawn, cancel?.getAttribute("href") || null, null);
