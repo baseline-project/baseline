@@ -1,0 +1,53 @@
+{#- P03 Invite people. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}{% if !error_emails.is_empty() || !error_role.is_empty() || !error.is_empty() %}Fix the invitation: {% endif %}Invite people{% endblock %}
+{% block main %}
+{% call ui::header("Invite people", "user-plus") %}
+{% call pp::notice(error, kind = "failed") %}
+<div class="pp-cols pp-cols-invite">
+  <form class="pp-form" method="post" action="{{ crate::admin::people::invite::BASE }}" novalidate>
+    <div class="fld">
+      <label class="lbl" for="emails"><span class="lbl-text">Email addresses</span><span class="help" id="emails-help">One person per address. They get one email each. Paste a list, or put each on its own line.</span></label>
+      <textarea class="area pp-emails" id="emails" name="emails" rows="4" autocomplete="off" spellcheck="false" aria-describedby="emails-help{% if !error_emails.is_empty() %} emails-error{% endif %}"{% if !error_emails.is_empty() %} aria-invalid="true"{% endif %}>{{ emails }}</textarea>
+      {%- if !error_emails.is_empty() %}<p class="fld-error" id="emails-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error_emails }}</p>{% endif %}
+    </div>
+    <div class="fld">
+      <label class="lbl" for="role"><span class="lbl-text">Role</span></label>
+      <select class="sel" id="role" name="role" aria-describedby="role-help{% if !error_role.is_empty() %} role-error{% endif %}"{% if !error_role.is_empty() %} aria-invalid="true"{% endif %}>
+        {%- for o in roles %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+      </select>
+      {%- if !role_help.is_empty() %}<p class="pp-info" id="role-help">{{ baseline_ui::icon_stroke("info", 20, "2") }}<span>{{ role_help }}</span></p>{% else %}<span id="role-help" hidden></span>{% endif %}
+      {%- if !error_role.is_empty() %}<p class="fld-error" id="role-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error_role }}</p>{% endif %}
+    </div>
+    <div class="fld">
+      <label class="lbl" for="departments"><span class="lbl-text">Departments</span><span class="help" id="departments-help">Where they can edit. Separate them with commas; leave empty for every department.</span></label>
+      <input class="inp" id="departments" name="departments" value="{{ departments }}" list="departments-list" autocomplete="off" aria-describedby="departments-help">
+      <datalist id="departments-list">{% for d in known_departments %}<option value="{{ d }}">{% endfor %}</datalist>
+    </div>
+    <div class="fld">
+      <label class="lbl" for="note"><span class="lbl-text">A personal note (optional)</span><span class="help" id="note-help">Shown at the top of the email.</span></label>
+      <textarea class="area" id="note" name="note" rows="3" aria-describedby="note-help">{{ note }}</textarea>
+    </div>
+    <div class="pp-actions">
+      {% call ui::btn(send_label, icon = "send") %}
+      {% call ui::btn("Cancel", href = "/admin/people", variant = "outline") %}
+    </div>
+  </form>
+  <aside class="pp-side" aria-labelledby="preview-title">
+    <section class="panel">
+      <h2 class="panel-title" id="preview-title">What they will get</h2>
+      <div class="pp-mail">
+        <p class="pp-mail-from">From {{ from }}, {{ site }}</p>
+        <p class="pp-mail-subject">Join the {{ site }} website team</p>
+        <p>Hi,</p>
+        <p>{{ preview_lead }}</p>
+        {%- if !note.is_empty() %}<p>{{ note }}</p>{% endif %}
+        <span class="pp-mail-btn">Set up my account</span>
+        <p class="pp-mail-small">The link works for {{ days }} days.</p>
+      </div>
+    </section>
+  </aside>
+</div>
+{% endblock %}

@@ -66,7 +66,7 @@
       <td class="cell-main">{% call ui::row_title(r.title, href = r.href) %}</td>
       <td class="hide-m">{{ r.kind }}</td>
       <td>{% call ui::status(r.status, label = r.status_label) %}<span class="cell-muted hide-d cl-kind">{{ r.kind }}</span></td>
-      <td class="hide-m">{{ r.author }}</td>
+      <td class="hide-m"><span class="tr-who">{% if r.author_agent %}{{ baseline_ui::icon_stroke("bot", 18, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 18, "2") }}{% endif %}{{ r.author }}{% if r.author_agent %}<span class="sr-only"> (agent)</span>{% endif %}</span></td>
       <td class="cell-end cell-muted">{{ r.updated }}</td>
     </tr>
   {%- endfor %}

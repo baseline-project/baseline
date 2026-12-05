@@ -302,6 +302,8 @@ pub const SOURCES: &[&[Op]] = &[
     super::oauth::OPS,
     crate::media::ops::OPS,
     crate::admin::editor::OPS,
+    crate::admin::people::audit::OPS,
+    crate::admin::people::roles::OPS,
 ];
 
 /// Signed-in JSON routes that are deliberately not tools, with the reason.

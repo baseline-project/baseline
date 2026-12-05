@@ -361,18 +361,43 @@ pub async fn render_section(
             format!("<section class=\"steps\"{labelled}>\n{h2}<ol>\n{items}</ol>\n</section>\n")
         }
         "image" => {
-            // TODO(media): the media library is not built yet. Until it is, the image is
-            // left out rather than shown without its description; only the caption renders.
             let caption = str_of(v, "caption");
-            let media = str_of(v, "image");
-            if caption.is_empty() {
-                format!("<!-- image {} -->\n", escape(media))
+            let id = v
+                .get("image")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok());
+            let media: Option<crate::media::Media> = match id {
+                Some(id) => {
+                    deps.insert(format!("media:{id}"));
+                    timing::db(
+                        sqlx::query_as(&format!(
+                            "SELECT {} FROM media WHERE id = $1",
+                            crate::media::COLUMNS
+                        ))
+                        .bind(id)
+                        .fetch_optional(&mut *conn),
+                    )
+                    .await?
+                }
+                None => None,
+            };
+            let figcaption = if caption.is_empty() {
+                String::new()
             } else {
-                format!(
-                    "<figure class=\"image\" data-media-id=\"{}\"><figcaption>{}</figcaption></figure>\n",
-                    escape(media),
-                    escape(caption)
-                )
+                format!("<figcaption>{}</figcaption>", escape(caption))
+            };
+            match media {
+                Some(m) => format!(
+                    "<figure class=\"image\" data-media-id=\"{}\">{}{figcaption}</figure>\n",
+                    m.id,
+                    crate::media::html::picture(
+                        &m,
+                        &crate::media::html::Pic::new("(min-width: 44rem) 44rem, 100vw")
+                    )
+                ),
+                // No file (not chosen, or deleted): the caption alone, or nothing.
+                None if caption.is_empty() => "<!-- image -->\n".to_string(),
+                None => format!("<figure class=\"image\">{figcaption}</figure>\n"),
             }
         }
         "callout" => {

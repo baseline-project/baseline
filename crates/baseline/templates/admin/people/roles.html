@@ -1,0 +1,24 @@
+{#- P04 People › Roles. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Roles{% endblock %}
+{% block main %}
+{% call ui::header_open("Roles", "users") %}
+  {%- if can_change %}{% call ui::btn("New role", icon = "plus", href = "/admin/people/roles/new") %}{% endif %}
+{% call ui::header_close() %}
+<table class="pp-tbl pp-roles">
+  <caption class="sr-only">Roles, with how many people and agents hold each</caption>
+  <thead><tr><th scope="col">Role</th><th scope="col">What it can do</th><th scope="col" class="pp-num">People</th><th scope="col" class="pp-num">Agents</th></tr></thead>
+  <tbody>
+  {%- for r in roles %}
+    <tr>
+      <td class="pp-role-name"><a class="row-title" href="{{ r.href }}">{{ r.name }}</a></td>
+      <td class="pp-role-desc">{{ r.description }}<span class="pp-sub pp-role-counts">{{ r.counts }}</span></td>
+      <td class="pp-num pp-d">{{ r.people }}</td>
+      <td class="pp-num pp-d">{{ r.agents }}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+<p class="pp-below"><a href="{{ crate::admin::people::roles::WHO_CAN }}">Who can do what? Pick an action and see every person and agent who can.</a></p>
+{% endblock %}

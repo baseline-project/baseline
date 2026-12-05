@@ -723,6 +723,9 @@ pub struct InviteInput {
     pub name: Option<String>,
     #[serde(default)]
     pub roles: Vec<RoleGrantInput>,
+    /// A personal note at the top of the email (P03).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// Create (or re-issue) an invitation and mail it. Returns (person, token).
@@ -803,7 +806,14 @@ pub async fn invite(
         to: email.clone(),
         subject: format!("{who} invited you to {site}"),
         text: format!(
-            "{who} invited you to {site}.\n\nAccept the invitation here:\n{link}\n\nThe link works once and expires on {}.\n",
+            "{}{who} invited you to {site}.\n\nAccept the invitation here:\n{link}\n\nThe link works once and expires on {}.\n",
+            input
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(|n| format!("{n}\n\n"))
+                .unwrap_or_default(),
             expires.format("%-d %B %Y")
         ),
     };
@@ -1493,6 +1503,7 @@ pub async fn create_owner(state: &AppState, name: &str, email: &str) -> ApiResul
             email,
             name: Some(name.to_string()),
             roles: vec![],
+            note: None,
         },
     )
     .await?;

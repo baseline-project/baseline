@@ -34,6 +34,10 @@ export interface Problem {
   message: string;
   fix: string;
   rule: string;
+  /** A heading that skips a level: the level it should be. */
+  level?: number;
+  /** The words of the element the problem is about. */
+  target: string;
 }
 
 export interface Checks {
@@ -85,6 +89,17 @@ export interface Data {
   font: string;
   can_submit: boolean;
   resumed: boolean;
+  media: Record<string, MediaInfo>;
+  pick: [string, string] | null;
+  arrived: string;
+}
+
+export interface MediaInfo {
+  name: string;
+  alt: string;
+  decorative: boolean;
+  thumb: string;
+  image: boolean;
 }
 
 /** The pseudo-section for the page head when the page has no Page head section. */

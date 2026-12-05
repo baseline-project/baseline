@@ -53,6 +53,10 @@ pub struct FieldView {
     pub described: String,
     /// Media fields: the picker (M06), returning here with the chosen id. Set by `with_return`.
     pub pick_href: String,
+    /// Media fields: the chosen file as people see it (never its id). Set by `fill_media`.
+    pub media_name: String,
+    pub media_thumb: String,
+    pub media_alt: String,
 }
 
 pub struct LinkRow {
@@ -101,6 +105,50 @@ fn pick_href(name: &str, field: &str) -> String {
         ""
     };
     format!("/admin/media/picker?field={}{kind}", super::fmt::q(name))
+}
+
+/// Names, thumbnails and alt text for the files media fields point at (one query).
+pub async fn fill_media<'a>(
+    db: &sqlx::PgPool,
+    fields: impl IntoIterator<Item = &'a mut FieldView>,
+) -> Result<(), Problem> {
+    let mut fields: Vec<&mut FieldView> = fields
+        .into_iter()
+        .filter(|f| f.widget == "media" && !f.value.is_empty())
+        .collect();
+    let ids: Vec<Uuid> = fields
+        .iter()
+        .filter_map(|f| Uuid::parse_str(&f.value).ok())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<crate::media::Media> = crate::timing::db(
+        sqlx::query_as(&format!(
+            "SELECT {} FROM media WHERE id = ANY($1)",
+            crate::media::COLUMNS
+        ))
+        .bind(&ids)
+        .fetch_all(db),
+    )
+    .await?;
+    for f in fields.iter_mut() {
+        match rows.iter().find(|m| m.id.to_string() == f.value) {
+            Some(m) => {
+                f.media_name = m.filename.clone();
+                f.media_thumb = crate::media::html::thumb(m).map_or(String::new(), |d| d.url());
+                f.media_alt = if m.decorative {
+                    "Decorative: no description needed".into()
+                } else if m.alt_text.trim().is_empty() {
+                    String::new()
+                } else {
+                    m.alt_text.clone()
+                };
+            }
+            None => f.media_name = "This file was deleted".into(),
+        }
+    }
+    Ok(())
 }
 
 /// Point every media field's picker back at `to` (this page).
@@ -195,6 +243,9 @@ pub fn field_view(
         step: String::new(),
         described: String::new(),
         pick_href: String::new(),
+        media_name: String::new(),
+        media_thumb: String::new(),
+        media_alt: String::new(),
     };
     match &f.kind {
         FieldKind::Link => {
@@ -339,13 +390,9 @@ pub fn field_view(
             add_help(&mut help, &format!("The {what}'s id."));
         }
         FieldKind::Media => {
-            v.mono = true;
+            v.widget = "media";
             v.value = text_of(value);
             v.pick_href = pick_href(&name, &f.name);
-            add_help(
-                &mut help,
-                "The media item's id. Choose it from the library, or paste it.",
-            );
         }
         FieldKind::List { options } => {
             v.widget = "select";
@@ -527,6 +574,8 @@ pub struct StripLink {
 pub struct RevLine {
     pub number: i32,
     pub who: String,
+    /// An agent wrote it: drawn with the bot mark.
+    pub agent: bool,
     pub when: String,
     pub published: bool,
 }
@@ -852,6 +901,7 @@ async fn draw(
         .map(|r| RevLine {
             number: r.number,
             who: names.name(r.author_id),
+            agent: names.agent(r.author_id),
             when: fmt::ago(r.created_at, now),
             published: r.was_published,
         })
@@ -872,6 +922,13 @@ async fn draw(
     for x in sections.iter_mut() {
         with_return(x.fields.iter_mut(), &here);
     }
+    fill_media(
+        &s.db,
+        fields
+            .iter_mut()
+            .chain(sections.iter_mut().flat_map(|x| x.fields.iter_mut())),
+    )
+    .await?;
     let errors = summary(
         &form_error,
         std::iter::once(&title)
@@ -1273,6 +1330,7 @@ async fn section_draw(
         fields.iter_mut(),
         &format!("/admin/content/{}/sections/{sid}", l.item.id),
     );
+    fill_media(&s.db, fields.iter_mut()).await?;
     // TODO(inline editor): the text moves into the rendered section, edited in place.
     let (text_fields, fields): (Vec<FieldView>, Vec<FieldView>) =
         fields.into_iter().partition(|v| v.grow);

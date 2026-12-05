@@ -261,6 +261,10 @@ fn kind_name(k: &FieldKind) -> &'static str {
         FieldKind::Date { .. } => "date",
         FieldKind::Link => "link",
         FieldKind::Email => "email",
+        FieldKind::Reference {
+            target: crate::content::schema::RefTarget::Media,
+            ..
+        } => "media",
         FieldKind::Reference { .. } => "reference",
         FieldKind::Media => "media",
         FieldKind::List { .. } => "list",
@@ -343,6 +347,11 @@ pub struct ProblemOut {
     pub message: String,
     pub fix: String,
     pub rule: String,
+    /// A heading that skips a level: the level it should be (the "Fix" applies it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+    /// The words of the element the problem is about, to find it in the section.
+    pub target: String,
 }
 
 #[derive(Serialize)]
@@ -372,6 +381,7 @@ fn lower_first(s: &str) -> String {
 
 pub fn checks_out(
     report: &Report,
+    html: &str,
     sections: &[Section],
     sts: &HashMap<String, SectionType>,
 ) -> ChecksOut {
@@ -394,7 +404,19 @@ pub fn checks_out(
                 .and_then(|l| l.section.clone())
                 .unwrap_or_default();
             let label = format!("{}: {}", label_of(&section), lower_first(&i.title));
+            let level = match &i.detail {
+                Some(baseline_a11y::Detail::HeadingSkip { from, .. }) => Some(from + 1),
+                _ => None,
+            };
+            let target = i
+                .location
+                .as_ref()
+                .and_then(|l| html.get(l.start..l.end))
+                .map(visible_words)
+                .unwrap_or_default();
             ProblemOut {
+                level,
+                target,
                 section,
                 label,
                 title: i.title.clone(),
@@ -412,6 +434,24 @@ pub fn checks_out(
             .map(RailOut::from)
             .collect(),
     }
+}
+
+/// The words in a piece of markup, spaces collapsed.
+fn visible_words(h: &str) -> String {
+    let mut out = String::new();
+    let mut tag = false;
+    for c in h.chars() {
+        match c {
+            '<' => tag = true,
+            '>' => {
+                tag = false;
+                out.push(' ');
+            }
+            c if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Renders the page's sections as visitors see them and checks them (C16).
@@ -573,6 +613,13 @@ struct Data {
     font: String,
     can_submit: bool,
     resumed: bool,
+    /// Files the page's fields point at, by id.
+    media: HashMap<String, MediaOut>,
+    /// Back from the media picker (M06): `[field, media id]`, where field is
+    /// `<section id>.<name>` or `item.<name>`.
+    pick: Option<(String, Uuid)>,
+    /// A notice to show on arrival ("Created as a draft.").
+    arrived: String,
 }
 
 #[derive(Serialize)]
@@ -881,6 +928,92 @@ fn script_json<T: Serialize>(v: &T) -> Result<String, Problem> {
         .replace("<!--", "<\\!--"))
 }
 
+/// A chosen file as the rail and canvas show it (C07): never its id.
+#[derive(Serialize)]
+pub struct MediaOut {
+    name: String,
+    alt: String,
+    decorative: bool,
+    /// A small ready thumbnail, or "".
+    thumb: String,
+    image: bool,
+}
+
+fn is_media(k: &FieldKind) -> bool {
+    matches!(
+        k,
+        FieldKind::Media
+            | FieldKind::Reference {
+                target: crate::content::schema::RefTarget::Media,
+                ..
+            }
+    )
+}
+
+/// Every media id the page's fields point at.
+fn media_ids(
+    values: &Map<String, Value>,
+    sections: &[Section],
+    sts: &HashMap<String, SectionType>,
+) -> Vec<Uuid> {
+    let mut out = Vec::new();
+    let mut take = |v: Option<&Value>| {
+        for x in v.into_iter().flat_map(|v| match v {
+            Value::Array(a) => a.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        }) {
+            if let Some(id) = x.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+                out.push(id);
+            }
+        }
+    };
+    for s in sections {
+        for f in sts.get(&s.section_type).map_or(&[][..], |t| &t.fields[..]) {
+            if is_media(&f.kind) {
+                take(s.values.get(&f.name));
+            }
+        }
+    }
+    // Item fields: any value that looks like an id and is a media row (checked by the query).
+    for v in values.values() {
+        take(Some(v));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+async fn media_out(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<String, MediaOut>, Problem> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<crate::media::Media> = crate::timing::db(
+        sqlx::query_as(&format!(
+            "SELECT {} FROM media WHERE id = ANY($1)",
+            crate::media::COLUMNS
+        ))
+        .bind(ids)
+        .fetch_all(db),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|m| {
+            let thumb = crate::media::html::thumb(&m).map_or(String::new(), |d| d.url());
+            (
+                m.id.to_string(),
+                MediaOut {
+                    name: m.filename.clone(),
+                    alt: m.alt_text.clone(),
+                    decorative: m.decorative,
+                    thumb,
+                    image: m.kind == "image",
+                },
+            )
+        })
+        .collect())
+}
+
 // --- The editor page -----------------------------------------------------------------------
 
 struct RailSection {
@@ -950,8 +1083,19 @@ pub async fn page(
     State(s): State<AppState>,
     me: Editor,
     Path(id): Path<Uuid>,
+    axum::extract::RawQuery(q): axum::extract::RawQuery,
 ) -> AdminResult<Response> {
     me.need(perm::CONTENT_EDIT)?;
+    let q: Vec<(String, String)> =
+        url::form_urlencoded::parse(q.as_deref().unwrap_or("").as_bytes())
+            .into_owned()
+            .collect();
+    let get = |k: &str| q.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone());
+    let pick = get("pick").zip(get("media").and_then(|m| Uuid::parse_str(&m).ok()));
+    let arrived = match get("done").as_deref() {
+        Some("create") => "Created as a draft. Click any part of the page to edit it.".to_string(),
+        _ => String::new(),
+    };
     let l = load(&s, &me, id, None).await?;
     let (title, values, sections, base) = content(&l)?;
     let mut c = s.db.acquire().await?;
@@ -972,7 +1116,7 @@ pub async fn page(
             ))
         })
         .collect();
-    let checks = checks_out(&report, &sections, &l.sts);
+    let checks = checks_out(&report, &body, &sections, &l.sts);
     let now = Utc::now();
     let activity: Vec<ActivityOut> = l
         .activity
@@ -1082,6 +1226,13 @@ pub async fn page(
         font: baseline_ui::assets::url("fonts/schibsted-grotesk-latin-wght-normal.woff2"),
         can_submit,
         resumed: l.working.is_some(),
+        media: {
+            let mut ids = media_ids(&values, &sections, &l.sts);
+            ids.extend(pick.as_ref().map(|p| p.1));
+            media_out(&s.db, &ids).await?
+        },
+        pick,
+        arrived,
         checks,
     };
     let strip = data
@@ -1147,7 +1298,7 @@ pub async fn save(
     let saved = session::save(&s.db, &me.actor, id, body).await?;
     let mut c = s.db.acquire().await?;
     let sts = &saved.sts;
-    let (_, each, report) = check(
+    let (checked_html, each, report) = check(
         &mut c,
         saved.item.site_id,
         &saved.title,
@@ -1169,8 +1320,9 @@ pub async fn save(
         "latest_revision_id": saved.item.latest_revision_id,
         "next_revision": saved.item.revision_count + 1,
         "status": saved.item.status,
-        "checks": checks_out(&report, &saved.sections, sts),
+        "checks": checks_out(&report, &checked_html, &saved.sections, sts),
         "html": html,
+        "media": media_out(&s.db, &media_ids(&saved.values, &saved.sections, sts)).await?,
     }))
     .into_response())
 }

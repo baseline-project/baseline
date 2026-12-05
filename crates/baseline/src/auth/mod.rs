@@ -98,6 +98,8 @@ pub mod permissions {
     pub const MEDIA_EDIT: &str = "media.edit";
     /// Delete files.
     pub const MEDIA_DELETE: &str = "media.delete";
+    /// See the audit log (P11): every change by a person or an agent.
+    pub const AUDIT_VIEW: &str = "audit.view";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -137,6 +139,7 @@ pub mod permissions {
             STRUCTURE_CHANGE,
             "Change content types, sections and addresses",
         ),
+        ("Settings", AUDIT_VIEW, "See the audit log"),
     ];
 }
 

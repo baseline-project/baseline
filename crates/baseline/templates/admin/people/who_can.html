@@ -1,0 +1,49 @@
+{#- P06 People › Roles › Who can do this? -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}Who can do this?{% endblock %}
+{% block main %}
+{% call ui::header("Who can do this?", "shield-check") %}
+<form class="pp-who-form" method="get" action="{{ crate::admin::people::roles::WHO_CAN }}">
+  <div class="fld">
+    <label class="lbl" for="action"><span class="lbl-text">Who can</span><span class="help" id="action-help">Pick something to do. We show every person and agent who can do it today.</span></label>
+    <div class="fld-row">{% call ui::sel("action", "action", actions, described = "action-help") %}{% call ui::sbtn("Show", extra = "pp-show") %}</div>
+  </div>
+</form>
+<h2 class="pp-h2">{{ heading }}</h2>
+{%- if !can.is_empty() %}
+<table class="pp-tbl pp-whotbl">
+  <caption class="sr-only">{{ heading }}</caption>
+  <thead><tr><th scope="col">Who</th><th scope="col">Granted by role</th><th scope="col">Where</th></tr></thead>
+  <tbody>
+  {%- for l in can %}
+    <tr>
+      <td class="pp-cell-who">{% call pp::who(l.name, l.initials, l.agent, href = l.href, size = "m") %}</td>
+      <td class="pp-grant">{{ l.role }}</td>
+      <td class="pp-where pp-muted">{{ l.detail }}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- else %}
+<p class="pp-muted pp-none">No role that anyone holds includes this. Add it to a role on the role's page.</p>
+{%- endif %}
+{%- if !ask.is_empty() %}
+<h2 class="pp-h2 pp-h2-gap">Can, but a person must approve first</h2>
+<p class="pp-muted pp-h2-lead">These agents have the right role, but their policy makes them ask.</p>
+<table class="pp-tbl pp-whotbl">
+  <caption class="sr-only">Agents that must ask a person first</caption>
+  <thead><tr><th scope="col">Agent</th><th scope="col">Granted by role</th><th scope="col">Why a person must approve</th></tr></thead>
+  <tbody>
+  {%- for l in ask %}
+    <tr>
+      <td class="pp-cell-who">{% call pp::who(l.name, l.initials, l.agent, href = l.href, size = "m") %}</td>
+      <td class="pp-grant">{{ l.role }}</td>
+      <td class="pp-where pp-muted">{{ l.detail }}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endblock %}

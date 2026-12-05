@@ -54,7 +54,7 @@ bl-ui{display:block}
 [data-bl-selected]>bl-ui[data-part=foot]{margin:16px calc((var(--bl-inset,20px) - 2px) * -1) -16px}
 [data-bl-selected]:focus-visible{outline:3px solid #0039a6;outline-offset:3px}
 [data-bl-selected] [contenteditable]{outline:none;cursor:text}
-[data-bl-selected] [contenteditable]:focus{box-shadow:0 0 0 2px #fff,0 0 0 4px #0039a6}
+[data-bl-selected] [contenteditable]:focus{outline:2px solid #0039a6;outline-offset:4px}
 [data-bl-placeholder]:empty::before{content:attr(data-bl-placeholder);color:#595959}
 del[data-bl-track]{text-decoration:line-through 2px}
 ins[data-bl-track]{text-decoration:underline 2px;text-underline-offset:3px;font-weight:700}
@@ -119,16 +119,17 @@ function prepare(w: HTMLElement) {
   w.setAttribute("aria-label", `${label(id)} section`);
   w.setAttribute("aria-roledescription", "editable section");
   w.id = `s-${id}`;
-  if (typeOf(id) === "image" && !w.querySelector("figure")) emptyImage(w);
+  if (typeOf(id) === "image" && !w.querySelector("img, picture, [data-bl-empty-image]")) emptyImage(w);
 }
 
-/** The theme draws nothing for an image section without a caption; the editor needs a place. */
+/** An Image section without a file always shows where the image goes (the theme draws nothing,
+ *  or the caption alone). Editor-only: the server draws the section again after editing. */
 function emptyImage(w: HTMLElement) {
-  const media = String(section(w.dataset.section!)?.values.image ?? "");
-  const box = h(doc, "figure", { class: "image", "data-bl-new": true },
-    h(doc, "div", { "data-bl-empty-image": true }, icon(doc, "image"), media ? `Image ${media.slice(0, 8)}` : "No image chosen yet"),
-    h(doc, "figcaption", {}));
-  w.append(box);
+  const id = String(section(w.dataset.section!)?.values.image ?? "");
+  const box = h(doc, "div", { "data-bl-empty-image": true }, icon(doc, "image"), id && !data.media[id] ? "This image was deleted. Choose another." : "No image chosen yet");
+  const fig = w.querySelector("figure");
+  if (fig) fig.prepend(box);
+  else w.append(h(doc, "figure", { class: "image", "data-bl-new": true }, box, h(doc, "figcaption", {})));
 }
 
 // --- Tracked changes (C08) ------------------------------------------------------------------
@@ -280,7 +281,7 @@ function caretEnd(el: HTMLElement) {
 /** Lines the outline 20px outside the text, or less where the page has no room (phone). */
 function inset(w: HTMLElement) {
   const left = w.getBoundingClientRect().left;
-  w.style.setProperty("--bl-inset", `${Math.max(6, Math.min(20, left - 8))}px`);
+  w.style.setProperty("--bl-inset", `${Math.max(8, Math.min(20, left - 4))}px`);
 }
 
 export function deselect() {
@@ -407,9 +408,31 @@ function makeEditables(id: string, w: HTMLElement): Editable[] {
       plain(fig.querySelector("figcaption") ?? make("figcaption", "", (el) => fig.append(el)), "caption", "Add a caption");
       break;
     }
-    case "contact":
+    case "contact": {
       plain(w.querySelector("p > strong"), "name", "Add a name");
+      // Email, phone and hours on the page too: "Email: " stays the theme's words, the value
+      // after it is typed in place.
+      const box = w.querySelector<HTMLElement>("section") ?? w;
+      const ul = box.querySelector<HTMLElement>("ul") ?? make("ul", "", (el) => box.append(el));
+      for (const [field, word] of [["email", "Email"], ["phone", "Phone"], ["hours", "Hours"]] as const) {
+        if (!has(field)) continue;
+        let li = [...ul.querySelectorAll<HTMLElement>(":scope > li")].find((x) => (x.textContent || "").startsWith(`${word}:`));
+        if (!li) {
+          li = h(doc, "li", { "data-bl-new": true }, `${word}: `);
+          ul.append(li);
+        }
+        let el = li.querySelector<HTMLElement>("a, [data-bl-value]");
+        if (!el) {
+          // The text after "Hours: " into its own element, to edit it alone.
+          const rest = (li.textContent || "").slice(word.length + 1).trim();
+          li.textContent = `${word}: `;
+          el = h(doc, "span", { "data-bl-value": true }, rest);
+          li.append(el);
+        }
+        plain(el, field, `Add ${field === "hours" ? "opening hours" : `a ${field === "email" ? "email address" : "phone number"}`}`);
+      }
       break;
+    }
     default:
       if (has("heading")) plain(w.querySelector("h2"), "heading", "Add a heading");
       for (const f of fields) {
@@ -558,15 +581,21 @@ function bar(id: string): HTMLElement {
     root.append(tb);
     return host;
   }
-  const problem = S.checks.items.find((p) => p.section === id);
-  if (problem) tb.append(h(doc, "span", { class: "ie-bar-problem" }, h(doc, "span", { class: "mark mark-triangle mark-white-tri", "aria-hidden": "true" }), problem.title));
-  if (eds.some((e) => e.kind === "formatted")) {
+  // The count only: the foot of the section names each problem.
+  const nProblems = S.checks.items.filter((p) => p.section === id).length;
+  if (nProblems) tb.append(h(doc, "span", { class: "ie-bar-problem" }, h(doc, "span", { class: "mark mark-triangle mark-white-tri", "aria-hidden": "true" }), plural(nProblems, "problem", "problems")));
+  const rich = eds.some((e) => e.kind === "formatted");
+  if (rich) {
     tb.append(h(doc, "span", { class: "ie-bar-sep", "aria-hidden": "true" }));
+    const style = h(doc, "select", { class: "ie-style ie-wide-tool", id: "ie-style", "aria-label": "Text style" },
+      ...STYLES.map(([tag, text]) => h(doc, "option", { value: tag }, text))) as HTMLSelectElement;
+    style.addEventListener("change", () => block(style.value));
     tb.append(
+      style,
       button("ie-tool ie-tool-b", "Bold", h(doc, "b", {}, "B"), () => format("bold"), true),
       button("ie-tool ie-tool-i", "Italic", h(doc, "i", {}, "I"), () => format("italic"), true),
-      button("ie-tool ie-tool-link", "Link", "Link", () => openLink(), true),
-      button("ie-tool ie-tool-list", "List", "List", () => format("insertUnorderedList"), true),
+      button("ie-tool ie-tool-link ie-wide-tool", "Link", "Link", () => openLink(), true),
+      button("ie-tool ie-tool-list ie-wide-tool", "List", "List", () => format("insertUnorderedList"), true),
     );
   }
   tb.append(h(doc, "span", { class: "ie-bar-space" }));
@@ -583,22 +612,41 @@ function bar(id: string): HTMLElement {
       button("ie-tool ie-tool-icon ie-wide", `Duplicate ${name}`, icon(doc, "copy"), () => duplicate(id)),
       button("ie-tool ie-tool-icon ie-wide", `Delete ${name}`, icon(doc, "trash-2"), () => remove(id)),
     );
+  }
+  // On a phone the bar keeps B, I and the arrows; the rest is under "…" (C05-C08_375).
+  const items: HTMLElement[] = [];
+  const row = (text: string, on: () => void, cls = "menu-row", keep = true) =>
+    button(cls, text, h(doc, "span", { class: "menu-row-label" }, text), () => {
+      close();
+      on();
+    }, keep);
+  if (rich) {
+    for (const [tag, text] of STYLES) {
+      const r = row(text, () => block(tag));
+      r.dataset.block = tag;
+      items.push(r);
+    }
+    items.push(row("Link", () => openLink()), row("List", () => format("insertUnorderedList")));
+  }
+  if (id !== HEAD) items.push(row("Duplicate", () => duplicate(id), "menu-row", false), row("Delete", () => remove(id), "menu-row danger", false));
+  let close = () => {};
+  if (items.length) {
+    const menu = h(doc, "div", { class: "ie-more menu-box", hidden: true, role: "group", "aria-label": `More for ${name}` }, ...items);
     const more = button("ie-tool ie-tool-icon ie-narrow", `More for ${name}`, icon(doc, "ellipsis"), () => {
       const open = menu.hidden;
       menu.hidden = !open;
       more.setAttribute("aria-expanded", String(open));
       if (open) menu.querySelector<HTMLElement>("button")?.focus();
-    });
+    }, true);
+    close = () => {
+      menu.hidden = true;
+      more.setAttribute("aria-expanded", "false");
+    };
     more.setAttribute("aria-expanded", "false");
     more.setAttribute("aria-haspopup", "true");
-    const menu = h(doc, "div", { class: "ie-more menu-box", hidden: true, role: "group", "aria-label": `More for ${name}` },
-      button("menu-row", "Duplicate", h(doc, "span", { class: "menu-row-label" }, "Duplicate"), () => duplicate(id)),
-      button("menu-row danger", "Delete", h(doc, "span", { class: "menu-row-label" }, "Delete"), () => remove(id)),
-    );
     menu.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        menu.hidden = true;
-        more.setAttribute("aria-expanded", "false");
+        close();
         more.focus();
       }
     });
@@ -606,8 +654,48 @@ function bar(id: string): HTMLElement {
     root.append(tb, menu);
   } else root.append(tb);
   root.append(linkBox());
-  roving(tb, "button");
+  roving(tb, "button, select");
   return host;
+}
+
+/** The text styles of formatted text (content::html allows p, h2, h3, h4). */
+const STYLES: [string, string][] = [
+  ["p", "Paragraph"],
+  ["h2", "Heading 2"],
+  ["h3", "Heading 3"],
+  ["h4", "Heading 4"],
+];
+
+/** Makes the block the caret is in a paragraph or a heading. */
+function block(tag: string) {
+  const el = lastFormatted ?? eds.find((e) => e.kind === "formatted")?.el;
+  if (!el) return;
+  restore(el);
+  doc.execCommand("formatBlock", false, `<${tag}>`);
+  touched = true;
+  edited();
+  updatePressed();
+  announce(tag === "p" ? "Paragraph." : `Heading level ${tag.slice(1)}.`);
+}
+
+/** C16's "Fix" for a heading that skips a level: the heading becomes the level it should be. */
+export function fixHeading(id: string, level: number, words: string): boolean {
+  select(id, "none");
+  const host = eds.find((e) => e.kind === "formatted");
+  if (!host) return false;
+  const heads = [...host.el.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")];
+  const norm = (t: string) => t.replace(/\s+/g, " ").trim();
+  const old = heads.find((x) => norm(x.textContent || "") === norm(words)) ?? heads.find((x) => Number(x.tagName[1]) > level);
+  if (!old) return false;
+  const tag = `h${Math.min(4, Math.max(2, level))}`;
+  const n = doc.createElement(tag);
+  n.append(...old.childNodes);
+  old.replaceWith(n);
+  touched = true;
+  edited();
+  flush();
+  announce(`"${norm(n.textContent || "")}" is a level ${tag.slice(1)} heading now.`);
+  return true;
 }
 
 function format(cmd: string) {
@@ -653,6 +741,18 @@ function updatePressed() {
   set(".ie-tool-b", ["STRONG", "B"]);
   set(".ie-tool-i", ["EM", "I"]);
   set(".ie-tool-list", ["UL"]);
+  let cur = "p";
+  for (let n: Node | null = node ?? null; n && n.nodeType !== 9; n = n.parentNode) {
+    const t = (n as Element).tagName;
+    if (t && ["P", "H2", "H3", "H4"].includes(t)) {
+      cur = t.toLowerCase();
+      break;
+    }
+    if ((n as HTMLElement).contentEditable === "true") break;
+  }
+  const st = root.querySelector<HTMLSelectElement>(".ie-style");
+  if (st && st.value !== cur && root.activeElement !== st) st.value = cur;
+  for (const r of root.querySelectorAll<HTMLElement>("[data-block]")) r.setAttribute("aria-pressed", String(r.dataset.block === cur));
 }
 
 function linkBox(): HTMLElement {
@@ -923,6 +1023,7 @@ export function drawMarks() {
     if (!p) continue;
     const [host, root] = shadowHost("tag");
     const fix = button("ie-tag-fix", `Fix: ${p.title}, in ${label(id)}`, "Fix", () => {
+      if (p.level && fixHeading(id, p.level, p.target)) return;
       select(id, "none");
       selected()?.querySelector("bl-ui[data-part=foot]")?.shadowRoot?.querySelector<HTMLElement>("[tabindex='-1'], button, input")?.focus();
     });
@@ -951,7 +1052,10 @@ function drawFoot() {
     root.append(
       h(doc, "div", { class: "ie-foot ie-foot-problem", tabindex: "-1" },
         h(doc, "span", { class: "mark mark-triangle mark-red", "aria-hidden": "true" }),
-        h(doc, "div", {}, h(doc, "p", { class: "ie-foot-title" }, p.title), h(doc, "p", {}, p.message), p.fix ? h(doc, "p", { class: "ie-foot-fix" }, h(doc, "strong", {}, "Fix: "), p.fix) : null)),
+        h(doc, "div", {}, h(doc, "p", { class: "ie-foot-title" }, p.title), h(doc, "p", {}, p.message), p.fix ? h(doc, "p", { class: "ie-foot-fix" }, h(doc, "strong", {}, "Fix: "), p.fix) : null,
+          p.level && eds.some((e) => e.kind === "formatted")
+            ? button("btn btn-s ie-foot-do", `Make it a level ${p.level} heading`, h(doc, "span", { class: "btn-label" }, `Make it a level ${p.level} heading`), () => fixHeading(id, p.level!, p.target))
+            : null)),
     );
   }
   if (sugg) {
@@ -1012,20 +1116,23 @@ function drawAdd() {
   const after = selected() ?? wrappers().pop();
   if (!after) return;
   const [host, root] = shadowHost("add");
-  const btn = h(doc, "button", { class: "btn btn-outline ie-add-btn", type: "button", "aria-expanded": "false", "aria-controls": "ie-add-pop" },
+  const btn = h(doc, "button", { class: "btn btn-outline ie-add-btn", type: "button", "aria-expanded": "false", "aria-haspopup": "listbox" },
     icon(doc, "plus"), h(doc, "span", { class: "btn-label" }, "Add section"), icon(doc, "chevron-down"));
-  const pop = h(doc, "div", { class: "ie-add-pop", id: "ie-add-pop", hidden: true });
-  const q = h(doc, "input", {
+  // The menu lives in the admin page, over the canvas, so the iframe never clips it (C06).
+  const D = document;
+  D.querySelectorAll("#ie-add-pop").forEach((n) => n.remove());
+  const pop = h(D, "div", { class: "ie-add-pop", id: "ie-add-pop", hidden: true, role: "group", "aria-label": "Add a section" });
+  const q = h(D, "input", {
     class: "ie-add-q", id: "ie-add-q", type: "search", role: "combobox", "aria-expanded": "true", "aria-controls": "ie-add-list",
     "aria-autocomplete": "list", placeholder: "Find a section", autocomplete: "off",
   }) as HTMLInputElement;
-  const list = h(doc, "ul", { class: "ie-add-list", id: "ie-add-list", role: "listbox", "aria-label": "Section types" });
-  const count = h(doc, "span", { class: "ie-add-count" });
-  const all = h(doc, "button", { class: "ie-add-all", type: "button" }, "Show all");
+  const list = h(D, "ul", { class: "ie-add-list", id: "ie-add-list", role: "listbox", "aria-label": "Section types" });
+  const count = h(D, "span", { class: "ie-add-count" });
+  const all = h(D, "button", { class: "ie-add-all", type: "button" }, "Show all");
   pop.append(
-    h(doc, "div", { class: "ie-add-search" }, icon(doc, "search"), h(doc, "label", { class: "sr-only", for: "ie-add-q" }, "Find a section"), q),
+    h(D, "div", { class: "ie-add-search" }, icon(D, "search"), h(D, "label", { class: "sr-only", for: "ie-add-q" }, "Find a section"), q),
     list,
-    h(doc, "div", { class: "ie-add-foot" }, count, all),
+    h(D, "div", { class: "ie-add-foot" }, count, all),
   );
   let showAll = false;
   let active = 0;
@@ -1043,24 +1150,30 @@ function drawAdd() {
     list.replaceChildren(
       ...shown.map((n, i) => {
         const t = data.types[n];
-        const li = h(doc, "li", { class: "ie-add-opt", role: "option", id: `ie-opt-${n}`, "aria-selected": String(i === active) },
-          icon(doc, t.icon), h(doc, "span", {}, h(doc, "span", { class: "ie-add-name" }, t.label), h(doc, "span", { class: "ie-add-desc" }, t.description)));
+        const li = h(D, "li", { class: "ie-add-opt", role: "option", id: `ie-opt-${n}`, "aria-selected": String(i === active) },
+          icon(D, t.icon), h(D, "span", {}, h(D, "span", { class: "ie-add-name" }, t.label), h(D, "span", { class: "ie-add-desc" }, t.description)));
         li.addEventListener("mousedown", (e) => e.preventDefault());
         li.addEventListener("click", () => choose(n));
         return li;
       }),
     );
-    if (!shown.length) list.append(h(doc, "li", { class: "ie-add-none", role: "presentation" }, "No section type matches."));
+    if (!shown.length) list.append(h(D, "li", { class: "ie-add-none", role: "presentation" }, "No section type matches."));
     q.setAttribute("aria-activedescendant", shown[active] ? `ie-opt-${shown[active]}` : "");
     count.textContent = `${shown.length} of ${found.length}`;
     all.hidden = showAll || shown.length === found.length;
-    requestAnimationFrame(fit);
   };
+  let closedAt = 0;
   const open = (yes: boolean) => {
+    if (!yes && !pop.hidden) closedAt = Date.now();
     pop.hidden = !yes;
     btn.setAttribute("aria-expanded", String(yes));
-    if (!yes) requestAnimationFrame(fit);
     if (yes) {
+      const r = btn.getBoundingClientRect();
+      const paper = frame.parentElement!;
+      const w = Math.min(380, paper.clientWidth - 16);
+      const left = Math.min(Math.max(r.left + r.width / 2, w / 2 + 8), paper.clientWidth - w / 2 - 8);
+      pop.style.top = `${r.bottom + 6}px`;
+      pop.style.left = `${left}px`;
       q.value = "";
       active = 0;
       showAll = false;
@@ -1072,7 +1185,8 @@ function drawAdd() {
     open(false);
     add(n);
   };
-  btn.addEventListener("click", () => open(pop.hidden));
+  // A click on the button while open first closes the menu (focus leaves it): don't reopen.
+  btn.addEventListener("click", () => Date.now() - closedAt > 300 && open(pop.hidden));
   all.addEventListener("click", () => {
     showAll = true;
     draw();
@@ -1088,7 +1202,7 @@ function drawAdd() {
       e.preventDefault();
       active = (active + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length);
       draw();
-      root.getElementById(`ie-opt-${shown[active]}`)?.scrollIntoView({ block: "nearest" });
+      D.getElementById(`ie-opt-${shown[active]}`)?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (shown[active]) choose(shown[active]);
@@ -1099,9 +1213,10 @@ function drawAdd() {
     }
   });
   pop.addEventListener("focusout", (e) => {
-    if (!pop.contains(e.relatedTarget as Node) && e.relatedTarget !== btn) open(false);
+    if (!pop.contains(e.relatedTarget as Node)) open(false);
   });
-  root.append(h(doc, "div", { class: "ie-add" }, btn, pop));
+  frame.parentElement!.append(pop);
+  root.append(h(doc, "div", { class: "ie-add" }, btn));
   after.after(host);
 }
 

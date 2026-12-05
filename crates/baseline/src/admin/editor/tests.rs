@@ -478,3 +478,37 @@ async fn presence_shows_others_and_take_over(db: PgPool) {
     let (_, v) = a.json(me, "POST", &beat, json!({"session": mine})).await;
     assert_eq!(v["others"], json!([]), "{v}");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn an_agents_suggestion_is_drawn_with_the_bot(db: PgPool) {
+    let a = app(db.clone()).await;
+    let me = Uuid::now_v7();
+    let agent = Uuid::now_v7();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'agent')")
+        .bind(agent)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agent (id, name) VALUES ($1, 'Permit Desk agent')")
+        .bind(agent)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (id, _, ids) = page(&a, me, "<p>Reviewed within 30 days.</p>").await;
+    let (s, v) = a
+        .json(
+            agent,
+            "POST",
+            &format!("/api/v1/content/{id}/suggestions"),
+            json!({"section_id": ids[1], "values": {"body": "<p>Reviewed within 21 days.</p>"}}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, html) = a
+        .call(me, "GET", &format!("/admin/content/{id}/edit"), None)
+        .await;
+    assert!(
+        html.contains(r#""by":"Permit Desk agent","agent":true"#),
+        "the agent is named and marked as one"
+    );
+}
