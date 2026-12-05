@@ -309,7 +309,8 @@ pub async fn report(
                   WHERE published_revision_id IS NOT NULL AND trashed_at IS NULL)
          {LIVE}"
     );
-    let groups_sql = "SELECT a.rule, count(*) AS n, count(DISTINCT a.item_id) FROM a11y_issue a
+    let groups_sql =
+        "SELECT a.rule, count(*) AS n, count(DISTINCT a.item_id), min(a.title) FROM a11y_issue a
            JOIN a11y_page_check c ON c.item_id = a.item_id
           WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
           GROUP BY a.rule ORDER BY n DESC, a.rule";
@@ -326,15 +327,15 @@ pub async fn report(
         async {
             Ok::<_, AdminError>(
                 crate::timing::db(
-                    sqlx::query_as::<_, (String, i64, i64)>(groups_sql).fetch_all(&s.db),
+                    sqlx::query_as::<_, (String, i64, i64, String)>(groups_sql).fetch_all(&s.db),
                 )
                 .await?,
             )
         },
     )?;
     let open = wanted
-        .filter(|w| counts.iter().any(|(r, _, _)| r == w))
-        .or_else(|| counts.first().map(|(r, _, _)| r.clone()));
+        .filter(|w| counts.iter().any(|(r, ..)| r == w))
+        .or_else(|| counts.first().map(|(r, ..)| r.clone()));
     let rows: Vec<(Uuid, String, String, i64)> = match &open {
         Some(rule) => {
             crate::timing::db(
@@ -365,12 +366,13 @@ pub async fn report(
         .collect();
     let groups: Vec<Group> = counts
         .into_iter()
-        .map(|(rule, count, page_count)| {
+        .map(|(rule, count, page_count, stored_title)| {
             let meta = rules.get(&rule);
             let title = match rule.as_str() {
                 "reading-level" => "Reading level above the target".to_string(),
                 "link-ambiguous" => "Link text like \"click here\"".to_string(),
-                _ => meta.map_or(rule.clone(), |m| {
+                // axe-core's problems (checks::axe) carry their own title.
+                _ => meta.map_or(stored_title.clone(), |m| {
                     // Titles with {placeholders} are written for one page; keep the words.
                     m.title
                         .split('{')
@@ -380,7 +382,7 @@ pub async fn report(
                         .to_string()
                 }),
             };
-            let sub = meta.map_or(String::new(), |m| {
+            let sub = meta.map_or("Found by axe-core in a browser".to_string(), |m| {
                 let check = checks.get(m.check.as_str()).copied().unwrap_or("");
                 format!("{check} · WCAG {}", m.wcag)
             });

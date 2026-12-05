@@ -1,0 +1,81 @@
+{#- H01 Home. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Home{% endblock %}
+{% block main %}
+{% call ui::header("Home", "house") %}
+<div class="hm">
+  <section class="hm-sec hm-wait" aria-labelledby="hm-wait">
+    <h2 class="hm-h" id="hm-wait">Waiting on you <span class="hm-n">{{ waiting_count }}</span></h2>
+    {%- if waiting.is_empty() %}
+    <p class="hm-none">Nothing is waiting on you.</p>
+    {%- else %}
+    <ul class="hm-list">
+      {%- for w in waiting %}
+      <li class="hm-row hm-row-act">
+        <span class="who" aria-hidden="true">{% if w.agent %}{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}{% else %}{{ baseline_ui::icon_stroke("user", 20, "2.2") }}{% endif %}</span>
+        <span class="hm-text"><span class="hm-line"><strong>{{ w.who }}</strong> {{ w.what }} {{ w.title }}</span><span class="hm-sub">{{ w.sub }}</span></span>
+        <a class="btn btn-s btn-outline hm-btn" href="{{ w.href }}"><span class="btn-label">{{ w.action }}</span><span class="sr-only">: {{ w.title }}</span></a>
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+    <p class="hm-more"><a href="/admin/notifications">{% if unread > 0 %}{{ unread }} unread notifications{% else %}Notifications{% endif %}</a></p>
+  </section>
+
+  <section class="hm-sec hm-drafts" aria-labelledby="hm-drafts">
+    <h2 class="hm-h" id="hm-drafts">Your drafts <span class="hm-n">{{ drafts_count }}</span></h2>
+    {%- if drafts.is_empty() %}
+    <p class="hm-none">You have no drafts. <a href="/admin/content/new">Start something new</a>.</p>
+    {%- else %}
+    <ul class="hm-list">
+      {%- for d in drafts %}
+      <li class="hm-draft">
+        <a class="hm-draft-title" href="{{ d.href }}">{{ d.title }}</a>
+        <span class="hm-draft-type">{{ d.type_label }}</span>
+        <span class="hm-draft-status">{% call ui::status("draft") %}</span>
+        <span class="hm-draft-when">{{ d.when }}</span>
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- if drafts_count > drafts.len() as i64 %}<p class="hm-more"><a href="/admin/content?status=draft">See all your drafts</a></p>{% endif %}
+    {%- endif %}
+  </section>
+
+  {%- if show_checks %}
+  <section class="hm-sec hm-checks" aria-labelledby="hm-checks">
+    <h2 class="hm-h" id="hm-checks">Site checks</h2>
+    <ul class="hm-list">
+      {%- for c in checks %}
+      <li class="hm-check">
+        <span class="hm-check-n">{{ c.count }}</span>
+        <span class="hm-text"><span class="hm-check-name">{{ c.name }}</span>{% call ui::status(c.kind, label = "Needs fixing") %}</span>
+        {%- if !c.href.is_empty() %}<a class="hm-link" href="{{ c.href }}">{{ c.link_label }}<span class="sr-only">: {{ c.name }}</span></a>{% endif %}
+      </li>
+      {%- endfor %}
+      {%- if others_pass %}
+      <li class="hm-pass">{% if checks.is_empty() %}{% call ui::status("passed", label = "All checks passing") %}{% else %}{% call ui::status("passed", label = "All other checks passing") %}{% endif %}</li>
+      {%- endif %}
+    </ul>
+    <p class="hm-sub hm-last">{{ last_run }}. <a href="/admin/reports">Site status</a></p>
+  </section>
+  {%- endif %}
+
+  <section class="hm-sec hm-recent" aria-labelledby="hm-recent">
+    <h2 class="hm-h" id="hm-recent">Recently changed</h2>
+    {%- if changes.is_empty() %}
+    <p class="hm-none">Nothing has changed yet.</p>
+    {%- else %}
+    <ul class="hm-list">
+      {%- for c in changes %}
+      <li class="hm-row">
+        <span class="who" aria-hidden="true">{% if c.agent %}{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}{% else %}{{ baseline_ui::icon_stroke("user", 20, "2.2") }}{% endif %}</span>
+        <span class="hm-text"><span class="hm-line"><strong>{{ c.who }}</strong> {{ c.verb }} {% if c.href.is_empty() %}<strong>{{ c.title }}</strong>{% else %}<a class="hm-strong-link" href="{{ c.href }}">{{ c.title }}</a>{% endif %}</span><span class="hm-sub hm-when-m">{{ c.when }}</span></span>
+        <span class="hm-when">{{ c.when }}</span>
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </section>
+</div>
+{% endblock %}

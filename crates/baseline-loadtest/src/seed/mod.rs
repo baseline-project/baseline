@@ -27,6 +27,7 @@ pub mod content;
 pub mod copy;
 pub mod editors;
 pub mod media;
+pub mod ops;
 pub mod pending;
 pub mod people;
 pub mod rng;
@@ -88,6 +89,7 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
         Box::new(content::Content),
         Box::new(media::Media),
         Box::new(activity::Activity),
+        Box::new(ops::Ops),
     ]
 }
 

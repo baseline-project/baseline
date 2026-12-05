@@ -1,0 +1,14 @@
+{#- Every settings page: the Settings title, the page's name, and a message after a change.
+    The page's own form goes in block `page`. Settings' pages are in the menu's dropdown. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ f.page }} · Settings{% endblock %}
+{% block main %}
+{% call ui::header("Settings", "settings") %}
+<div class="ts">
+  <h2 class="ts-title">{{ f.page }}</h2>
+  {%- if !f.notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = f.notice.clone()) %}</p>{% endif %}
+  {%- if !f.error.is_empty() %}<div class="ts-error" role="alert">{% call ui::alert(f.error.clone(), kind = "failed") %}</div>{% endif %}
+  {% block page %}{% endblock %}
+</div>
+{% endblock %}
