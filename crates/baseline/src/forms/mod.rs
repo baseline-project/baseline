@@ -522,11 +522,13 @@ pub fn check(f: &Form) -> Result<()> {
                             r.equals, src.label
                         ),
                     )),
-                Some(_) if r.equals.trim().is_empty() => errors.push(FieldError::new(
-                    at("show_if"),
-                    "required",
-                    "Say which answer shows this question.",
-                )),
+                Some(src) if r.equals.trim().is_empty() && src.kind.has_options() => {
+                    errors.push(FieldError::new(
+                        at("show_if"),
+                        "required",
+                        "Say which answer shows this question.",
+                    ))
+                }
                 _ => {}
             }
         }
@@ -797,6 +799,8 @@ fn rule_holds(src: &Question, rule: &Rule, e: &Entry) -> bool {
             let want = matches!(rule.equals.to_lowercase().as_str(), "yes" | "on" | "true");
             on == want
         }
+        // A typed answer: any answer when the rule names none, else that answer.
+        _ if rule.equals.trim().is_empty() => !e.get(&src.id).trim().is_empty(),
         _ => e
             .get(&src.id)
             .trim()

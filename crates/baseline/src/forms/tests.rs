@@ -80,6 +80,18 @@ fn hidden_questions_are_not_required_or_kept() {
 }
 
 #[test]
+fn a_rule_can_ask_for_any_answer() {
+    let mut f = pothole();
+    f.questions[4].show_if = Some(Rule {
+        question: "where".into(),
+        equals: String::new(),
+    });
+    assert!(check(&f).is_ok());
+    assert!(!shown(&f, &entry(&[("where", " ")]))[4]);
+    assert!(shown(&f, &entry(&[("where", "Main St")]))[4]);
+}
+
+#[test]
 fn answers_are_checked() {
     let f = pothole();
     let e = entry(&[("where", ""), ("email", "nope"), ("blocking", "Maybe")]);

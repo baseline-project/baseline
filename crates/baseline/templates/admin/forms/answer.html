@@ -16,8 +16,8 @@
 {%- endfor %}
 </dl>
 <nav class="fm-step" aria-label="Other answers">
-  {%- if !newer.is_empty() %}<a class="link" href="{{ newer }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Newer answer</a>{% else %}<span></span>{% endif %}
-  {%- if !older.is_empty() %}<a class="link" href="{{ older }}">Older answer{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a>{% endif %}
+  {%- if !newer.is_empty() %}<a class="btn btn-s btn-outline" href="{{ newer }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}<span class="btn-label">Newer answer</span></a>{% else %}<span></span>{% endif %}
+  {%- if !older.is_empty() %}<a class="btn btn-s btn-outline" href="{{ older }}"><span class="btn-label">Older answer</span>{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a>{% endif %}
 </nav>
 <section class="fm-danger" aria-labelledby="del-h">
   <h2 id="del-h">Delete</h2>

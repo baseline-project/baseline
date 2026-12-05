@@ -436,7 +436,7 @@ async fn render(
                         }
                         rules.push(Choice::new(
                             &v,
-                            &format!("Only when “{name}” is a typed answer"),
+                            &format!("Only when “{name}” has an answer"),
                             "",
                             here,
                         ));

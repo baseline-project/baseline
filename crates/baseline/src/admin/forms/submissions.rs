@@ -343,6 +343,7 @@ struct Line {
     unread: bool,
     kept: String,
     reference: String,
+    checked: bool,
 }
 
 #[derive(Template)]
@@ -373,6 +374,12 @@ struct ListPage {
     confirm: Option<(usize, Vec<String>, String)>,
     confirm_error: bool,
     deleted: String,
+    /// How many rows are ticked as the page is drawn.
+    ticked_n: usize,
+    select_all: String,
+    /// "267 answers for clinic@example.org", and the list without the search.
+    search_line: String,
+    clear_search: String,
 }
 
 /// The first answered question's text, and the next one's, for a row.
@@ -461,8 +468,16 @@ async fn list(
             thousands(newer + rows.len() as i64),
         )
     };
+    // Rows ticked: every one (`tick=all`, Select all without script) or those being deleted.
+    let tick_all = q.get("tick") == "all";
+    let ticked: Vec<String> = q
+        .all("id")
+        .into_iter()
+        .filter(|i| Uuid::parse_str(i).is_ok())
+        .map(str::to_owned)
+        .collect();
     let days = keep_days(&s, &f).await;
-    let lines = rows
+    let lines: Vec<Line> = rows
         .iter()
         .map(|r| {
             let (first, rest) = gist(&f, &r.answers);
@@ -475,6 +490,7 @@ async fn list(
                 unread: r.read_at.is_none(),
                 kept: kept_until(r.created_at, days),
                 reference: svc::reference(r.id),
+                checked: tick_all || ticked.iter().any(|t| *t == r.id.to_string()),
             }
         })
         .collect();
@@ -522,6 +538,7 @@ async fn list(
         .iter()
         .map(|(v, l)| Choice::new(v, l, "", filter.show == *v))
         .collect();
+    let ticked_n = lines.iter().filter(|l| l.checked).count();
     html(
         StatusCode::OK,
         crate::timing::render(&ListPage {
@@ -560,6 +577,25 @@ async fn list(
             ),
             confirm,
             confirm_error,
+            ticked_n,
+            select_all: with("tick=all"),
+            search_line: if filter.q.is_empty() {
+                String::new()
+            } else if total > COUNT_CAP {
+                format!("{}+ answers for {}", thousands(COUNT_CAP), filter.q)
+            } else {
+                format!("{} for {}", count(total, "answer", "answers"), filter.q)
+            },
+            clear_search: {
+                let f2 = Filter {
+                    q: String::new(),
+                    ..filter.clone()
+                };
+                match f2.query() {
+                    s if s.is_empty() => base.clone(),
+                    s => format!("{base}?{s}"),
+                }
+            },
             deleted: match q.get("deleted").parse::<i64>() {
                 Ok(n) if n > 0 => format!("Deleted {}.", count(n, "answer", "answers")),
                 _ => String::new(),

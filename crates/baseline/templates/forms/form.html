@@ -60,6 +60,6 @@
 <button type="submit" id="form-{{ id }}-submit">{{ submit }}</button>
 </form>
 {%- if rules %}
-<script>(function(){document.querySelectorAll('form[data-rules]').forEach(function(f){if(f.blRules)return;f.blRules=1;function u(){f.querySelectorAll('[data-if]').forEach(function(w){var n=w.getAttribute('data-if'),x=w.getAttribute('data-eq').trim().toLowerCase(),s=f.querySelector('[data-q="'+n+'"]'),on=false;if(s&&!s.hidden)f.querySelectorAll('[name="'+n+'"]').forEach(function(i){var v=i.type=='checkbox'&&!i.hasAttribute('data-many')?(i.checked?'yes':'no'):(i.type=='radio'||i.type=='checkbox')?(i.checked?i.value:null):i.value;if(v!=null&&v.trim().toLowerCase()==x)on=true});w.hidden=!on})}f.addEventListener('input',u);f.addEventListener('change',u);u()})})();</script>
+<script>(function(){document.querySelectorAll('form[data-rules]').forEach(function(f){if(f.blRules)return;f.blRules=1;function u(){f.querySelectorAll('[data-if]').forEach(function(w){var n=w.getAttribute('data-if'),x=w.getAttribute('data-eq').trim().toLowerCase(),s=f.querySelector('[data-q="'+n+'"]'),on=false;if(s&&!s.hidden)f.querySelectorAll('[name="'+n+'"]').forEach(function(i){var v=i.type=='checkbox'&&!i.hasAttribute('data-many')?(i.checked?'yes':'no'):(i.type=='radio'||i.type=='checkbox')?(i.checked?i.value:null):i.value;if(v!=null&&(x?v.trim().toLowerCase()==x:v.trim()!==''))on=true});w.hidden=!on})}f.addEventListener('input',u);f.addEventListener('change',u);u()})})();</script>
 {%- endif %}
 </section><!--/form:{{ id }}-->

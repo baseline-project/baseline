@@ -189,6 +189,9 @@ fn question_view(f: &Form, q: &Question, st: &FormState<'_>) -> QView {
                     format!("Answer this only if you ticked “{label}”.")
                 }
                 Some(Kind::Checkbox) => format!("Answer this only if you did not tick “{label}”."),
+                _ if r.equals.trim().is_empty() => {
+                    format!("Answer this only if you answered “{label}”.")
+                }
                 _ => format!(
                     "Answer this only if your answer to “{label}” is “{}”.",
                     r.equals

@@ -24,9 +24,9 @@
       <div class="fm-q-head">
         <span class="fm-q-text"><span class="fm-q-label">{{ q.label }}</span><span class="fm-q-sub">{% if q.has_error %}<span class="mark mark-triangle mark-red" aria-hidden="true"></span>Needs fixing · {% endif %}{{ q.summary }}</span></span>
         {%- if q.open %}
-        <button class="fm-linkbtn" type="submit" name="edit" value="" formnovalidate>Done<span class="sr-only"> with {{ q.label }}</span></button>
+        <button class="btn btn-s btn-outline fm-qbtn" type="submit" name="edit" value="" formnovalidate><span class="btn-label">Done</span><span class="sr-only"> with {{ q.label }}</span></button>
         {%- else %}
-        <button class="fm-linkbtn" type="submit" name="edit" value="{{ q.id }}" formnovalidate>Edit<span class="sr-only"> {{ q.label }}</span></button>
+        <button class="btn btn-s btn-outline fm-qbtn" type="submit" name="edit" value="{{ q.id }}" formnovalidate><span class="btn-label">Edit</span><span class="sr-only"> {{ q.label }}</span></button>
         {%- endif %}
       </div>
       {%- if q.open %}
@@ -55,7 +55,7 @@
         </fieldset>
         {%- if q.eq_shown %}
         <div class="fld">
-          <label class="lbl" for="q-{{ q.id }}-eq"><span class="lbl-text">When the answer is</span><span class="help" id="q-{{ q.id }}-eq-help">Capitals don't matter.</span></label>
+          <label class="lbl" for="q-{{ q.id }}-eq"><span class="lbl-text">When the answer is</span><span class="help" id="q-{{ q.id }}-eq-help">Leave empty to show it for any answer. Capitals don't matter.</span></label>
           <input class="inp" id="q-{{ q.id }}-eq" name="q.{{ q.id }}.eq" value="{{ q.eq }}" aria-describedby="q-{{ q.id }}-eq-help" autocomplete="off">
         </div>
         {%- endif %}
@@ -65,7 +65,7 @@
         </div>
         <div class="fm-q-foot">
           <span>Type: {{ q.kind_label }}</span>
-          <button class="fm-linkbtn fm-danger-link" type="submit" name="remove" value="{{ q.id }}" formnovalidate>Remove question<span class="sr-only">: {{ q.label }}</span></button>
+          <button class="btn btn-s btn-outline btn-danger" type="submit" name="remove" value="{{ q.id }}" formnovalidate>{{ baseline_ui::icon_stroke("trash-2", 18, "2.4") }}<span class="btn-label">Remove question</span><span class="sr-only">: {{ q.label }}</span></button>
         </div>
       </div>
       {%- else %}

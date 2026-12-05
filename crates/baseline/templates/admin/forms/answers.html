@@ -5,9 +5,9 @@
 {% block main %}
 {% call ui::header_open(title, "network") %}
   {%- if !edit.is_empty() %}{% call ui::btn("Edit form", href = edit, variant = "outline") %}{% endif %}
-  {%- if total > 0 %}<span class="fm-csv">{% call ui::btn("Download CSV", icon = "download", href = csv) %}<span class="fm-csv-note">Holds personal details. Store it with care.</span></span>{% endif %}
+  {%- if total > 0 %}{% call ui::btn("Download CSV", icon = "download", href = csv) %}{% endif %}
 {% call ui::header_close() %}
-<p class="fm-lead">Newest first. {{ zone }} {{ keep_words }} Opening an answer marks it read.</p>
+<p class="fm-lead">Newest first. {{ zone }} {{ keep_words }} Opening an answer marks it read.{% if total > 0 %} The CSV holds personal details; store it with care.{% endif %}</p>
 {%- if !deleted.is_empty() %}<div class="fm-note">{% call ui::alert(deleted, kind = "saved", live = true) %}</div>{% endif %}
 {%- if confirm_error %}<div class="fm-note">{% call ui::alert("Tick the answers to delete first.", kind = "failed", live = true) %}</div>{% endif %}
 {%- if total > 0 %}
@@ -38,6 +38,9 @@
   {% call ui::group_close() %}
 {% call ui::filter_sheet_close("Show answers", base) %}
 {%- endif %}
+{%- if !search_line.is_empty() %}
+<p class="fm-found" role="status"><strong>{{ search_line }}</strong> <a class="link" href="{{ clear_search }}">Clear search</a></p>
+{%- endif %}
 {%- if lines.is_empty() %}
 <p class="fm-empty">{% if filtered %}No answers match. <a class="link" href="{{ base }}">Show every answer</a>{% else %}No one has sent this form yet.{% endif %}</p>
 {%- else %}
@@ -47,14 +50,17 @@
 {%- for o in show %}{% if o.selected && !o.value.is_empty() %}<input type="hidden" name="show" value="{{ o.value }}">{% endif %}{% endfor %}
 {%- if !from.is_empty() %}<input type="hidden" name="from" value="{{ from }}">{% endif %}
 {%- if !to.is_empty() %}<input type="hidden" name="to" value="{{ to }}">{% endif %}
-<div class="fm-bulk">{% call ui::sbtn("Delete ticked answers", icon = "trash-2", danger = true) %}</div>
+<div class="fm-bulk">
+  <a class="fm-selall" id="fm-all" href="{{ select_all }}" role="button" aria-pressed="{% if ticked_n == lines.len() %}true{% else %}false{% endif %}"><span class="fm-box" aria-hidden="true"></span>Select all {{ lines.len() }} on this page</a>
+  <button class="btn btn-s btn-outline btn-danger fm-del" type="submit">{{ baseline_ui::icon_stroke("trash-2", 18, "2.4") }}<span class="btn-label">{% if ticked_n == 0 %}Delete ticked answers{% else if ticked_n == 1 %}Delete 1 ticked answer{% else %}Delete {{ ticked_n }} ticked answers{% endif %}</span></button>
+</div>
 {% call ui::table_open("Answers to " ~ title, select = true) %}
 {% call ui::thead_open() %}
   {% call ui::th("Select", class = "cell-sel", hidden = true) %}{% call ui::th("Sent") %}{% call ui::th(first_q, class = "hide-m") %}{% call ui::th("Kept until", class = "hide-m") %}{% call ui::th("Status", class = "hide-m") %}
 {% call ui::thead_close() %}
 {%- for l in lines %}
   <tr{% if l.unread %} class="fm-unread"{% endif %}>
-    <td class="cell-sel">{% call ui::row_check("pick-" ~ l.id, "id", l.id, "the answer sent " ~ l.when) %}</td>
+    <td class="cell-sel">{% call ui::row_check("pick-" ~ l.id, "id", l.id, "the answer sent " ~ l.when, checked = l.checked) %}</td>
     <td class="cell-main fm-when"><a class="fm-date" href="{{ l.href }}">{{ l.when }}</a><span class="row-sub">Ref. {{ l.reference }}</span></td>
     <td class="cell-block fm-gist">{{ l.first }}{% if !l.rest.is_empty() %}<span class="row-sub">{{ l.rest }}</span>{% endif %}<span class="row-sub hide-d">{% if l.unread %}<span class="fm-new"><span class="fm-sq" aria-hidden="true"></span>New</span> · {% endif %}Kept until {{ l.kept }}</span></td>
     <td class="hide-m fm-kept">{{ l.kept }}</td>
@@ -63,6 +69,7 @@
 {%- endfor %}
 {% call ui::table_close() %}
 </form>
+<script>(function(){var f=document.getElementById('bulk');if(!f)return;var b=f.querySelector('.fm-del'),l=b.querySelector('.btn-label'),a=document.getElementById('fm-all'),x=f.querySelectorAll('input[name=id]');function u(){var n=0;x.forEach(function(c){if(c.checked)n++});b.disabled=n==0;l.textContent=n==0?'Delete ticked answers':n==1?'Delete 1 ticked answer':'Delete '+n+' ticked answers';a.setAttribute('aria-pressed',n==x.length?'true':'false')}a.addEventListener('click',function(e){e.preventDefault();var all=true;x.forEach(function(c){if(!c.checked)all=false});x.forEach(function(c){c.checked=!all});u()});f.addEventListener('change',u);u()})();</script>
 {% call ui::pager(summary, no_pages, next_href = next, prev_href = prev, label = "Pages of answers") %}
 {%- endif %}
 {% endblock %}
