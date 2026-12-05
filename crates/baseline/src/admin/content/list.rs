@@ -300,9 +300,17 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         .collect();
 
     // Chips: All plus the frames' statuses, counts from the maintained counters.
+    // The counters are site-wide, so they are left off while an import filter narrows the list.
+    let chip_n = |k: &str| {
+        if p.imported.is_empty() {
+            fmt::num(n(k))
+        } else {
+            String::new()
+        }
+    };
     let mut chips = vec![Chip::new(
         "All",
-        &fmt::num(n("all")),
+        &chip_n("all"),
         &href(&p.filters_with("status", "")),
         p.status.is_empty(),
     )];
@@ -313,7 +321,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         let label = STATUSES.iter().find(|(k, _)| k == st).unwrap().1;
         chips.push(Chip::new(
             label,
-            &fmt::num(n(st)),
+            &chip_n(st),
             &href(&p.filters_with("status", st)),
             p.status == *st,
         ));
