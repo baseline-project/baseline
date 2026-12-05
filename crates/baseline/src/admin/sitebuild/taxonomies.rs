@@ -140,6 +140,8 @@ struct Row {
     description: String,
     terms: String,
     used_by: String,
+    /// The phone's line under the name.
+    sub: String,
 }
 
 #[derive(Template)]
@@ -157,16 +159,28 @@ async fn list(State(s): State<AppState>, ed: Editor) -> PageResult {
     let total = count(all.len() as i64, "taxonomy", "taxonomies");
     let rows = all
         .into_iter()
-        .map(|v| Row {
-            href: href(&v.vocabulary.machine_name),
-            label: v.vocabulary.label,
-            description: v.vocabulary.description,
-            terms: crate::admin::structure::thousands(v.terms),
-            used_by: if v.used_by.is_empty() {
-                "No content type yet".into()
+        .map(|v| {
+            let used_by = if v.used_by.is_empty() {
+                "Not used by a content type yet".to_owned()
             } else {
                 v.used_by.join(", ")
-            },
+            };
+            Row {
+                href: href(&v.vocabulary.machine_name),
+                label: v.vocabulary.label,
+                description: v.vocabulary.description,
+                terms: crate::admin::structure::thousands(v.terms),
+                sub: format!(
+                    "{} · {}",
+                    count(v.terms, "term", "terms"),
+                    if v.used_by.is_empty() {
+                        used_by.clone()
+                    } else {
+                        format!("used by {used_by}")
+                    }
+                ),
+                used_by,
+            }
         })
         .collect();
     html(
@@ -456,6 +470,7 @@ struct TermRow {
 struct TermsPage {
     shell: Shell,
     add_href: String,
+    settings_href: String,
     title: String,
     base: String,
     back: String,
@@ -604,6 +619,7 @@ async fn terms_page(
         crate::timing::render(&TermsPage {
             shell,
             add_href: format!("{base}?add=1#new-term"),
+            settings_href: format!("{base}/settings"),
             title: v.label,
             back: page_href("Taxonomies"),
             meta,

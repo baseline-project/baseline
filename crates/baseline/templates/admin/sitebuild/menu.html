@@ -44,8 +44,14 @@
       <span class="sb-link-main sb-label-cell"><span class="sb-name top">{% if r.sub %}<span class="sb-arrow" aria-hidden="true">{{ baseline_ui::icon_stroke("corner-down-right", 18, "2") }}</span><span class="sr-only">Under the link above: </span>{% endif %}<span class="sb-link-label">{{ r.label }}</span></span></span>
       <span class="sb-link-main"><span class="sb-target">{{ r.target }}{% if r.hidden %} <span class="sb-hidden">(not published, so hidden)</span>{% endif %}</span><span class="sb-mono">{{ r.path }}</span></span>
       <span class="sb-link-acts">
-        <a class="link" href="{{ r.edit_href }}">Edit<span class="sr-only"> {{ r.label }}</span></a>
-        <form method="post" action="{{ base }}/links/{{ r.id }}/delete"><button class="sb-linkbtn" type="submit">Remove<span class="sr-only"> {{ r.label }}</span></button></form>
+      <form method="post" action="{{ base }}/links/{{ r.id }}/delete" id="del-{{ r.id }}"></form>
+      <details class="actions dd" data-dd>
+        <summary>Actions<span class="sr-only"> for {{ r.label }}</span><span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 16, "2.6") }}</span></summary>
+        <ul class="menu-box menu-box-end">
+          <li><a class="menu-row" href="{{ r.edit_href }}">{{ baseline_ui::icon_stroke("pencil", 18, "2.2") }}<span class="menu-row-label">Edit</span></a></li>
+          <li><button class="menu-row danger" type="submit" form="del-{{ r.id }}">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span class="menu-row-label">Remove</span></button></li>
+        </ul>
+      </details>
       </span>
     </li>
     {%- endif %}
@@ -88,7 +94,7 @@
     {% call ui::fld_inp("label", "Name", value = label_value, help = "Screen readers announce the menu by this name.", error = errors.get("label"), autocomplete = "off") %}
     {% call ui::fld_area("description", "Description", value = description, rows = 2) %}
     <p class="help">Machine name: <code class="sb-mono">{{ machine_name }}</code></p>
-    {% call ui::link("Delete this menu", base ~ "/delete", icon = "trash-2") %}
+    <a class="link sb-danger-link" href="{{ base }}/delete">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}Delete this menu</a>
   {% call ui::panel_close() %}
   </form>
 </div>

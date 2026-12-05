@@ -97,8 +97,10 @@
   <div class="wrap foot-grid">
     {%- for b in frame.footer %}
     {%- if let Some(nav) = b.nav %}
-    <nav class="block" aria-labelledby="{{ b.heading_id }}">
-      <h2 id="{{ b.heading_id }}">{{ b.nav_label }}</h2>
+    {#- The menu's own name is for people building the site; visitors see a heading only when
+        the page frame gives the block one. -#}
+    <nav class="block" aria-label="{{ b.nav_label }}">
+      {%- if !b.heading.is_empty() %}<h2>{{ b.heading }}</h2>{% endif %}
       <ul>
         {%- for l in nav.links %}
         <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>

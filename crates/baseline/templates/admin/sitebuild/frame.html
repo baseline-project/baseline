@@ -21,11 +21,11 @@
     {%- for r in regions %}
     {%- if r.key == "side" %}
     <li class="sb-mainside">
-      <span class="sb-region tall fixed"><b>Main</b><span>{{ main_box }}</span></span>
-      <a class="sb-region tall" href="{{ r.href }}"{% if r.current %} aria-current="true"{% endif %}><b>{{ r.label }}</b><span>{{ r.sub }}</span>{% if r.current %}<span class="sb-editing">Editing</span>{% endif %}</a>
+      <span class="sb-region tall fixed"><span class="sb-region-top"><b>Main</b></span><span>{{ main_box }}</span></span>
+      <a class="sb-region tall" href="{{ r.href }}"{% if r.current %} aria-current="true"{% endif %}><span class="sb-region-top"><b>{{ r.label }}</b>{% if r.current %}<span class="sb-editing">Editing</span>{% endif %}</span><span>{{ r.sub }}</span></a>
     </li>
     {%- else %}
-    <li><a class="sb-region" href="{{ r.href }}"{% if r.current %} aria-current="true"{% endif %}><b>{{ r.label }}</b><span>{{ r.sub }}</span>{% if r.current %}<span class="sb-editing">Editing</span>{% endif %}</a></li>
+    <li><a class="sb-region" href="{{ r.href }}"{% if r.current %} aria-current="true"{% endif %}><span class="sb-region-top"><b>{{ r.label }}</b>{% if r.current %}<span class="sb-editing">Editing</span>{% endif %}</span><span>{{ r.sub }}</span></a></li>
     {%- endif %}
     {%- endfor %}
   </ul>
@@ -46,9 +46,8 @@
   <ul class="sb-tree" style="border-top:1px solid var(--color-black)" aria-label="Blocks in the {{ region_label|lower }}">
     {%- for r in rows %}
     {%- if r.editing %}
-    <li class="sb-block-row sb-edit" id="b-{{ r.id }}" style="grid-template-columns:76px minmax(0,1fr)">
-      <span></span>
-      <div class="sb-edit-form" style="grid-column:auto">
+    <li class="sb-edit" id="b-{{ r.id }}">
+      <div class="sb-edit-form">
         <div class="fld"><label class="lbl" for="heading-{{ r.id }}"><span class="lbl-text">Heading</span>{% if r.kind == "menu" %}<span class="help" id="heading-{{ r.id }}-help">Leave empty to use the menu's name.</span>{% endif %}</label>
           <input class="inp" id="heading-{{ r.id }}" name="heading" form="edit-{{ r.id }}" value="{{ r.heading }}" autocomplete="off"{% if r.kind == "menu" %} aria-describedby="heading-{{ r.id }}-help"{% endif %}></div>
         {%- if r.kind == "menu" %}
@@ -58,8 +57,8 @@
         <div class="fld"><label class="lbl" for="listing-{{ r.id }}"><span class="lbl-text">Listing</span></label>
           <select class="sel" id="listing-{{ r.id }}" name="listing" form="edit-{{ r.id }}">{% for o in r.listings %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
         {%- else %}
-        <div class="fld"><label class="lbl" for="body-{{ r.id }}"><span class="lbl-text">Text</span><span class="help" id="body-{{ r.id }}-help">Paragraphs in &lt;p&gt;, links in &lt;a href&gt;; lists, bold and italic work too.</span></label>
-          <textarea class="area" id="body-{{ r.id }}" name="body" form="edit-{{ r.id }}" rows="5" aria-describedby="body-{{ r.id }}-help">{{ r.body }}</textarea>
+        <div class="fld"><label class="lbl" for="body-{{ r.id }}"><span class="lbl-text">Text</span><span class="help" id="body-{{ r.id }}-help">{{ text_help }}</span></label>
+          <textarea class="area" id="body-{{ r.id }}" name="body" form="edit-{{ r.id }}" rows="{{ r.body.lines().count().max(4) + 2 }}" aria-describedby="body-{{ r.id }}-help">{{ r.body }}</textarea>
           {%- if !errors.get("body").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get("body") }}</p>{% endif %}</div>
         {%- endif %}
         <div class="fld"><label class="lbl" for="position-{{ r.id }}"><span class="lbl-text">Position</span></label>
@@ -71,13 +70,18 @@
       </div>
     </li>
     {%- else %}
-    <li class="sb-block-row" id="b-{{ r.id }}" style="grid-template-columns:76px minmax(0,1fr) auto">
+    <li class="sb-block-row" id="b-{{ r.id }}">
       <input type="hidden" name="block" value="{{ r.id }}" form="frame-order">
-      <select class="sel" name="block_pos" form="frame-order" aria-label="Position of {{ r.title }}" style="min-height:var(--target);height:var(--target);padding:0 30px 0 10px;background-position:right 8px center;font-size:var(--text-base)">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+      <select class="sel sb-pos" name="block_pos" form="frame-order" aria-label="Position of {{ r.title }}">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
       <span><span class="sb-block-title">{{ r.title }}</span><span class="sb-block-sub">{{ r.sub }}</span></span>
-      <span class="sb-end">
-        <a class="link" href="{{ r.edit_href }}">Edit<span class="sr-only"> {{ r.title }}</span></a>
-        <button class="sb-linkbtn" type="submit" form="del-{{ r.id }}">Remove<span class="sr-only"> {{ r.title }}</span></button>
+      <span class="sb-row-acts">
+      <details class="actions dd" data-dd>
+        <summary>Actions<span class="sr-only"> for {{ r.title }}</span><span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 16, "2.6") }}</span></summary>
+        <ul class="menu-box menu-box-end">
+          <li><a class="menu-row" href="{{ r.edit_href }}">{{ baseline_ui::icon_stroke("pencil", 18, "2.2") }}<span class="menu-row-label">Edit</span></a></li>
+          <li><button class="menu-row danger" type="submit" form="del-{{ r.id }}">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span class="menu-row-label">Remove</span></button></li>
+        </ul>
+      </details>
       </span>
     </li>
     {%- endif %}
@@ -95,7 +99,7 @@
     {%- else if adding == "listing" %}
     {% call ui::fld_sel("listing", "Listing", add_listings, error = errors.get("listing")) %}
     {%- else %}
-    {% call ui::fld_area("body", "Text", value = add_body, help = "Paragraphs in <p>, links in <a href>; lists, bold and italic work too.", error = errors.get("body"), rows = 5) %}
+    {% call ui::fld_area("body", "Text", value = add_body, help = text_help, error = errors.get("body"), rows = 6) %}
     {%- endif %}
     <div class="sb-edit-actions">
       {% call ui::sbtn("Add", icon = "plus") %}

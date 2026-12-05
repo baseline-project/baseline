@@ -26,11 +26,11 @@ p,ul,ol,dl,blockquote{margin:0 0 1rem}
 .head-block p{margin:0}
 .section-nav{background:var(--soft);border-bottom:1px solid var(--line)}
 .section-nav a{color:var(--ink);font-weight:500}
-.page{display:grid;gap:2rem;padding-block:1.5rem 3rem}
+.page{display:grid;gap:2rem;padding-block:2rem 3rem}
 main,article{min-width:0}
 article{max-width:var(--read)}
 .crumbs ol{display:flex;flex-wrap:wrap;margin:0 0 .5rem;padding:0;list-style:none;font-size:1rem;color:var(--muted)}
-.crumbs li+li::before{content:"/";padding:0 .5rem}
+.crumbs li:not(:last-child)::after{content:"/";padding:0 .5rem}
 .crumbs li{display:flex;align-items:center}
 .crumbs a,.crumbs span{display:inline-block;padding-block:.6rem}
 .page-head{margin-bottom:2rem}
@@ -64,9 +64,8 @@ blockquote{margin-left:0;padding-left:1rem;border-left:4px solid var(--line)}
 .related-links{margin:2rem 0;padding-top:1rem;border-top:4px solid var(--ink)}
 .related-links h2{margin-top:0;font-size:1.3rem}
 .related-links ul,.side ul,.site-foot ul{list-style:none;padding:0}
-.related-links li,.side li,.site-foot li{padding:.3rem 0}
+.related-links li a,.side li a,.site-foot li a{display:inline-block;padding:.55rem 0}
 .details{margin:2rem 0;padding-top:1rem;border-top:1px solid var(--line)}
-.side{padding-top:.5rem}
 .side .block{margin-bottom:2rem;padding-top:.75rem;border-top:4px solid var(--head)}
 .side h2,.site-foot h2{margin:0 0 .5rem;font-size:1.125rem}
 .side ul ul{padding-left:1rem}
@@ -79,3 +78,8 @@ blockquote{margin-left:0;padding-left:1rem;border-left:4px solid var(--line)}
 .wrap{padding:0 1.5rem}
 .page.has-side{grid-template-columns:minmax(0,1fr) 18rem;gap:4rem}
 }
+.pager{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.5rem;margin-top:1rem;font-size:1rem}
+.pager p{margin:0;color:var(--muted)}
+.pager ul{display:flex;gap:1rem;margin:0;padding:0;list-style:none}
+.pager a{display:inline-flex;align-items:center;min-height:2.75rem;font-weight:600}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
