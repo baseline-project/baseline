@@ -363,7 +363,7 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 /* Pager */
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; }
 .pager-count { font-size: var(--text-sm); color: var(--color-ink-2); }
-.pager ol { display: flex; align-items: center; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.pager ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .pager a.pg, .pager span.pg {
   display: flex; align-items: center; justify-content: center; min-width: var(--target); height: var(--target);
   color: var(--color-black); font-weight: 700; text-decoration: none;
@@ -2415,10 +2415,10 @@ kbd.key { display: inline-grid; place-items: center; min-width: 30px; height: 30
   .ra-sels .sel { width: auto; min-width: 11rem; }
   .ra-tbl td.ra-when { white-space: nowrap; }
   .nf-make { padding: 24px; }
-  .ts-pair { flex-direction: row; align-items: flex-start; }
+  .ts-pair { flex-direction: row; align-items: flex-end; }
   .ts-pair > .fld { flex: 1; }
   .ts-eq { display: inline-flex; align-items: center; height: var(--control); color: var(--color-ink-2); }
-  .ts-pair > .btn { align-self: flex-start; margin-top: 2px; }
+  .ts-pair > .btn { align-self: flex-end; margin-bottom: 2px; }
   .sz-fields { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 0.8fr) minmax(0, 2fr); }
   .sz-name, .sz-shape { grid-column: auto; }
   .sz-edit-cell { display: table-cell; }

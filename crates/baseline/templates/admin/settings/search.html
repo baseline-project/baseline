@@ -27,9 +27,9 @@
   </ul>
   {%- endif %}
   <form class="ts-pair" method="post" action="/admin/settings/search/synonyms" novalidate>
-    <div class="fld"><label class="lbl" for="term"><span class="lbl-text">Word people type</span></label><input class="inp" id="term" name="term" value="{{ term }}" placeholder="Word people type"{% if errors.contains_key("term") %} aria-invalid="true" aria-describedby="term-error"{% endif %}>{% call err(errors, "term") %}</div>
+    <div class="fld"><label class="lbl" for="term"><span class="lbl-text">Word people type</span></label><input class="inp" id="term" name="term" value="{{ term }}"{% if errors.contains_key("term") %} aria-invalid="true" aria-describedby="term-error"{% endif %}>{% call err(errors, "term") %}</div>
     <span class="ts-eq" aria-hidden="true">=</span>
-    <div class="fld"><label class="lbl" for="also"><span class="lbl-text">What it should also find</span></label><input class="inp" id="also" name="also" value="{{ also }}" placeholder="What it should also find"{% if errors.contains_key("also") %} aria-invalid="true" aria-describedby="also-error"{% endif %}>{% call err(errors, "also") %}</div>
+    <div class="fld"><label class="lbl" for="also"><span class="lbl-text">What it should also find</span></label><input class="inp" id="also" name="also" value="{{ also }}"{% if errors.contains_key("also") %} aria-invalid="true" aria-describedby="also-error"{% endif %}>{% call err(errors, "also") %}</div>
     {% call ui::sbtn("Add", icon = "plus") %}
   </form>
 </section>
@@ -45,9 +45,9 @@
   </ul>
   {%- endif %}
   <form class="ts-pair" method="post" action="/admin/settings/search/pins" novalidate>
-    <div class="fld"><label class="lbl" for="pin_term"><span class="lbl-text">Search term</span></label><input class="inp" id="pin_term" name="term" value="{{ pin_term }}" placeholder="Search term"{% if errors.contains_key("pin_term") %} aria-invalid="true" aria-describedby="pin_term-error"{% endif %}>{% call err(errors, "pin_term") %}</div>
+    <div class="fld"><label class="lbl" for="pin_term"><span class="lbl-text">Search term</span></label><input class="inp" id="pin_term" name="term" value="{{ pin_term }}"{% if errors.contains_key("pin_term") %} aria-invalid="true" aria-describedby="pin_term-error"{% endif %}>{% call err(errors, "pin_term") %}</div>
     <span class="ts-eq" aria-hidden="true">{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</span>
-    <div class="fld"><label class="lbl" for="pin_page"><span class="lbl-text">Page address or title</span></label><input class="inp" id="pin_page" name="page" value="{{ pin_page }}" placeholder="Page address or title"{% if errors.contains_key("pin_page") %} aria-invalid="true" aria-describedby="pin_page-error"{% endif %}>{% call err(errors, "pin_page") %}</div>
+    <div class="fld"><label class="lbl" for="pin_page"><span class="lbl-text">Page address or title</span></label><input class="inp" id="pin_page" name="page" value="{{ pin_page }}"{% if errors.contains_key("pin_page") %} aria-invalid="true" aria-describedby="pin_page-error"{% endif %}>{% call err(errors, "pin_page") %}</div>
     {% call ui::sbtn("Pin a result", icon = "plus") %}
   </form>
 </section>
