@@ -2,31 +2,31 @@
 {% extends "admin/settings/frame.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block page %}
-<section class="st-sec" aria-labelledby="st-sender">
-  <h3 class="st-h" id="st-sender">Sender</h3>
-  <dl class="st-kv">
+<section class="ts-sec" aria-labelledby="ts-sender">
+  <h3 class="ts-h" id="ts-sender">Sender</h3>
+  <dl class="ts-kv">
     <div><dt>Sent from</dt><dd class="mono">{{ sender }}</dd></div>
     <div><dt>How mail is sent</dt><dd>{{ transport }}</dd></div>
   </dl>
   <p class="help">Set on the server with <span class="mono">BASELINE_MAIL_FROM</span> and <span class="mono">BASELINE_SMTP_URL</span>, so a mail password never sits in the database.</p>
 </section>
-<section class="st-sec" id="templates" aria-labelledby="st-tpl">
-  <h3 class="st-h" id="st-tpl">Templates</h3>
-  <ul class="st-rows">
+<section class="ts-sec" id="templates" aria-labelledby="ts-tpl">
+  <h3 class="ts-h" id="ts-tpl">Templates</h3>
+  <ul class="ts-rows">
     {%- for t in templates %}
-    <li class="st-row st-row-wrap">
-      <span class="st-row-text"><span class="lbl-text">{{ t.name }}</span><span class="help">{{ t.when }}</span></span>
+    <li class="ts-row ts-row-wrap">
+      <span class="ts-row-text"><span class="lbl-text">{{ t.name }}</span><span class="help">{{ t.when }}</span></span>
       {%- if t.sent %}<a href="/admin/settings/email?template={{ t.id }}#tpl-{{ t.id }}">Preview<span class="sr-only"> {{ t.name }}</span></a>{% endif %}
       {%- if t.sent && open == t.id %}
-      <div class="st-preview" id="tpl-{{ t.id }}"><p><strong>Subject:</strong> {{ t.subject }}</p><pre>{{ t.text }}</pre><p class="help">The words are set by Baseline for now; editing them comes later.</p></div>
+      <div class="ts-preview" id="tpl-{{ t.id }}"><p><strong>Subject:</strong> {{ t.subject }}</p><pre>{{ t.text }}</pre><p class="help">The words are set by Baseline for now; editing them comes later.</p></div>
       {%- endif %}
     </li>
     {%- endfor %}
   </ul>
 </section>
-<section class="st-sec" aria-labelledby="st-test">
-  <h3 class="st-h" id="st-test">Send a test email</h3>
-  <form class="st-test" method="post" action="/admin/settings/email/test" novalidate>
+<section class="ts-sec" aria-labelledby="ts-test">
+  <h3 class="ts-h" id="ts-test">Send a test email</h3>
+  <form class="ts-test" method="post" action="/admin/settings/email/test" novalidate>
     <div class="fld">
       <label class="lbl" for="to"><span class="lbl-text">Send to</span></label>
       <div class="fld-row">

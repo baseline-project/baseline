@@ -2,11 +2,11 @@
 {% extends "admin/settings/frame.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block page %}
-<form class="st-form" method="post" action="/admin/settings/text-formats">
-  <section class="st-sec" aria-labelledby="st-may">
-    <h3 class="st-h" id="st-may">What editors may use</h3>
+<form class="ts-form" method="post" action="/admin/settings/text-formats">
+  <section class="ts-sec" aria-labelledby="ts-may">
+    <h3 class="ts-h" id="ts-may">What editors may use</h3>
     <p class="help">Applies to every text box that allows formatting, for every role. A page that already uses something turned off keeps it until it is next saved.</p>
-    <div class="st-switches">
+    <div class="ts-switches">
       {% call ui::switch("headings", "Headings", "headings", checked = v.headings, help = "Section titles inside a page.") %}
       {% call ui::switch("bold", "Bold and italic", "bold", checked = v.bold) %}
       {% call ui::switch("links", "Links", "links", checked = v.links) %}
@@ -14,15 +14,15 @@
       {% call ui::switch("quotes", "Quotes", "quotes", checked = v.quotes) %}
     </div>
   </section>
-  <section class="st-sec" aria-labelledby="st-not">
-    <h3 class="st-h" id="st-not">Not in formatted text yet</h3>
-    <ul class="st-rows">
-      <li class="st-row"><span class="st-row-text"><span class="lbl-text">Tables</span><span class="help">Use a table section instead.</span></span><span class="st-row-state">Not available</span></li>
-      <li class="st-row"><span class="st-row-text"><span class="lbl-text">Embedded video</span><span class="help">Use a video section instead.</span></span><span class="st-row-state">Not available</span></li>
-      <li class="st-row"><span class="st-row-text"><span class="lbl-text">Raw HTML</span><span class="help">Never allowed in formatted text.</span></span><span class="st-row-state">Off</span></li>
+  <section class="ts-sec" aria-labelledby="ts-not">
+    <h3 class="ts-h" id="ts-not">Not in formatted text yet</h3>
+    <ul class="ts-rows">
+      <li class="ts-row"><span class="ts-row-text"><span class="lbl-text">Tables</span><span class="help">Use a table section instead.</span></span><span class="ts-row-state">Not available</span></li>
+      <li class="ts-row"><span class="ts-row-text"><span class="lbl-text">Embedded video</span><span class="help">Use a video section instead.</span></span><span class="ts-row-state">Not available</span></li>
+      <li class="ts-row"><span class="ts-row-text"><span class="lbl-text">Raw HTML</span><span class="help">Never allowed in formatted text.</span></span><span class="ts-row-state">Off</span></li>
     </ul>
     {% call ui::alert("Raw HTML can break the page layout or show visitors unsafe code, so Baseline never lets editors paste it.", kind = "warning") %}
   </section>
-  <div class="st-save">{% call ui::btn("Save", name = "save", value = "1") %}</div>
+  <div class="ts-save">{% call ui::btn("Save", name = "save", value = "1") %}</div>
 </form>
 {% endblock %}

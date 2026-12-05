@@ -495,7 +495,7 @@ async fn not_found_page(
         sqlx::query_as(
             "SELECT n.path, n.hits, NULLIF(n.referrer, '') FROM not_found_30d n
               WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)
-              ORDER BY n.hits DESC, n.path LIMIT 50",
+              ORDER BY n.hits DESC, n.path LIMIT 25",
         )
         .fetch_all(&s.db),
     )
@@ -727,7 +727,7 @@ pub async fn pdfs(
         Ok(sh) => sh,
         Err(r) => return r,
     };
-    let (rows, counts, total, busy) = match pdf_rows(&s, &f.show, 50).await {
+    let (rows, counts, total, busy) = match pdf_rows(&s, &f.show, 25).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };
@@ -975,7 +975,7 @@ pub async fn pages(
         Err(r) => return r,
     };
     let (rows, (pages, issues, blocking, mine, scanned), published) =
-        match page_rows(&s, me.id, &f.show, 50).await {
+        match page_rows(&s, me.id, &f.show, 25).await {
             Ok(v) => v,
             Err(e) => return gate::internal(e),
         };

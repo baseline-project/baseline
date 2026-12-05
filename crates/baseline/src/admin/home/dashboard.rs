@@ -6,7 +6,7 @@ use crate::auth::permissions;
 use crate::checks::status;
 use askama::Template;
 use axum::{extract::State, response::Response};
-use baseline_ui::{Crumb, Shell};
+use baseline_ui::Shell;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -274,7 +274,7 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
     );
     let attention: Vec<&status::Check> = checks.iter().filter(|c| c.needs_attention()).collect();
     let page = HomePage {
-        shell: gate::shell(&s, &me).await.crumbs(vec![Crumb::here("Home")]),
+        shell: gate::shell(&s, &me).await,
         waiting_count: n_reviews + n_approvals,
         waiting,
         drafts_count: n_drafts,
@@ -315,11 +315,15 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
         checks: attention
             .iter()
             .map(|c| CheckLine {
-                count: c.count.map(fmt::num).unwrap_or_else(|| "!".into()),
+                count: c.count.map(fmt::num).unwrap_or_default(),
                 name: c.name,
                 kind: c.kind,
                 href: c.href.clone(),
-                link_label: if c.href.is_empty() { "" } else { "See list" },
+                link_label: if c.count.is_some() {
+                    "See list"
+                } else {
+                    c.link_label
+                },
             })
             .collect(),
         last_run: match last_run {

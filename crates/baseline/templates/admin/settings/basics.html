@@ -3,9 +3,9 @@
 {%- import "kit/ui.html" as ui -%}
 {%- macro err(errors, key) %}{% match errors.get(key) %}{% when Some with (e) %}<p class="fld-error" id="{{ key }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ e }}</p>{% when None %}{% endmatch %}{% endmacro %}
 {% block page %}
-<form class="st-form" method="post" action="/admin/settings" novalidate>
-  <section class="st-sec" aria-labelledby="st-name">
-    <h3 class="st-h" id="st-name">Name and address</h3>
+<form class="ts-form" method="post" action="/admin/settings" novalidate>
+  <section class="ts-sec" aria-labelledby="ts-name">
+    <h3 class="ts-h" id="ts-name">Name and address</h3>
     <div class="fld">
       <label class="lbl" for="name"><span class="lbl-text">Site name</span></label>
       <input class="inp" id="name" name="name" type="text" value="{{ name }}" maxlength="120" required{% if errors.contains_key("name") %} aria-invalid="true" aria-describedby="name-error"{% endif %}>
@@ -17,8 +17,8 @@
       {% call err(errors, "origin") %}
     </div>
   </section>
-  <section class="st-sec" aria-labelledby="st-place">
-    <h3 class="st-h" id="st-place">Place and language</h3>
+  <section class="ts-sec" aria-labelledby="ts-place">
+    <h3 class="ts-h" id="ts-place">Place and language</h3>
     <div class="grid-2">
       <div class="fld">
         <label class="lbl" for="time_zone"><span class="lbl-text">Time zone</span></label>
@@ -35,20 +35,20 @@
       <p class="lbl"><span class="lbl-text">Home page</span><span class="help">The page visitors see at the site address.</span></p>
       {%- match home %}
       {%- when Some with ((id, title, type_label, status)) %}
-      <div class="box st-home">{{ baseline_ui::icon_stroke("file-text", 22, "2.2") }}<span class="st-home-text"><strong>{{ title }}</strong><span class="help"><span class="mono">/</span> · {{ type_label }} · {{ status }}</span></span><a href="/admin/content/{{ id }}/settings">Change<span class="sr-only"> the home page</span></a></div>
+      <div class="box ts-home">{{ baseline_ui::icon_stroke("file-text", 22, "2.2") }}<span class="ts-home-text"><strong>{{ title }}</strong><span class="help"><span class="mono">/</span> · {{ type_label }} · {{ status }}</span></span><a href="/admin/content/{{ id }}/settings">Change<span class="sr-only"> the home page</span></a></div>
       {%- when None %}
-      <div class="box st-home"><span class="st-home-text">No page has the address <span class="mono">/</span> yet. Give a page that address in its settings.</span></div>
+      <div class="box ts-home"><span class="ts-home-text">No page has the address <span class="mono">/</span> yet. Give a page that address in its settings.</span></div>
       {%- endmatch %}
     </div>
   </section>
-  <section class="st-sec" aria-labelledby="st-who">
-    <h3 class="st-h" id="st-who">Who can see the site</h3>
-    <fieldset class="st-radios">
+  <section class="ts-sec" aria-labelledby="ts-who">
+    <h3 class="ts-h" id="ts-who">Who can see the site</h3>
+    <fieldset class="ts-radios">
       <legend class="lbl-text">Site is</legend>
       {% call ui::check("vis-open", "Open to everyone", "visibility", value = "open", checked = open, kind = "radio", help = "Anyone can read published pages.") %}
       {% call ui::check("vis-signed", "Only signed-in people", "visibility", value = "signed_in", checked = !open, kind = "radio", help = "Visitors must sign in first. Use this while building.") %}
     </fieldset>
   </section>
-  <div class="st-save">{% call ui::btn("Save") %}</div>
+  <div class="ts-save">{% call ui::btn("Save") %}</div>
 </form>
 {% endblock %}

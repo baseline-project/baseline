@@ -4,7 +4,7 @@
 {%- macro err(errors, key) %}{% match errors.get(key) %}{% when Some with (e) %}<p class="fld-error" id="sz-{{ key }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ e }}</p>{% when None %}{% endmatch %}{% endmacro %}
 {%- macro editor(form, errors, label) %}
 <form class="sz-edit" id="edit" method="post" action="/admin/settings/image-sizes" novalidate>
-  <h4 class="st-h4">{% if label.is_empty() %}New size{% else %}Editing {{ label }}{% endif %}</h4>
+  <h4 class="ts-h4">{% if label.is_empty() %}New size{% else %}Editing {{ label }}{% endif %}</h4>
   <input type="hidden" name="original" value="{{ form.original }}">
   <div class="sz-fields">
     <div class="fld sz-name"><label class="lbl" for="sz-label"><span class="lbl-text">Name</span></label><input class="inp" id="sz-label" name="label" value="{{ form.label }}"{% if errors.contains_key("label") %} aria-invalid="true" aria-describedby="sz-label-error"{% endif %}>{% call err(errors, "label") %}</div>
@@ -17,8 +17,8 @@
 </form>
 {%- endmacro %}
 {% block page %}
-<section class="st-sec" aria-labelledby="st-sizes">
-  <h3 class="st-h" id="st-sizes">Named sizes</h3>
+<section class="ts-sec" aria-labelledby="ts-sizes">
+  <h3 class="ts-h" id="ts-sizes">Named sizes</h3>
   <p class="help">Editors pick a size by name. Baseline makes each copy for you, in AVIF and WebP as well as the original format.</p>
   <table class="tbl sz-tbl">
     <caption class="sr-only">Image sizes</caption>
@@ -32,7 +32,7 @@
         <td class="cell-main"><span class="row-title">{{ r.label }}</span></td>
         <td>{{ r.size }}</td>
         <td class="cell-block cell-muted">{{ r.used_by }}</td>
-        <td class="cell-act sz-act"><a href="/admin/settings/image-sizes?edit={{ r.name }}#edit">Edit<span class="sr-only"> {{ r.label }}</span></a>{% if r.removable %}<form method="post" action="/admin/settings/image-sizes/{{ r.name }}/delete"><button class="linkbtn danger" type="submit">Remove<span class="sr-only"> {{ r.label }}</span></button></form>{% endif %}</td>
+        <td class="cell-act"><div class="sz-links"><a href="/admin/settings/image-sizes?edit={{ r.name }}#edit">Edit<span class="sr-only"> {{ r.label }}</span></a>{% if r.removable %}<form method="post" action="/admin/settings/image-sizes/{{ r.name }}/delete"><button class="linkbtn danger" type="submit">Remove<span class="sr-only"> {{ r.label }}</span></button></form>{% endif %}</div></td>
       </tr>
       {%- endif %}
       {%- endfor %}
@@ -43,9 +43,9 @@
   </table>
   {%- if !adding %}<div>{% call ui::sbtn("New size", icon = "plus", href = "/admin/settings/image-sizes?edit=new#edit") %}</div>{% endif %}
 </section>
-<section class="st-sec" aria-labelledby="st-remake">
-  <h3 class="st-h" id="st-remake">Older images</h3>
-  <p class="help">New sizes apply to new uploads. Make copies again to give all {{ images }} images the sizes above. It runs in the background.</p>
+<section class="ts-sec" aria-labelledby="ts-remake">
+  <h3 class="ts-h" id="ts-remake">Older images</h3>
+  <p class="help">New sizes apply to new uploads. Make copies again to give all {{ crate::admin::content::fmt::num(images.clone()) }} images the sizes above. It runs in the background.</p>
   <form method="post" action="/admin/settings/image-sizes/remake">{% call ui::sbtn("Make copies again", icon = "refresh-cw") %}</form>
 </section>
 {% endblock %}

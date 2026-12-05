@@ -39,7 +39,7 @@
     <thead><tr><th scope="col">Slowest pages</th><th scope="col" class="num">Views</th><th scope="col" class="num">Median</th><th scope="col" class="num">95 in 100</th></tr></thead>
     <tbody>
       {%- for r in ttfb_pages %}
-      <tr><td class="cell-main"><span class="mono">{{ r.key }}</span></td><td class="num"><span class="hide-d">Views </span>{{ r.n }}</td><td class="num"><span class="hide-d">Median </span>{{ r.p50 }}</td><td class="num">{% if r.over %}{% call ui::mark("warning") %}{% endif %}<span class="hide-d">95 in 100 </span>{{ r.p95 }}</td></tr>
+      <tr><td class="cell-main"><span class="mono">{{ r.key }}</span></td><td class="num"><span class="hide-d">Views </span>{{ r.n }}</td><td class="num"><span class="hide-d">Median </span>{{ r.p50 }}</td><td class="num">{% if r.over %}{% call ui::status("warning", label = r.p95.clone()) %}<span class="sr-only">, over the goal</span>{% else %}<span class="hide-d">95 in 100 </span>{{ r.p95 }}{% endif %}</td></tr>
       {%- endfor %}
     </tbody>
   </table>

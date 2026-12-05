@@ -80,6 +80,7 @@
     if (dlg.open) return;
     input.value = q || "";
     last = null;
+    if (band) band.value = "";
     dlg.showModal();
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
