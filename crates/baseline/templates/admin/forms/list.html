@@ -17,7 +17,7 @@
 {% call ui::thead_close() %}
 {%- for r in rows %}
   <tr>
-    <td class="cell-main"><a class="row-title" href="{{ r.href }}">{{ r.label }}</a></td>
+    <td class="cell-main"><a class="row-title fm-title" href="{{ r.href }}">{{ r.label }}</a></td>
     <td class="cell-block hide-d">
       {%- if r.published %}{% call ui::status("published") %}{% else %}{% call ui::status("draft") %}{% endif %}
       <span class="row-sub">{{ r.questions }} · {% if can_read %}<a class="link" href="{{ r.answers_href }}">{{ r.new }} new of {{ r.total }} answers</a>{% else %}{{ r.new }} new of {{ r.total }} answers{% endif %}</span>

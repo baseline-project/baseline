@@ -45,16 +45,17 @@
         </div>
         {%- endif %}
         <label class="switch-row fm-switch" for="q-{{ q.id }}-required"><input class="switch" type="checkbox" role="switch" id="q-{{ q.id }}-required" name="q.{{ q.id }}.required"{% if q.required %} checked{% endif %} aria-describedby="q-{{ q.id }}-required-help"><span class="switch-text"><span class="lbl-text">Required</span><span class="help" id="q-{{ q.id }}-required-help">People must answer before they can send.</span></span></label>
-        <div class="fld">
-          <label class="lbl" for="q-{{ q.id }}-rule"><span class="lbl-text">Show this question</span><span class="help" id="q-{{ q.id }}-rule-help">A rule looks at an answer above this question. Without script, the question shows with a line saying when to answer it.</span></label>
-          <select class="sel" id="q-{{ q.id }}-rule" name="q.{{ q.id }}.rule" aria-describedby="q-{{ q.id }}-rule-help{% if !self.err("q-" ~ q.id ~ "-rule").is_empty() %} q-{{ q.id }}-rule-error{% endif %}"{% if !self.err("q-" ~ q.id ~ "-rule").is_empty() %} aria-invalid="true"{% endif %}>
-            {%- for o in q.rules %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
-          </select>
+        <fieldset class="fm-rule"{% if !self.err("q-" ~ q.id ~ "-rule").is_empty() %} aria-describedby="q-{{ q.id }}-rule-error"{% endif %}>
+          <legend class="lbl-text">Show this question</legend>
+          <p class="help">A rule looks at an answer above this question. Without script, the question shows with a line saying when to answer it.</p>
+          {%- for o in q.rules %}
+          <label class="check" for="q-{{ q.id }}-rule{% if !loop.first %}-{{ loop.index }}{% endif %}"><input class="radio" type="radio" id="q-{{ q.id }}-rule{% if !loop.first %}-{{ loop.index }}{% endif %}" name="q.{{ q.id }}.rule" value="{{ o.value }}"{% if o.selected %} checked{% endif %}><span class="check-text"><span>{{ o.label }}</span></span></label>
+          {%- endfor %}
           {%- if !self.err("q-" ~ q.id ~ "-rule").is_empty() %}<p class="fld-error" id="q-{{ q.id }}-rule-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("q-" ~ q.id ~ "-rule") }}</p>{% endif %}
-        </div>
-        {%- if q.eq_possible %}
+        </fieldset>
+        {%- if q.eq_shown %}
         <div class="fld">
-          <label class="lbl" for="q-{{ q.id }}-eq"><span class="lbl-text">The answer below</span><span class="help" id="q-{{ q.id }}-eq-help">For a rule on a typed answer: show this question when that answer is this (capitals don't matter).</span></label>
+          <label class="lbl" for="q-{{ q.id }}-eq"><span class="lbl-text">When the answer is</span><span class="help" id="q-{{ q.id }}-eq-help">Capitals don't matter.</span></label>
           <input class="inp" id="q-{{ q.id }}-eq" name="q.{{ q.id }}.eq" value="{{ q.eq }}" aria-describedby="q-{{ q.id }}-eq-help" autocomplete="off">
         </div>
         {%- endif %}
@@ -64,7 +65,7 @@
         </div>
         <div class="fm-q-foot">
           <span>Type: {{ q.kind_label }}</span>
-          <button class="fm-linkbtn" type="submit" name="remove" value="{{ q.id }}" formnovalidate>Remove question<span class="sr-only">: {{ q.label }}</span></button>
+          <button class="fm-linkbtn fm-danger-link" type="submit" name="remove" value="{{ q.id }}" formnovalidate>Remove question<span class="sr-only">: {{ q.label }}</span></button>
         </div>
       </div>
       {%- else %}
@@ -82,17 +83,20 @@
 <div class="fm-rail">
   {% call ui::panel_open("Form") %}
     {% call ui::fld_inp("label", "Name", value = name_value, help = "Visitors see it as the form's heading.", error = self.err("label"), autocomplete = "off") %}
-    {%- if is_new %}
-    {% call ui::fld_inp("machine_name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the name.", error = self.err("machine_name"), mono = true, autocomplete = "off") %}
-    {%- else %}
-    <p class="help fm-machine">Machine name: <code class="fm-mono">{{ machine_name }}</code>. Put the form on a page with a Form section that names it.</p>
-    {%- endif %}
     <fieldset class="fm-status">
       <legend class="lbl-text">Status</legend>
       {% call ui::check("status-draft", "Draft", "status", value = "draft", checked = !published, kind = "radio", help = "Pages show nothing in its place.") %}
       {% call ui::check("status-published", "Published", "status", value = "published", checked = published, kind = "radio", help = "Pages with a Form section naming it show it.") %}
     </fieldset>
     {% call ui::fld_inp("submit_label", "Send button", value = submit_label, error = self.err("submit_label"), autocomplete = "off") %}
+    <details class="fm-adv"{% if !self.err("machine_name").is_empty() %} open{% endif %}>
+      <summary><span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 16, "2.6") }}</span>Advanced</summary>
+      {%- if is_new %}
+      {% call ui::fld_inp("machine_name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the name.", error = self.err("machine_name"), mono = true, autocomplete = "off") %}
+      {%- else %}
+      <p class="help fm-machine">Machine name: <code class="fm-mono">{{ machine_name }}</code>. A Form section on a page names the form by it.</p>
+      {%- endif %}
+    </details>
   {% call ui::panel_close() %}
   {% call ui::panel_open("Where answers go") %}
     {% call ui::fld_inp("email_to", "Email to", value = email_to, help = "Separate addresses with commas. Each answer is emailed; files are not.", error = self.err("email_to"), mono = true, autocomplete = "off") %}
@@ -109,7 +113,7 @@
   {%- if !is_new %}
   {% call ui::panel_open("Answers") %}
     <p class="fm-side-p">{% call ui::link(answers, answers_href) %}</p>
-    <p class="fm-side-p">{% call ui::link("Delete this form", delete_href, icon = "trash-2") %}</p>
+    <p class="fm-side-p"><a class="link fm-danger-link" href="{{ delete_href }}">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}Delete this form</a></p>
   {% call ui::panel_close() %}
   {%- endif %}
 </div>

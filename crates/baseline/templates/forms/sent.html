@@ -6,6 +6,9 @@
 {%- for p in message %}
 <p>{{ p }}</p>
 {%- endfor %}
+{%- if !reference.is_empty() %}
+<p>Your reference is <strong>{{ reference }}</strong>. Quote it if you get in touch about this.</p>
+{%- endif %}
 </div>
 <p><a href="{{ again|safe }}">Send another answer</a></p>
 </section><!--/form:{{ id }}-->

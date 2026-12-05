@@ -14,9 +14,10 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post as post_route};
-use baseline_ui::{Crumb, Shell};
+use baseline_ui::{Choice, Crumb, Shell};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
 const LIST: &[&str] = &[
@@ -68,6 +69,16 @@ pub fn routes(r: Routes) -> Routes {
     )
     .add(
         Route {
+            params: one,
+            ..post(
+                "/admin/structure/forms/{name}/answers/delete",
+                "id=00000000-0000-0000-0000-000000000000",
+            )
+        },
+        post_route(delete_many),
+    )
+    .add(
+        Route {
             path: "/admin/structure/forms/{name}/answers/{id}/files/{q}",
             params: &[
                 ("name", "report_a_pothole"),
@@ -84,15 +95,6 @@ pub fn routes(r: Routes) -> Routes {
 }
 
 const PER_PAGE: i64 = 25;
-
-/// The site's time zone, for "Dec 5, 2026, 3:12 pm".
-async fn zone(c: &mut sqlx::PgConnection) -> Result<String, crate::content::Problem> {
-    Ok(timing::db(
-        sqlx::query_scalar("SELECT time_zone FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_one(c),
-    )
-    .await?)
-}
 
 /// `Dec 5, 2026, 3:12 pm` in `tz`.
 fn when(at: DateTime<Utc>, tz: &str) -> String {
@@ -123,14 +125,224 @@ async fn load(
     }
 }
 
+// --- Filters ----------------------------------------------------------------------------------
+
+/// What the answers list shows: search (words, an email address or a reference), New or Read,
+/// and a date range in the site's time zone.
+#[derive(Clone, Default)]
+struct Filter {
+    q: String,
+    show: String,
+    from: String,
+    to: String,
+}
+
+impl Filter {
+    fn read(q: &crate::admin::structure::Form) -> Filter {
+        let day = |k: &str| {
+            let v = q.get(k).trim();
+            chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
+                .map(|_| v.to_owned())
+                .unwrap_or_default()
+        };
+        Filter {
+            q: q.get("q").trim().chars().take(200).collect(),
+            show: match q.get("show") {
+                "new" | "read" => q.get("show").to_owned(),
+                _ => String::new(),
+            },
+            from: day("from"),
+            to: day("to"),
+        }
+    }
+
+    /// How many filters are in use (search apart), for the phone's Filters button.
+    fn count(&self) -> usize {
+        usize::from(!self.show.is_empty())
+            + usize::from(!self.from.is_empty() || !self.to.is_empty())
+    }
+
+    fn any(&self) -> bool {
+        !self.q.is_empty() || self.count() > 0
+    }
+
+    /// `q=…&show=…` for links that keep the filters.
+    fn query(&self) -> String {
+        let mut out = Vec::new();
+        for (k, v) in [
+            ("q", &self.q),
+            ("show", &self.show),
+            ("from", &self.from),
+            ("to", &self.to),
+        ] {
+            if !v.is_empty() {
+                out.push(format!("{k}={}", crate::admin::gate::enc(v)));
+            }
+        }
+        out.join("&")
+    }
+
+    /// "New, Dec 1 to Dec 5" (the phone's one-line summary).
+    fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        match self.show.as_str() {
+            "new" => parts.push("New".to_owned()),
+            "read" => parts.push("Read".to_owned()),
+            _ => {}
+        }
+        match (self.from.as_str(), self.to.as_str()) {
+            ("", "") => {}
+            (f, "") => parts.push(format!("from {f}")),
+            ("", t) => parts.push(format!("up to {t}")),
+            (f, t) => parts.push(format!("{f} to {t}")),
+        }
+        parts.join(", ")
+    }
+
+    /// ` AND …` for these filters.
+    fn push(&self, qb: &mut QueryBuilder<'_, Postgres>) {
+        let zone = crate::admin::content::fmt::tz(&crate::admin::content::fmt::site_zone_name());
+        let at = |d: &str, plus: i64| {
+            chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                .ok()
+                .and_then(|d| (d + chrono::Duration::days(plus)).and_hms_opt(0, 0, 0))
+                .and_then(|n| crate::admin::content::fmt::from_local(n, &zone))
+        };
+        match self.show.as_str() {
+            "new" => {
+                qb.push(" AND read_at IS NULL");
+            }
+            "read" => {
+                qb.push(" AND read_at IS NOT NULL");
+            }
+            _ => {}
+        }
+        if let Some(t) = at(&self.from, 0) {
+            qb.push(" AND created_at >= ").push_bind(t);
+        }
+        if let Some(t) = at(&self.to, 1) {
+            qb.push(" AND created_at < ").push_bind(t);
+        }
+        if !self.q.is_empty() {
+            match svc::reference_hex(&self.q) {
+                Some(hex) => {
+                    qb.push(" AND right(replace(id::text, '-', ''), 8) = ")
+                        .push_bind(hex);
+                }
+                None => {
+                    qb.push(" AND words @@ plainto_tsquery('simple', ")
+                        .push_bind(self.q.to_lowercase())
+                        .push(")");
+                }
+            }
+        }
+    }
+}
+
+/// Where a page of answers starts.
+enum Cursor {
+    First,
+    /// Older than this answer.
+    Before(Uuid),
+    /// Newer than this answer (Previous).
+    After(Uuid),
+}
+
+async fn fetch(
+    c: &mut sqlx::PgConnection,
+    form: Uuid,
+    f: &Filter,
+    cursor: Cursor,
+) -> Result<Vec<SubmissionRow>, crate::content::Problem> {
+    let mut qb = QueryBuilder::<Postgres>::new(format!(
+        "SELECT {SUBMISSION_COLUMNS} FROM form_submission WHERE form_id = "
+    ));
+    qb.push_bind(form);
+    f.push(&mut qb);
+    let after = matches!(cursor, Cursor::After(_));
+    match cursor {
+        Cursor::First => {}
+        Cursor::Before(id) => {
+            qb.push(
+                " AND (created_at, id) < (SELECT created_at, id FROM form_submission WHERE id = ",
+            )
+            .push_bind(id)
+            .push(")");
+        }
+        Cursor::After(id) => {
+            qb.push(
+                " AND (created_at, id) > (SELECT created_at, id FROM form_submission WHERE id = ",
+            )
+            .push_bind(id)
+            .push(")");
+        }
+    }
+    qb.push(if after {
+        " ORDER BY created_at, id LIMIT "
+    } else {
+        " ORDER BY created_at DESC, id DESC LIMIT "
+    })
+    .push_bind(PER_PAGE);
+    let mut rows: Vec<SubmissionRow> = timing::db(qb.build_query_as().fetch_all(&mut *c)).await?;
+    if after {
+        rows.reverse();
+    }
+    Ok(rows)
+}
+
+/// Matching answers newer than `first` (where this page starts), and in all; filtered counts
+/// stop at [`COUNT_CAP`].
+const COUNT_CAP: i64 = 1_000;
+
+async fn count_filtered(
+    c: &mut sqlx::PgConnection,
+    form: Uuid,
+    f: &Filter,
+    newer_than: Option<(DateTime<Utc>, Uuid)>,
+) -> Result<i64, crate::content::Problem> {
+    let mut qb = QueryBuilder::<Postgres>::new(
+        "SELECT count(*) FROM (SELECT 1 FROM form_submission WHERE form_id = ",
+    );
+    qb.push_bind(form);
+    f.push(&mut qb);
+    if let Some((at, id)) = newer_than {
+        qb.push(" AND (created_at, id) > (")
+            .push_bind(at)
+            .push(", ")
+            .push_bind(id)
+            .push(")");
+    }
+    qb.push(" LIMIT ").push_bind(COUNT_CAP + 1).push(") capped");
+    Ok(timing::db(qb.build_query_scalar().fetch_one(&mut *c)).await?)
+}
+
+/// The last day an answer sent at `at` is kept: "Dec 5, 2027".
+fn kept_until(at: DateTime<Utc>, days: i64) -> String {
+    crate::admin::content::fmt::local(
+        at + chrono::Duration::days(days),
+        &crate::admin::content::fmt::tz(&crate::admin::content::fmt::site_zone_name()),
+    )
+    .format("%b %-d, %Y")
+    .to_string()
+}
+
+/// How long this form keeps answers: its own setting, never longer than the site's.
+async fn keep_days(s: &AppState, f: &Form) -> i64 {
+    let site = svc::site_keep_days(&s.db).await;
+    f.keep_days.map_or(site, |d| i64::from(d).min(site))
+}
+
 // --- The list ---------------------------------------------------------------------------------
 
 struct Line {
+    id: String,
     href: String,
     when: String,
     first: String,
     rest: String,
     unread: bool,
+    kept: String,
+    reference: String,
 }
 
 #[derive(Template)]
@@ -138,6 +350,7 @@ struct Line {
 struct ListPage {
     shell: Shell,
     title: String,
+    base: String,
     lines: Vec<Line>,
     summary: String,
     zone: String,
@@ -148,6 +361,18 @@ struct ListPage {
     total: i64,
     first_q: String,
     no_pages: Vec<baseline_ui::PageLink>,
+    filter_q: String,
+    show: Vec<Choice>,
+    from: String,
+    to: String,
+    active: usize,
+    filter_line: String,
+    filtered: bool,
+    keep_words: String,
+    /// The bulk delete confirm: how many, their ids, and where Cancel goes.
+    confirm: Option<(usize, Vec<String>, String)>,
+    confirm_error: bool,
+    deleted: String,
 }
 
 /// The first answered question's text, and the next one's, for a row.
@@ -181,48 +406,102 @@ async fn list(
         Err(r) => return Ok(r),
     };
     let f = row.form();
-    let tz = zone(&mut c).await?;
-    let before = Uuid::parse_str(q.get("before")).ok();
-    let after = Uuid::parse_str(q.get("after")).ok();
-    let mut rows: Vec<SubmissionRow> = if let Some(a) = after {
-        // Going back: the 25 just newer than `after`, oldest first, then turned round.
-        let mut r: Vec<SubmissionRow> = timing::db(
-            sqlx::query_as(&format!(
-                "SELECT {SUBMISSION_COLUMNS} FROM form_submission
-                  WHERE form_id = $1
-                    AND (created_at, id) > (SELECT created_at, id FROM form_submission WHERE id = $2)
-                  ORDER BY created_at, id LIMIT $3"
-            ))
-            .bind(f.id)
-            .bind(a)
-            .bind(PER_PAGE)
-            .fetch_all(&mut *c),
-        )
-        .await?;
-        r.reverse();
-        r
+    let tz = crate::admin::content::fmt::site_zone_name();
+    let filter = Filter::read(&q);
+    let cursor = if let Ok(a) = Uuid::parse_str(q.get("after")) {
+        Cursor::After(a)
+    } else if let Ok(b) = Uuid::parse_str(q.get("before")) {
+        Cursor::Before(b)
     } else {
-        fapi::page(&mut c, f.id, before, PER_PAGE).await?
+        Cursor::First
     };
-    // Where this page starts: how many are newer than its first row (index-only).
-    let newer: i64 = match rows.first() {
-        Some(first) if before.is_some() || after.is_some() => {
-            timing::db(
-                sqlx::query_scalar(
-                    "SELECT count(*) FROM form_submission
-                  WHERE form_id = $1 AND (created_at, id) > ($2, $3)",
-                )
-                .bind(f.id)
-                .bind(first.created_at)
-                .bind(first.id)
-                .fetch_one(&mut *c),
-            )
-            .await?
+    let paged = !matches!(cursor, Cursor::First);
+    let rows = fetch(&mut c, f.id, &filter, cursor).await?;
+    // Where this page starts, and how many match in all.
+    let newer = match rows.first() {
+        Some(first) if paged => {
+            count_filtered(&mut c, f.id, &filter, Some((first.created_at, first.id))).await?
         }
         _ => 0,
     };
-    let total = row.submission_count.max(newer + rows.len() as i64);
-    rows.truncate(PER_PAGE as usize);
+    let total = if filter.any() {
+        count_filtered(&mut c, f.id, &filter, None).await?
+    } else {
+        row.submission_count
+    };
+    let total = total.max(newer + rows.len() as i64);
+    let base = format!("{}/answers", href(&name));
+    let fq = filter.query();
+    let with = |extra: &str| {
+        let mut parts: Vec<&str> = Vec::new();
+        if !fq.is_empty() {
+            parts.push(&fq);
+        }
+        if !extra.is_empty() {
+            parts.push(extra);
+        }
+        if parts.is_empty() {
+            base.clone()
+        } else {
+            format!("{base}?{}", parts.join("&"))
+        }
+    };
+    let more_older = newer + (rows.len() as i64) < total;
+    let summary = if rows.is_empty() {
+        String::new()
+    } else {
+        let of = if filter.any() && total > COUNT_CAP {
+            format!("{}+ answers", thousands(COUNT_CAP))
+        } else {
+            count(total, "answer", "answers")
+        };
+        format!(
+            "{}–{} of {of}",
+            thousands(newer + 1),
+            thousands(newer + rows.len() as i64),
+        )
+    };
+    let days = keep_days(&s, &f).await;
+    let lines = rows
+        .iter()
+        .map(|r| {
+            let (first, rest) = gist(&f, &r.answers);
+            Line {
+                id: r.id.to_string(),
+                href: format!("{base}/{}", r.id),
+                when: when(r.created_at, &tz),
+                first,
+                rest,
+                unread: r.read_at.is_none(),
+                kept: kept_until(r.created_at, days),
+                reference: svc::reference(r.id),
+            }
+        })
+        .collect();
+    let prev = match rows.first() {
+        Some(r) if newer > 0 => with(&format!("after={}", r.id)),
+        _ => String::new(),
+    };
+    let next = match rows.last() {
+        Some(r) if more_older => with(&format!("before={}", r.id)),
+        _ => String::new(),
+    };
+    // The bulk delete confirm (`confirm=bulk&id=…`).
+    let ids: Vec<String> = q
+        .all("id")
+        .into_iter()
+        .filter(|i| Uuid::parse_str(i).is_ok())
+        .map(str::to_owned)
+        .collect();
+    let (confirm, confirm_error) = if q.get("confirm") == "bulk" {
+        if ids.is_empty() {
+            (None, true)
+        } else {
+            (Some((ids.len(), ids, with(""))), false)
+        }
+    } else {
+        (None, false)
+    };
     let (shell, _) = shell(
         &mut c,
         &staff,
@@ -232,54 +511,26 @@ async fn list(
                 if staff.can_change() {
                     href(&name)
                 } else {
-                    format!("{}/answers", href(&name))
+                    base.clone()
                 },
             ),
             Crumb::here("Answers"),
         ],
     )
     .await?;
-    let base = format!("{}/answers", href(&name));
-    let more_older = newer + (rows.len() as i64) < total;
-    let summary = if rows.is_empty() {
-        "No answers yet".into()
-    } else {
-        format!(
-            "{}–{} of {}",
-            thousands(newer + 1),
-            thousands(newer + rows.len() as i64),
-            count(total, "answer", "answers")
-        )
-    };
-    let lines = rows
+    let show = [("", "New and read"), ("new", "New"), ("read", "Read")]
         .iter()
-        .map(|r| {
-            let (first, rest) = gist(&f, &r.answers);
-            Line {
-                href: format!("{base}/{}", r.id),
-                when: when(r.created_at, &tz),
-                first,
-                rest,
-                unread: r.read_at.is_none(),
-            }
-        })
+        .map(|(v, l)| Choice::new(v, l, "", filter.show == *v))
         .collect();
-    let prev = match rows.first() {
-        Some(r) if newer > 0 => format!("{base}?after={}", r.id),
-        _ => String::new(),
-    };
-    let next = match rows.last() {
-        Some(r) if more_older => format!("{base}?before={}", r.id),
-        _ => String::new(),
-    };
     html(
         StatusCode::OK,
         crate::timing::render(&ListPage {
             shell,
             title: f.label.clone(),
+            base: base.clone(),
             lines,
             summary,
-            zone: crate::admin::content::fmt::tz_words(&tz),
+            zone: crate::admin::content::fmt::zone_line(),
             prev,
             next,
             csv: format!("{}/answers.csv", href(&name)),
@@ -296,8 +547,53 @@ async fn list(
                 .map(|q| q.label.clone())
                 .unwrap_or_else(|| "Answer".into()),
             no_pages: Vec::new(),
+            filter_q: filter.q.clone(),
+            show,
+            from: filter.from.clone(),
+            to: filter.to.clone(),
+            active: filter.count(),
+            filter_line: filter.summary(),
+            filtered: filter.any(),
+            keep_words: format!(
+                "Each answer is kept for {} after it is sent, then deleted.",
+                svc::days_words(days)
+            ),
+            confirm,
+            confirm_error,
+            deleted: match q.get("deleted").parse::<i64>() {
+                Ok(n) if n > 0 => format!("Deleted {}.", count(n, "answer", "answers")),
+                _ => String::new(),
+            },
         }),
     )
+}
+
+/// `POST …/answers/delete`: the answers ticked on the list, after the confirm.
+async fn delete_many(
+    State(s): State<AppState>,
+    staff: Staff,
+    Path(name): Path<String>,
+    f: crate::admin::structure::Form,
+) -> PageResult {
+    if let Err(r) = staff.need(&s, FORMS_SUBMISSIONS_VIEW).await {
+        return Ok(r);
+    }
+    let ids: Vec<Uuid> = f
+        .all("id")
+        .into_iter()
+        .filter_map(|i| Uuid::parse_str(i).ok())
+        .take(500)
+        .collect();
+    let mut tx = s.db.begin().await?;
+    let site = crate::theme::site_id(&mut tx).await?;
+    let form = svc::get(&mut tx, site, &name).await?.form();
+    let n = fapi::delete_many(&mut tx, &staff.actor, &form, &ids).await?;
+    tx.commit().await?;
+    let back = crate::admin::gate::safe_next(f.get("back"))
+        .filter(|b| b.starts_with(&format!("{}/answers", href(&name))))
+        .unwrap_or_else(|| format!("{}/answers", href(&name)));
+    let sep = if back.contains('?') { '&' } else { '?' };
+    Ok(see_other(&format!("{back}{sep}deleted={n}")))
 }
 
 // --- One answer -------------------------------------------------------------------------------
@@ -314,17 +610,48 @@ struct OnePage {
     shell: Shell,
     title: String,
     form: String,
+    sent: String,
     items: Vec<Item>,
     page: String,
     delete: String,
+    confirm_href: String,
+    confirming: bool,
+    here: String,
     back: String,
     zone: String,
+    kept: String,
+    newer: String,
+    older: String,
+}
+
+async fn neighbour(
+    c: &mut sqlx::PgConnection,
+    form: Uuid,
+    r: &SubmissionRow,
+    newer: bool,
+) -> Result<Option<Uuid>, crate::content::Problem> {
+    let sql = if newer {
+        "SELECT id FROM form_submission WHERE form_id = $1 AND (created_at, id) > ($2, $3)
+          ORDER BY created_at, id LIMIT 1"
+    } else {
+        "SELECT id FROM form_submission WHERE form_id = $1 AND (created_at, id) < ($2, $3)
+          ORDER BY created_at DESC, id DESC LIMIT 1"
+    };
+    Ok(timing::db(
+        sqlx::query_scalar(sql)
+            .bind(form)
+            .bind(r.created_at)
+            .bind(r.id)
+            .fetch_optional(&mut *c),
+    )
+    .await?)
 }
 
 async fn one_answer(
     State(s): State<AppState>,
     staff: Staff,
     Path((name, id)): Path<(String, String)>,
+    Query(q): Query,
 ) -> PageResult {
     let (mut c, row) = match load(&s, &staff, &name).await {
         Ok(x) => x,
@@ -335,9 +662,11 @@ async fn one_answer(
         return Ok(crate::admin::gate::not_found());
     };
     let r = fapi::read_one(&mut c, f.id, id, staff.actor.id).await?;
-    let tz = zone(&mut c).await?;
+    let newer = neighbour(&mut c, f.id, &r, true).await?;
+    let older = neighbour(&mut c, f.id, &r, false).await?;
+    let tz = crate::admin::content::fmt::site_zone_name();
     let base = format!("{}/answers", href(&name));
-    let title = format!("Sent {}", when(r.created_at, &tz));
+    let title = format!("Answer {}", svc::reference(r.id));
     let (shell, _) = shell(
         &mut c,
         &staff,
@@ -347,6 +676,7 @@ async fn one_answer(
         ],
     )
     .await?;
+    drop(c);
     let mut items: Vec<Item> = f
         .questions
         .iter()
@@ -377,17 +707,26 @@ async fn one_answer(
             }
         }
     }
+    let here = format!("{base}/{}", r.id);
+    let days = keep_days(&s, &f).await;
     html(
         StatusCode::OK,
         crate::timing::render(&OnePage {
             shell,
             title,
             form: f.label.clone(),
+            sent: when(r.created_at, &tz),
             items,
             page: r.page_path.clone(),
-            delete: format!("{base}/{}/delete", r.id),
-            back: base,
-            zone: crate::admin::content::fmt::tz_words(&tz),
+            delete: format!("{here}/delete"),
+            confirm_href: format!("{here}?delete=1"),
+            confirming: q.has("delete"),
+            here,
+            back: base.clone(),
+            zone: crate::admin::content::fmt::zone_line(),
+            kept: kept_until(r.created_at, days),
+            newer: newer.map(|i| format!("{base}/{i}")).unwrap_or_default(),
+            older: older.map(|i| format!("{base}/{i}")).unwrap_or_default(),
         }),
     )
 }
@@ -408,7 +747,7 @@ async fn delete(
     let f = svc::get(&mut tx, site, &name).await?.form();
     fapi::delete_one(&mut tx, &staff.actor, &f, id).await?;
     tx.commit().await?;
-    Ok(see_other(&format!("{}/answers", href(&name))))
+    Ok(see_other(&format!("{}/answers?deleted=1", href(&name))))
 }
 
 async fn file(
@@ -509,6 +848,7 @@ async fn csv(State(s): State<AppState>, staff: Staff, Path(name): Path<String>) 
     drop(c);
     let f = row.form();
     let mut head = vec![
+        "Reference".to_owned(),
         "Sent (UTC)".to_owned(),
         "Page".to_owned(),
         "Read".to_owned(),
@@ -550,6 +890,7 @@ async fn csv(State(s): State<AppState>, staff: Staff, Path(name): Path<String>) 
                         let mut out = String::with_capacity(rows.len() * 160);
                         for r in &rows {
                             let mut cells = vec![
+                                svc::reference(r.id),
                                 r.created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
                                 r.page_path.clone(),
                                 if r.read_at.is_some() { "yes" } else { "no" }.to_owned(),

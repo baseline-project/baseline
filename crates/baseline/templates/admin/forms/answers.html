@@ -1,27 +1,85 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Answers: {{ title }}{% endblock %}
+{% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
 {% call ui::header_open(title, "network") %}
   {%- if !edit.is_empty() %}{% call ui::btn("Edit form", href = edit, variant = "outline") %}{% endif %}
-  {%- if total > 0 %}{% call ui::btn("Download CSV", icon = "download", href = csv) %}{% endif %}
+  {%- if total > 0 %}<span class="fm-csv">{% call ui::btn("Download CSV", icon = "download", href = csv) %}<span class="fm-csv-note">Holds personal details. Store it with care.</span></span>{% endif %}
 {% call ui::header_close() %}
-<p class="fm-lead">Newest first. Times are {{ zone }}. Opening an answer marks it read.</p>
+<p class="fm-lead">Newest first. {{ zone }} {{ keep_words }} Opening an answer marks it read.</p>
+{%- if !deleted.is_empty() %}<div class="fm-note">{% call ui::alert(deleted, kind = "saved", live = true) %}</div>{% endif %}
+{%- if confirm_error %}<div class="fm-note">{% call ui::alert("Tick the answers to delete first.", kind = "failed", live = true) %}</div>{% endif %}
+{%- if total > 0 %}
+<form class="fm-filters" method="get" action="{{ base }}" role="search" aria-label="Find answers">
+  <div class="fld fm-search">
+    <label class="lbl" for="fq"><span class="lbl-text">Search</span><span class="help" id="fq-help">Words, an email address or a reference</span></label>
+    <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<input class="inp" id="fq" name="q" type="search" value="{{ filter_q }}" aria-describedby="fq-help" autocomplete="off"></div>
+  </div>
+  <div class="fld hide-m-any"><label class="lbl" for="fshow"><span class="lbl-text">Show</span></label>{% call ui::sel("fshow", "show", show) %}</div>
+  <div class="fld hide-m-any"><label class="lbl" for="ffrom"><span class="lbl-text">Sent from</span></label><input class="inp" id="ffrom" name="from" type="date" value="{{ from }}"></div>
+  <div class="fld hide-m-any"><label class="lbl" for="fto"><span class="lbl-text">Sent up to</span></label><input class="inp" id="fto" name="to" type="date" value="{{ to }}"></div>
+  {% call ui::btn("Find", variant = "outline") %}
+</form>
+<div class="filters-m fm-filters-m">
+  <div class="filters-m-row">
+    <button class="filters-btn" type="button" popovertarget="answer-filters">{{ baseline_ui::icon_stroke("list-filter", 18, "2.4") }}Filters{% if active > 0 %}<span class="badge"><span class="sr-only">, </span>{{ active }}<span class="sr-only"> in use</span></span>{% endif %}</button>
+    {%- if !filter_line.is_empty() %}<span class="filters-summary">{{ filter_line }}</span>{% endif %}
+  </div>
+</div>
+{% call ui::filter_sheet_open("answer-filters", base) %}
+  <input type="hidden" name="q" value="{{ filter_q }}">
+  {% call ui::group_open("Show") %}{% call ui::radio_rows("show", show) %}{% call ui::group_close() %}
+  {% call ui::group_open("Sent between") %}
+    <div class="fm-sheet-dates">
+      <div class="fld"><label class="lbl" for="sfrom"><span class="lbl-text">From</span></label><input class="inp" id="sfrom" name="from" type="date" value="{{ from }}"></div>
+      <div class="fld"><label class="lbl" for="sto"><span class="lbl-text">Up to</span></label><input class="inp" id="sto" name="to" type="date" value="{{ to }}"></div>
+    </div>
+  {% call ui::group_close() %}
+{% call ui::filter_sheet_close("Show answers", base) %}
+{%- endif %}
 {%- if lines.is_empty() %}
-<p class="fm-empty">No one has sent this form yet.</p>
+<p class="fm-empty">{% if filtered %}No answers match. <a class="link" href="{{ base }}">Show every answer</a>{% else %}No one has sent this form yet.{% endif %}</p>
 {%- else %}
-{% call ui::table_open("Answers to " ~ title) %}
+<form method="get" action="{{ base }}" id="bulk">
+<input type="hidden" name="confirm" value="bulk">
+{%- if !filter_q.is_empty() %}<input type="hidden" name="q" value="{{ filter_q }}">{% endif %}
+{%- for o in show %}{% if o.selected && !o.value.is_empty() %}<input type="hidden" name="show" value="{{ o.value }}">{% endif %}{% endfor %}
+{%- if !from.is_empty() %}<input type="hidden" name="from" value="{{ from }}">{% endif %}
+{%- if !to.is_empty() %}<input type="hidden" name="to" value="{{ to }}">{% endif %}
+<div class="fm-bulk">{% call ui::sbtn("Delete ticked answers", icon = "trash-2", danger = true) %}</div>
+{% call ui::table_open("Answers to " ~ title, select = true) %}
 {% call ui::thead_open() %}
-  {% call ui::th("Sent") %}{% call ui::th(first_q, class = "hide-m") %}{% call ui::th("Status", class = "hide-m") %}
+  {% call ui::th("Select", class = "cell-sel", hidden = true) %}{% call ui::th("Sent") %}{% call ui::th(first_q, class = "hide-m") %}{% call ui::th("Kept until", class = "hide-m") %}{% call ui::th("Status", class = "hide-m") %}
 {% call ui::thead_close() %}
 {%- for l in lines %}
-  <tr>
-    <td class="cell-main fm-when"><a class="row-title" href="{{ l.href }}">{{ l.when }}</a></td>
-    <td class="cell-block fm-gist">{{ l.first }}{% if !l.rest.is_empty() %}<span class="row-sub">{{ l.rest }}</span>{% endif %}<span class="hide-d fm-st">{% if l.unread %}{% call ui::status("in-review", "New") %}{% else %}{% call ui::status("draft", "Read") %}{% endif %}</span></td>
-    <td class="hide-m">{% if l.unread %}{% call ui::status("in-review", "New") %}{% else %}{% call ui::status("draft", "Read") %}{% endif %}</td>
+  <tr{% if l.unread %} class="fm-unread"{% endif %}>
+    <td class="cell-sel">{% call ui::row_check("pick-" ~ l.id, "id", l.id, "the answer sent " ~ l.when) %}</td>
+    <td class="cell-main fm-when"><a class="fm-date" href="{{ l.href }}">{{ l.when }}</a><span class="row-sub">Ref. {{ l.reference }}</span></td>
+    <td class="cell-block fm-gist">{{ l.first }}{% if !l.rest.is_empty() %}<span class="row-sub">{{ l.rest }}</span>{% endif %}<span class="row-sub hide-d">{% if l.unread %}<span class="fm-new"><span class="fm-sq" aria-hidden="true"></span>New</span> · {% endif %}Kept until {{ l.kept }}</span></td>
+    <td class="hide-m fm-kept">{{ l.kept }}</td>
+    <td class="hide-m">{% if l.unread %}<span class="fm-new"><span class="fm-sq" aria-hidden="true"></span>New</span>{% else %}Read{% endif %}</td>
   </tr>
 {%- endfor %}
 {% call ui::table_close() %}
+</form>
 {% call ui::pager(summary, no_pages, next_href = next, prev_href = prev, label = "Pages of answers") %}
+{%- endif %}
+{% endblock %}
+{% block after %}
+{%- if let Some((n, ids, cancel)) = confirm %}
+{% call ui::overlay_open() %}
+<form method="post" action="{{ base }}/delete">
+{%- for i in ids %}<input type="hidden" name="id" value="{{ i }}">{% endfor %}
+<input type="hidden" name="back" value="{{ cancel }}">
+{% call ui::dialog_open("fm-del", "Delete these answers?") %}
+  <p class="x04-p"><strong>{% if *n == 1 %}1 answer{% else %}{{ n }} answers{% endif %}</strong> and any files sent with them will be deleted for good. This can't be undone.</p>
+  <p class="x04-p">The audit log records that they were deleted, not what they said.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn("Delete for good", danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
 {%- endif %}
 {% endblock %}

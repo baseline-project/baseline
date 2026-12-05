@@ -245,7 +245,7 @@ struct QRow {
     /// The typed answer for a "is…" rule on a text question.
     eq: String,
     /// An earlier typed question exists, so "the answer below" means something.
-    eq_possible: bool,
+    eq_shown: bool,
     positions: Vec<Choice>,
     has_error: bool,
 }
@@ -436,7 +436,7 @@ async fn render(
                         }
                         rules.push(Choice::new(
                             &v,
-                            &format!("Only when “{name}” is the answer below"),
+                            &format!("Only when “{name}” is a typed answer"),
                             "",
                             here,
                         ));
@@ -475,9 +475,10 @@ async fn render(
             let has_error = errors.items.iter().any(|(k, _)| {
                 k == &format!("q-{}", q.id) || k.starts_with(&format!("q-{}-", q.id))
             });
-            let eq_possible = rules.iter().any(|c| c.value.ends_with("|*"));
+            // Only a rule on a typed answer takes "When the answer is".
+            let eq_shown = rules.iter().any(|c| c.selected && c.value.ends_with("|*"));
             QRow {
-                eq_possible,
+                eq_shown,
                 text: q.label.clone(),
                 label: if q.label.is_empty() {
                     format!("New {} question", q.kind.label().to_lowercase())
@@ -502,7 +503,7 @@ async fn render(
                 rules,
                 eq,
                 positions: (1..=n)
-                    .map(|p| Choice::new(&p.to_string(), &p.to_string(), "", p == i + 1))
+                    .map(|p| Choice::new(&p.to_string(), &format!("{p} of {n}"), "", p == i + 1))
                     .collect(),
                 has_error,
                 id: q.id.clone(),
@@ -511,7 +512,7 @@ async fn render(
         .collect();
     let mut keep = vec![Choice::new(
         "",
-        &format!("As Privacy and retention says ({})", keep_label(site_days)),
+        &format!("Site setting: {}", keep_label(site_days)),
         "",
         f.keep_days.is_none(),
     )];

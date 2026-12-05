@@ -3,7 +3,7 @@
 <!--form:{{ id }}--><section class="form" id="form-{{ id }}" aria-labelledby="{{ heading_id }}">
 <h2 id="{{ heading_id }}">{{ heading }}</h2>
 {%- if !errors.is_empty() %}
-<div class="form-errors" role="alert" tabindex="-1" autofocus>
+<div class="form-errors" id="form-{{ id }}-errors" role="alert" tabindex="-1" autofocus>
 <h3>{{ error_title }}</h3>
 <ul>
 {%- for (href, msg) in errors %}
@@ -11,8 +11,12 @@
 {%- endfor %}
 </ul>
 </div>
+<script>document.getElementById('form-{{ id }}-errors').focus()</script>
 {%- endif %}
-<form method="post" action="/forms/{{ id }}#form-{{ id }}" novalidate{% if multipart %} enctype="multipart/form-data"{% endif %}{% if rules %} data-rules{% endif %}>
+<form method="post" action="/forms/{{ id }}" novalidate{% if multipart %} enctype="multipart/form-data"{% endif %}{% if rules %} data-rules{% endif %}>
+{%- if say_required %}
+<p>Answer every question unless it says optional.</p>
+{%- endif %}
 <input type="hidden" name="_page" value="{{ page }}">
 <input type="hidden" name="_t" value="{{ token }}">
 {%- if honeypot %}

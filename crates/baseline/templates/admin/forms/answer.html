@@ -1,11 +1,12 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block title %}{{ title }}: {{ form }}{% endblock %}
+{% block inert %}{% if confirming %} inert{% endif %}{% endblock %}
 {% block main %}
 {% call ui::header_open(title, "network") %}
   {% call ui::btn("All answers", icon = "arrow-left", href = back, variant = "outline") %}
 {% call ui::header_close() %}
-<p class="fm-lead">{{ form }}{% if !page.is_empty() %}, sent from <span class="fm-mono">{{ page }}</span>{% endif %}. Times are {{ zone }}.</p>
+<p class="fm-lead">Sent {{ sent }}{% if !page.is_empty() %} from <a class="link" href="{{ page }}">{{ page }}</a>{% endif %}. Kept until {{ kept }}. {{ zone }}</p>
 <dl class="fm-answer">
 {%- for i in items %}
   <div>
@@ -14,9 +15,28 @@
   </div>
 {%- endfor %}
 </dl>
-<form method="post" action="{{ delete }}" class="fm-danger">
-  <h2>Delete</h2>
+<nav class="fm-step" aria-label="Other answers">
+  {%- if !newer.is_empty() %}<a class="link" href="{{ newer }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Newer answer</a>{% else %}<span></span>{% endif %}
+  {%- if !older.is_empty() %}<a class="link" href="{{ older }}">Older answer{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a>{% endif %}
+</nav>
+<section class="fm-danger" aria-labelledby="del-h">
+  <h2 id="del-h">Delete</h2>
   <p class="help">Deletes this answer and its files for good.</p>
-  {% call ui::sbtn("Delete this answer", icon = "trash-2", danger = true) %}
+  {% call ui::sbtn("Delete this answer", icon = "trash-2", href = confirm_href, danger = true) %}
+</section>
+{% endblock %}
+{% block after %}
+{%- if confirming %}
+{% call ui::overlay_open() %}
+<form method="post" action="{{ delete }}">
+{% call ui::dialog_open("fm-del", "Delete this answer?") %}
+  <p class="x04-p">The answer sent {{ sent }} and any files with it will be deleted for good. This can't be undone.</p>
+  <p class="x04-p">The audit log records that it was deleted, not what it said.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ here }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn("Delete for good", danger = true) %}
+{% call ui::dialog_close() %}
 </form>
+{% call ui::overlay_close() %}
+{%- endif %}
 {% endblock %}
