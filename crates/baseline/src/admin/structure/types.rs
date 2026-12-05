@@ -283,6 +283,8 @@ struct TypePage {
     url_pattern: String,
     pattern_example: String,
     noun: String,
+    plural: String,
+    has_everywhere: bool,
     errors: Errors,
     saved: bool,
     delete_href: String,
@@ -452,6 +454,8 @@ async fn render(
         } else {
             ty.label.clone()
         },
+        plural: plural(&ty.label),
+        has_everywhere: sections.iter().any(|(_, s)| s.everywhere),
         errors,
         saved,
         delete_href: format!("{}/delete", href(&ty.machine_name)),
@@ -481,6 +485,16 @@ pub async fn page(
         StatusCode::OK,
     )
     .await
+}
+
+/// "Service" → "Services"; "News" stays; empty → "items".
+fn plural(label: &str) -> String {
+    match label {
+        "" => "items".into(),
+        l if l.ends_with('s') => l.into(),
+        l if l.ends_with('y') && !l.ends_with("ey") => format!("{}ies", &l[..l.len() - 1]),
+        l => format!("{l}s"),
+    }
 }
 
 fn blank() -> ContentType {
