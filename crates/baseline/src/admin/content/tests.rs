@@ -192,7 +192,7 @@ async fn create_edit_check_and_publish(db: PgPool) {
                 ("s.1.steps", "Check\nApply"),
                 (
                     "s.2.body",
-                    "<p>Most work needs a permit.</p><h4>Fees</h4><p><a href=\"/fees\">Click here</a>.</p>",
+                    "Most work needs a permit.\n\n#### Fees\n\n[Click here](/fees).",
                 ),
                 ("op", "submit"),
             ],
@@ -220,7 +220,7 @@ async fn create_edit_check_and_publish(db: PgPool) {
                 ("s.1.steps", "Check\nApply"),
                 (
                     "s.2.body",
-                    "<p>Most work needs a permit.</p><h2>Fees</h2><p><a href=\"/fees\">See the fee table</a>.</p>",
+                    "Most work needs a permit.\n\n## Fees\n\n[See the fee table](/fees).",
                 ),
                 ("op", "publish"),
             ],
@@ -247,6 +247,21 @@ async fn create_edit_check_and_publish(db: PgPool) {
     let hidden = a.hidden(&id).await;
     let html = a.get(&format!("/admin/content/{id}")).await;
     assert!(html.contains("How to apply"));
+    // Editors see the stored HTML as text, never as tags (CHECK-wave2 blocker 2).
+    assert!(html.contains("## Fees"), "formatted text shows as text");
+    assert!(!html.contains("&lt;h2&gt;") && !html.contains("&lt;p&gt;"));
+    let stored: String = sqlx::query_scalar(
+        "SELECT r.sections->2->'values'->>'body' FROM content_item i
+           JOIN content_revision r ON r.id = i.latest_revision_id WHERE i.id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        "<p>Most work needs a permit.</p><h2>Fees</h2><p><a href=\"/fees\">See the fee table</a>.</p>"
+    );
     let mut form: Vec<(&str, &str)> = hidden
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -257,7 +272,7 @@ async fn create_edit_check_and_publish(db: PgPool) {
         ("s.1.steps", "Check\nApply"),
         (
             "s.2.body",
-            "<p>Most work needs a permit.</p><h2>Fees</h2><p><a href=\"/fees\">See the fee table</a>.</p>",
+            "Most work needs a permit.\n\n## Fees\n\n[See the fee table](/fees).",
         ),
         ("op", "save"),
     ]);

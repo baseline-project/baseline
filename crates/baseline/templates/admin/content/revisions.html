@@ -4,7 +4,7 @@
 {% block inert %}{% if restore.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
 {% call ui::header_open("Revisions", "history") %}
-  {%- if !restore_href.is_empty() %}{% call ui::btn("Restore revision " ~ from, icon = "history", href = restore_href, variant = "outline", extra = "hide-m-any") %}{% endif %}
+  {%- if !restore_href.is_empty() %}{% call ui::btn("Restore revision " ~ from, icon = "history", href = restore_href, variant = "outline", extra = "hide-m-any js-dialog") %}{% endif %}
   {% call ui::btn("Back to editing", icon = "arrow-left", href = edit_href, variant = "outline", extra = "hide-m-any") %}
 {% call ui::header_close() %}
 <p class="sub">{{ sub }}</p>
@@ -44,7 +44,7 @@
     {%- if blocks.is_empty() %}<p>These two revisions are the same.</p>{% endif %}
     {%- endif %}
     <div class="rv-foot hide-d">
-      {%- if !restore_href.is_empty() %}{% call ui::btn("Restore revision " ~ from, icon = "history", href = restore_href, variant = "outline", extra = "btn-wide") %}{% endif %}
+      {%- if !restore_href.is_empty() %}{% call ui::btn("Restore revision " ~ from, icon = "history", href = restore_href, variant = "outline", extra = "btn-wide js-dialog") %}{% endif %}
       {% call ui::btn("Back to editing", icon = "arrow-left", href = edit_href, variant = "outline", extra = "btn-wide") %}
     </div>
   </section>

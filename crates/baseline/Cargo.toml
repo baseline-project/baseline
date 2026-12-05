@@ -36,6 +36,7 @@ url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1-rustls-tls"] }
+jiff = "1.1"
 
 [features]
 # TODO(auth): trusts the x-baseline-principal header. Development only; see content::actor.

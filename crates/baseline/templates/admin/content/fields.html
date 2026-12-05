@@ -23,7 +23,7 @@
 <div class="fld">
   <label class="lbl" for="{{ f.id }}"><span class="lbl-text">{{ f.label }}</span>{% call help(f) %}</label>
   {%- if f.widget == "area" %}
-  <textarea class="area{% if f.mono %} inp-mono{% endif %}" id="{{ f.id }}" name="{{ f.name }}" rows="{{ f.rows }}"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}{% if !f.error.is_empty() %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+  <textarea class="area{% if f.mono %} inp-mono{% endif %}{% if f.grow %} area-grow{% endif %}" id="{{ f.id }}" name="{{ f.name }}" rows="{{ f.rows }}"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}{% if !f.error.is_empty() %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
   {%- else if f.widget == "select" %}
   <select class="sel" id="{{ f.id }}" name="{{ f.name }}"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}{% if !f.error.is_empty() %} aria-invalid="true"{% endif %}>
     {%- for o in f.options.iter() %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
@@ -42,8 +42,8 @@
 <div class="a11y-foot" id="a11y-{{ anchor }}" tabindex="-1">
   {%- for p in list.iter() %}
   <div class="a11y-issue">
-    <span class="mark mark-triangle {% if p.error %}mark-red{% else %}mark-black{% endif %}" aria-hidden="true"></span>
-    <div><p class="a11y-title"><span class="sr-only">{% if p.error %}Accessibility problem{% else %}Accessibility warning{% endif %}: </span>{{ p.title }}</p><p class="a11y-msg">{{ p.message }}</p><p class="a11y-fix"><strong>Fix:</strong> {{ p.fix }}</p></div>
+    <span class="mark mark-triangle mark-red" aria-hidden="true"></span>
+    <div><p class="a11y-title"><span class="sr-only">Accessibility problem: </span>{{ p.title }}</p><p class="a11y-msg">{{ p.message }}</p><p class="a11y-fix"><strong>Fix:</strong> {{ p.fix }}</p></div>
   </div>
   {%- endfor %}
 </div>

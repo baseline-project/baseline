@@ -308,7 +308,99 @@ pub fn words(a: &str, b: &str) -> Vec<Piece> {
             }),
         }
     }
+    group(out)
+}
+
+/// An unchanged stretch that only glues two changes together: spaces, or one short word.
+fn glue(p: &Piece, prev_change: bool, next_change: bool) -> bool {
+    let t = p.text.trim();
+    prev_change
+        && next_change
+        && (t.is_empty() || (t.chars().count() <= 3 && !t.contains(char::is_whitespace)))
+}
+
+/// Groups each run of changes into one struck block, then one added block (C12): word-by-word
+/// alternation can't be read. Unchanged spaces or a short word between changes join the run.
+fn group(pieces: Vec<Piece>) -> Vec<Piece> {
+    let changed: Vec<bool> = pieces.iter().map(|p| p.op != Op::Equal).collect();
+    let mut out: Vec<Piece> = Vec::new();
+    let (mut del, mut ins) = (String::new(), String::new());
+    let flush = |out: &mut Vec<Piece>, del: &mut String, ins: &mut String| {
+        let (d, i) = (del.trim().to_string(), ins.trim().to_string());
+        // Spaces at the run's edges stay outside the blocks.
+        let lead: String = if d.is_empty() {
+            ins.as_str()
+        } else {
+            del.as_str()
+        }
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .collect();
+        let trail: String = if i.is_empty() {
+            del.as_str()
+        } else {
+            ins.as_str()
+        }
+        .chars()
+        .rev()
+        .take_while(|c| c.is_whitespace())
+        .collect();
+        if !lead.is_empty() {
+            push(out, Op::Equal, &lead);
+        }
+        if !d.is_empty() {
+            push(out, Op::Delete, &d);
+        }
+        if !d.is_empty() && !i.is_empty() {
+            push(out, Op::Equal, " ");
+        }
+        if !i.is_empty() {
+            push(out, Op::Insert, &i);
+        }
+        if !trail.is_empty() {
+            push(out, Op::Equal, &trail);
+        }
+        del.clear();
+        ins.clear();
+    };
+    for (k, p) in pieces.iter().enumerate() {
+        let in_run = !del.is_empty() || !ins.is_empty();
+        match p.op {
+            Op::Delete => del.push_str(&p.text),
+            Op::Insert => ins.push_str(&p.text),
+            Op::Equal
+                if in_run
+                    && glue(
+                        p,
+                        k > 0 && changed[k - 1],
+                        changed.get(k + 1) == Some(&true),
+                    ) =>
+            {
+                del.push_str(&p.text);
+                ins.push_str(&p.text);
+            }
+            Op::Equal => {
+                if in_run {
+                    flush(&mut out, &mut del, &mut ins);
+                }
+                push(&mut out, Op::Equal, &p.text);
+            }
+        }
+    }
+    if !del.is_empty() || !ins.is_empty() {
+        flush(&mut out, &mut del, &mut ins);
+    }
     out
+}
+
+fn push(out: &mut Vec<Piece>, op: Op, text: &str) {
+    match out.last_mut() {
+        Some(p) if p.op == op => p.text.push_str(text),
+        _ => out.push(Piece {
+            op,
+            text: text.to_string(),
+        }),
+    }
 }
 
 /// Runs of change, where a delete next to an insert is one change.
@@ -346,8 +438,28 @@ mod tests {
             .map(|p| p.text.as_str())
             .collect();
         assert_eq!(del, ["10"]);
-        assert_eq!(ins, ["5", " Large projects can take longer."]);
+        assert_eq!(ins, ["5", "Large projects can take longer."]);
         assert_eq!(count_runs(&d), 2);
         assert_eq!(words("same", "same").len(), 1);
+
+        // Word-by-word changes come out as one struck block, then one added block.
+        let d = words(
+            "Fees are due on the day you apply for it.",
+            "Payment is taken on the day we approve it.",
+        );
+        let ops: Vec<(&Op, &str)> = d.iter().map(|p| (&p.op, p.text.as_str())).collect();
+        assert_eq!(
+            ops,
+            [
+                (&Op::Delete, "Fees are due"),
+                (&Op::Equal, " "),
+                (&Op::Insert, "Payment is taken"),
+                (&Op::Equal, " on the day "),
+                (&Op::Delete, "you apply for"),
+                (&Op::Equal, " "),
+                (&Op::Insert, "we approve"),
+                (&Op::Equal, " it."),
+            ]
+        );
     }
 }

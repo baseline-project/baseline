@@ -26,7 +26,6 @@ use std::collections::HashMap;
 
 const LIST: &[&str] = &[
     "crates/baseline/templates/admin/structure/types.html",
-    "crates/baseline/templates/admin/structure/_style.html",
     "crates/baseline-ui/templates/kit/layout.html",
     "crates/baseline-ui/templates/kit/ui.html",
 ];
@@ -34,7 +33,6 @@ const ONE: &[&str] = &[
     "crates/baseline/templates/admin/structure/type.html",
     "crates/baseline/templates/admin/structure/_fields.html",
     "crates/baseline/templates/admin/structure/_dialog.html",
-    "crates/baseline/templates/admin/structure/_style.html",
     "crates/baseline-ui/templates/kit/layout.html",
     "crates/baseline-ui/templates/kit/ui.html",
 ];

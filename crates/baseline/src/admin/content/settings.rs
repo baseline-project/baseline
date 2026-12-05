@@ -132,13 +132,17 @@ async fn draw(
     actions.extend(item.allowed_actions.iter().filter_map(|a| {
         action_label(*a).map(|l| Choice::new(a.as_str(), l, "", p.action == a.as_str()))
     }));
+    // Dates are typed and shown in the site's time zone.
+    let zone = fmt::tz(&site.time_zone);
+    let zone_words = fmt::tz_words(&site.time_zone);
     let (sched_date, sched_time) = item
         .scheduled
         .as_ref()
         .map(|sc| {
+            let at = fmt::local(sc.publish_at, &zone);
             (
-                sc.publish_at.format("%Y-%m-%d").to_string(),
-                sc.publish_at.format("%H:%M").to_string(),
+                at.format("%Y-%m-%d").to_string(),
+                at.format("%H:%M").to_string(),
             )
         })
         .unwrap_or_default();
@@ -189,12 +193,15 @@ async fn draw(
         times,
         schedule_error: err("publish_at"),
         scheduled_note: item.scheduled.as_ref().map_or(
-            "Leave empty to publish by hand. Times are UTC.".into(),
+            format!(
+                "Leave empty to publish by hand. Times are {zone_words}, the site's time zone."
+            ),
             |sc| {
+                let at = fmt::local(sc.publish_at, &zone).and_utc();
                 format!(
-                    "Scheduled for {}, {} UTC. Clear the date and save to cancel.",
-                    fmt::day(sc.publish_at, now),
-                    fmt::clock(sc.publish_at)
+                    "Scheduled for {}, {} {zone_words}. Clear the date and save to cancel.",
+                    fmt::day(at, now),
+                    fmt::clock(at)
                 )
             },
         ),
@@ -252,7 +259,8 @@ pub async fn save(
     let mut item = items::get(&mut c, &me.actor, id).await?;
     drop(c);
     let mut p = Posting {
-        path: Some(f.str("path").trim().to_string()),
+        // Typed in a wrapping box: line breaks and spaces are never part of an address.
+        path: Some(f.str("path").split_whitespace().collect()),
         action: f.str("status").to_string(),
         date: f.str("publish_on").trim().to_string(),
         time: f.str("publish_time").to_string(),
@@ -318,10 +326,12 @@ pub async fn save(
     }
 
     // 3. Publishing: a date schedules; otherwise the chosen status change.
-    let scheduled_at = item
-        .scheduled
-        .as_ref()
-        .map(|sc| sc.publish_at.format("%Y-%m-%d %H:%M").to_string());
+    let zone = fmt::tz(&site(&s.db).await?.time_zone);
+    let scheduled_at = item.scheduled.as_ref().map(|sc| {
+        fmt::local(sc.publish_at, &zone)
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    });
     let wanted = (!p.date.is_empty()).then(|| format!("{} {}", p.date, p.time));
     let mut transition: Option<(Action, Option<DateTime<Utc>>)> = None;
     if wanted != scheduled_at {
@@ -332,7 +342,7 @@ pub async fn save(
                     .and_then(|d| {
                         NaiveTime::parse_from_str(&p.time, "%H:%M")
                             .ok()
-                            .map(|t| d.and_time(t).and_utc())
+                            .and_then(|t| fmt::from_local(d.and_time(t), &zone))
                     });
                 match at {
                     Some(at) => transition = Some((Action::Schedule, Some(at))),

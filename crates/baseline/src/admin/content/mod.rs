@@ -305,15 +305,17 @@ pub struct Site {
     /// `portalder.gov`
     pub host: String,
     pub origin: String,
+    /// IANA name, e.g. `America/Toronto`; dates editors type are in this zone.
+    pub time_zone: String,
 }
 
 pub async fn site(db: &sqlx::PgPool) -> AdminResult<Site> {
-    let row: Option<(String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT name, origin FROM site ORDER BY created_at, id LIMIT 1")
+    let row: Option<(String, String, String)> = crate::timing::db(
+        sqlx::query_as("SELECT name, origin, time_zone FROM site ORDER BY created_at, id LIMIT 1")
             .fetch_optional(db),
     )
     .await?;
-    let (name, origin) = row.ok_or_else(|| {
+    let (name, origin, time_zone) = row.ok_or_else(|| {
         Problem::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "not_installed",
@@ -330,7 +332,12 @@ pub async fn site(db: &sqlx::PgPool) -> AdminResult<Site> {
     {
         *w = (name.clone(), host.clone(), origin.clone());
     }
-    Ok(Site { name, host, origin })
+    Ok(Site {
+        name,
+        host,
+        origin,
+        time_zone,
+    })
 }
 
 /// The band, menu and crumbs for a Content page.

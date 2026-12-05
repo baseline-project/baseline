@@ -79,32 +79,13 @@ impl Posted {
     }
 }
 
-/// Formatted text typed without markup: blank lines make paragraphs.
-fn paragraphs(raw: &str) -> String {
-    let t = raw.trim();
-    if t.starts_with('<') {
-        return t.to_string();
-    }
-    t.replace("\r\n", "\n")
-        .split("\n\n")
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(|p| {
-            format!(
-                "<p>{}</p>",
-                crate::content::html::escape(p).replace('\n', "<br>")
-            )
-        })
-        .collect()
-}
-
 fn one_value(kind: &FieldKind, raw: &str) -> Option<Value> {
     let t = raw.trim();
     if t.is_empty() {
         return None;
     }
     Some(match kind {
-        FieldKind::FormattedText { .. } => Value::String(paragraphs(raw)),
+        FieldKind::FormattedText { .. } => Value::String(crate::content::plain::to_html(raw)),
         FieldKind::Number { decimals, .. } => match t.parse::<f64>() {
             Ok(n) if *decimals == 0 && n.fract() == 0.0 && n.abs() < 9e15 => json!(n as i64),
             Ok(n) => json!(n),
@@ -113,6 +94,10 @@ fn one_value(kind: &FieldKind, raw: &str) -> Option<Value> {
         },
         FieldKind::Date { with_time: true } if t.len() == 16 => {
             Value::String(format!("{t}:00Z")) // TODO(sites): the site's time zone
+        }
+        // A one-line field typed in a wrapping box (the title): line breaks become spaces.
+        FieldKind::Text { max_length, .. } if max_length.is_some_and(|m| m <= 200) => {
+            Value::String(t.split_whitespace().collect::<Vec<_>>().join(" "))
         }
         _ => Value::String(t.to_string()),
     })

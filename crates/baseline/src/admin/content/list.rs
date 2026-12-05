@@ -32,6 +32,8 @@ struct Params {
     /// `day`, `week`, `month` or empty.
     updated: String,
     cursor: String,
+    /// Going back: the page before this cursor.
+    before: String,
     page: u32,
     confirm: String,
     ids: Vec<Uuid>,
@@ -53,6 +55,7 @@ impl Params {
                 "author" if v == "me" => p.author = v,
                 "updated" if UPDATED.iter().any(|(s, _, _)| *s == v) => p.updated = v,
                 "cursor" => p.cursor = v,
+                "before" => p.before = v,
                 "page" => p.page = v.parse().unwrap_or(1).clamp(1, 100_000),
                 "confirm" if OPS.contains(&v.as_str()) => p.confirm = v,
                 "ids" => p.ids.extend(Uuid::parse_str(&v).ok()),
@@ -62,7 +65,10 @@ impl Params {
                 _ => {}
             }
         }
-        if p.cursor.is_empty() {
+        if !p.cursor.is_empty() {
+            p.before.clear();
+        }
+        if p.cursor.is_empty() && p.before.is_empty() {
             p.page = 1;
         }
         p
@@ -92,15 +98,13 @@ impl Params {
     /// Filters plus position: where "back" goes after a confirm.
     fn here(&self) -> String {
         let mut s = self.filters();
-        if !self.cursor.is_empty() {
-            if !s.is_empty() {
-                s.push('&');
+        for (k, v) in [("cursor", &self.cursor), ("before", &self.before)] {
+            if !v.is_empty() {
+                if !s.is_empty() {
+                    s.push('&');
+                }
+                s.push_str(&format!("{k}={}&page={}", fmt::q(v), self.page));
             }
-            s.push_str(&format!(
-                "cursor={}&page={}",
-                fmt::q(&self.cursor),
-                self.page
-            ));
         }
         s
     }
@@ -197,6 +201,7 @@ struct ListPage {
     summary: String,
     pages: Vec<PageLink>,
     next_href: String,
+    prev_href: String,
     in_use: usize,
     summary_m: String,
     status_choices: Vec<Choice>,
@@ -233,6 +238,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
             .find(|(k, _, _)| *k == p.updated)
             .map(|(_, _, days)| now - Duration::days(*days)),
         cursor: (!p.cursor.is_empty()).then(|| p.cursor.clone()),
+        before: (!p.before.is_empty()).then(|| p.before.clone()),
         limit: Some(PAGE_SIZE),
     };
     let (list, counts, ctypes) = tokio::try_join!(
@@ -394,6 +400,22 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         ))
     });
 
+    // Previous: the first page is the filters alone; later ones read back from this page's
+    // first item.
+    let prev_href = match (&list.first_cursor, p.page) {
+        (_, 1) => String::new(),
+        (_, 2) | (None, _) => href(&p.filters()),
+        (Some(c), n) => {
+            let f = p.filters();
+            href(&format!(
+                "{f}{}before={}&page={}",
+                if f.is_empty() { "" } else { "&" },
+                fmt::q(c),
+                n - 1
+            ))
+        }
+    };
+
     let what = if p.status.is_empty() {
         "All content".to_string()
     } else {
@@ -447,12 +469,13 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         ("author", &p.author),
         ("updated", &p.updated),
         ("cursor", &p.cursor),
+        ("before", &p.before),
     ] {
         if !v.is_empty() {
             keep.push((k, v.clone()));
         }
     }
-    if !p.cursor.is_empty() {
+    if !p.cursor.is_empty() || !p.before.is_empty() {
         keep.push(("page", p.page.to_string()));
     }
 
@@ -470,6 +493,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         summary,
         pages,
         next_href,
+        prev_href,
         in_use: p.in_use(),
         summary_m,
         status_choices,

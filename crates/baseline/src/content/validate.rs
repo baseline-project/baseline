@@ -186,7 +186,9 @@ fn check_one(path: &str, def: &FieldDef, v: &Value, errors: &mut Vec<FieldError>
                 }
             }
         }
-        FieldKind::Number { min, max, decimals } => {
+        FieldKind::Number {
+            min, max, decimals, ..
+        } => {
             let Some(n) = v.as_f64().filter(|n| n.is_finite()) else {
                 return err("type", format!("{label} must be a number."));
             };
