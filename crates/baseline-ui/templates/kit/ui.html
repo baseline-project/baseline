@@ -25,7 +25,7 @@
     </form>
     <a class="iconbtn band-search-m" href="{{ shell.search_action }}" aria-label="Search">{{ baseline_ui::icon_stroke("search", 20, "2.2") }}</a>
     <details class="account dd" data-dd>
-      <summary aria-label="Account: {{ shell.user_name }}"><span class="avatar" aria-hidden="true">{{ shell.user_initials }}</span></summary>
+      <summary><span class="avatar">{{ shell.user_initials }}</span><span class="sr-only">, account: {{ shell.user_name }}</span></summary>
       <ul class="dd-panel menu-box menu-box-end">
         <li><a class="menu-row" href="{{ shell.account_href }}"><span class="menu-row-label">My account</span></a></li>
         <li><form method="post" action="{{ shell.sign_out_action }}"><button class="menu-row" type="submit"><span class="menu-row-label">Sign out</span></button></form></li>

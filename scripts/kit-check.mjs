@@ -37,7 +37,7 @@ for (const width of widths) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1 });
   for (const slug of pages) {
     const page = await ctx.newPage();
-    const url = `${base}/_kit/${slug}${slug ? '/' : ''}`;
+    const url = `${base}/_kit${slug ? '/' + slug : ''}`;
     await page.goto(url, { waitUntil: 'networkidle' });
     await page.evaluate(() => document.fonts.ready);
     const name = `${slug || 'index'}_${width}`;

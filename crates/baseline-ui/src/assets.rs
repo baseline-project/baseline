@@ -47,11 +47,18 @@ const FONTS: &[Source] = &[
     },
 ];
 
-const OTHER: &[Source] = &[Source {
-    name: "kit.js",
-    bytes: include_bytes!("../assets/kit.js"),
-    content_type: "text/javascript; charset=utf-8",
-}];
+const OTHER: &[Source] = &[
+    Source {
+        name: "kit.js",
+        bytes: include_bytes!("../assets/kit.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
+    Source {
+        name: "favicon.svg",
+        bytes: include_bytes!("../assets/favicon.svg"),
+        content_type: "image/svg+xml",
+    },
+];
 
 const CSS: &str = include_str!("../assets/admin.css");
 
@@ -106,6 +113,11 @@ pub fn get(path: &str) -> Option<&'static Asset> {
     ASSETS.iter().find(|a| a.path == path)
 }
 
+/// An asset by its logical name (`admin.css`), for tools that cannot know the hash.
+pub fn by_name(name: &str) -> Option<&'static Asset> {
+    ASSETS.iter().find(|a| a.name == name)
+}
+
 /// The full URL of an asset by its logical name, e.g. `url("admin.css")` gives `/assets/admin.<hash>.css`.
 ///
 /// Panics if there is no such asset: names are fixed at compile time.
@@ -143,6 +155,7 @@ mod tests {
         paths.dedup();
         assert_eq!(paths.len(), assets().len());
         assert!(url("kit.js").starts_with("/assets/kit."));
-        assert!(get("admin.css").is_none(), "unhashed names are not served");
+        assert!(get("admin.css").is_none(), "get takes hashed paths only");
+        assert!(by_name("admin.css").is_some());
     }
 }
