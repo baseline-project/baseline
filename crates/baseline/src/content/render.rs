@@ -526,9 +526,9 @@ async fn render_one(
     Ok(match &f.kind {
         FieldKind::Text { .. } | FieldKind::Date { .. } => escape(v.as_str().unwrap_or("")),
         FieldKind::FormattedText { .. } => v.as_str().unwrap_or("").to_string(),
-        FieldKind::Number { decimals, .. } => v
+        FieldKind::Number { decimals, show, .. } => v
             .as_f64()
-            .map(|n| format!("{n:.prec$}", prec = usize::from(*decimals)))
+            .map(|n| escape(&show.format(n, *decimals)))
             .unwrap_or_default(),
         FieldKind::Boolean => if v.as_bool() == Some(true) {
             "Yes"

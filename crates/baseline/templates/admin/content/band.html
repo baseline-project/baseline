@@ -19,10 +19,10 @@
         <li><span aria-current="page">{% block here %}{% endblock %}</span></li>
       </ol>
     </nav>
-    <span class="crumbs-m band-m" aria-hidden="true">Back to page</span>
+    <span class="crumbs-m band-m" aria-hidden="true">Back<span class="band-m-long"> to page</span></span>
   </div>
   <div class="edit-band-right">
-    <span class="status band-status"><span class="mark band-mark band-{{ status }}" aria-hidden="true"></span><span class="hide-m-any">{{ status_label }}</span></span>
+    <span class="status band-status"><span class="mark band-mark band-{{ status }}" aria-hidden="true"></span>{{ status_label }}</span>
     {% block band_actions %}{% endblock %}
   </div>
 </header>

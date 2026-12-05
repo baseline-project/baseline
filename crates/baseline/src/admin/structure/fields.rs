@@ -12,7 +12,7 @@ use crate::AppState;
 use crate::content::Problem;
 use crate::content::error::FieldError;
 use crate::content::fields::{self, Def, Owner};
-use crate::content::schema::{FieldDef, FieldKind, RefTarget};
+use crate::content::schema::{FieldDef, FieldKind, NumberShow, RefTarget};
 use crate::manifest::{Route, Routes};
 use askama::Template;
 use axum::extract::{Path, State};
@@ -67,7 +67,6 @@ impl Of {
 
 const FIELD_TEMPLATES: &[&str] = &[
     "crates/baseline/templates/admin/structure/field.html",
-    "crates/baseline/templates/admin/structure/_style.html",
     "crates/baseline/templates/admin/structure/_dialog.html",
     "crates/baseline-ui/templates/kit/layout.html",
     "crates/baseline-ui/templates/kit/ui.html",
@@ -304,6 +303,8 @@ struct FieldPage {
     min: String,
     max: String,
     decimals: Vec<Choice>,
+    /// Numbers: "Show on the page as".
+    show: Vec<Choice>,
     with_time: bool,
     options: String,
     ref_types: Vec<Choice>,
@@ -402,7 +403,9 @@ fn field_page(
             0,
             false,
         ),
-        FieldKind::Number { min, max, decimals } => (
+        FieldKind::Number {
+            min, max, decimals, ..
+        } => (
             String::new(),
             String::new(),
             fnum(*min),
@@ -529,6 +532,15 @@ fn field_page(
             .map(|d| Choice::new(&d.to_string(), &d.to_string(), "", d == decimals))
             .collect(),
         with_time,
+        show: match &f.kind {
+            FieldKind::Number { decimals, show, .. } => {
+                [NumberShow::Plain, NumberShow::Money, NumberShow::Percent]
+                    .iter()
+                    .map(|s| Choice::new(s.code(), &s.format(85.0, *decimals), "", s == show))
+                    .collect()
+            }
+            _ => Vec::new(),
+        },
         options: kinds::options_text(f),
         ref_types,
         ref_vocabularies,
@@ -542,7 +554,7 @@ fn field_page(
             lower_article(if lower.is_empty() { "this" } else { &lower })
         ),
         editor_sample: kinds::sample(f),
-        visitor_sample: kinds::sample(f),
+        visitor_sample: kinds::shown(f),
         used_by,
         change_kind_href: format!("{field_base}/kind"),
         delete_href: format!("{field_base}/delete"),

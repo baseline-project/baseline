@@ -3,7 +3,6 @@
 {% block title %}Addresses and redirects{% endblock %}
 {% block inert %}{% if dialog.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-{% include "admin/structure/_style.html" %}
 {% call ui::header_open("Addresses and redirects", "network") %}
   {% call ui::btn("New redirect", icon = "plus", href = "/admin/structure/addresses/redirects/new") %}
 {% call ui::header_close() %}
@@ -27,20 +26,20 @@
 {%- else %}
 {% call ui::table_open("Redirects") %}
 {% call ui::thead_open() %}
-  {% call ui::th("From") %}{% call ui::th("To", class = "hide-m") %}{% call ui::th("Kind", class = "hide-m") %}{% call ui::th("Hits", class = "cell-end hide-m") %}{% call ui::th("Added by", class = "hide-m") %}{% call ui::th("Actions", class = "cell-act", hidden = true) %}
+  {% call ui::th("From") %}{% call ui::th("To", class = "hide-m") %}{% call ui::th("Kind", class = "hide-m") %}{% call ui::th("Hits, all time", class = "cell-end hide-m st-hits") %}{% call ui::th("Added by", class = "hide-m") %}{% call ui::th("Actions", class = "cell-act", hidden = true) %}
 {% call ui::thead_close() %}
 {%- for r in redirects %}
   <tr>
-    <td class="cell-main st-from">{{ r.from }}<span class="row-sub hide-d st-arrow" style="font-family:var(--font-mono);color:var(--color-black)">{{ baseline_ui::icon_stroke("arrow-right", 16, "2.2") }}{{ r.to }}</span><span class="row-sub hide-d" style="font-family:var(--font-sans)">{{ r.kind }} · {{ r.hits }} hits · {{ r.by }}</span></td>
+    <td class="cell-main st-from">{{ r.from }}<span class="row-sub hide-d st-arrow"><span class="sr-only">to </span>{{ baseline_ui::icon_stroke("arrow-right", 16, "2.2") }}<span>{{ r.to }}</span></span><span class="row-sub hide-d st-meta"><span>{{ r.kind }} · {{ r.hits }} hits, all time · {{ r.by }}</span>{% call ui::actions(r.actions.as_slice(), row = r.from) %}</span></td>
     <td class="hide-m st-to">{{ r.to }}</td>
     <td class="hide-m">{{ r.kind }}</td>
-    <td class="hide-m cell-end">{{ r.hits }}</td>
+    <td class="hide-m cell-end st-hits">{{ r.hits }}</td>
     <td class="hide-m"><span class="st-ico" style="gap:6px">{% if r.by_agent %}{{ baseline_ui::icon("bot", 16) }}{% endif %}{{ r.by }}</span></td>
-    <td class="cell-act">{% call ui::actions(r.actions.as_slice(), row = r.from) %}</td>
+    <td class="cell-act hide-m">{% call ui::actions(r.actions.as_slice(), row = r.from) %}</td>
   </tr>
 {%- endfor %}
 {% call ui::table_close() %}
-{% call ui::pager(summary, pages, next_href = next, label = "Redirect pages") %}
+{% call ui::pager(summary, pages, next_href = next, label = "Redirect pages", prev_href = prev) %}
 {%- endif %}
 
 {%- else if show == "patterns" %}

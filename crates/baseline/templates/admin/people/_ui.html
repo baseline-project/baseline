@@ -1,0 +1,47 @@
+{#- Shared by the People and Agents screens (P01–P11, R07). Import with
+    {% import "admin/people/_ui.html" as pp %}. -#}
+
+{#- A person's initials, or the bot mark for an agent, in a black circle. Decorative: the name
+    is always written beside it. size: "s" (32px) or "m" (40px). -#}
+{% macro avatar(initials, agent, size = "m") %}
+<span class="pp-av pp-av-{{ size }}" aria-hidden="true">{% if agent %}{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}{% else %}{{ initials }}{% endif %}</span>
+{%- endmacro %}
+
+{#- Name with its avatar; agents get "(agent)" for screen readers. -#}
+{% macro who(name, initials, agent, href = "", size = "s") %}
+<span class="pp-who">{% call avatar(initials, agent, size) %}{% if href.is_empty() %}<span class="pp-who-name">{{ name }}</span>{% else %}<a class="pp-who-name" href="{{ href }}">{{ name }}</a>{% endif %}{% if agent %}<span class="sr-only"> (agent)</span>{% endif %}</span>
+{%- endmacro %}
+
+{#- A notice under the title: kind is a status kind (saved, failed…). -#}
+{% macro notice(text, kind = "saved") %}
+{%- if !text.is_empty() %}
+<p class="pp-notice{% if baseline_ui::is(kind, "failed") %} pp-notice-err{% endif %}" role="{% if baseline_ui::is(kind, "failed") %}alert{% else %}status{% endif %}"><span class="mark {{ baseline_ui::mark_class(kind) }}" aria-hidden="true"></span><span>{{ text }}</span></p>
+{%- endif %}
+{%- endmacro %}
+
+{#- Previous / Next for cursor pages, with the range ("26–50"). -#}
+{% macro cursor_pager(range, prev_href, next_href, label = "Pages") %}
+{%- if !prev_href.is_empty() || !next_href.is_empty() || !range.is_empty() %}
+<nav class="pager" aria-label="{{ label }}">
+  <span class="pager-count">{% if !range.is_empty() %}Showing {{ range }}{% endif %}</span>
+  <ol>
+    {%- if !prev_href.is_empty() %}
+    <li><a class="pg pg-next" href="{{ prev_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Previous</a></li>
+    {%- endif %}
+    {%- if !next_href.is_empty() %}
+    <li><a class="pg pg-next" href="{{ next_href }}">Next{{ baseline_ui::icon_stroke("arrow-right", 18, "2.4") }}</a></li>
+    {%- endif %}
+  </ol>
+</nav>
+{%- endif %}
+{%- endmacro %}
+
+{#- A text that copies: one click selects it all without script (user-select: all); with
+    script the button copies it. -#}
+{% macro copy(id, label, value) %}
+<div class="pp-copy" role="group" aria-labelledby="{{ id }}-label">
+  <span class="pp-copy-val" id="{{ id }}">{{ value }}</span>
+  <button class="pp-copy-btn" type="button" data-kit-copy="{{ id }}">{{ baseline_ui::icon_stroke("copy", 18, "2.2") }}<span class="pp-copy-word">Copy</span><span class="sr-only"> {{ label }}</span></button>
+  <span class="sr-only" id="{{ id }}-live" aria-live="polite"></span>
+</div>
+{%- endmacro %}

@@ -1,0 +1,132 @@
+{#- P02 People › a person. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}{% if !error.is_empty() || !error_name.is_empty() || !error_email.is_empty() %}Fix: {% endif %}{{ title }}{% endblock %}
+{% block main %}
+{% call ui::header_open(title, "users") %}
+  {%- if can_manage && !is_me %}
+  <form method="post" action="/admin/people/{{ id }}/status" class="pp-inline">
+    {%- if status == "suspended" %}
+    <input type="hidden" name="status" value="active">{% call ui::btn("Turn on account", variant = "outline") %}
+    {%- else %}
+    <input type="hidden" name="status" value="suspended">{% call ui::btn("Turn off account", variant = "outline") %}
+    {%- endif %}
+  </form>
+  {% call ui::btn("Remove", href = remove_href, variant = "outline", danger = true) %}
+  {%- endif %}
+{% call ui::header_close() %}
+{% call pp::notice(notice) %}
+{% call pp::notice(error, kind = "failed") %}
+{%- if status == "suspended" %}<p class="pp-notice">{% call ui::status("off", label = "This account is turned off. They cannot sign in.") %}</p>{% endif %}
+<div class="pp-cols pp-cols-person">
+  <div class="pp-main">
+    {%- if can_manage %}
+    <form class="pp-form" method="post" action="/admin/people/{{ id }}">
+      <button class="pp-default" type="submit" tabindex="-1" aria-hidden="true">Save changes</button>
+      {% call ui::fld_inp("name", "Name", value = name, error = error_name, autocomplete = "off") %}
+      {% call ui::fld_inp("email", "Email", value = email, error = error_email, itype = "email", autocomplete = "off") %}
+      <fieldset class="pp-chipset">
+        <legend class="lbl-text">Roles</legend>
+        {%- if !sso_note.is_empty() %}<p class="help">{{ sso_note }} Change {% if grants.len() > 1 %}them{% else %}it{% endif %} in <a href="/admin/people/role-mapping">Role mapping</a>.</p>{% endif %}
+        <ul class="pp-chips-list">
+          {%- for g in grants %}
+          <li class="pp-chip">{% if !g.sso %}<input type="hidden" name="role" value="{{ g.id }}">{% endif %}<span>{{ g.name }}</span>{% if g.sso %}<span class="pp-chip-note">single sign-on</span>{% else %}<button class="pp-chip-x" type="submit" name="remove_role" value="{{ g.id }}" aria-label="Remove the role {{ g.name }}">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}</button>{% endif %}</li>
+          {%- endfor %}
+          {%- if grants.is_empty() %}<li class="pp-muted">No role yet: they can sign in but not do anything.</li>{% endif %}
+          {%- if !add_roles.is_empty() %}
+          <li><details class="pp-add">
+            <summary>{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span>Add role</span></summary>
+            <div class="pp-add-body">
+              <label class="sr-only" for="add_role">Role to add</label>
+              <select class="sel" id="add_role" name="add_role"><option value="">Choose a role</option>{% for o in add_roles %}<option value="{{ o.value }}">{{ o.label }}</option>{% endfor %}</select>
+              {% call ui::sbtn("Add", name = "add", value = "role") %}
+            </div>
+          </details></li>
+          {%- endif %}
+        </ul>
+      </fieldset>
+      <fieldset class="pp-chipset">
+        <legend class="lbl-text">Departments they can edit</legend>
+        <p class="help">{% if departments.is_empty() %}None chosen, so their roles apply everywhere.{% else %}They can see everything else, but not change it.{% endif %}</p>
+        <ul class="pp-chips-list">
+          {%- for d in departments %}
+          <li class="pp-chip"><input type="hidden" name="dep" value="{{ d }}"><span>{{ d }}</span><button class="pp-chip-x" type="submit" name="remove_dep" value="{{ d }}" aria-label="Remove the department {{ d }}">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}</button></li>
+          {%- endfor %}
+          <li><details class="pp-add">
+            <summary>{{ baseline_ui::icon_stroke("plus", 18, "2.4") }}<span>Add department</span></summary>
+            <div class="pp-add-body">
+              <label class="sr-only" for="add_dep">Department to add</label>
+              <input class="inp" id="add_dep" name="add_dep" autocomplete="off">
+              {% call ui::sbtn("Add", name = "add", value = "dep") %}
+            </div>
+          </details></li>
+        </ul>
+      </fieldset>
+      <div class="pp-actions">{% call ui::btn("Save changes") %}</div>
+    </form>
+    {%- else %}
+    <dl class="pp-facts pp-facts-plain">
+      <div><dt>Email</dt><dd>{{ email }}</dd></div>
+      <div><dt>Roles</dt><dd>{% for g in grants %}{{ g.name }}{% if !loop.last %}, {% endif %}{% endfor %}{% if grants.is_empty() %}None{% endif %}</dd></div>
+      {%- if !departments.is_empty() %}<div><dt>Departments</dt><dd>{% for d in departments %}{{ d }}{% if !loop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
+    </dl>
+    {%- endif %}
+    <section class="pp-section" aria-labelledby="content-title">
+      <h2 class="pp-h2" id="content-title">Their content</h2>
+      {%- if content.is_empty() %}
+      <p class="pp-muted pp-rule-top">Nothing yet.</p>
+      {%- else %}
+      <table class="pp-tbl pp-content">
+        <caption class="sr-only">Content they started, latest change first</caption>
+        <thead><tr><th scope="col">Title</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col" class="pp-num">Updated</th></tr></thead>
+        <tbody>
+        {%- for c in content %}
+          <tr>
+            <td class="pp-c-title"><a class="row-title" href="{{ c.href }}">{{ c.title }}</a></td>
+            <td class="pp-c-kind pp-muted">{{ c.kind }}</td>
+            <td class="pp-c-status">{% call ui::status(c.status, label = c.status_label) %}</td>
+            <td class="pp-c-when pp-num pp-muted">{{ c.updated }}</td>
+          </tr>
+        {%- endfor %}
+        </tbody>
+      </table>
+      {%- endif %}
+    </section>
+  </div>
+  <aside class="pp-side" aria-label="Sign-in, sessions and activity">
+    <section class="panel" aria-labelledby="signin-title">
+      <h2 class="panel-title" id="signin-title">Sign-in</h2>
+      <dl class="pp-facts">
+        {%- for f in facts %}
+        <div><dt>{{ f.label }}</dt><dd{% if f.mono %} class="pp-mono"{% endif %}>{{ f.value }}</dd></div>
+        {%- endfor %}
+      </dl>
+    </section>
+    {%- if !sessions.is_empty() %}
+    <section class="panel" aria-labelledby="sessions-title">
+      <h2 class="panel-title" id="sessions-title">Sessions ({{ sessions.len() }})</h2>
+      <ul class="pp-lines">
+        {%- for s in sessions %}
+        <li class="pp-session"><span><strong>{{ s.device }}</strong><span class="pp-sub">{{ s.detail }}</span></span>
+          <form method="post" action="/admin/people/{{ id }}/sessions/{{ s.id }}"><button class="pp-linkbtn" type="submit">Sign out<span class="sr-only"> of {{ s.device }}</span></button></form></li>
+        {%- endfor %}
+      </ul>
+    </section>
+    {%- endif %}
+    <section class="panel" aria-labelledby="activity-title">
+      <h2 class="panel-title" id="activity-title">Activity</h2>
+      {%- if activity.is_empty() %}
+      <p class="pp-muted">Nothing yet.</p>
+      {%- else %}
+      <ul class="pp-lines">
+        {%- for a in activity %}
+        <li class="pp-activity"><span>{{ a.text }}{% if !a.item.is_empty() %} {{ a.item }}{% endif %}</span><span class="pp-sub">{{ a.when }}</span></li>
+        {%- endfor %}
+      </ul>
+      {%- endif %}
+      <a href="{{ audit_href }}">See all in the audit log</a>
+    </section>
+  </aside>
+</div>
+{% endblock %}

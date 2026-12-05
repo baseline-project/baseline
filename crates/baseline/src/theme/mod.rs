@@ -347,7 +347,10 @@ pub async fn image_html(
     } else {
         format!("<figcaption>{}</figcaption>", escape(caption))
     };
-    Ok(format!("<figure class=\"image\">{pic}{cap}</figure>\n"))
+    Ok(format!(
+        "<figure class=\"image\" data-media-id=\"{}\">{pic}{cap}</figure>\n",
+        escape(media.trim())
+    ))
 }
 
 /// `<picture>` for one image from the library, recording `media:<uuid>`. Empty when it is not

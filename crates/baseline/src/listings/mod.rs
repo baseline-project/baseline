@@ -221,20 +221,18 @@ pub async fn list(conn: &mut PgConnection, site: Uuid) -> Result<Vec<ListingSumm
     Ok(out)
 }
 
-/// Where a listing shows: live pages with a Listing section naming it (from the rendered
-/// store's keys, so only pages built since; then their titles), and frames holding it.
+/// Where a listing shows: pages built with it (from the rendered store's keys, one GIN
+/// lookup), home first, and the frames holding it.
 pub async fn used_on(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<Vec<String>> {
     let pages: Vec<String> = timing::db(
         sqlx::query_scalar(
-            "SELECT r.title FROM content_item i
-               JOIN content_revision r ON r.id = i.published_revision_id
-              WHERE i.site_id = $1 AND i.trashed_at IS NULL
-                AND r.sections @> jsonb_build_array(jsonb_build_object('type', 'listing',
-                                    'values', jsonb_build_object('listing', $2::text)))
-              ORDER BY (i.path = '/') DESC, r.title LIMIT 6",
+            "SELECT CASE WHEN p.path = '/' THEN 'Home page' ELSE i.title END
+               FROM rendered_page p JOIN content_item i ON i.id = p.item_id
+              WHERE p.site_id = $1 AND p.dependencies @> ARRAY[$2]::text[]
+              ORDER BY (p.path = '/') DESC, i.title LIMIT 6",
         )
         .bind(site)
-        .bind(name)
+        .bind(format!("listing-def:{name}"))
         .fetch_all(&mut *conn),
     )
     .await?;
@@ -250,7 +248,11 @@ pub async fn used_on(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<
         .fetch_all(conn),
     )
     .await?;
-    Ok(pages.into_iter().chain(frames).collect())
+    // A frame shows it on every page of its template: say that, not six of them.
+    if !frames.is_empty() {
+        return Ok(frames);
+    }
+    Ok(pages)
 }
 
 /// Labels the builder and descriptions need: content types and their fields, terms, people.
@@ -611,14 +613,9 @@ async fn push_where(
     l: &Listing,
     status: Status,
 ) -> Result<()> {
-    // The site row gives dates in the site's own time zone.
-    q.push(" FROM content_item i JOIN site s ON s.id = i.site_id");
-    q.push(match status {
-        Status::Published => " JOIN content_revision r ON r.id = i.published_revision_id",
-        Status::Any => {
-            " JOIN content_revision r ON r.id = coalesce(i.published_revision_id, i.latest_revision_id)"
-        }
-    });
+    // Only content_item here, so the plan is one index scan; revisions are joined after the
+    // page of ids is chosen.
+    q.push(" FROM content_item i");
     q.push(" WHERE i.site_id = ").push_bind(site);
     q.push(" AND i.trashed_at IS NULL");
     if status == Status::Published {
@@ -675,23 +672,37 @@ pub async fn run(
     limit: i64,
     offset: i64,
 ) -> Result<Results> {
-    let mut q = QueryBuilder::new(
+    let nulls = if status == Status::Any { " NULLS LAST" } else { "" };
+    let order = match l.sort.as_str() {
+        "oldest" => format!(" ORDER BY i.published_at ASC{nulls}, i.id"),
+        "title" => " ORDER BY i.title, i.id".to_owned(),
+        "title_desc" => " ORDER BY i.title DESC, i.id".to_owned(),
+        "updated" => " ORDER BY i.updated_at DESC, i.id".to_owned(),
+        _ => format!(" ORDER BY i.published_at DESC{nulls}, i.id"),
+    };
+    let mut q = QueryBuilder::new("SELECT i.id");
+    push_where(conn, &mut q, site, l, status).await?;
+    q.push(&order);
+    q.push(" LIMIT ").push_bind(limit.clamp(0, 500));
+    q.push(" OFFSET ").push_bind(offset.max(0));
+    let ids: Vec<Uuid> = timing::db(q.build_query_scalar().fetch_all(&mut *conn)).await?;
+    // The site row gives dates in the site's own time zone.
+    let sql = format!(
         "SELECT i.id, i.path, i.type AS type_name, i.status, i.created_by,
                 r.title, r.field_values, (i.published_revision_id IS NOT NULL) AS live,
                 to_char(i.published_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS published_day,
-                to_char(i.updated_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day",
+                to_char(i.updated_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day
+           FROM content_item i
+           JOIN site s ON s.id = i.site_id
+           JOIN content_revision r ON r.id = {}
+          WHERE i.id = ANY ($1){order}",
+        match status {
+            Status::Published => "i.published_revision_id",
+            Status::Any => "coalesce(i.published_revision_id, i.latest_revision_id)",
+        }
     );
-    push_where(conn, &mut q, site, l, status).await?;
-    q.push(match l.sort.as_str() {
-        "oldest" => " ORDER BY i.published_at ASC NULLS LAST, i.id",
-        "title" => " ORDER BY lower(r.title), i.id",
-        "title_desc" => " ORDER BY lower(r.title) DESC, i.id",
-        "updated" => " ORDER BY i.updated_at DESC, i.id",
-        _ => " ORDER BY i.published_at DESC NULLS LAST, i.id",
-    });
-    q.push(" LIMIT ").push_bind(limit.clamp(0, 500));
-    q.push(" OFFSET ").push_bind(offset.max(0));
-    let rows: Vec<ItemRow> = timing::db(q.build_query_as().fetch_all(&mut *conn)).await?;
+    let rows: Vec<ItemRow> =
+        timing::db(sqlx::query_as(&sql).bind(&ids).fetch_all(&mut *conn)).await?;
     let total = count(conn, site, l, status).await?;
     rows_to_results(conn, site, l, rows, total).await
 }

@@ -14,7 +14,7 @@
     <h2 class="panel-title" id="st-addr">Address</h2>
     <div class="fld">
       <label class="lbl" for="st-path"><span class="lbl-text">This page's address</span><span class="help" id="st-path-help">Visitors type this after {{ host }}. Use lower case letters, numbers and hyphens.</span></label>
-      <input class="inp inp-mono" id="st-path" name="path" type="text" value="{{ path }}" spellcheck="false" aria-describedby="st-path-help{% if !path_error.is_empty() %} st-path-error{% endif %}"{% if !path_error.is_empty() %} aria-invalid="true"{% endif %}>
+      <textarea class="area area-fit inp-mono" id="st-path" name="path" rows="1" spellcheck="false" aria-describedby="st-path-help{% if !path_error.is_empty() %} st-path-error{% endif %}"{% if !path_error.is_empty() %} aria-invalid="true"{% endif %}>{{ path }}</textarea>
       {%- if !path_error.is_empty() %}<p class="fld-error" id="st-path-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ path_error }}</p>{% endif %}
     </div>
     <h3 class="st-h3">Addresses that used to point here</h3>

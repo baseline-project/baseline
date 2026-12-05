@@ -50,7 +50,6 @@ pub const BASE: &str = "/admin/structure";
 
 /// Every template these screens render (for the gates' PR scoping).
 const TEMPLATES: &[&str] = &[
-    "crates/baseline/templates/admin/structure/_style.html",
     "crates/baseline/templates/admin/structure/_dialog.html",
     "crates/baseline/templates/admin/structure/_fields.html",
     "crates/baseline-ui/templates/kit/layout.html",

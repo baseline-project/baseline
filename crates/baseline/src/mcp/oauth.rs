@@ -12,8 +12,7 @@
 //!   `/admin/agents/authorize?request=<id>`, where a person with `agents.connect` sees which
 //!   client is asking and picks the agent it acts as: an existing one, or a new one with a role
 //!   and a policy (like P08). The page calls `POST /api/v1/oauth/requests/{id}/approve` (or
-//!   `/deny`) and follows the `redirect_to` it answers. **The page itself is not built yet**;
-//!   the JSON API it needs is.
+//!   `/deny`) and follows the `redirect_to` it answers (`crate::admin::agents::authorize`).
 //! - `POST /oauth/token`: `authorization_code` (with `code_verifier`) and `refresh_token`.
 //!   Access tokens are ordinary agent tokens (`bl_agt_…`, one hour), so the agent's role,
 //!   policy, limits and audit apply unchanged. Refresh tokens (`bl_agr_…`, 30 days) rotate on
@@ -580,7 +579,7 @@ fn connector(me: &CurrentPrincipal) -> ApiResult<()> {
     me.require(AGENTS_CONNECT)
 }
 
-async fn request_get(
+pub(crate) async fn request_get(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -612,7 +611,7 @@ fn open(g: &Grant) -> ApiResult<()> {
     Ok(())
 }
 
-async fn request_approve(
+pub(crate) async fn request_approve(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,
@@ -722,7 +721,7 @@ async fn request_approve(
     })))
 }
 
-async fn request_deny(
+pub(crate) async fn request_deny(
     State(app): State<AppState>,
     me: CurrentPrincipal,
     Path(id): Path<Uuid>,

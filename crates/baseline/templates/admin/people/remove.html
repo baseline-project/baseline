@@ -1,0 +1,18 @@
+{#- P02 › Remove: the confirmation page. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/people/_ui.html" as pp -%}
+{% block title %}Remove {{ name }}?{% endblock %}
+{% block main %}
+{% call ui::header(title, "users") %}
+{% call pp::notice(error, kind = "failed") %}
+<form class="pp-confirm" method="post" action="/admin/people/{{ id }}/remove">
+  <p>They will be signed out at once and cannot sign in again. Their roles are taken away.</p>
+  <p>{% if content > 0 %}The {{ content }} {% if content == 1 %}item{% else %}items{% endif %} they started stay{% if content == 1 %}s{% endif %} where {% if content == 1 %}it is{% else %}they are{% endif %}, and the audit log keeps what they did, as “A removed person”.{% else %}The audit log keeps what they did, as “A removed person”.{% endif %}</p>
+  <p>To stop them signing in for a while instead, turn their account off.</p>
+  <div class="pp-actions">
+    {% call ui::btn(button, danger = true) %}
+    {% call ui::btn("Cancel", href = back, variant = "outline") %}
+  </div>
+</form>
+{% endblock %}

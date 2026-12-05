@@ -53,7 +53,7 @@ function start() {
       setStatus(res.status, res.status_label);
       rail.drawSend();
       announce("Sent for review.");
-      notice("Sent for review", "Reviewers can see it now. You can keep editing; changes stay in review.", false);
+      notice("Sent for review", "Reviewers can see it now. You can keep editing; changes stay in review.", false, "success");
     } catch (e) {
       const p = e instanceof HttpError ? e.problem : null;
       notice(p?.title || "Could not send for review", p?.detail || "Try again in a moment.", false);
@@ -88,6 +88,9 @@ function start() {
   } else if (b) {
     notice("Changes on this device could not be restored", "The page changed since they were made. They are still kept on this device.", false);
   }
+
+  if (data.arrived) notice(data.arrived.split(". ")[0] + ".", data.arrived.split(". ").slice(1).join(". "), false, "success");
+  rail.applyPick();
 
   const said = sessionStorage.getItem("ie-said");
   if (said) {

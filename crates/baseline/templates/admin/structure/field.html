@@ -3,7 +3,6 @@
 {% block title %}{{ title }} · {{ owner_label }}{% endblock %}
 {% block inert %}{% if dialog.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-{% include "admin/structure/_style.html" %}
 <form method="post" action="{{ action }}" novalidate>
 {% call ui::header_open(title, kind.icon) %}
   {% call ui::btn("Cancel", href = owner_href, variant = "outline") %}
@@ -17,10 +16,10 @@
   {%- if is_new %}
   {% call ui::fld_inp("name", "Machine name", value = machine_name, help = "Lower case letters, digits and underscores. Leave empty to make one from the label. It cannot change later.", error = self.err("name"), mono = true, autocomplete = "off") %}
   {%- endif %}
-  {% call ui::fld_inp("help", "Help text shown to editors", value = help_value, error = self.err("help"), autocomplete = "off") %}
+  {% call ui::fld_area("help", "Help text shown to editors", value = help_value, error = self.err("help"), rows = 2, fit = true) %}
   <div class="fld">
     <span class="lbl"><span class="lbl-text">Kind</span><span class="help">{% if is_new %}Set when the field is made.{% else %}Set when the field was made. Changing it says first what would be lost.{% endif %}</span></span>
-    <div class="st-ro">{{ baseline_ui::icon_stroke(kind.icon, 20, "2.2") }}<span class="st-k">{{ kind.label }}</span>{% if !is_new && !is_title %}<a class="link" href="{{ change_kind_href }}">Change kind<span class="sr-only"> of {{ label_value }}</span></a>{% endif %}{% if !machine_name.is_empty() %}<code class="st-mono" style="margin-left:auto">{{ machine_name }}</code>{% endif %}</div>
+    <div class="st-ro">{{ baseline_ui::icon_stroke(kind.icon, 20, "2.2") }}<span class="st-k">{{ kind.label }}</span>{% if !is_new && !is_title %}<a class="link js-dialog" href="{{ change_kind_href }}">Change kind<span class="sr-only"> of {{ label_value }}</span></a>{% endif %}{% if !machine_name.is_empty() %}<code class="st-mono" style="margin-left:auto">{{ machine_name }}</code>{% endif %}</div>
   </div>
 
   {% call ui::panel_open("Rules") %}
@@ -77,14 +76,10 @@
   {% call ui::fld_sel("default", "Default value", default_choices, help = "Used when an editor adds a new one.", error = self.err("default")) %}
   {%- endif %}
   {%- endif %}
-
-  {%- if !is_new && !is_title %}
-  <section class="st-danger" aria-labelledby="danger-h">
-    <h2 id="danger-h">Delete</h2>
-    <p class="help" style="margin:0">You will see what would be lost before anything is deleted.</p>
-    {% call ui::sbtn("Delete field", icon = "trash-2", href = delete_href, danger = true) %}
-  </section>
+  {%- if !show.is_empty() %}
+  {% call ui::fld_sel("show", "Show on the page as", show, help = "How visitors see the number.") %}
   {%- endif %}
+
 </div>
 
 <div class="st-rail">
@@ -105,6 +100,13 @@
     <p style="margin:0">{{ used_by }}</p>
   {% call ui::panel_close() %}
 </div>
+  {%- if !is_new && !is_title %}
+  <section class="st-danger st-danger-last" aria-labelledby="danger-h">
+    <h2 id="danger-h">Delete</h2>
+    <p class="help" style="margin:0">You will see what would be lost before anything is deleted.</p>
+    {% call ui::sbtn("Delete field", icon = "trash-2", href = delete_href, danger = true, extra = "js-dialog") %}
+  </section>
+  {%- endif %}
 </div>
 </form>
 {% endblock %}

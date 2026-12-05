@@ -21,3 +21,67 @@
     if (d) { e.preventDefault(); close(d, true); }
   });
 })();
+
+/* Dialogs. Without JS the server draws a confirmation as a dialog over the page it came from
+   (that page rendered behind, inert, under a scrim), so it works as a plain link or form.
+   With JS:
+   - a server-drawn dialog (any `body > .overlay`) becomes a real modal <dialog> over the live
+     page; Cancel or Escape closes it and puts back the page's own address;
+   - links and GET buttons marked `.js-dialog` fetch that dialog and open it without leaving
+     the page. If the answer has no dialog, the browser just goes there. */
+(() => {
+  const open = (overlay, back, opener) => {
+    const box = overlay.querySelector(".dialog");
+    if (!box || !HTMLDialogElement.prototype.showModal) return false;
+    const dlg = document.createElement("dialog");
+    dlg.className = "modal";
+    for (const a of ["aria-labelledby", "aria-describedby"]) {
+      if (box.hasAttribute(a)) dlg.setAttribute(a, box.getAttribute(a));
+    }
+    if (box.getAttribute("role") === "alertdialog") dlg.setAttribute("role", "alertdialog");
+    box.removeAttribute("role");
+    box.removeAttribute("aria-modal");
+    dlg.append(...overlay.childNodes);
+    overlay.remove();
+    for (const el of document.querySelectorAll("body > [inert]")) el.inert = false;
+    document.body.append(dlg);
+    const cancel = dlg.querySelector(".dialog-foot a[href]");
+    cancel?.addEventListener("click", (e) => { e.preventDefault(); dlg.close(); });
+    dlg.addEventListener("close", () => {
+      dlg.remove();
+      if (back) history.replaceState(history.state, "", back);
+      opener?.focus();
+    });
+    dlg.showModal();
+    return true;
+  };
+
+  const drawn = document.querySelector("body > .overlay:not(.overlay-demo):not(.md-pick-overlay)");
+  if (drawn) {
+    const cancel = drawn.querySelector(".dialog-foot a[href]");
+    open(drawn, cancel?.getAttribute("href") || null, null);
+  }
+
+  document.addEventListener("click", async (e) => {
+    const el = e.target instanceof Element ? e.target.closest("a.js-dialog, button.js-dialog") : null;
+    if (!el || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    let url;
+    if (el instanceof HTMLAnchorElement) {
+      url = new URL(el.href);
+    } else {
+      const form = el.form;
+      if (!form || form.method.toLowerCase() !== "get") return;
+      url = new URL(form.action);
+      url.search = new URLSearchParams(new FormData(form, el)).toString();
+    }
+    if (url.origin !== location.origin) return;
+    e.preventDefault();
+    try {
+      const res = await fetch(url, { credentials: "same-origin", headers: { Accept: "text/html" } });
+      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const overlay = doc.querySelector("body > .overlay");
+      if (res.ok && overlay && open(document.importNode(overlay, true), null, el)) return;
+    } catch (_) { /* fall through to a plain visit */ }
+    location.assign(url);
+  });
+})();

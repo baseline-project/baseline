@@ -22,11 +22,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
+pub mod activity;
 pub mod content;
 pub mod copy;
 pub mod editors;
 pub mod media;
 pub mod pending;
+pub mod people;
 pub mod rng;
 pub mod site;
 pub mod sitebuild;
@@ -83,8 +85,10 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
     vec![
         Box::new(site::Site),
         Box::new(editors::Editors),
+        Box::new(people::People),
         Box::new(content::Content),
         Box::new(media::Media),
+        Box::new(activity::Activity),
         Box::new(sitebuild::SiteBuild),
     ]
 }
@@ -96,6 +100,11 @@ pub struct SeedCx {
     pub seed: u64,
     /// A fixed "now" so timestamps are deterministic too.
     pub epoch: chrono::DateTime<chrono::Utc>,
+    /// The real now, for what the screens show as recent (who is active, today's agent calls,
+    /// the audit log). Only those seeders use it; their rows are the same apart from the times.
+    pub recent: chrono::DateTime<chrono::Utc>,
+    /// `--reset` was given: seeders that own append-only tables clear them themselves.
+    pub reset: bool,
 }
 
 /// The deterministic uuid for the `n`th `kind` under master seed `seed`.
@@ -182,6 +191,9 @@ pub async fn main(argv: impl Iterator<Item = String>) -> anyhow::Result<i32> {
         profile,
         seed: args.get("seed", 1u64)?,
         epoch: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")?.to_utc(),
+        recent: chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp(), 0)
+            .unwrap_or_default(),
+        reset: args.flag("reset"),
     };
     let seeders = registry();
 

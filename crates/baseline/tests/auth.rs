@@ -492,6 +492,16 @@ async fn reset_sets_a_new_password_and_ends_sessions(db: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::ACCEPTED);
+    // The link lasts 30 minutes (G03), and the email says so.
+    let mail = app.mailer.sent().pop().expect("a mail was sent");
+    assert!(mail.text.contains("for 30 minutes"), "{}", mail.text);
+    let expires: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT expires_at FROM access_reset ORDER BY expires_at DESC LIMIT 1")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let left = expires - chrono::Utc::now();
+    assert!(left <= chrono::Duration::minutes(30) && left > chrono::Duration::minutes(29));
     let token = app.last_link("/reset/");
     let r = app
         .post(

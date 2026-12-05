@@ -5,20 +5,44 @@
 {% block here %}{{ label }}{% endblock %}
 {% block band_actions %}<button class="btn btn-white" type="submit" form="sec-form"><span class="btn-label">Save<span class="hide-m-any"> section</span></span></button>{% endblock %}
 {% block main %}
+{#- TODO(inline editor): C05/C07 editing becomes truly inline: the selected section's text is
+    edited in place on the rendered page, with the black bar attached. Until then the section's
+    formatted text sits in the section on the page as a plain textarea (accepted by Bauhaus,
+    CHECK-wave2 blocker 1), and the rail keeps settings only. -#}
 <div class="cv">
   <div class="cv-canvas">
-    <p class="sr-only">A preview of the page comes first. It is for sighted editors; everything in it is also in the settings after it.</p>
-    <div class="pv" inert>
-      <p class="pv-site">{{ site_name }}</p>
+    <div class="pv">
+      <p class="pv-site" inert>{{ site_name }}</p>
       <div class="pv-body">
         {%- for p in parts %}
         {%- if p.selected %}
-        <div class="pv-sel">
-          <div class="sec-bar on-black"><strong>{{ p.label }}</strong>{% if !p.problems.is_empty() %}<span class="sec-tag"><span class="mark mark-triangle mark-white-tri"></span>{{ p.first_problem }}</span>{% endif %}</div>
-          <div class="pv-in">{{ p.html|safe }}</div>
-        </div>
+        <section class="pv-sel" id="{{ p.anchor }}" aria-labelledby="{{ p.anchor }}-h">
+          <div class="sec-bar on-black">
+            <h2 class="sec-name" id="{{ p.anchor }}-h">{{ p.label }}</h2>
+            {%- if !p.problems.is_empty() %}<a class="sec-tag" href="#a11y-{{ p.anchor }}"><span class="mark mark-triangle mark-white-tri" aria-hidden="true"></span>{% if p.problems.len() > 1 %}{{ p.problems.len() }} problems{% else %}{{ p.first_problem }}{% endif %}</a>{% endif %}
+            <div class="sec-tools">
+              {%- if !first %}<button class="iconbtn" type="submit" form="sec-form" name="op" value="up" aria-label="Move {{ label }} up">{{ baseline_ui::icon_stroke("arrow-up", 20, "2.2") }}</button>{% endif %}
+              {%- if !last %}<button class="iconbtn" type="submit" form="sec-form" name="op" value="down" aria-label="Move {{ label }} down">{{ baseline_ui::icon_stroke("arrow-down", 20, "2.2") }}</button>{% endif %}
+              <button class="iconbtn bar-wide" type="submit" form="sec-form" name="op" value="duplicate" aria-label="Duplicate {{ label }}">{{ baseline_ui::icon_stroke("copy", 20, "2.2") }}</button>
+              <button class="iconbtn bar-wide" type="submit" form="sec-form" name="op" value="remove" aria-label="Delete {{ label }}">{{ baseline_ui::icon_stroke("trash-2", 20, "2.2") }}</button>
+              <details class="dd sec-more bar-narrow">
+                <summary class="iconbtn" aria-label="More for {{ label }}">{{ baseline_ui::icon_stroke("ellipsis", 20, "2.2") }}</summary>
+                <ul class="menu-box sec-more-menu">
+                  <li><button class="menu-row" type="submit" form="sec-form" name="op" value="duplicate">{{ baseline_ui::icon_stroke("copy", 18, "2.2") }}<span class="menu-row-label">Duplicate</span></button></li>
+                  <li><button class="menu-row" type="submit" form="sec-form" name="op" value="remove">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span class="menu-row-label">Delete</span></button></li>
+                </ul>
+              </details>
+            </div>
+          </div>
+          {%- if text_fields.is_empty() %}
+          <div class="pv-in" inert>{{ p.html|safe }}</div>
+          {%- else %}
+          <div class="pv-in pv-edit">{% for f in text_fields %}{% call fx::field(f) %}{% endfor %}</div>
+          {%- endif %}
+          {% call fx::problems(p.problems, p.anchor) %}
+        </section>
         {%- else %}
-        <div class="pv-part">{{ p.html|safe }}</div>
+        <div class="pv-part" inert>{{ p.html|safe }}</div>
         {%- endif %}
         {%- endfor %}
       </div>
@@ -31,10 +55,11 @@
     <form class="panel cv-form" id="sec-form" method="post" action="{{ action }}" novalidate>
       <h1 class="panel-title">{{ label }} section settings</h1>
       <input type="hidden" name="base" value="{{ base }}">
-      {%- for p in parts %}{% if p.selected %}{% call fx::problems(p.problems, p.anchor) %}{% endif %}{% endfor %}
+      {#- First in tree order, so Enter in a field saves. -#}
+      <button class="sr-only" type="submit" name="op" value="save" tabindex="-1">Save section</button>
       {%- for f in fields %}{% call fx::field(f) %}{% endfor %}
-      {%- if fields.is_empty() %}<p class="help">This section shows the page's title and summary. Change them in the editor.</p>{% endif %}
-      <div class="ed-actions">{% call ui::btn("Save section") %}</div>
+      {%- if fields.is_empty() %}<p class="help">{% if text_fields.is_empty() %}This section shows the page's title and summary. Change them in the editor.{% else %}No settings for this section. Edit its text on the page.{% endif %}</p>{% endif %}
+      <div class="ed-actions">{% call ui::btn("Save section", name = "op", value = "save") %}</div>
     </form>
   </div>
 </div>

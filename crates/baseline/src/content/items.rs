@@ -1039,6 +1039,9 @@ pub struct ListQuery {
     /// Only items changed at or after this time (C01 "Updated").
     pub updated_since: Option<DateTime<Utc>>,
     pub cursor: Option<String>,
+    /// The page before: items newer than this cursor (from [`Page::first_cursor`]). Ignored
+    /// when `cursor` is set.
+    pub before: Option<String>,
     pub limit: Option<i64>,
 }
 
@@ -1062,6 +1065,9 @@ pub struct Page<T> {
     pub items: Vec<T>,
     /// Pass as `cursor` for the next page; absent on the last page.
     pub next_cursor: Option<String>,
+    /// The first item's cursor: pass as `before` for the page before this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_cursor: Option<String>,
 }
 
 fn encode_cursor(at: DateTime<Utc>, id: Uuid) -> String {
@@ -1112,6 +1118,7 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<List
     if let Some(t) = q.updated_since {
         b.push(" AND updated_at >= ").push_bind(t);
     }
+    let backwards = q.cursor.is_none() && q.before.is_some();
     if let Some(c) = &q.cursor {
         let (at, id) = decode_cursor(c)?;
         b.push(" AND (updated_at, id) < (")
@@ -1119,18 +1126,35 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<List
             .push(", ")
             .push_bind(id)
             .push(")");
+    } else if let Some(c) = &q.before {
+        let (at, id) = decode_cursor(c)?;
+        b.push(" AND (updated_at, id) > (")
+            .push_bind(at)
+            .push(", ")
+            .push_bind(id)
+            .push(")");
     }
-    b.push(" ORDER BY updated_at DESC, id DESC LIMIT ")
-        .push_bind(limit + 1);
+    if backwards {
+        b.push(" ORDER BY updated_at ASC, id ASC LIMIT ");
+    } else {
+        b.push(" ORDER BY updated_at DESC, id DESC LIMIT ");
+    }
+    b.push_bind(limit + 1);
     let mut rows: Vec<ListRow> =
         crate::timing::db(b.build_query_as().fetch_all(&mut *conn)).await?;
-    let next_cursor = if rows.len() as i64 > limit {
-        rows.truncate(limit as usize);
+    let more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let next_cursor = if backwards {
+        // The page before `before` always has `before` itself after it.
+        rows.reverse();
+        rows.last().map(|r| encode_cursor(r.updated_at, r.id))
+    } else if more {
         rows.last().map(|r| encode_cursor(r.updated_at, r.id))
     } else {
         None
     };
     Ok(Page {
+        first_cursor: rows.first().map(|r| encode_cursor(r.updated_at, r.id)),
         items: rows,
         next_cursor,
     })
