@@ -1441,6 +1441,7 @@ audio.md-media { background: none; margin: 24px; }
   .md-row-status { grid-column: 3; }
   .md-row-alt { grid-column: 4; }
   .md-row-act { grid-column: 5; justify-self: end; }
+  .md-row > * { grid-row: 1; }
   .md-pick-overlay { padding: 56px var(--gutter-lg) var(--gutter-lg); }
   .md-pick-head { padding-left: 24px; }
   .md-pick-tools { flex-direction: row; padding: 22px 24px 0; }
