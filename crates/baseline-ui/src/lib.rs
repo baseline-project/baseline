@@ -218,6 +218,38 @@ pub fn status_label(kind: &str) -> String {
 
 /// String equality for templates, where macro arguments arrive behind extra references.
 #[doc(hidden)]
+/// An address as HTML that may wrap only after `/` and `.` (a `<wbr>` there), so a narrow
+/// screen never breaks it mid-word ("callbac / k"). Escaped; use with `|safe`. Copying reads
+/// the text, which `<wbr>` does not change.
+pub fn url_breaks(url: &str) -> String {
+    let mut out = String::with_capacity(url.len() + 32);
+    for c in url.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+        if c == '/' || c == '.' {
+            out.push_str("<wbr>");
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod url_break_tests {
+    #[test]
+    fn breaks_only_after_slashes_and_dots() {
+        assert_eq!(
+            super::url_breaks("https://a.b/sso/callback?x=<1>"),
+            "https:/<wbr>/<wbr>a.<wbr>b/<wbr>sso/<wbr>callback?x=&lt;1&gt;"
+        );
+    }
+}
+
 pub fn is(a: &str, b: &str) -> bool {
     a == b
 }

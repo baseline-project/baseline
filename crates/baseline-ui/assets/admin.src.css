@@ -1788,8 +1788,12 @@ form:has(#m-starter:checked) .for-starter { display: flex; }
 .copy-row { display: flex; flex-direction: column; gap: 10px; user-select: all; -webkit-user-select: all; cursor: text; }
 .copy-addr {
   flex: 1; min-width: 0; min-height: var(--control); display: flex; align-items: center; padding: 10px 14px;
-  border: var(--border); background: var(--color-soft); font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere;
+  border: var(--border); background: var(--color-soft); font-family: var(--font-mono); font-size: var(--text-sm);
+  /* Wraps at the <wbr> after each / and . (baseline_ui::url_breaks); mid-word only if one part
+     alone is wider than the box. */
+  overflow-wrap: break-word;
 }
+.copy-addr > span { min-width: 0; }
 .copy-row .btn-label::after { content: attr(data-label); }
 
 .secret-inp { display: flex; align-items: center; gap: 10px; }

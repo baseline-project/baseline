@@ -416,7 +416,11 @@ async fn single_sign_on_screens() {
         "secret is write-only, with a hint"
     );
     assert!(!p.html.contains("s3cret"));
-    assert!(p.html.contains("http://localhost:8090/sso/callback"));
+    assert!(
+        p.html
+            .contains("http:/<wbr>/<wbr>localhost:8090/<wbr>sso/<wbr>callback"),
+        "breaks only after / and ."
+    );
     let provider: uuid::Uuid =
         sqlx::query_scalar("SELECT id FROM oidc_provider WHERE name = 'Town staff accounts'")
             .fetch_one(&db)

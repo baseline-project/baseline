@@ -73,7 +73,8 @@ if (process.env.OPS) {
   const press = (sel) => async (p) => { await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.locator(sel).first().click()]); };
   SCREENS.push(
     ['T12-error', '/admin/settings/single-sign-on?new=1', async (p) => { await typed(p); await press('#provider-form button[type=submit]:not([formaction])')(p); }],
-    ['T12-test-error', '/admin/settings/single-sign-on?new=1', async (p) => { await typed(p); await press('#provider-form button[formaction$="/test"]')(p); }],
+    // A real failed test: a proper https address whose server cannot be reached.
+    ['T12-test-error', '/admin/settings/single-sign-on?new=1', async (p) => { await typed(p); await p.fill('#issuer_url', 'https://login.portalder.invalid/v2.0'); await press('#provider-form button[formaction$="/test"]')(p); }],
     // A short row (few hits), so its bar track shows on the grey edited row.
     ['R05-error', '/admin/reports/not-found', async (p) => {
       await press('tbody tr:nth-child(20) a.nf-act')(p);
