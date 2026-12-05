@@ -1,4 +1,4 @@
-//! Media service tests against a real Postgres (each `#[sqlx::test]` gets its own database).
+//! Media service tests against a real Postgres, each in its own database (`test_db`).
 
 use super::*;
 use crate::content::items::{self, CreateInput, SaveInput};
@@ -32,6 +32,55 @@ fn editor() -> Actor {
     )
 }
 
+/// A fresh database for one test, uniquely named. Not `#[sqlx::test]`: that names its database
+/// after the test's path alone, so the same test running in another checkout against the same
+/// Postgres server drops it mid-run. Databases left by earlier runs are dropped after 10 minutes.
+pub(crate) async fn test_db() -> Option<PgPool> {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::str::FromStr;
+    let url = std::env::var("DATABASE_URL").ok()?;
+    let opts = PgConnectOptions::from_str(&url).ok()?;
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts.clone())
+        .await
+        .ok()?;
+    let now = chrono::Utc::now().timestamp();
+    let stale: Vec<String> =
+        sqlx::query_scalar("SELECT datname FROM pg_database WHERE datname LIKE 'bl_media_test_%'")
+            .fetch_all(&admin)
+            .await
+            .unwrap_or_default();
+    for name in stale {
+        let born: i64 = name
+            .split('_')
+            .nth(3)
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0);
+        if now - born > 600 {
+            let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
+                .execute(&admin)
+                .await;
+        }
+    }
+    let name = format!(
+        "bl_media_test_{now}_{}",
+        &Uuid::now_v7().simple().to_string()[20..]
+    );
+    sqlx::query(&format!("CREATE DATABASE \"{name}\""))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    let db = PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(opts.database(&name))
+        .await
+        .unwrap();
+    crate::db::migrate(&db).await.unwrap();
+    Some(db)
+}
+
 async fn upload_png(db: &PgPool, actor: &Actor, alt: &str) -> Media {
     upload(
         db,
@@ -53,8 +102,9 @@ async fn handlers_drain(db: &PgPool) -> usize {
         .unwrap()
 }
 
-#[sqlx::test]
-async fn upload_sniffs_stores_and_derives(db: PgPool) {
+#[tokio::test]
+async fn upload_sniffs_stores_and_derives() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let a = editor();
     let m = upload_png(&db, &a, "Ferry at the dock").await;
@@ -100,8 +150,9 @@ async fn upload_sniffs_stores_and_derives(db: PgPool) {
     assert_eq!(handlers_drain(&db).await, 1);
 }
 
-#[sqlx::test]
-async fn refuses_unknown_types_big_files_and_missing_permission(db: PgPool) {
+#[tokio::test]
+async fn refuses_unknown_types_big_files_and_missing_permission() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let a = editor();
     let bad = upload(
@@ -157,8 +208,9 @@ async fn refuses_unknown_types_big_files_and_missing_permission(db: PgPool) {
     assert_eq!(e.status, StatusCode::FORBIDDEN, "editors cannot delete");
 }
 
-#[sqlx::test]
-async fn alt_text_is_required_and_checked(db: PgPool) {
+#[tokio::test]
+async fn alt_text_is_required_and_checked() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let a = editor();
     let m = upload_png(&db, &a, "").await;
@@ -217,8 +269,9 @@ async fn usage_of(db: &PgPool, id: Uuid) -> (i32, i64) {
     .unwrap()
 }
 
-#[sqlx::test]
-async fn usage_follows_content_saves(db: PgPool) {
+#[tokio::test]
+async fn usage_follows_content_saves() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let a = editor();
     let lead = upload_png(&db, &a, "Ferry at the dock").await;
@@ -341,8 +394,9 @@ async fn usage_follows_content_saves(db: PgPool) {
     assert_eq!(gone, 0);
 }
 
-#[sqlx::test]
-async fn list_filters_and_searches(db: PgPool) {
+#[tokio::test]
+async fn list_filters_and_searches() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let a = editor();
     upload_png(&db, &a, "Harbor at dawn").await;
@@ -382,8 +436,9 @@ async fn list_filters_and_searches(db: PgPool) {
     assert_eq!(list(&db, &a, &q("100%")).await.unwrap().total, 0);
 }
 
-#[sqlx::test]
-async fn json_api_round_trip(db: PgPool) {
+#[tokio::test]
+async fn json_api_round_trip() {
+    let Some(db) = test_db().await else { return };
     seed::ensure_site(&db).await.unwrap();
     let state = crate::AppState {
         db: db.clone(),

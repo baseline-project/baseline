@@ -37,6 +37,10 @@ pub struct Params {
 
 pub struct QueueView {
     pub id: String,
+    /// The queue row's id, for Remove.
+    pub row: String,
+    /// A ready thumbnail, or "".
+    pub thumb: String,
     pub filename: String,
     pub meta: String,
     pub icon: &'static str,
@@ -61,6 +65,7 @@ struct UploadPage {
     back_label: String,
     rows: Vec<QueueView>,
     queue_title: String,
+    remove_action: String,
     limit: String,
     form_error: String,
 }
@@ -93,7 +98,18 @@ async fn draw(
         shell(s, me, vec![Crumb::here("Upload")]),
         media::batch(&s.db, &me.actor, batch)
     );
-    let rows: Vec<QueueView> = rows?
+    let rows = rows?;
+    let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.media_id).collect();
+    let thumbs: HashMap<Uuid, String> = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        media::get_many(&s.db, &me.actor, &ids)
+            .await?
+            .iter()
+            .filter_map(|m| crate::media::html::thumb(m).map(|d| (m.id, d.url())))
+            .collect()
+    };
+    let rows: Vec<QueueView> = rows
         .into_iter()
         .map(|r| {
             let kind = Kind::parse(&r.kind).unwrap_or(Kind::Document);
@@ -123,6 +139,11 @@ async fn draw(
                 k => k.label(),
             };
             QueueView {
+                row: r.id.to_string(),
+                thumb: r
+                    .media_id
+                    .and_then(|u| thumbs.get(&u).cloned())
+                    .unwrap_or_default(),
                 id,
                 filename: r.filename,
                 meta: format!("{label} · {}", media::human_size(r.size)),
@@ -151,6 +172,14 @@ async fn draw(
         batch: batch.to_string(),
         return_to: return_to.to_string(),
         action: here(batch, return_to),
+        remove_action: format!(
+            "/admin/media/upload/remove?batch={batch}{}",
+            if return_to.is_empty() {
+                String::new()
+            } else {
+                format!("&return_to={}", enc(return_to))
+            }
+        ),
         back_href,
         back_label,
         rows,
@@ -350,4 +379,28 @@ pub async fn finish(State(s): State<AppState>, me: Me, body: String) -> PageResu
     Ok(gate::see_other(&format!(
         "/admin/media?done=upload&n={added}"
     )))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct RemoveParams {
+    batch: String,
+    return_to: String,
+    row: String,
+}
+
+/// "Remove" on a queue row: a button in the finish form with its own `formaction`.
+pub async fn remove(
+    State(s): State<AppState>,
+    me: Me,
+    Query(p): Query<RemoveParams>,
+) -> PageResult {
+    if !me.can(media::MEDIA_UPLOAD) {
+        return Ok(no_access(media::MEDIA_UPLOAD));
+    }
+    let (Ok(batch), Ok(row)) = (Uuid::parse_str(&p.batch), Uuid::parse_str(&p.row)) else {
+        return Ok(gate::see_other("/admin/media/upload"));
+    };
+    media::remove_from_batch(&s.db, &me.actor, batch, row).await?;
+    Ok(gate::see_other(&here(batch, &safe_return(&p.return_to))))
 }

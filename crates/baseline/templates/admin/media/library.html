@@ -46,21 +46,23 @@
   {% call ui::btn("Clear filters", href = clear_href, variant = "outline") %}
 </div>
 {%- else if list_view %}
+<div class="md-list">
 {% call ui::table_open("Media, newest first") %}
 {% call ui::thead_open() %}
-  {% call ui::th("Preview", class = "md-col-thumb", hidden = true) %}{% call ui::th("Name") %}{% call ui::th("Kind", class = "hide-m") %}{% call ui::th("Size", class = "hide-m") %}{% call ui::th("Used on", class = "hide-m") %}{% call ui::th("Uploaded", class = "cell-end") %}
+  {% call ui::th("Preview", class = "md-col-thumb", hidden = true) %}{% call ui::th("Name") %}{% call ui::th("Kind", class = "hide-m") %}{% call ui::th("Size", class = "hide-m") %}{% call ui::th("Used on", class = "hide-m") %}{% call ui::th("Uploaded", class = "cell-end hide-m") %}
 {% call ui::thead_close() %}
   {%- for t in tiles %}
   <tr>
     <td class="md-col-thumb"><span class="md-thumb md-thumb-s">{% if t.thumb.is_empty() %}{{ baseline_ui::icon(t.icon, 18) }}{% else %}<img src="{{ t.thumb }}" width="{{ t.thumb_w }}" height="{{ t.thumb_h }}" alt="" loading="lazy" decoding="async">{% endif %}</span></td>
-    <td class="cell-main">{% call ui::row_title(t.filename, href = t.href, sub = t.meta) %}{% if t.no_alt %}<span class="md-noalt"><span class="mark mark-triangle mark-black" aria-hidden="true"></span>No alt text</span>{% endif %}</td>
+    <td class="cell-main">{% call ui::row_title(t.filename, href = t.href) %}<span class="row-sub hide-d">{{ t.line }}</span>{% if t.no_alt %}<span class="md-noalt"><span class="mark mark-triangle mark-black" aria-hidden="true"></span>No alt text</span>{% endif %}</td>
     <td class="hide-m">{{ t.kind }}</td>
     <td class="hide-m">{{ t.size }}</td>
     <td class="hide-m">{{ t.used }}</td>
-    <td class="cell-end cell-muted">{{ t.uploaded }}</td>
+    <td class="cell-end cell-muted hide-m">{{ t.uploaded }}</td>
   </tr>
   {%- endfor %}
 {% call ui::table_close() %}
+</div>
 {%- else %}
 <ul class="md-grid" aria-label="Media, newest first">
   {%- for t in tiles %}

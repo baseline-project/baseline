@@ -27,11 +27,14 @@ const SCREENS = [
   ['M01', `${M}`],
   ['M01-list', `${M}?view=list`],
   ['M02', `${M}/upload${process.env.BATCH ? '?batch=' + process.env.BATCH : ''}`],
+  ['M02-progress', `${M}/upload?batch=${process.env.BATCH || ''}`],
   ['M03', `${M}/${ITEM}`],
   ['M04', `${M}/${ITEM}/replace`],
   ['X04', `${M}/${ITEM}/delete`],
   ['M06', `${M}/picker?field=v.image&kind=image&return_to=%2Fadmin%2Fcontent&selected=${ITEM}`],
   ['X02', `${M}?q=nothing-matches-this`],
+  // The viewport only, so the pinned footer shows where a phone or laptop would show it.
+  ['M06-view', `${M}/picker?field=v.image&kind=image&return_to=%2Fadmin%2Fcontent&selected=${ITEM}`],
 ];
 if (process.env.EXTRA) for (const e of process.env.EXTRA.split(',')) SCREENS.push(e.split('='));
 const only = process.env.PAGES ? process.env.PAGES.split(',') : null;
@@ -62,14 +65,24 @@ for (const width of widths) {
       continue;
     }
     await page.evaluate(() => document.fonts.ready);
+    if (code === 'M02-progress' && process.env.UPLOADS) {
+      // Slow the network so the first file is part-way and the rest are waiting.
+      const net = await ctx.newCDPSession(page);
+      await net.send('Network.enable');
+      await net.send('Network.emulateNetworkConditions', { offline: false, latency: 20, downloadThroughput: 1e7, uploadThroughput: 150 * 1024 });
+      await page.setInputFiles('#m02-files', process.env.UPLOADS.split(','));
+      await page.waitForTimeout(900);
+    }
     const name = `${code}_${width}`;
     // A dialog scrolls inside the fixed overlay; grow the window to show all of it.
     const tall = await page.evaluate(() => {
       const o = document.querySelector('.overlay');
       return o ? Math.max(document.documentElement.scrollHeight, o.scrollHeight) : 0;
     });
-    if (tall > 900) await page.setViewportSize({ width, height: tall });
-    await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
+    const viewOnly = code.endsWith('-view');
+    if (viewOnly && width === 375) await page.setViewportSize({ width, height: 812 });
+    if (tall > 900 && !viewOnly) await page.setViewportSize({ width, height: tall });
+    await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: !viewOnly });
     const sw = await page.evaluate(() => document.documentElement.scrollWidth);
     if (sw > width) {
       failures += 1;
@@ -99,7 +112,7 @@ for (const width of widths) {
         console.log(`ok   ${name} [${label}] (${nodeIds.length} elements forced)`);
       }
     }
-    if (tall > 900) await page.setViewportSize({ width, height: 900 });
+    if (tall > 900 || viewOnly) await page.setViewportSize({ width, height: 900 });
     await page.close();
   }
   await ctx.close();

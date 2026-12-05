@@ -5,7 +5,7 @@
 //! | Screen | Route |
 //! |---|---|
 //! | M01 library: grid and list, by kind and use, phone filter sheet; X02 when empty | `GET /admin/media` |
-//! | M02 upload: a queue with alt text asked up front | `GET, POST /admin/media/upload`, `POST /admin/media/upload/finish` |
+//! | M02 upload: a queue with alt text asked up front | `GET, POST /admin/media/upload`, `POST /admin/media/upload/finish`, `POST …/remove` |
 //! | M03 media item: alt text, focal point, crops, where it is used | `GET, POST /admin/media/{id}` |
 //! | M04 replace file, over M03 | `GET, POST /admin/media/{id}/replace` |
 //! | X04 delete, over M03 | `GET, POST /admin/media/{id}/delete` |
@@ -114,6 +114,10 @@ pub fn routes(r: Routes) -> Routes {
         post("/admin/media/upload", MULTIPART),
         axum::routing::post(upload::receive)
             .layer(axum::extract::DefaultBodyLimit::max(upload::request_limit())),
+    )
+    .add(
+        post("/admin/media/upload/remove", FORM),
+        axum::routing::post(upload::remove),
     )
     .add(
         post("/admin/media/upload/finish", FORM),
@@ -393,9 +397,22 @@ pub struct Tile {
     pub size: String,
     pub used: String,
     pub uploaded: String,
+    /// The phone's one line in the list view: "Image · 1.6 MB · Not used · Dec 5, 2026".
+    pub line: String,
 }
 
 pub(crate) fn tile(m: &Media, href: String) -> Tile {
+    let mut t = tile_parts(m, href);
+    let used = if m.usage_count == 0 {
+        t.used.clone()
+    } else {
+        format!("Used on {}", t.used)
+    };
+    t.line = format!("{} · {used} · {}", t.meta, t.uploaded);
+    t
+}
+
+fn tile_parts(m: &Media, href: String) -> Tile {
     let thumb = media::html::thumb(m);
     Tile {
         id: m.id.to_string(),
@@ -415,6 +432,7 @@ pub(crate) fn tile(m: &Media, href: String) -> Tile {
             n => count(n.into(), "page", "pages"),
         },
         uploaded: m.created_at.format("%b %-d, %Y").to_string(),
+        line: String::new(),
     }
 }
 
