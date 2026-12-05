@@ -30,6 +30,19 @@
         <span class="md-row-icon">{% if r.thumb.is_empty() %}{{ baseline_ui::icon(r.icon, 20) }}{% else %}<img src="{{ r.thumb }}" alt="" width="64" height="64" loading="lazy">{% endif %}</span>
         <span class="md-row-name"><strong>{{ r.filename }}</strong><span class="md-meta">{{ r.meta }}</span></span>
         <span class="md-row-status{% if r.failed %} md-bad{% endif %}">{% call ui::status(r.status, label = r.status_label) %}</span>
+        <span class="md-row-act">
+          {%- if r.failed %}
+          <details class="actions dd" data-dd>
+            <summary>Actions<span class="sr-only"> for {{ r.filename }}</span><span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 16, "2.6") }}</span></summary>
+            <ul class="menu-box menu-box-end">
+              <li><label class="menu-row" for="m02-files">{{ baseline_ui::icon_stroke("refresh-cw", 18, "2.2") }}<span class="menu-row-label">Try again with another file</span></label></li>
+              <li><button class="menu-row danger" type="submit" formaction="{{ remove_action }}&amp;row={{ r.row }}" formnovalidate>{{ baseline_ui::icon_stroke("x", 18, "2.2") }}<span class="menu-row-label">Remove</span></button></li>
+            </ul>
+          </details>
+          {%- else %}
+          <button class="btn btn-s btn-outline" type="submit" formaction="{{ remove_action }}&amp;row={{ r.row }}" formnovalidate><span class="btn-label">Remove</span><span class="sr-only"> {{ r.filename }}</span></button>
+          {%- endif %}
+        </span>
         {%- if r.is_image %}
         <div class="md-row-alt">
           <div class="fld">

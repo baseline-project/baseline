@@ -613,6 +613,7 @@ pub async fn record_upload(
 /// One file in an upload batch's queue.
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
 pub struct QueueRow {
+    pub id: Uuid,
     pub filename: String,
     pub size: i64,
     pub kind: String,
@@ -627,7 +628,7 @@ pub async fn batch(db: &PgPool, actor: &Actor, batch: Uuid) -> Result<Vec<QueueR
     actor.require(perm::MEDIA_UPLOAD)?;
     Ok(timing::db(
         sqlx::query_as(
-            "SELECT q.filename, q.size, q.kind, q.media_id, q.error, m.alt_text, m.decorative
+            "SELECT q.id, q.filename, q.size, q.kind, q.media_id, q.error, m.alt_text, m.decorative
                FROM media_upload q LEFT JOIN media m ON m.id = q.media_id
               WHERE q.batch = $1 AND q.principal = $2
                 AND (q.media_id IS NULL OR m.id IS NOT NULL)
@@ -638,6 +639,53 @@ pub async fn batch(db: &PgPool, actor: &Actor, batch: Uuid) -> Result<Vec<QueueR
         .fetch_all(db),
     )
     .await?)
+}
+
+/// Take a row off an upload batch's queue (M02 "Remove"): the uploader's own rows only. A file
+/// that arrived goes too, unless something already uses it (then it stays in the library).
+pub async fn remove_from_batch(db: &PgPool, actor: &Actor, batch: Uuid, row: Uuid) -> Result<()> {
+    actor.require(perm::MEDIA_UPLOAD)?;
+    let mut tx = db.begin().await?;
+    let found: Option<(Option<Uuid>, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM media_upload WHERE id = $1 AND batch = $2 AND principal = $3
+             RETURNING media_id, filename",
+        )
+        .bind(row)
+        .bind(batch)
+        .bind(actor.id)
+        .fetch_optional(&mut *tx),
+    )
+    .await?;
+    let Some((media_id, filename)) = found else {
+        return Err(Problem::not_found("Upload"));
+    };
+    if let Some(id) = media_id {
+        let gone = timing::db(
+            sqlx::query(
+                "DELETE FROM media WHERE id = $1 AND usage_count = 0 AND upload_batch = $2",
+            )
+            .bind(id)
+            .bind(batch)
+            .execute(&mut *tx),
+        )
+        .await?
+        .rows_affected();
+        if gone > 0 {
+            audit::record(
+                &mut tx,
+                actor.id,
+                "media.delete",
+                "media",
+                id,
+                Some(json!({ "filename": filename, "from": "upload queue" })),
+                None,
+            )
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// `media.update` input: only what is given changes.

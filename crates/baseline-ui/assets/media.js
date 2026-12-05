@@ -35,37 +35,62 @@
         img.src = URL.createObjectURL(file);
         icon.append(img);
       }
-      li.append(icon, name, status);
+      const act = document.createElement('span');
+      act.className = 'md-row-act';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-s btn-outline';
+      btn.innerHTML = '<span class="btn-label">Remove</span>';
+      const sr = document.createElement('span');
+      sr.className = 'sr-only';
+      sr.textContent = ' ' + file.name;
+      btn.append(sr);
+      act.append(btn);
+      li.append(icon, name, status, act);
       rows.append(li);
-      return status;
+      const item = { file, status, li, btn, xhr: null, dropped: false };
+      // Waiting: Remove takes it off the queue. Uploading: Cancel stops it.
+      btn.addEventListener('click', () => {
+        item.dropped = true;
+        if (item.xhr) item.xhr.abort();
+        li.remove();
+        count();
+      });
+      return item;
     };
-    const one = (file, status) => new Promise((done) => {
+    const count = () => {
+      const title = document.getElementById('m02-queue');
+      if (!title) return;
+      const n = rows.children.length;
+      title.textContent = 'Queue · ' + n + (n === 1 ? ' file' : ' files');
+    };
+    const one = (item) => new Promise((done) => {
+      if (item.dropped) return done(false);
       const fd = new FormData();
-      fd.append('files', file, file.name);
+      fd.append('files', item.file, item.file.name);
       const x = new XMLHttpRequest();
+      item.xhr = x;
       x.open('POST', drop.action);
       x.setRequestHeader('Accept', 'application/json');
-      status.innerHTML = '<span class="md-bar"><span class="md-bar-fill"></span></span><span class="md-pct">0%</span>';
+      item.status.innerHTML = '<span class="md-bar"><span class="md-bar-fill"></span></span><span class="md-pct">0%</span>';
+      item.btn.querySelector('.btn-label').textContent = 'Cancel';
       x.upload.onprogress = (e) => {
         if (!e.lengthComputable) return;
         const p = Math.round((e.loaded / e.total) * 100);
-        status.querySelector('.md-bar-fill').style.width = p + '%';
-        status.querySelector('.md-pct').textContent = p + '%';
+        item.status.querySelector('.md-bar-fill').style.width = p + '%';
+        item.status.querySelector('.md-pct').textContent = p + '%';
       };
-      x.onloadend = done;
+      x.onloadend = () => done(!item.dropped && x.status >= 200 && x.status < 300);
       x.send(fd);
     });
     const upload = async (files) => {
       const none = document.getElementById('m02-none');
       if (none) none.hidden = true;
-      const list = [...files].map((f) => [f, row(f)]);
-      const title = document.getElementById('m02-queue');
-      if (title) {
-        const n = rows.children.length;
-        title.textContent = 'Queue · ' + n + (n === 1 ? ' file' : ' files');
-      }
-      for (const [f, s] of list) await one(f, s);
-      location.replace(drop.action);
+      const list = [...files].map(row);
+      count();
+      let sent = 0;
+      for (const item of list) if (await one(item)) sent += 1;
+      if (sent) location.replace(drop.action);
     };
     input.addEventListener('change', () => { if (input.files.length) upload(input.files); });
     ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('md-over'); }));

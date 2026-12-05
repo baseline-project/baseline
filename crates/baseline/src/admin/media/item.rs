@@ -115,12 +115,14 @@ async fn draw(
     dialog: Option<Dialog>,
 ) -> Result<ItemPage, Problem> {
     let title = m.title();
-    let (shell, used, who, crops) = tokio::join!(
+    let (shell, used, who, crops, clock) = tokio::join!(
         shell(s, me, vec![Crumb::here(title.clone())]),
         media::usage(&s.db, &me.actor, m.id),
         media::principal_name(&s.db, m.uploaded_by),
-        async { crate::timing::db(derive::crop_styles(&s.db)).await }
+        async { crate::timing::db(derive::crop_styles(&s.db)).await },
+        crate::admin::people::fmt::Clock::load(&s.db)
     );
+    let clock = clock?;
     let used = used?;
     let mut seen = Vec::new();
     let mut list = Vec::new();
@@ -158,7 +160,11 @@ async fn draw(
     ));
     details.push((
         "When",
-        m.created_at.format("%b %-d, %Y, %-I:%M %p").to_string(),
+        // In the site's time zone: "Aug 19, 2025, 10:47 pm".
+        m.created_at
+            .with_timezone(&clock.offset)
+            .format("%b %-d, %Y, %-I:%M %P")
+            .to_string(),
     ));
     if !m.credit.is_empty() {
         details.push(("Credit", m.credit.clone()));

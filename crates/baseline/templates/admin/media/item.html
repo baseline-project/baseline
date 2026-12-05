@@ -71,7 +71,7 @@
     {% call ui::panel_open("Crops") %}
     <ul class="md-crops">
       {%- for c in crops %}
-      <li><span class="md-crop-box"><span class="md-crop" style="width: {{ c.box_w }}px; height: {{ c.box_h }}px">{% if c.thumb.is_empty() %}{{ baseline_ui::icon("image", 14) }}{% else %}<img src="{{ c.thumb }}" alt="" width="{{ c.box_w }}" height="{{ c.box_h }}" loading="lazy">{% endif %}</span></span><span><strong>{{ c.label }}</strong><span class="md-meta">{{ c.shape }}</span></span></li>
+      <li><span class="md-crop-box"><span class="md-crop" style="width: {{ c.box_w }}px; height: {{ c.box_h }}px">{% if c.thumb.is_empty() %}{{ baseline_ui::icon("image", 14) }}{% else %}<img src="{{ c.thumb }}" alt="" width="{{ c.box_w }}" height="{{ c.box_h }}">{% endif %}</span></span><span><strong>{{ c.label }}</strong><span class="md-meta">{{ c.shape }}</span></span></li>
       {%- endfor %}
     </ul>
     {% call ui::panel_close() %}

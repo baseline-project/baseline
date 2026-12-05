@@ -123,6 +123,27 @@ async fn upload_queue_alt_text_and_library() {
     assert_eq!(r.status, StatusCode::OK);
     assert!(r.body.contains("Queue · 2 files"), "{}", r.body);
     assert!(r.body.contains("Not a file we accept"));
+    // Remove takes the refused file off the queue.
+    let refused: Uuid =
+        sqlx::query_scalar("SELECT id FROM media_upload WHERE batch = $1 AND media_id IS NULL")
+            .bind(batch)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let r = form(
+        &app,
+        me,
+        &format!("/admin/media/upload/remove?batch={batch}&row={refused}"),
+        "",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let r = get(&app, me, &r.location).await;
+    assert!(r.body.contains("Queue · 1 file"), "{}", r.body);
+    assert!(
+        r.body
+            .contains("formaction=\"/admin/media/upload/remove?batch=")
+    );
     let id: Uuid = sqlx::query_scalar("SELECT id FROM media WHERE upload_batch = $1")
         .bind(batch)
         .fetch_one(&db)

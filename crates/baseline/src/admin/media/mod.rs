@@ -5,7 +5,7 @@
 //! | Screen | Route |
 //! |---|---|
 //! | M01 library: grid and list, by kind and use, phone filter sheet; X02 when empty | `GET /admin/media` |
-//! | M02 upload: a queue with alt text asked up front | `GET, POST /admin/media/upload`, `POST /admin/media/upload/finish` |
+//! | M02 upload: a queue with alt text asked up front | `GET, POST /admin/media/upload`, `POST /admin/media/upload/finish`, `POST …/remove` |
 //! | M03 media item: alt text, focal point, crops, where it is used | `GET, POST /admin/media/{id}` |
 //! | M04 replace file, over M03 | `GET, POST /admin/media/{id}/replace` |
 //! | X04 delete, over M03 | `GET, POST /admin/media/{id}/delete` |
@@ -114,6 +114,10 @@ pub fn routes(r: Routes) -> Routes {
         post("/admin/media/upload", MULTIPART),
         axum::routing::post(upload::receive)
             .layer(axum::extract::DefaultBodyLimit::max(upload::request_limit())),
+    )
+    .add(
+        post("/admin/media/upload/remove", FORM),
+        axum::routing::post(upload::remove),
     )
     .add(
         post("/admin/media/upload/finish", FORM),

@@ -33,6 +33,8 @@ const SCREENS = [
   ['X04', `${M}/${ITEM}/delete`],
   ['M06', `${M}/picker?field=v.image&kind=image&return_to=%2Fadmin%2Fcontent&selected=${ITEM}`],
   ['X02', `${M}?q=nothing-matches-this`],
+  // The viewport only, so the pinned footer shows where a phone or laptop would show it.
+  ['M06-view', `${M}/picker?field=v.image&kind=image&return_to=%2Fadmin%2Fcontent&selected=${ITEM}`],
 ];
 if (process.env.EXTRA) for (const e of process.env.EXTRA.split(',')) SCREENS.push(e.split('='));
 const only = process.env.PAGES ? process.env.PAGES.split(',') : null;
@@ -77,8 +79,10 @@ for (const width of widths) {
       const o = document.querySelector('.overlay');
       return o ? Math.max(document.documentElement.scrollHeight, o.scrollHeight) : 0;
     });
-    if (tall > 900) await page.setViewportSize({ width, height: tall });
-    await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
+    const viewOnly = code.endsWith('-view');
+    if (viewOnly && width === 375) await page.setViewportSize({ width, height: 812 });
+    if (tall > 900 && !viewOnly) await page.setViewportSize({ width, height: tall });
+    await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: !viewOnly });
     const sw = await page.evaluate(() => document.documentElement.scrollWidth);
     if (sw > width) {
       failures += 1;
@@ -108,7 +112,7 @@ for (const width of widths) {
         console.log(`ok   ${name} [${label}] (${nodeIds.length} elements forced)`);
       }
     }
-    if (tall > 900) await page.setViewportSize({ width, height: 900 });
+    if (tall > 900 || viewOnly) await page.setViewportSize({ width, height: 900 });
     await page.close();
   }
   await ctx.close();
