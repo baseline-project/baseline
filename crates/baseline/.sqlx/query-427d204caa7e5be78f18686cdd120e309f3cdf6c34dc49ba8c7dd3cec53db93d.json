@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auth_throttle (key, window_start, failures) VALUES ($1, now(), 1)\n           ON CONFLICT (key) DO UPDATE SET\n             failures = CASE WHEN auth_throttle.window_start <= now() - make_interval(secs => $2)\n                             THEN 1 ELSE auth_throttle.failures + 1 END,\n             window_start = CASE WHEN auth_throttle.window_start <= now() - make_interval(secs => $2)\n                                 THEN now() ELSE auth_throttle.window_start END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "427d204caa7e5be78f18686cdd120e309f3cdf6c34dc49ba8c7dd3cec53db93d"
+}

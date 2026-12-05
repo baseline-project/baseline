@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, i.person_id, pe.email, pe.name, by_p.name AS \"invited_by?\", i.expires_at\n           FROM invitation i\n           JOIN person pe ON pe.id = i.person_id\n           LEFT JOIN person by_p ON by_p.id = i.invited_by\n           WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.expires_at > now()\n             AND pe.status = 'invited'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "person_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "invited_by?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "expires_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "eb4fcd283b8abbd64d49fcaed83f32cfab58028f4708eb1a4138c10aab6bbb45"
+}

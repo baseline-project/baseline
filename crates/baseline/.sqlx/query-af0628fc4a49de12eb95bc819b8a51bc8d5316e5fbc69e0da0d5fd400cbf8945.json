@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.group_name AS \"group\", r.role_id, ro.name AS role_name, r.departments,\n                  (SELECT count(*) FROM person pe\n                   WHERE pe.sso_provider_id = r.provider_id AND r.group_name = ANY(pe.sso_groups)) AS \"people!\"\n           FROM oidc_role_rule r JOIN role ro ON ro.id = r.role_id\n           WHERE r.provider_id = $1 ORDER BY r.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "group",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "role_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "role_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "departments",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 4,
+        "name": "people!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "af0628fc4a49de12eb95bc819b8a51bc8d5316e5fbc69e0da0d5fd400cbf8945"
+}

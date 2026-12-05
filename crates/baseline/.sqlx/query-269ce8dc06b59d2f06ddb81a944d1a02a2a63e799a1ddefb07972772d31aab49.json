@@ -1,0 +1,85 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pe.id, pe.name, pe.email, pe.status, pe.emergency_access, pe.last_sign_in_method,\n                  op.name AS \"sso_provider?\",\n                  GREATEST(pe.last_sign_in_at, (SELECT max(s.last_seen_at) FROM auth_session s WHERE s.principal_id = pe.id)) AS last_active_at,\n                  COALESCE((SELECT array_agg(r.name ORDER BY r.name) FROM principal_role pr JOIN role r ON r.id = pr.role_id\n                            WHERE pr.principal_id = pe.id), '{}') AS \"roles!: Vec<String>\",\n                  EXISTS(SELECT 1 FROM passkey k WHERE k.person_id = pe.id) AS \"has_passkey!\",\n                  count(*) OVER () AS \"total!\"\n           FROM person pe LEFT JOIN oidc_provider op ON op.id = pe.sso_provider_id\n           WHERE ($1::text IS NULL OR pe.status = $1)\n             AND ($2::text IS NULL OR pe.name ILIKE $2 OR pe.email ILIKE $2)\n           ORDER BY lower(pe.name), pe.email\n           LIMIT $3 OFFSET $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "emergency_access",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "last_sign_in_method",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "sso_provider?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "last_active_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 8,
+        "name": "roles!: Vec<String>",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 9,
+        "name": "has_passkey!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 10,
+        "name": "total!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "269ce8dc06b59d2f06ddb81a944d1a02a2a63e799a1ddefb07972772d31aab49"
+}

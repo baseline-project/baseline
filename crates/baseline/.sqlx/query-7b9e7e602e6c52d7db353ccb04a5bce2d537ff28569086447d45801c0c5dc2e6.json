@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE person SET status = 'active', name = COALESCE($2, name), updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b9e7e602e6c52d7db353ccb04a5bce2d537ff28569086447d45801c0c5dc2e6"
+}

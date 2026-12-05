@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE person SET name = COALESCE($2, name), email = COALESCE($3, email), updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eebc3523c20aec4b416e88535d11ea805c8cc83df6d0bf0db68c77d7bb4f9276"
+}

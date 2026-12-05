@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM auth_challenge WHERE expires_at < now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c392d9e83d6c1fa8531c75e55f3cc9bc0e7bd59d09429cdaa5dbb2149bcf72a4"
+}

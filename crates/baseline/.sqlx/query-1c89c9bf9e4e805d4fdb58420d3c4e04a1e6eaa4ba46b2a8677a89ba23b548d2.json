@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.name FROM oidc_domain d JOIN oidc_provider p ON p.id = d.provider_id WHERE d.domain = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1c89c9bf9e4e805d4fdb58420d3c4e04a1e6eaa4ba46b2a8677a89ba23b548d2"
+}

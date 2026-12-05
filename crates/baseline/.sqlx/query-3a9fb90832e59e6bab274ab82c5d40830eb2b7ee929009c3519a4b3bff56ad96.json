@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.name, p.vendor, p.issuer_url, p.client_id,\n                  (p.client_secret_enc IS NOT NULL) AS \"secret_set!\", p.client_secret_hint,\n                  p.redirect_url, p.enabled, p.sso_only, p.jit_create, p.single_logout, p.scopes,\n                  p.groups_claim, p.default_role_id, p.remove_stale_roles,\n                  p.last_test_ok, p.last_test_message, p.last_test_at,\n                  COALESCE((SELECT array_agg(d.domain ORDER BY d.domain) FROM oidc_domain d\n                            WHERE d.provider_id = p.id), '{}') AS \"domains!: Vec<String>\"\n           FROM oidc_provider p\n           WHERE $1::uuid IS NULL OR p.id = $1\n           ORDER BY p.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "vendor",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "issuer_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "client_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "secret_set!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 6,
+        "name": "client_secret_hint",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "redirect_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "enabled",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 9,
+        "name": "sso_only",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 10,
+        "name": "jit_create",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 11,
+        "name": "single_logout",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 12,
+        "name": "scopes",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 13,
+        "name": "groups_claim",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 14,
+        "name": "default_role_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 15,
+        "name": "remove_stale_roles",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 16,
+        "name": "last_test_ok",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 17,
+        "name": "last_test_message",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 18,
+        "name": "last_test_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 19,
+        "name": "domains!: Vec<String>",
+        "type_info": "TextArray"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "3a9fb90832e59e6bab274ab82c5d40830eb2b7ee929009c3519a4b3bff56ad96"
+}

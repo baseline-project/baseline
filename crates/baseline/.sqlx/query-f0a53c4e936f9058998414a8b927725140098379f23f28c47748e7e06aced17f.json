@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO principal_role (principal_id, role_id, source, departments)\n             VALUES ($1, $2, 'manual', $3)\n             ON CONFLICT (principal_id, role_id) DO UPDATE\n               SET source = 'manual', provider_id = NULL, departments = EXCLUDED.departments",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f0a53c4e936f9058998414a8b927725140098379f23f28c47748e7e06aced17f"
+}

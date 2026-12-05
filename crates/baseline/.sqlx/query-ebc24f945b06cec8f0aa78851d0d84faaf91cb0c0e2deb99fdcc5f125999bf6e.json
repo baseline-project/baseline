@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE passkey SET last_used_at = now(),\n                passkey = CASE WHEN $3 THEN $2 ELSE passkey END WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ebc24f945b06cec8f0aa78851d0d84faaf91cb0c0e2deb99fdcc5f125999bf6e"
+}

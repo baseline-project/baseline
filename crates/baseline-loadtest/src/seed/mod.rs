@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 pub mod content;
 pub mod copy;
+pub mod editors;
 pub mod pending;
 pub mod rng;
 pub mod site;
@@ -79,12 +80,7 @@ pub const SMALL: Profile = Profile {
 pub fn registry() -> Vec<Box<dyn Seeder>> {
     vec![
         Box::new(site::Site),
-        Box::new(pending::Pending {
-            name: "editors",
-            table: "person",
-            rows: |p| p.editors,
-            owner: "auth and people",
-        }),
+        Box::new(editors::Editors),
         Box::new(pending::Pending {
             name: "media",
             table: "media",

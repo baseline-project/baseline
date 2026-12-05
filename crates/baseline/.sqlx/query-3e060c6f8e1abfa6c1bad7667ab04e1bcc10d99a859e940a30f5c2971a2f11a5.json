@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE person SET sso_provider_id = $2, sso_subject = $3 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3e060c6f8e1abfa6c1bad7667ab04e1bcc10d99a859e940a30f5c2971a2f11a5"
+}

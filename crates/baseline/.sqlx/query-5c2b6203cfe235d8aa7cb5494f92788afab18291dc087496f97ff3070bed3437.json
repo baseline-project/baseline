@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO person (id, name, email, status) VALUES ($1, 'Load test', $2, 'active')\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5c2b6203cfe235d8aa7cb5494f92788afab18291dc087496f97ff3070bed3437"
+}

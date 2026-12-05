@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO principal (id, kind) VALUES ($1, 'person')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0d5de0268e90386a85dbb8d1c9a95900e29a87b319c18be7fb11b08d7f3f0bdb"
+}

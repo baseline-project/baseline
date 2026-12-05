@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oidc_provider SET last_test_ok = $2, last_test_message = $3, last_test_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5635e4f5fb437229c1a94c5d24911c56992ff8fda7a024ec8781b5c60f35466"
+}

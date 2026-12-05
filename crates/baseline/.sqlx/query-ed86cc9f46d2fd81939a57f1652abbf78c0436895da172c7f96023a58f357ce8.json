@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oidc_provider SET client_secret_enc = $2, client_secret_hint = $3 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed86cc9f46d2fd81939a57f1652abbf78c0436895da172c7f96023a58f357ce8"
+}

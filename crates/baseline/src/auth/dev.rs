@@ -1,0 +1,86 @@
+//! Sessions for the load test and browser gates.
+//!
+//! `baseline session-cookie` (or [`loadtest_cookie`]) makes sure a fixed
+//! administrator exists and prints a fresh `name=value` session cookie for
+//! `BASELINE_SESSION_COOKIE`. It needs `DATABASE_URL`, i.e. full database
+//! access already, so it grants nothing an operator could not do in SQL.
+use super::{AuthConfig, crypto, people::ADMIN_ROLE_ID, session};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// The load-test administrator. Route manifests use it as a sample `{id}`.
+pub const LOADTEST_ADMIN_ID: Uuid = Uuid::from_u128(0x01938a00_0000_7000_8000_00000000a001);
+pub const LOADTEST_ADMIN_ID_STR: &str = "01938a00-0000-7000-8000-00000000a001";
+pub const LOADTEST_ADMIN_EMAIL: &str = "loadtest-admin@baseline.invalid";
+/// A turned-off provider, so the provider and mapping routes have a sample.
+pub const LOADTEST_PROVIDER_ID_STR: &str = "01938a00-0000-7000-8000-00000000a002";
+pub const LOADTEST_PROVIDER_ID: Uuid = Uuid::from_u128(0x01938a00_0000_7000_8000_00000000a002);
+
+/// Create the load-test administrator and sample provider if missing.
+pub async fn ensure_loadtest_admin(db: &PgPool) -> anyhow::Result<Uuid> {
+    let mut tx = crate::timing::db(db.begin()).await?;
+    crate::timing::db(
+        sqlx::query!(
+            "INSERT INTO principal (id, kind) VALUES ($1, 'person') ON CONFLICT DO NOTHING",
+            LOADTEST_ADMIN_ID
+        )
+        .execute(&mut *tx),
+    )
+    .await?;
+    crate::timing::db(
+        sqlx::query!(
+            "INSERT INTO person (id, name, email, status) VALUES ($1, 'Load test', $2, 'active')
+         ON CONFLICT DO NOTHING",
+            LOADTEST_ADMIN_ID,
+            LOADTEST_ADMIN_EMAIL
+        )
+        .execute(&mut *tx),
+    )
+    .await?;
+    crate::timing::db(sqlx::query!(
+        "INSERT INTO principal_role (principal_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        LOADTEST_ADMIN_ID,
+        ADMIN_ROLE_ID
+    )
+    .execute(&mut *tx))
+    .await?;
+    crate::timing::db(sqlx::query!(
+        "INSERT INTO oidc_provider (id, name, issuer_url, client_id, redirect_url, enabled)
+         VALUES ($1, 'Load test provider', 'https://idp.invalid', 'loadtest', 'https://localhost/sso/callback', false)
+         ON CONFLICT DO NOTHING",
+        LOADTEST_PROVIDER_ID
+    )
+    .execute(&mut *tx))
+    .await?;
+    crate::timing::db(tx.commit()).await?;
+    Ok(LOADTEST_ADMIN_ID)
+}
+
+/// Start a session for any principal and return `name=value` for a Cookie header.
+pub async fn mint_session_cookie(
+    db: &PgPool,
+    cfg: &AuthConfig,
+    principal_id: Uuid,
+) -> anyhow::Result<String> {
+    let token = crypto::random_token();
+    crate::timing::db(
+        sqlx::query!(
+        "INSERT INTO auth_session (id, principal_id, token_hash, method, user_agent, expires_at)
+         VALUES ($1, $2, $3, 'password', 'baseline session-cookie', $4)",
+        Uuid::now_v7(),
+        principal_id,
+        crypto::hash_token(&token),
+        chrono::Utc::now() + cfg.session_max
+    )
+        .execute(db),
+    )
+    .await?;
+    Ok(format!("{}={token}", session::cookie_name(cfg)))
+}
+
+/// The load-test administrator's cookie, for the server configured by this environment.
+pub async fn loadtest_cookie(db: &PgPool, origin: &str) -> anyhow::Result<String> {
+    let cfg = AuthConfig::from_env(origin)?;
+    let id = ensure_loadtest_admin(db).await?;
+    mint_session_cookie(db, &cfg, id).await
+}

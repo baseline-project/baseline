@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::manifest::{Route, Routes};
 use axum::{Router, middleware};
 
+pub mod auth;
 pub mod content;
 pub mod health;
 pub mod kit;
@@ -11,6 +12,7 @@ pub mod kit;
 pub fn register(r: Routes) -> Routes {
     let r = health::routes(r);
     let r = kit::routes(r);
+    let r = auth::routes(r);
     content::routes(r)
 }
 
@@ -47,6 +49,7 @@ mod tests {
                 database_url: url,
                 origin: "http://localhost".into(),
             }),
+            auth: crate::auth::AuthState::for_tests("http://localhost"),
         }
     }
 

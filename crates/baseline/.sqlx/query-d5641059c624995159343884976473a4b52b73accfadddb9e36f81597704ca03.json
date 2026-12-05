@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.slug, r.name, r.description, r.permissions,\n                  count(pr.principal_id) FILTER (WHERE p.kind = 'person') AS \"people!\",\n                  count(pr.principal_id) FILTER (WHERE p.kind = 'agent') AS \"agents!\"\n           FROM role r\n           LEFT JOIN principal_role pr ON pr.role_id = r.id\n           LEFT JOIN principal p ON p.id = pr.principal_id\n           GROUP BY r.id ORDER BY r.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "slug",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "permissions",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 5,
+        "name": "people!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "agents!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "d5641059c624995159343884976473a4b52b73accfadddb9e36f81597704ca03"
+}
