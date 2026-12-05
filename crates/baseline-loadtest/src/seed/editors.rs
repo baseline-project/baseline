@@ -2,6 +2,8 @@
 //! `cx.id("editor", n)`, so content authors point at real people, each holding
 //! the `editor` role. The load test's own session comes from
 //! `baseline session-cookie` (a separate administrator), run after seeding.
+//! Also the agent `cx.id("agent", 0)`, "Permit Desk agent", which made the seeded
+//! suggestions (C08 draws an agent's suggestion with the bot).
 use super::{BoxFuture, Outcome, SeedCx, Seeder};
 
 pub struct Editors;
@@ -50,6 +52,19 @@ impl Seeder for Editors {
                 w.end_row().await?;
             }
             let rows = w.finish().await?;
+            let agent = cx.id("agent", 0);
+            sqlx::query("INSERT INTO principal (id, kind, created_at) VALUES ($1, 'agent', $2)")
+                .bind(agent)
+                .bind(cx.epoch)
+                .execute(&cx.db)
+                .await?;
+            sqlx::query(
+                "INSERT INTO agent (id, name, created_at, updated_at) VALUES ($1, 'Permit Desk agent', $2, $2)",
+            )
+            .bind(agent)
+            .bind(cx.epoch)
+            .execute(&cx.db)
+            .await?;
             sqlx::query(
                 "INSERT INTO role (id, slug, name, description, permissions)
                  VALUES ($1, 'editor', 'Editor', 'Writes and changes content.', '{content.view,content.edit,content.review,people.view}')

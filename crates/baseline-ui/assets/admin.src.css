@@ -1129,7 +1129,7 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
 .ie-bar-sep { width: 1px; height: 22px; background: var(--color-white); margin: 0 8px 0 2px; }
 .ie-bar-space { flex: 1; }
 .ie-bar-busy { display: inline-flex; align-items: center; gap: 8px; }
-.ie-bar-problem { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; margin-right: 8px; }
+.ie-bar-problem { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; margin-right: 8px; white-space: nowrap; }
 .ie-bar-problem .mark { width: 13px; height: 12px; }
 .ie-tool {
   display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 44px; padding: 0 8px;
