@@ -42,7 +42,7 @@
 {%- if pages.is_empty() %}
 <p class="pager-count pp-count">{{ summary }}</p>
 {%- else %}
-{% call ui::pager(summary, pages, next_href = next_href, label = "People pages") %}
+{% call pp::num_pager(summary, pages, prev_href, next_href, label = "People pages") %}
 {%- endif %}
 {%- endif %}
 {% endblock %}

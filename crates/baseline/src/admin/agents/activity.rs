@@ -56,6 +56,8 @@ struct ActivityPage {
     filter_summary: String,
     next_href: String,
     first_href: String,
+    first_label: &'static str,
+    range: String,
     zone: String,
 }
 
@@ -67,6 +69,9 @@ struct PageQuery {
     result: Option<String>,
     #[serde(default)]
     before: Option<Uuid>,
+    /// The page number, for the range ("26–50").
+    #[serde(default)]
+    p: Option<i64>,
 }
 
 const RESULTS: &[(&str, &str)] = &[
@@ -88,6 +93,11 @@ async fn page(
         return r;
     }
     let agent: Option<Uuid> = q.agent.as_deref().and_then(|a| a.parse().ok());
+    let page_n = if q.before.is_some() {
+        q.p.unwrap_or(2).max(2)
+    } else {
+        1
+    };
     let result = q
         .result
         .as_deref()
@@ -178,6 +188,16 @@ async fn page(
                 Crumb::here("Agent activity"),
             ]),
         summary,
+        range: {
+            let n = calls["items"].as_array().map_or(0, |a| a.len()) as i64;
+            let start = (page_n - 1) * PER_PAGE + 1;
+            if n == 0 {
+                String::new()
+            } else {
+                format!("{}–{}", start, start + n - 1)
+            }
+        },
+        first_label: if page_n > 2 { "Newest" } else { "Previous" },
         calls: call_lines(&calls["items"], &clock),
         in_use: keep.len(),
         agents,
@@ -187,9 +207,9 @@ async fn page(
             .as_str()
             .map(|b| {
                 if keep_q.is_empty() {
-                    format!("{BASE}?before={b}#calls-title")
+                    format!("{BASE}?before={b}&p={}#calls-title", page_n + 1)
                 } else {
-                    format!("{BASE}?{keep_q}&before={b}#calls-title")
+                    format!("{BASE}?{keep_q}&before={b}&p={}#calls-title", page_n + 1)
                 }
             })
             .unwrap_or_default(),

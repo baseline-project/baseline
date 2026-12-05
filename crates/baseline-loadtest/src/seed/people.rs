@@ -91,6 +91,13 @@ pub const ROLES: &[(u64, &str, &str, &str, &str)] = &[
         "{content.view,content.review,content.publish,agents.review,people.view,audit.view}",
     ),
     (
+        4,
+        "reader",
+        "Reader",
+        "Can read content and suggest changes. Cannot publish.",
+        "{content.view,content.edit}",
+    ),
+    (
         3,
         "read_only",
         "Read only",

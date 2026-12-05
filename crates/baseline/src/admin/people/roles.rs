@@ -248,7 +248,7 @@ pub fn label_of(perm: &str) -> String {
 pub fn limit_of(perm: &str) -> &'static str {
     match perm {
         "content.edit" | "content.review" | "content.publish" | "content.delete" => {
-            "In their departments, if their page names any"
+            "Only in their departments"
         }
         _ => "",
     }
@@ -956,6 +956,8 @@ fn action_label(perm: &str, ty: Option<&str>) -> String {
         _ => return label_of(perm),
     };
     match ty {
+        // "Publish a page", not "Publish a Page page".
+        Some(t) if t.eq_ignore_ascii_case("page") => format!("{verb} a page"),
         Some(t) => format!("{verb} {} {t} page", gate::article(t)),
         None => format!("{verb} any content"),
     }

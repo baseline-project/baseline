@@ -184,7 +184,7 @@ async fn givable_roles(
         .collect())
 }
 
-async fn known_departments(state: &AppState) -> Vec<String> {
+pub(crate) async fn known_departments(state: &AppState) -> Vec<String> {
     crate::timing::db(
         sqlx::query_scalar(
             "SELECT DISTINCT d FROM (SELECT unnest(departments) AS d FROM principal_role
