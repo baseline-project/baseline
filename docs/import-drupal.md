@@ -28,9 +28,21 @@ the `import.*` MCP tools (`import.source`, `import.plan`, `import.run`, `import.
    people come across only if their email addresses are public (they usually are not); and
    unpublished pages are left out.
 
-The password or token is stored encrypted with `BASELINE_SECRET_KEY` (the same key single
-sign-on uses) and sent only to the Drupal site's own address, never to a CDN or another
-host. Without that key set, Baseline refuses to store one.
+**Keeping the sign-in.** Under the sign-in fields is a tick box, **Keep this sign-in for
+importing again**, off by default.
+
+- **Off:** the password or token is used for the plan you start, then wiped when that run ends
+  (finished, failed or stopped). Each later plan or import asks for it again, beside its
+  button; it is used for that run and wiped again.
+- **On:** it is kept, so you can plan and import again without typing it. Untick the box (and
+  save the source) to wipe it at once.
+
+Either way it is stored encrypted with `BASELINE_SECRET_KEY` (the same key single sign-on
+uses), even for one run, and sent only to the Drupal site's own address, never to a CDN or
+another host. Without that key set, Baseline refuses to take one. Over the API,
+`POST /api/v1/import/source` takes `"keep": true`, and `POST /api/v1/import/plan` and
+`/run` take `{"password": …}` or `{"token": …}` when the sign-in was not kept (without it
+they answer 422 on that field).
 
 ## Plan, then import
 

@@ -14,12 +14,13 @@
   {% call ui::fld_inp("url", "Drupal site address", value = url, help = "The home page of the Drupal site. It needs Drupal's JSON:API module turned on.", error = url_error, placeholder = "https://old.portalder.gov", itype = "url", mono = true, autocomplete = "url") %}
   <fieldset class="im-fs">
     <legend class="im-legend">Sign in to Drupal <span class="im-opt">(optional)</span></legend>
-    <p class="help im-fs-help">Signing in brings unpublished pages and accounts too. The password is stored encrypted, for importing again later.</p>
+    <p class="help im-fs-help">Signing in brings unpublished pages and accounts too.</p>
     <div class="im-pair">
       {% call ui::fld_inp("username", "Username", value = username, autocomplete = "off") %}
       {% call ui::fld_inp("password", "Password", error = password_error, itype = "password", autocomplete = "new-password") %}
     </div>
     {% call ui::fld_inp("token", "Or an access token", help = "Use this in place of a username and password.", error = token_error, itype = "password", mono = true, autocomplete = "off") %}
+    {% call ui::check("keep", "Keep this sign-in for importing again", "keep", checked = keep, help = "Stored encrypted. If you leave this off, you sign in again each time.") %}
   </fieldset>
   <div class="im-actions">
     {%- if has_source %}{% call ui::btn("Cancel", href = "/admin/content/import", variant = "outline") %}{% endif %}
@@ -66,6 +67,32 @@
 {%- endif %}
 
 {%- if state == "plan" && !plan_size.is_empty() %}<p class="im-size">Ready to import {{ plan_size }}.</p>{% endif %}
+{%- if needs_secret && state != "running" %}
+{#- The sign-in was not kept: ask for it with each plan or import (no script: one form, a
+    button per action). -#}
+<form class="im-signin" method="post" action="/admin/content/import/run" novalidate>
+  {%- if source_bearer %}
+  {% call ui::fld_inp("token", "Access token", help = "It was not kept. It is used for this run, then wiped.", error = password_error, itype = "password", mono = true, autocomplete = "off") %}
+  {%- else %}
+  {% call ui::fld_inp("password", "Drupal password for " ~ username, help = "It was not kept. It is used for this run, then wiped.", error = password_error, itype = "password", autocomplete = "current-password") %}
+  {%- endif %}
+  <div class="im-actions">
+    {%- if state == "plan" %}
+    <button class="btn" type="submit">{{ baseline_ui::icon_stroke("download", 18, "2.4") }}<span class="btn-label">Import now</span></button>
+    <button class="btn btn-outline" type="submit" formaction="/admin/content/import/plan">{{ baseline_ui::icon_stroke("refresh-cw", 18, "2.4") }}<span class="btn-label">Make the plan again</span></button>
+    {%- elif state == "report" %}
+    <button class="btn" type="submit">{{ baseline_ui::icon_stroke("refresh-cw", 18, "2.4") }}<span class="btn-label">Import again</span></button>
+    <button class="btn btn-outline" type="submit" formaction="/admin/content/import/plan"><span class="btn-label">Make a new plan</span></button>
+    {%- else %}
+    {%- if mode == "import" %}
+    <button class="btn" type="submit">{{ baseline_ui::icon_stroke("refresh-cw", 18, "2.4") }}<span class="btn-label">Go on with the import</span></button>
+    {%- endif %}
+    <button class="btn{% if mode == "import" %} btn-outline{% endif %}" type="submit" formaction="/admin/content/import/plan">{{ baseline_ui::icon_stroke("list-checks", 18, "2.4") }}<span class="btn-label">Make the plan again</span></button>
+    {%- endif %}
+  </div>
+</form>
+{%- if state == "report" %}<div class="im-actions">{% call ui::btn("See the imported content", icon = "arrow-right", href = imported_href, variant = "outline") %}</div>{% endif %}
+{%- else %}
 <div class="im-actions">
   {%- if state == "running" %}
   <form method="post" action="/admin/content/import/cancel">{% call ui::btn("Stop", icon = "power", variant = "outline") %}</form>
@@ -83,6 +110,7 @@
   <form method="post" action="/admin/content/import/plan">{% call ui::btn("Make the plan again", icon = "list-checks", variant = "outline") %}</form>
   {%- endif %}
 </div>
+{%- endif %}
 {%- if state == "running" %}<p class="help im-again">Stop keeps what is already imported. You can import again to finish.</p>{% endif %}
 {%- if state == "report" %}<p class="help im-again">Import again brings only what changed in Drupal since this import.</p>{% endif %}
 

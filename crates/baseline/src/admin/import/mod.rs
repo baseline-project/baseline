@@ -167,6 +167,11 @@ struct ImportPage {
     password_error: String,
     token_error: String,
     has_source: bool,
+    /// "Keep this sign-in for importing again".
+    keep: bool,
+    /// The source signs in but its password or token was not kept: ask with each run.
+    needs_secret: bool,
+    source_bearer: bool,
     // The source.
     source_url: String,
     source_auth: String,
@@ -217,6 +222,9 @@ impl ImportPage {
             password_error: String::new(),
             token_error: String::new(),
             has_source: false,
+            keep: false,
+            needs_secret: false,
+            source_bearer: false,
             source_url: String::new(),
             source_auth: String::new(),
             mode: String::new(),
@@ -819,6 +827,9 @@ fn severity_groups(groups: Vec<import::ProblemGroup>) -> Vec<SeverityGroup> {
 pub struct PageQ {
     #[serde(default)]
     edit: Option<String>,
+    /// Back from a plan or import refused for want of the sign-in.
+    #[serde(default)]
+    ask: Option<String>,
     #[serde(default)]
     page: Option<i64>,
     #[serde(default)]
@@ -851,6 +862,16 @@ async fn page(
     p.has_source = true;
     p.url = src.base_url.clone();
     p.username = src.username.clone();
+    p.keep = src.keep_secret;
+    p.needs_secret = src.needs_secret();
+    p.source_bearer = src.auth_kind == "bearer";
+    if q.ask.is_some() && p.needs_secret {
+        p.password_error = if p.source_bearer {
+            "Enter the access token again: it was not kept.".into()
+        } else {
+            "Enter the Drupal password again: it was not kept.".into()
+        };
+    }
     p.source_url = src.base_url.clone();
     p.source_auth = match src.auth_kind.as_str() {
         "basic" => format!("signed in as {}", src.username),
@@ -1034,6 +1055,8 @@ pub struct SourceForm {
     password: String,
     #[serde(default)]
     token: String,
+    #[serde(default)]
+    keep: Option<String>,
 }
 
 async fn save_source(
@@ -1056,6 +1079,7 @@ async fn save_source(
         username: f.username.clone(),
         password: f.password.clone(),
         token: f.token.clone(),
+        keep: f.keep.is_some(),
     };
     match import::save_source(&state.db, &actor, secrets, input).await {
         Ok(_) => gate::see_other(BASE),
@@ -1063,6 +1087,7 @@ async fn save_source(
             let mut page = ImportPage::empty(shell);
             page.url = f.url;
             page.username = f.username;
+            page.keep = f.keep.is_some();
             let mut errs = FormErrors::new();
             for e in &p.errors {
                 let id = match e.path.as_str() {
@@ -1091,11 +1116,21 @@ async fn save_source(
     }
 }
 
+/// A plan or import's form: the sign-in, when it was not kept.
+#[derive(Deserialize, Default)]
+pub struct StartForm {
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    token: String,
+}
+
 async fn start(
     state: &AppState,
     me: &crate::auth::CurrentPrincipal,
     headers: &axum::http::HeaderMap,
     mode: &str,
+    f: StartForm,
 ) -> Response {
     if let Err(r) = gate::same_origin(headers, state) {
         return r;
@@ -1103,7 +1138,29 @@ async fn start(
     if let Err(r) = gate::require(state, me, import::PERMISSION, "Import").await {
         return r;
     }
-    match import::start(&state.db, &Actor::from_principal(me), mode).await {
+    let secret = if f.token.trim().is_empty() {
+        f.password
+    } else {
+        f.token.trim().to_owned()
+    };
+    let secrets = state.auth.secrets().ok();
+    match import::start_signed_in(
+        &state.db,
+        &Actor::from_principal(me),
+        secrets,
+        mode,
+        &secret,
+    )
+    .await
+    {
+        // The sign-in was not kept and none was given: ask for it.
+        Err(p)
+            if p.errors
+                .iter()
+                .any(|e| e.path == "password" || e.path == "token") =>
+        {
+            gate::see_other(&format!("{BASE}?ask=1#password"))
+        }
         // Already running, or no source yet: the screen says which.
         Ok(_) | Err(_) => gate::see_other(BASE),
     }
@@ -1113,16 +1170,18 @@ async fn plan(
     State(state): State<AppState>,
     SignedIn(me): SignedIn,
     headers: axum::http::HeaderMap,
+    Form(f): Form<StartForm>,
 ) -> Response {
-    start(&state, &me, &headers, "plan").await
+    start(&state, &me, &headers, "plan", f).await
 }
 
 async fn run(
     State(state): State<AppState>,
     SignedIn(me): SignedIn,
     headers: axum::http::HeaderMap,
+    Form(f): Form<StartForm>,
 ) -> Response {
-    start(&state, &me, &headers, "import").await
+    start(&state, &me, &headers, "import", f).await
 }
 
 async fn cancel(
