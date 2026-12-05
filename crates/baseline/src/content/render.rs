@@ -273,6 +273,7 @@ async fn render_item_inner(
         ));
     }
 
+    let body = crate::forms::public::fill_page(&body, &row.path);
     let summary_text = super::html::check(summary)
         .map(|c| c.text)
         .unwrap_or_default();
@@ -501,6 +502,11 @@ pub async fn render_section(
             };
             format!("<section class=\"listing\"{labelled}>\n{h2}{list}</section>\n")
         }
+        "form" => {
+            let hid = format!("s-{}", &s.id.simple().to_string()[20..]);
+            crate::forms::public::section(conn, site_id, str_of(v, "form"), head, &hid, deps)
+                .await?
+        }
         "related_links" => {
             let li: String = v
                 .get("links")
@@ -693,6 +699,9 @@ pub async fn serve(
 ) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return not_found();
+    }
+    if let Some(r) = crate::forms::public::sent(&state, &uri).await {
+        return r;
     }
     // `?page=N` (N ≥ 2): a later page of the page's listings.
     let page: u32 = uri

@@ -1,0 +1,35 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Forms{% endblock %}
+{% block main %}
+{% call ui::header_open("Forms", "network") %}
+  {%- if can_change %}{% call ui::btn("New form", icon = "plus", href = "/admin/structure/forms/new") %}{% endif %}
+{% call ui::header_close() %}
+{%- if rows.is_empty() %}
+<div class="fm-narrow">
+  <h2 class="h2">Forms ask visitors questions: report a pothole, request a record, sign up to help.</h2>
+  <p class="help">Make one, then put it on a page with a Form section. Answers are kept here, emailed, or both.</p>
+</div>
+{%- else %}
+{% call ui::table_open("Forms") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Form") %}{% call ui::th("Questions", class = "hide-m") %}{% call ui::th("Answers, new / total", class = "hide-m") %}{% call ui::th("Where answers go", class = "hide-m") %}{% call ui::th("Status", class = "hide-m") %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main"><a class="row-title" href="{{ r.href }}">{{ r.label }}</a></td>
+    <td class="cell-block hide-d">
+      {%- if r.published %}{% call ui::status("published") %}{% else %}{% call ui::status("draft") %}{% endif %}
+      <span class="row-sub">{{ r.questions }} · {% if can_read %}<a class="link" href="{{ r.answers_href }}">{{ r.new }} new of {{ r.total }} answers</a>{% else %}{{ r.new }} new of {{ r.total }} answers{% endif %}</span>
+      <span class="row-sub">{{ r.goes }}</span>
+    </td>
+    <td class="hide-m">{{ r.questions_n }}</td>
+    <td class="hide-m fm-answers">{% if can_read %}<a class="fm-count" href="{{ r.answers_href }}"><b>{{ r.new }}</b> new / {{ r.total }}<span class="sr-only"> answers to {{ r.label }}</span></a>{% else %}<b>{{ r.new }}</b> new / {{ r.total }}{% endif %}</td>
+    <td class="hide-m">{{ r.goes }}</td>
+    <td class="hide-m">{% if r.published %}{% call ui::status("published") %}{% else %}{% call ui::status("draft") %}{% endif %}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+<p class="fm-foot">{{ total }}</p>
+{%- endif %}
+{% endblock %}

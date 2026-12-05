@@ -7,7 +7,7 @@
 //! | Old revisions | the last `revisions_keep` per page; never the latest, the published, the scheduled or any that was ever published |
 //! | Trash | `trash_days` (at most 30: the content module empties it at 30 regardless) |
 //! | Audit log | append-only by design (a database trigger refuses deletes); `audit_days` is a floor, never less than a year |
-//! | Form submissions | no forms yet; the setting is kept for when there are |
+//! | Form submissions | `submissions_days`, the most any form keeps them: `forms::work::retention`, nightly |
 use crate::admin::settings::store::{self, Privacy};
 use crate::checks::activity::{self, Level};
 use crate::jobs::Handlers;

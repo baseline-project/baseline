@@ -102,6 +102,10 @@ pub mod permissions {
     pub const AUDIT_VIEW: &str = "audit.view";
     /// See the reports: site status, activity, broken links, not found, accessibility (R01–R09).
     pub const REPORTS_VIEW: &str = "reports.view";
+    /// Build forms: questions, rules, where answers go (S16).
+    pub const FORMS_CHANGE: &str = "forms.change";
+    /// Read, export and delete what people send with forms (S15).
+    pub const FORMS_SUBMISSIONS_VIEW: &str = "forms.submissions.view";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
@@ -147,6 +151,16 @@ pub mod permissions {
             "Change content types, sections, taxonomies, menus, listings, the page frame and addresses",
         ),
         ("Settings", AUDIT_VIEW, "See the audit log"),
+        (
+            "Structure",
+            FORMS_CHANGE,
+            "Build forms and choose where answers go",
+        ),
+        (
+            "Structure",
+            FORMS_SUBMISSIONS_VIEW,
+            "Read, download and delete what people send with forms",
+        ),
     ];
 }
 

@@ -505,6 +505,7 @@ dependencies = [
  "baseline-ui",
  "chrono",
  "ego-tree",
+ "futures-util",
  "hmac 0.12.1",
  "image",
  "jiff 1.1.0",

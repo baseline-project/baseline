@@ -1,0 +1,61 @@
+{#- The Form section on a public page (crate::forms::public). The markers let the form's post
+    splice it back into the stored page with errors, or swap in the confirmation. -#}
+<!--form:{{ id }}--><section class="form" id="form-{{ id }}" aria-labelledby="{{ heading_id }}">
+<h2 id="{{ heading_id }}">{{ heading }}</h2>
+{%- if !errors.is_empty() %}
+<div class="form-errors" role="alert" tabindex="-1" autofocus>
+<h3>{{ error_title }}</h3>
+<ul>
+{%- for (href, msg) in errors %}
+<li><a href="#{{ href }}">{{ msg }}</a></li>
+{%- endfor %}
+</ul>
+</div>
+{%- endif %}
+<form method="post" action="/forms/{{ id }}#form-{{ id }}" novalidate{% if multipart %} enctype="multipart/form-data"{% endif %}{% if rules %} data-rules{% endif %}>
+<input type="hidden" name="_page" value="{{ page }}">
+<input type="hidden" name="_t" value="{{ token }}">
+{%- if honeypot %}
+<div class="hp" hidden><label for="form-{{ id }}-website">Leave this empty</label><input type="text" id="form-{{ id }}-website" name="website" tabindex="-1" autocomplete="off"></div>
+{%- endif %}
+{%- for q in questions %}
+<div class="q{% if !q.error.is_empty() %} q-err{% endif %}" data-q="{{ q.id }}"{% if !q.rule_src.is_empty() %} data-if="{{ q.rule_src }}" data-eq="{{ q.rule_eq }}"{% endif %}>
+{%- if q.kind == "single" || q.kind == "multiple" %}
+<fieldset{% if !q.describedby.is_empty() %} aria-describedby="{{ q.describedby }}"{% endif %}>
+<legend>{{ q.label }}{% if q.optional %} <span class="opt">(optional)</span>{% endif %}</legend>
+{%- if !q.help.is_empty() || !q.rule_text.is_empty() %}
+<p class="hint" id="f-{{ q.id }}-hint">{{ q.help }}{% if !q.help.is_empty() && !q.rule_text.is_empty() %} {% endif %}{{ q.rule_text }}</p>
+{%- endif %}
+{%- if !q.error.is_empty() %}<p class="err" id="f-{{ q.id }}-error"><span class="sr-only">Error: </span>{{ q.error }}</p>{% endif %}
+{%- for o in q.options %}
+<div class="choice"><input type="{% if q.kind == "single" %}radio{% else %}checkbox{% endif %}" id="{{ o.id }}" name="{{ q.id }}" value="{{ o.value }}"{% if q.kind == "multiple" %} data-many{% endif %}{% if o.checked %} checked{% endif %}><label for="{{ o.id }}">{{ o.value }}</label></div>
+{%- endfor %}
+</fieldset>
+{%- else if q.kind == "checkbox" %}
+{%- if !q.error.is_empty() %}<p class="err" id="f-{{ q.id }}-error"><span class="sr-only">Error: </span>{{ q.error }}</p>{% endif %}
+<div class="choice"><input type="checkbox" id="f-{{ q.id }}" name="{{ q.id }}" value="yes"{% if q.checked %} checked{% endif %}{% if !q.optional %} required{% endif %}{% if !q.describedby.is_empty() %} aria-describedby="{{ q.describedby }}"{% endif %}{% if !q.error.is_empty() %} aria-invalid="true"{% endif %}><label for="f-{{ q.id }}">{{ q.label }}{% if q.optional %} <span class="opt">(optional)</span>{% endif %}</label></div>
+{%- if !q.help.is_empty() || !q.rule_text.is_empty() %}
+<p class="hint" id="f-{{ q.id }}-hint">{{ q.help }}{% if !q.help.is_empty() && !q.rule_text.is_empty() %} {% endif %}{{ q.rule_text }}</p>
+{%- endif %}
+{%- else %}
+<label for="f-{{ q.id }}">{{ q.label }}{% if q.optional %} <span class="opt">(optional)</span>{% endif %}</label>
+{%- if !q.help.is_empty() || !q.rule_text.is_empty() %}
+<p class="hint" id="f-{{ q.id }}-hint">{{ q.help }}{% if !q.help.is_empty() && !q.rule_text.is_empty() %} {% endif %}{{ q.rule_text }}</p>
+{%- endif %}
+{%- if !q.error.is_empty() %}<p class="err" id="f-{{ q.id }}-error"><span class="sr-only">Error: </span>{{ q.error }}</p>{% endif %}
+{%- if q.kind == "long_text" %}
+<textarea id="f-{{ q.id }}" name="{{ q.id }}" rows="5"{% if !q.optional %} required{% endif %}{% if !q.describedby.is_empty() %} aria-describedby="{{ q.describedby }}"{% endif %}{% if !q.error.is_empty() %} aria-invalid="true"{% endif %}>{{ q.value }}</textarea>
+{%- else if q.kind == "file" %}
+<input type="file" id="f-{{ q.id }}" name="{{ q.id }}" accept="{{ q.accept }}"{% if !q.optional %} required{% endif %}{% if !q.describedby.is_empty() %} aria-describedby="{{ q.describedby }}"{% endif %}{% if !q.error.is_empty() %} aria-invalid="true"{% endif %}>
+{%- else %}
+<input type="{{ q.input_type }}" id="f-{{ q.id }}" name="{{ q.id }}" value="{{ q.value }}"{% if !q.autocomplete.is_empty() %} autocomplete="{{ q.autocomplete }}"{% endif %}{% if !q.inputmode.is_empty() %} inputmode="{{ q.inputmode }}"{% endif %}{% if q.kind == "phone" || q.kind == "email" %} spellcheck="false"{% endif %}{% if !q.optional %} required{% endif %}{% if !q.describedby.is_empty() %} aria-describedby="{{ q.describedby }}"{% endif %}{% if !q.error.is_empty() %} aria-invalid="true"{% endif %}>
+{%- endif %}
+{%- endif %}
+</div>
+{%- endfor %}
+<button type="submit" id="form-{{ id }}-submit">{{ submit }}</button>
+</form>
+{%- if rules %}
+<script>(function(){document.querySelectorAll('form[data-rules]').forEach(function(f){if(f.blRules)return;f.blRules=1;function u(){f.querySelectorAll('[data-if]').forEach(function(w){var n=w.getAttribute('data-if'),x=w.getAttribute('data-eq').trim().toLowerCase(),s=f.querySelector('[data-q="'+n+'"]'),on=false;if(s&&!s.hidden)f.querySelectorAll('[name="'+n+'"]').forEach(function(i){var v=i.type=='checkbox'&&!i.hasAttribute('data-many')?(i.checked?'yes':'no'):(i.type=='radio'||i.type=='checkbox')?(i.checked?i.value:null):i.value;if(v!=null&&v.trim().toLowerCase()==x)on=true});w.hidden=!on})}f.addEventListener('input',u);f.addEventListener('change',u);u()})})();</script>
+{%- endif %}
+</section><!--/form:{{ id }}-->

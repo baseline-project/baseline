@@ -127,6 +127,13 @@ one-day token for a fixed, read-only load-test agent, creating it if needed
 `tools/call` of `content.list`, so it measures the whole agent path: token,
 gate, dispatch, the query and the call log.
 
+**The public form post** (`POST /forms/{id}`): its sample body carries
+`$BASELINE_FORM_TOKEN`, which the load test fills in from the environment.
+`baseline form-token` prints a fresh token for the seeded feedback form; CI exports
+it next to the cookie, and runs the server with `BASELINE_FORM_LIMIT=0` so one
+address can post thousands of times. Without the token the post is refused (303)
+and only the refusal is measured.
+
 **Operations** (`crate::mcp::registry`): every signed-in JSON route under
 `/api/` also needs an operation, so agents get a matching MCP tool;
 `every_api_route_has_a_tool` fails otherwise.
