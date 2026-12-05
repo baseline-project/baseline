@@ -624,7 +624,7 @@ async fn create_field(
                 crate::timing::render(&page),
             )
         }
-        Err((_, p)) => Err(p),
+        Err((_, p)) => Err(p.into()),
     }
 }
 
@@ -766,7 +766,7 @@ async fn save_field(
                 crate::timing::render(&page),
             )
         }
-        Err((_, p)) => Err(p),
+        Err((_, p)) => Err(p.into()),
     }
 }
 

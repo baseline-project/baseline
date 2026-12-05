@@ -198,7 +198,7 @@ async fn delete_content_type(
     Path(name): Path<String>,
 ) -> ApiResult {
     let mut tx = s.db.begin().await?;
-    let purge = types::delete_content_type(&mut tx, a, &name).await?;
+    let purge = types::delete_content_type(&mut tx, a.id, &name).await?;
     tx.commit().await?;
     purge.send();
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -210,7 +210,7 @@ async fn delete_section_type(
     Path(name): Path<String>,
 ) -> ApiResult {
     let mut tx = s.db.begin().await?;
-    let purge = types::delete_section_type(&mut tx, a, &name).await?;
+    let purge = types::delete_section_type(&mut tx, a.id, &name).await?;
     tx.commit().await?;
     purge.send();
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -224,7 +224,7 @@ async fn add_field(
     Json(f): Json<FieldDef>,
 ) -> ApiResult {
     let mut tx = s.db.begin().await?;
-    let (f, purge) = fields::add(&mut tx, a, &of.owner(name), f).await?;
+    let (f, purge) = fields::add(&mut tx, a.id, &of.owner(name), f).await?;
     tx.commit().await?;
     purge.send();
     Ok((StatusCode::CREATED, Json(f)).into_response())
@@ -245,10 +245,10 @@ async fn put_field(
         .field(&field)
         .ok_or_else(|| Problem::not_found("Field"))?;
     let (saved, purge) = if old.kind.name() == f.kind.name() {
-        fields::update(&mut tx, a, &owner, &field, f).await?
+        fields::update(&mut tx, a.id, &owner, &field, f).await?
     } else {
         let (saved, _, purge) =
-            fields::change_kind(&mut tx, a, &owner, &field, f, confirmed(&q)).await?;
+            fields::change_kind(&mut tx, a.id, &owner, &field, f, confirmed(&q)).await?;
         (saved, purge)
     };
     tx.commit().await?;
@@ -265,7 +265,7 @@ async fn delete_field(
 ) -> ApiResult {
     let mut tx = s.db.begin().await?;
     let (impact, purge) =
-        fields::delete(&mut tx, a, &of.owner(name), &field, confirmed(&q)).await?;
+        fields::delete(&mut tx, a.id, &of.owner(name), &field, confirmed(&q)).await?;
     tx.commit().await?;
     purge.send();
     Ok(Json(json!({"deleted": impact})).into_response())
@@ -297,7 +297,7 @@ async fn reorder(
 ) -> ApiResult {
     let owner = of.owner(name);
     let mut tx = s.db.begin().await?;
-    let purge = fields::reorder(&mut tx, a, &owner, &o.names).await?;
+    let purge = fields::reorder(&mut tx, a.id, &owner, &o.names).await?;
     let def = fields::load(&mut tx, &owner).await?;
     tx.commit().await?;
     purge.send();
@@ -315,5 +315,5 @@ async fn put_redirect(
     Path(id): Path<Uuid>,
     Json(input): Json<CreateInput>,
 ) -> ApiResult {
-    Ok(Json(redirects::update(&s.db, a, id, input).await?).into_response())
+    Ok(Json(redirects::update(&s.db, &a, id, input).await?).into_response())
 }

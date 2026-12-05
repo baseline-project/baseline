@@ -13,7 +13,7 @@ pub fn register(r: Routes) -> Routes {
     let r = health::routes(r);
     let r = kit::routes(r);
     let r = auth::routes(r);
-    let r = crate::admin::structure::routes(r);
+    let r = crate::admin::routes(r);
     content::routes(r)
 }
 
@@ -134,6 +134,13 @@ mod tests {
                 .fetch_one(&st.db)
                 .await
                 .unwrap_or(false);
+        // Sample requests to sign-in and reset count as failures; without this, repeated
+        // runs against the same database hit the throttle (429) instead of the route.
+        if have_db {
+            let _ = sqlx::query("DELETE FROM auth_throttle")
+                .execute(&st.db)
+                .await;
+        }
         let app = router(st);
         for route in manifest() {
             let needs_seed = route.path == "/" || route.path.contains("{*");

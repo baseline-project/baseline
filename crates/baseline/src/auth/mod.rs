@@ -76,11 +76,38 @@ pub mod permissions {
     pub const AGENTS_CONNECT: &str = "agents.connect";
     /// Site settings, including roles and single sign-on.
     pub const SETTINGS_CHANGE: &str = "settings.change";
+    /// See content, its revisions, the trash and redirects.
+    pub const CONTENT_VIEW: &str = "content.view";
+    /// Create and change content, send it for review, move it to and from the trash.
+    pub const CONTENT_EDIT: &str = "content.edit";
+    /// Send content back to its author from review.
+    pub const CONTENT_REVIEW: &str = "content.review";
+    /// Publish, schedule, unpublish and archive.
+    pub const CONTENT_PUBLISH: &str = "content.publish";
+    /// Delete for good from the trash.
+    pub const CONTENT_DELETE: &str = "content.delete";
     /// Content types, fields, sections, addresses and redirects (the Structure screens).
     pub const STRUCTURE_CHANGE: &str = "structure.change";
 
     /// The catalogue shown when editing a role (P05).
     pub const CATALOGUE: &[(&str, &str, &str)] = &[
+        (
+            "Content",
+            CONTENT_VIEW,
+            "See content, revisions and the trash",
+        ),
+        (
+            "Content",
+            CONTENT_EDIT,
+            "Create and change content, and send it for review",
+        ),
+        ("Content", CONTENT_REVIEW, "Send content back to its author"),
+        (
+            "Content",
+            CONTENT_PUBLISH,
+            "Publish, schedule, unpublish and archive",
+        ),
+        ("Content", CONTENT_DELETE, "Delete content for good"),
         ("People", PEOPLE_VIEW, "See the list of people"),
         ("People", PEOPLE_INVITE, "Invite people"),
         ("People", PEOPLE_MANAGE, "Change roles and departments"),

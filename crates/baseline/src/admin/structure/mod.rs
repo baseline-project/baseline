@@ -29,12 +29,13 @@ mod sections;
 mod types;
 
 use crate::AppState;
+use crate::admin::gate::{self, SignedIn};
 use crate::auth::CurrentPrincipal;
-use crate::content::Problem;
+use crate::content::{Actor, Problem};
 use crate::manifest::{Auth, Body, Route, Routes};
 use axum::extract::{FromRequestParts, OptionalFromRequestParts};
 use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use baseline_ui::{Crumb, Section, Shell};
 use sqlx::PgConnection;
@@ -42,7 +43,7 @@ use uuid::Uuid;
 
 pub use form::Form;
 
-pub(crate) type PageResult = Result<Response, Problem>;
+pub(crate) type PageResult = Result<Response, PageError>;
 
 /// The admin's own base for these screens.
 pub const BASE: &str = "/admin/structure";
@@ -93,91 +94,105 @@ pub fn routes(r: Routes) -> Routes {
 pub struct Editor {
     pub id: Uuid,
     pub name: String,
+    /// For the content services (redirects check `content.*` themselves).
+    pub actor: Actor,
 }
 
 /// The permission every Structure screen and write needs.
 pub const PERMISSION: &str = crate::auth::permissions::STRUCTURE_CHANGE;
 
-/// Why a request was turned away: signed out, or without [`PERMISSION`].
-pub enum Refused {
-    SignedOut,
-    Forbidden,
-    Error(Problem),
-}
-
-/// The one place these screens learn who is acting: the session's [`CurrentPrincipal`], which
-/// must hold [`PERMISSION`]. In tests and with the `dev-principal` feature, content's
-/// `x-baseline-principal` header is accepted as well (as `content::Actor` does), standing for
-/// an editor with every permission.
-async fn editor(parts: &mut Parts, state: &AppState) -> Result<Editor, Refused> {
-    #[cfg(any(test, feature = "dev-principal"))]
-    if let Some(id) = parts
-        .headers
-        .get(crate::content::actor::PRINCIPAL_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| Uuid::parse_str(v).ok())
-    {
-        return Ok(Editor {
-            id,
-            name: "Editor".into(),
-        });
-    }
-    match <CurrentPrincipal as OptionalFromRequestParts<AppState>>::from_request_parts(parts, state)
-        .await
-    {
-        Ok(Some(p)) if p.can(PERMISSION) => Ok(Editor {
-            id: p.id,
-            name: p.name,
-        }),
-        Ok(Some(_)) => Err(Refused::Forbidden),
-        Ok(None) => Err(Refused::SignedOut),
-        Err(e) => Err(Refused::Error(Problem::new(e.status, e.code, e.message))),
-    }
-}
-
-/// For the screens: signed out goes to sign-in; no permission is a 403.
+/// The screens' gate, on main's shared helpers (`admin::gate`): signed out goes to sign-in
+/// (`SignedIn`), without [`PERMISSION`] is the X03 page, and a form post must come from our
+/// own pages (`same_origin`). In tests and with `dev-principal`, content's placeholder header
+/// is accepted too (`content::actor::dev_actor`).
 impl FromRequestParts<AppState> for Editor {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        match editor(parts, state).await {
-            Ok(e) => Ok(e),
-            Err(Refused::SignedOut) => {
-                let back = parts.uri.path_and_query().map_or("/admin", |p| p.as_str());
-                Err(see_other(&format!("/sign-in?next={}", form::encode(back))))
-            }
-            Err(Refused::Forbidden) => Err(forbidden().into_response()),
-            Err(Refused::Error(p)) => Err(p.into_response()),
+        if parts.method != Method::GET && parts.method != Method::HEAD {
+            gate::same_origin(&parts.headers, state)?;
         }
+        #[cfg(any(test, feature = "dev-principal"))]
+        if let Some(actor) = crate::content::actor::dev_actor(&parts.headers) {
+            if !actor.can(PERMISSION) {
+                return Err(forbidden().into_response());
+            }
+            return Ok(Editor {
+                id: actor.id,
+                name: "Editor".into(),
+                actor,
+            });
+        }
+        let SignedIn(me) = SignedIn::from_request_parts(parts, state).await?;
+        gate::require(state, &me, PERMISSION, "Structure").await?;
+        Ok(Editor {
+            id: me.id,
+            name: me.name.clone(),
+            actor: Actor::from_principal(&me),
+        })
     }
 }
 
-/// For the JSON API: problems, never redirects.
-pub struct ApiEditor(pub Uuid);
+/// For the JSON API: problems, never redirects or pages.
+pub struct ApiEditor(pub Actor);
 
 impl FromRequestParts<AppState> for ApiEditor {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Problem> {
-        match editor(parts, state).await {
-            Ok(e) => Ok(ApiEditor(e.id)),
-            Err(Refused::SignedOut) => Err(Problem::new(
+        #[cfg(any(test, feature = "dev-principal"))]
+        if let Some(actor) = crate::content::actor::dev_actor(&parts.headers) {
+            return if actor.can(PERMISSION) {
+                Ok(ApiEditor(actor))
+            } else {
+                Err(forbidden())
+            };
+        }
+        match <CurrentPrincipal as OptionalFromRequestParts<AppState>>::from_request_parts(
+            parts, state,
+        )
+        .await
+        {
+            Ok(Some(p)) if p.can(PERMISSION) => Ok(ApiEditor(Actor::from_principal(&p))),
+            Ok(Some(_)) => Err(forbidden()),
+            Ok(None) => Err(Problem::new(
                 StatusCode::UNAUTHORIZED,
                 "unauthenticated",
                 "Sign in first",
             )),
-            Err(Refused::Forbidden) => Err(forbidden()),
-            Err(Refused::Error(p)) => Err(p),
+            Err(e) => Err(Problem::new(e.status, e.code, e.message)),
         }
     }
 }
 
 fn forbidden() -> Problem {
-    Problem::new(
-        StatusCode::FORBIDDEN,
-        "missing_permission",
-        format!("You do not have permission to do this ({PERMISSION})."),
-    )
+    crate::content::actor::forbidden(PERMISSION)
+}
+
+/// A screen's error: missing things get the 404 page and failures the 500 page (both from
+/// `admin::gate`); a refused change (4xx) is shown as its problem.
+pub struct PageError(pub Problem);
+
+impl From<Problem> for PageError {
+    fn from(p: Problem) -> Self {
+        PageError(p)
+    }
+}
+
+impl From<sqlx::Error> for PageError {
+    fn from(e: sqlx::Error) -> Self {
+        PageError(Problem::from(e))
+    }
+}
+
+impl IntoResponse for PageError {
+    fn into_response(self) -> Response {
+        match self.0.status.as_u16() {
+            404 => gate::not_found(),
+            500..=599 => gate::internal(&self.0.title),
+            _ => self.0.into_response(),
+        }
+    }
 }
 
 // --- Shell ---------------------------------------------------------------------------------

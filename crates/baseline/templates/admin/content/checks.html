@@ -1,0 +1,41 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Accessibility checks{% endblock %}
+{% block main %}
+{% call ui::header("Accessibility checks", "chart-column") %}
+<p class="r4-sum"><strong>{{ headline }}</strong> <span>{{ pass_line }}</span></p>
+{%- if running || unchecked > 0 %}
+<div class="r4-run">
+  {%- if running %}
+  <p role="status">Checking published pages now. Reload this page to see the results so far.</p>
+  {%- else %}
+  <p>{{ unchecked_line }}</p>
+  <form method="post" action="/admin/reports/accessibility/run">{% call ui::sbtn("Check them now") %}</form>
+  {%- endif %}
+</div>
+{%- endif %}
+{%- if groups.is_empty() %}
+<div class="cl-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("chart-column", 36) }}</div>
+  <h2 class="h2">{% if checked > 0 %}Every checked page passes.{% else %}No published pages have been checked yet.{% endif %}</h2>
+  <p class="help">Pages are checked each time they are published. Problems found show here, grouped by what is wrong.</p>
+</div>
+{%- else %}
+<div class="r4">
+  {%- for g in groups %}
+  <details class="r4-group" id="r-{{ g.rule }}"{% if g.open %} open{% endif %}>
+    <summary><span class="r4-chev">{{ baseline_ui::icon_stroke("chevron-right", 20, "2.4") }}</span><span class="r4-head"><span class="r4-title">{{ g.title }}</span><span class="r4-sub">{{ g.sub }}</span></span><span class="r4-n">{{ g.count_text }}<span class="sr-only"> problems</span></span></summary>
+    {%- if !g.open %}<p class="r4-load"><a href="{{ g.href }}">Show the pages with this problem</a></p>{% endif %}
+    {%- if !g.rows.is_empty() %}
+    <ul class="r4-rows">
+      {%- for r in g.rows %}
+      <li class="r4-row"><span class="r4-page">{{ r.title }}</span><span class="r4-what">{{ r.what }}</span><a class="r4-fix" href="{{ r.href }}">Fix<span class="sr-only"> {{ r.title }}</span></a></li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- if g.more > 0 %}<p class="help r4-more">And {{ g.more }} more like this.</p>{% endif %}
+  </details>
+  {%- endfor %}
+</div>
+{%- endif %}
+{% endblock %}

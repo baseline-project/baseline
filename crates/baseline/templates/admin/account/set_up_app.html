@@ -1,0 +1,28 @@
+{#- G02 Authenticator app: scan the QR code (or type the key), then enter the first code. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Add an authenticator app{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col">
+  {% call ui::header("Add an authenticator app", "smartphone") %}
+  <p class="au-lead">Scan this code with your authenticator app. It adds {{ site.name }} to the app.</p>
+  <div class="qr" role="img" aria-label="QR code for your authenticator app. If you cannot scan it, type the key below.">{{ qr_svg|safe }}</div>
+  <div class="au-stack">
+    <p class="au-panel-title" id="secret-label">Can't scan it? Type this key</p>
+    <p class="secret" aria-labelledby="secret-label">{{ secret }}</p>
+    <p class="au-muted">Time-based, 6 digits, every 30 seconds.</p>
+  </div>
+  {% include "admin/account/error.html" %}
+  <form class="au-form" method="post" action="{{ action }}">
+    <div class="fld">
+      <label class="lbl" for="code"><span class="lbl-text">Code from the app</span><span class="help" id="code-help">Enter the 6 digits the app shows now.</span></label>
+      <input class="inp inp-code" id="code" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" spellcheck="false" required aria-describedby="code-help"{% if !error.is_empty() %} aria-invalid="true"{% endif %}>
+    </div>
+    <div class="au-row">
+      {% call ui::btn("Back", href = back, variant = "outline") %}
+      {% call ui::btn("Confirm", icon = "check") %}
+    </div>
+  </form>
+</div>
+{% endblock %}

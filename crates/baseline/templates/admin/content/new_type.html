@@ -1,0 +1,13 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/content/fields.html" as fx -%}
+{% block title %}New {{ label }}{% endblock %}
+{% block main %}
+{% call ui::header(heading, "file-plus") %}
+<form class="ed-new" method="post" action="{{ action }}">
+  {% call fx::field(title) %}
+  {%- for f in fields %}{% call fx::field(f) %}{% endfor %}
+  {%- if !sections.is_empty() %}<p class="help">It starts with these sections: {{ sections }}. You can add, move and remove sections next.</p>{% endif %}
+  <div class="ed-actions">{% call ui::btn("Create draft") %}{% call ui::btn("Cancel", href = "/admin/content/new", variant = "outline") %}</div>
+</form>
+{% endblock %}

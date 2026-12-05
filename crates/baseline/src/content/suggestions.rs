@@ -5,6 +5,7 @@
 //! since the suggestion was made, accepting is refused (409) so nobody's edit is lost.
 //! Dismissing records who dismissed it and why.
 
+use super::actor::Actor;
 use super::audit;
 use super::error::{FieldError, Problem, Result};
 use super::items::{self, NewRevision};
@@ -56,7 +57,14 @@ async fn get(conn: &mut sqlx::PgConnection, id: Uuid, lock: bool) -> Result<Sugg
     q.ok_or_else(|| Problem::not_found("Suggestion"))
 }
 
-pub async fn list(db: &PgPool, item_id: Uuid, status: Option<&str>) -> Result<Vec<Suggestion>> {
+pub async fn list(
+    db: &PgPool,
+    actor: &Actor,
+    item_id: Uuid,
+    status: Option<&str>,
+) -> Result<Vec<Suggestion>> {
+    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+
     Ok(crate::timing::db(
         sqlx::query_as::<_, Suggestion>(
             "SELECT id, item_id, base_revision_id, section_id, proposed_values, note, suggested_by,
@@ -78,10 +86,13 @@ fn find_section(sections: &[Section], id: Uuid) -> Option<&Section> {
 
 pub async fn create(
     db: &PgPool,
-    actor: Uuid,
+    actor: &Actor,
     item_id: Uuid,
     input: SuggestInput,
 ) -> Result<Suggestion> {
+    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    let actor = actor.id;
+
     let mut tx = db.begin().await?;
     let item = items::view(&mut tx, item_id).await?;
     if item.trashed_at.is_some() {
@@ -135,7 +146,10 @@ pub async fn create(
     Ok(s)
 }
 
-pub async fn accept(db: &PgPool, actor: Uuid, id: Uuid) -> Result<(Suggestion, items::ItemView)> {
+pub async fn accept(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(Suggestion, items::ItemView)> {
+    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    let actor = actor.id;
+
     let mut tx = db.begin().await?;
     let sug = get(&mut tx, id, true).await?;
     if sug.status != "pending" {
@@ -219,10 +233,13 @@ pub struct DismissInput {
 
 pub async fn dismiss(
     db: &PgPool,
-    actor: Uuid,
+    actor: &Actor,
     id: Uuid,
     input: DismissInput,
 ) -> Result<Suggestion> {
+    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    let actor = actor.id;
+
     let reason = input.reason.trim();
     if reason.is_empty() {
         return Err(Problem::validation(vec![FieldError::new(

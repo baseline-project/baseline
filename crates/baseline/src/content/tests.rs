@@ -1132,7 +1132,9 @@ async fn ten_thousand_items_stay_fast(db: PgPool) {
         .unwrap();
     report!("seeded 10,000 items in {:?}", start.elapsed());
 
-    let counts = items::counts(&db).await.unwrap();
+    let counts = items::counts(&db, &super::Actor::system(Uuid::nil()))
+        .await
+        .unwrap();
     assert_eq!(counts["all"], 10_000);
     assert_eq!(counts["published"], 2_500);
 
@@ -1189,7 +1191,9 @@ async fn ten_thousand_items_stay_fast(db: PgPool) {
         },
     ] {
         let t = median(11, || async {
-            items::list(&db, &q).await.unwrap();
+            items::list(&db, &super::Actor::system(Uuid::nil()), &q)
+                .await
+                .unwrap();
         })
         .await;
         report!(
@@ -1234,4 +1238,162 @@ async fn ten_thousand_items_stay_fast(db: PgPool) {
     })
     .await;
     report!("public GET through the router: {t:?} median wall");
+}
+
+/// A call as a principal holding only `perms` (the dev/test permissions header).
+async fn call_with(
+    a: &App,
+    perms: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(super::actor::PRINCIPAL_HEADER, a.editor.to_string())
+        .header(super::actor::PERMISSIONS_HEADER, perms);
+    let body = match body {
+        Some(b) => {
+            req = req.header("content-type", "application/json");
+            Body::from(b.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = a
+        .router
+        .clone()
+        .oneshot(req.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn permissions_are_enforced_by_the_service_layer(db: PgPool) {
+    let a = app(db.clone()).await;
+    const VIEW: &str = "content.view";
+    const EDITOR: &str = "content.view,content.edit,content.review";
+    const PUBLISHER: &str = "content.view,content.edit,content.review,content.publish";
+    let forbidden = |(s, v): (StatusCode, Value), perm: &str| {
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+        assert_eq!(v["type"], "forbidden");
+        assert!(v["detail"].as_str().unwrap().contains(perm), "{v}");
+    };
+
+    // No content permission at all: not even the list.
+    forbidden(
+        call_with(&a, "people.view", "GET", "/api/v1/content", None).await,
+        "content.view",
+    );
+    // content.view reads, but can't write.
+    let (s, _) = call_with(&a, VIEW, "GET", "/api/v1/content/counts", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let new = json!({"type": "page", "values": {"title": "Permits"}, "sections": []});
+    forbidden(
+        call_with(&a, VIEW, "POST", "/api/v1/content", Some(new.clone())).await,
+        "content.edit",
+    );
+
+    // Editors write, submit and return; they can't publish or archive.
+    let (s, item) = call_with(&a, EDITOR, "POST", "/api/v1/content", Some(new)).await;
+    assert_eq!(s, StatusCode::CREATED, "{item}");
+    let id = id(&item);
+    let t = |action: &str| {
+        (
+            format!("/api/v1/content/{id}/transitions"),
+            json!({"action": action}),
+        )
+    };
+    for (action, perms, ok) in [
+        ("publish", EDITOR, false),
+        ("submit", EDITOR, true),
+        ("return", VIEW, false),
+        ("return", EDITOR, true),
+        ("archive", EDITOR, false),
+        ("publish", PUBLISHER, true),
+    ] {
+        let (uri, body) = t(action);
+        let res = call_with(&a, perms, "POST", &uri, Some(body)).await;
+        if ok {
+            assert_eq!(res.0, StatusCode::OK, "{action} as {perms}: {}", res.1);
+        } else {
+            forbidden(
+                res,
+                super::actor::action_permission(serde_json::from_value(json!(action)).unwrap()),
+            );
+        }
+    }
+
+    // Trash is editing; deleting for good needs content.delete.
+    let (s, _) = call_with(
+        &a,
+        EDITOR,
+        "POST",
+        &format!("/api/v1/content/{id}/trash"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    forbidden(
+        call_with(
+            &a,
+            PUBLISHER,
+            "DELETE",
+            &format!("/api/v1/content/{id}"),
+            None,
+        )
+        .await,
+        "content.delete",
+    );
+    let (s, _) = call_with(
+        &a,
+        "content.*",
+        "DELETE",
+        &format!("/api/v1/content/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+
+    // Suggestions and redirects follow the same rules.
+    forbidden(
+        call_with(&a, "people.view", "GET", "/api/v1/redirects", None).await,
+        "content.view",
+    );
+    forbidden(
+        call_with(
+            &a,
+            VIEW,
+            "POST",
+            "/api/v1/redirects",
+            Some(json!({"from_path": "/old", "to_path": "/new"})),
+        )
+        .await,
+        "content.edit",
+    );
+
+    // The seeded roles carry them.
+    let roles: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT slug, permissions FROM role WHERE slug IN ('editor', 'publisher') ORDER BY slug",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(roles.len(), 2);
+    assert!(
+        roles[0].1.contains(&"content.edit".to_string())
+            && !roles[0].1.contains(&"content.publish".to_string())
+    );
+    assert!(
+        roles[1].1.contains(&"content.publish".to_string())
+            && !roles[1].1.contains(&"content.delete".to_string())
+    );
 }

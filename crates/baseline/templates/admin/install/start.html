@@ -1,0 +1,25 @@
+{#- G07 Install, step 3: starting point. -#}
+{% extends "kit/bare.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Install Baseline: starting point{% endblock %}
+{% block main %}
+{% include "admin/account/css.html" %}
+<div class="au-col">
+  {% call ui::header("Install Baseline", "rocket") %}
+  {% include "admin/install/stepper.html" %}
+  {% include "admin/account/error.html" %}
+  <form class="au-form" method="post" action="/install/start">
+    <fieldset class="choices">
+      <legend class="sr-only">Starting point</legend>
+      <label class="choice" for="m-blank"><input class="radio" type="radio" id="m-blank" name="start" value="blank"{% if choice == "blank" %} checked{% endif %} aria-describedby="m-blank-help">{{ baseline_ui::icon_stroke("file", 24, "2") }}<span class="choice-text"><span class="choice-title">Blank site</span><span class="choice-help" id="m-blank-help">Start empty. Add your own pages and sections.</span></span></label>
+      <label class="choice" for="m-starter"><input class="radio" type="radio" id="m-starter" name="start" value="starter"{% if choice == "starter" %} checked{% endif %} aria-describedby="m-starter-help">{{ baseline_ui::icon_stroke("layout-template", 24, "2") }}<span class="choice-text"><span class="choice-title">Starter site</span><span class="choice-help" id="m-starter-help">Home, services, contact and news pages with sample content you can edit or delete.</span></span></label>
+      <label class="choice" for="m-drupal"><input class="radio" type="radio" id="m-drupal" name="start" value="drupal" disabled aria-describedby="m-drupal-help">{{ baseline_ui::icon_stroke("database", 24, "2") }}<span class="choice-text"><span class="choice-title">Import from Drupal</span><span class="choice-help" id="m-drupal-help">Bring pages, news and files across from an existing Drupal site. <span class="choice-soon">Coming soon.</span></span></span></label>
+    </fieldset>
+    <div class="au-row">
+      {% call ui::btn("Back", href = "/install/checks", variant = "outline") %}
+      {% call ui::btn("Install " ~ site.name, icon = "check") %}
+    </div>
+  </form>
+  <p class="au-muted">Next you choose how you sign in: a passkey or a password.</p>
+</div>
+{% endblock %}

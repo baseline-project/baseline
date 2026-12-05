@@ -52,7 +52,7 @@ impl Seeder for Editors {
             let rows = w.finish().await?;
             sqlx::query(
                 "INSERT INTO role (id, slug, name, description, permissions)
-                 VALUES ($1, 'editor', 'Editor', 'Writes and changes content.', '{content.*,people.view}')
+                 VALUES ($1, 'editor', 'Editor', 'Writes and changes content.', '{content.view,content.edit,content.review,people.view}')
                  ON CONFLICT (slug) DO NOTHING",
             )
             .bind(EDITOR_ROLE_ID)

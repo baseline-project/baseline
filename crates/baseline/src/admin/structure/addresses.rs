@@ -469,7 +469,7 @@ async fn save_patterns(State(s): State<AppState>, ed: Editor, form: Form) -> Pag
                     .map_or_else(|| p.title.clone(), |e| e.message.clone());
                 errors.push((name.clone(), msg));
             }
-            Err(p) => return Err(p),
+            Err(p) => return Err(p.into()),
         }
     }
     if errors.is_empty() {
@@ -621,7 +621,7 @@ async fn create_redirect(State(s): State<AppState>, ed: Editor, form: Form) -> P
     let i = input(&form);
     match redirects::create(
         &s.db,
-        ed.id,
+        &ed.actor,
         CreateInput {
             from_path: i.from_path.clone(),
             to_path: i.to_path.clone(),
@@ -644,7 +644,7 @@ async fn create_redirect(State(s): State<AppState>, ed: Editor, form: Form) -> P
             )
             .await
         }
-        Err(p) => Err(p),
+        Err(p) => Err(p.into()),
     }
 }
 
@@ -680,7 +680,7 @@ async fn save_redirect(
         to_path: i.to_path.clone(),
         status_code: i.status_code,
     };
-    match redirects::update(&s.db, ed.id, id, copy).await {
+    match redirects::update(&s.db, &ed.actor, id, copy).await {
         Ok(_) => Ok(see_other(&format!("{}?saved=1", base()))),
         Err(p) if fixable(&p) => {
             let mut c = s.db.acquire().await?;
@@ -695,7 +695,7 @@ async fn save_redirect(
             )
             .await
         }
-        Err(p) => Err(p),
+        Err(p) => Err(p.into()),
     }
 }
 
@@ -745,6 +745,6 @@ async fn delete_redirect(
     ed: Editor,
     Path(id): Path<Uuid>,
 ) -> PageResult {
-    redirects::delete(&s.db, ed.id, id).await?;
+    redirects::delete(&s.db, &ed.actor, id).await?;
     Ok(see_other(&base()))
 }

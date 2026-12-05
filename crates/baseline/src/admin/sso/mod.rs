@@ -1,0 +1,724 @@
+//! Single sign-on screens over the OIDC handlers in `crate::auth::oidc`:
+//!
+//! - T12 Settings › Single sign-on (this file): providers, add or edit one,
+//!   test the connection, turn off, remove; the rules; emergency access.
+//! - P12 People › Role mapping (`mapping`).
+//!
+//! Every action is a form post that comes back to the page, so nothing needs
+//! script. The Copy button copies with script; without it, clicking the
+//! address selects it for ⌘C.
+use crate::AppState;
+use crate::admin::account::form;
+use crate::admin::gate::{self, SignedIn};
+use crate::auth::{ApiJson, CurrentPrincipal, dev, oidc, permissions};
+use crate::manifest::{Auth, Kind, Route, Routes};
+use askama::Template;
+use axum::{
+    Form,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::Response,
+    routing::{get, post},
+};
+use baseline_ui::{ActionItem, Section, Shell};
+use serde::Deserialize;
+use uuid::Uuid;
+
+pub mod mapping;
+
+pub const BASE: &str = "/admin/settings/single-sign-on";
+const T: &[&str] = &["crates/baseline/templates/admin/sso/providers.html"];
+const PROVIDER: &[(&str, &str)] = &[("id", dev::LOADTEST_PROVIDER_ID_STR)];
+const NO_SUCH: &[(&str, &str)] = &[("id", "01938a00-0000-7000-8000-0000000000ff")];
+
+pub fn routes(r: Routes) -> Routes {
+    const POST: Route = Route {
+        auth: Auth::Admin,
+        load_test: false, // writes settings
+        ..Route::POST
+    };
+    let r = r
+        .add(
+            Route {
+                path: BASE,
+                auth: Auth::Admin,
+                templates: T,
+                ..Route::GET
+            },
+            get(page),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/single-sign-on/provider",
+                auth: Auth::Admin,
+                query: "id=01938a00-0000-7000-8000-00000000a002",
+                templates: T,
+                ..Route::GET
+            },
+            get(edit_page),
+        )
+        .add(
+            Route {
+                path: BASE,
+                body: form("name=&issuer_url=&client_id="),
+                kind: Kind::Html,
+                expect_status: 400,
+                templates: T,
+                ..POST
+            },
+            post(create),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/single-sign-on/test",
+                body: form("issuer_url=https%3A%2F%2Fidp.invalid"),
+                kind: Kind::Html,
+                expect_status: 200,
+                templates: T,
+                load_test: false, // calls out to the provider
+                ..POST
+            },
+            post(test_unsaved),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/single-sign-on/{id}",
+                params: PROVIDER,
+                body: form("name=Load+test+provider"),
+                ..POST
+            },
+            post(update),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/single-sign-on/{id}/test",
+                params: PROVIDER,
+                body: form(""),
+                load_test: false, // calls out to the provider
+                ..POST
+            },
+            post(test_saved),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/single-sign-on/{id}/turn",
+                params: PROVIDER,
+                body: form("on=false"),
+                ..POST
+            },
+            post(turn),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/single-sign-on/{id}/remove",
+                params: NO_SUCH,
+                body: form(""),
+                kind: Kind::Html,
+                expect_status: 404,
+                ..POST
+            },
+            post(remove),
+        );
+    mapping::routes(r)
+}
+
+// ---- View ---------------------------------------------------------------------------
+
+pub struct ProviderRow {
+    pub id: Uuid,
+    pub name: String,
+    pub vendor: String,
+    pub domains: String,
+    pub status: &'static str,
+    pub status_label: &'static str,
+    pub actions: Vec<ActionItem>,
+}
+
+#[derive(Default)]
+pub struct EditForm {
+    /// `None` while adding.
+    pub id: Option<Uuid>,
+    pub name: String,
+    pub vendor: String,
+    pub issuer_url: String,
+    pub client_id: String,
+    pub secret_hint: String,
+    pub secret_set: bool,
+    /// A secret typed but not saved yet, kept when the form comes back (after a test).
+    pub secret_typed: String,
+    pub redirect_url: String,
+    pub domains: String,
+    pub sso_only: bool,
+    pub jit_create: bool,
+    pub single_logout: bool,
+    /// The last "Test connection": (worked, words).
+    pub test: Option<(bool, String)>,
+}
+
+impl EditForm {
+    pub fn action(&self) -> String {
+        match self.id {
+            Some(id) => format!("{BASE}/{id}"),
+            None => BASE.to_string(),
+        }
+    }
+}
+
+pub struct SideLink {
+    pub label: &'static str,
+    pub href: String,
+    pub current: bool,
+}
+
+/// Settings' own page list (desktop), beside the menu's dropdown.
+pub fn side_nav(current: &str) -> Vec<SideLink> {
+    Section::Settings
+        .pages()
+        .iter()
+        .map(|&p| SideLink {
+            label: p,
+            href: Section::Settings.page_href(p),
+            current: p == current,
+        })
+        .collect()
+}
+
+#[derive(Template)]
+#[template(path = "admin/sso/providers.html")]
+struct SsoPage {
+    shell: Shell,
+    side: Vec<SideLink>,
+    providers: Vec<ProviderRow>,
+    edit: Option<EditForm>,
+    confirm_remove: Option<(Uuid, String)>,
+    emergency: Vec<String>,
+    notice: String,
+    error: String,
+}
+
+fn status(v: &oidc::ProviderView) -> (&'static str, &'static str) {
+    match v.status {
+        "working" => ("working", "Working"),
+        "failing" => ("failed", "Test failed"),
+        "untested" => ("draft", "Not tested"),
+        _ => ("off", "Off"),
+    }
+}
+
+fn row(v: &oidc::ProviderView) -> ProviderRow {
+    let (status, status_label) = status(v);
+    let mut actions = vec![
+        ActionItem::link(
+            "Edit",
+            "pencil",
+            &format!("{BASE}/provider?id={}#edit", v.id),
+        ),
+        ActionItem::post(
+            "Test connection",
+            "plug-zap",
+            &format!("{BASE}/{}/test", v.id),
+        ),
+    ];
+    actions.push(if v.enabled {
+        ActionItem::post(
+            "Turn off",
+            "power",
+            &format!("{BASE}/{}/turn?on=false", v.id),
+        )
+    } else {
+        ActionItem::post("Turn on", "power", &format!("{BASE}/{}/turn?on=true", v.id))
+    });
+    actions.push(
+        ActionItem::link(
+            "Remove",
+            "trash-2",
+            &format!("{BASE}?remove={}#remove", v.id),
+        )
+        .danger(),
+    );
+    ProviderRow {
+        id: v.id,
+        name: v.name.clone(),
+        vendor: if v.vendor.is_empty() {
+            "OpenID Connect".into()
+        } else {
+            format!("{}, OpenID Connect", v.vendor)
+        },
+        domains: v.email_domains.join(", "),
+        status,
+        status_label,
+        actions,
+    }
+}
+
+pub fn edit_form(state: &AppState, v: Option<&oidc::ProviderView>) -> EditForm {
+    match v {
+        None => EditForm {
+            redirect_url: format!("{}/sso/callback", state.auth.config.base()),
+            jit_create: false,
+            ..EditForm::default()
+        },
+        Some(v) => EditForm {
+            id: Some(v.id),
+            name: v.name.clone(),
+            vendor: v.vendor.clone(),
+            issuer_url: v.issuer_url.clone(),
+            client_id: v.client_id.clone(),
+            secret_hint: v.client_secret_hint.clone(),
+            secret_set: v.client_secret_set,
+            secret_typed: String::new(),
+            redirect_url: v.redirect_url.clone(),
+            domains: v.email_domains.join(", "),
+            sso_only: v.sso_only,
+            jit_create: v.jit_create,
+            single_logout: v.single_logout,
+            test: v
+                .last_test_at
+                .map(|_| (v.status == "working", v.last_test_message.clone())),
+        },
+    }
+}
+
+async fn providers(
+    state: &AppState,
+    me: &CurrentPrincipal,
+) -> Result<Vec<oidc::ProviderView>, Response> {
+    match oidc::list_providers(State(state.clone()), me.clone()).await {
+        Ok(axum::Json(v)) => serde_json::from_value::<Vec<ViewDe>>(v["providers"].clone())
+            .map(|list| list.into_iter().map(ViewDe::into_view).collect())
+            .map_err(gate::internal),
+        Err(e) => Err(gate::api_problem(e)),
+    }
+}
+
+/// `ProviderView` only serializes; read it back from the JSON handler's answer.
+#[derive(Deserialize)]
+struct ViewDe {
+    id: Uuid,
+    name: String,
+    vendor: String,
+    issuer_url: String,
+    client_id: String,
+    client_secret_set: bool,
+    client_secret_hint: String,
+    redirect_url: String,
+    email_domains: Vec<String>,
+    enabled: bool,
+    sso_only: bool,
+    jit_create: bool,
+    single_logout: bool,
+    scopes: Vec<String>,
+    groups_claim: String,
+    default_role_id: Option<Uuid>,
+    remove_stale_roles: bool,
+    status: String,
+    last_test_message: String,
+    last_test_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl ViewDe {
+    fn into_view(self) -> oidc::ProviderView {
+        oidc::ProviderView {
+            id: self.id,
+            name: self.name,
+            vendor: self.vendor,
+            issuer_url: self.issuer_url,
+            client_id: self.client_id,
+            client_secret_set: self.client_secret_set,
+            client_secret_hint: self.client_secret_hint,
+            redirect_url: self.redirect_url,
+            email_domains: self.email_domains,
+            enabled: self.enabled,
+            sso_only: self.sso_only,
+            jit_create: self.jit_create,
+            single_logout: self.single_logout,
+            scopes: self.scopes,
+            groups_claim: self.groups_claim,
+            default_role_id: self.default_role_id,
+            remove_stale_roles: self.remove_stale_roles,
+            status: match self.status.as_str() {
+                "working" => "working",
+                "failing" => "failing",
+                "untested" => "untested",
+                _ => "off",
+            },
+            last_test_message: self.last_test_message,
+            last_test_at: self.last_test_at,
+        }
+    }
+}
+
+struct Render {
+    edit: Option<EditForm>,
+    confirm_remove: Option<Uuid>,
+    notice: String,
+    error: String,
+    status: StatusCode,
+}
+
+impl Render {
+    fn new() -> Self {
+        Render {
+            edit: None,
+            confirm_remove: None,
+            notice: String::new(),
+            error: String::new(),
+            status: StatusCode::OK,
+        }
+    }
+}
+
+async fn render(
+    state: &AppState,
+    me: &CurrentPrincipal,
+    list: Vec<oidc::ProviderView>,
+    r: Render,
+) -> Response {
+    let emergency: Vec<String> = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT CASE WHEN name = '' THEN email ELSE name END FROM person
+              WHERE emergency_access AND status = 'active' ORDER BY name",
+        )
+        .fetch_all(&state.db),
+    )
+    .await
+    .unwrap_or_default();
+    let confirm_remove = r.confirm_remove.and_then(|id| {
+        list.iter()
+            .find(|p| p.id == id)
+            .map(|p| (p.id, p.name.clone()))
+    });
+    let page = SsoPage {
+        shell: gate::shell(state, me)
+            .await
+            .at(Section::Settings, "Single sign-on"),
+        side: side_nav("Single sign-on"),
+        providers: list.iter().map(row).collect(),
+        edit: r.edit,
+        confirm_remove,
+        emergency,
+        notice: r.notice,
+        error: r.error,
+    };
+    gate::render_status(r.status, &page)
+}
+
+// ---- Handlers -------------------------------------------------------------------------
+
+#[derive(Deserialize, Default)]
+pub struct PageQuery {
+    #[serde(default)]
+    remove: Option<Uuid>,
+    #[serde(default)]
+    new: Option<String>,
+    #[serde(default)]
+    done: Option<String>,
+    #[serde(default)]
+    id: Option<Uuid>,
+}
+
+async fn admin(state: &AppState, me: &CurrentPrincipal) -> Result<(), Response> {
+    gate::require(state, me, permissions::SETTINGS_CHANGE, "Settings").await
+}
+
+/// `GET /admin/settings/single-sign-on`: the list; `?new=1` adds a provider.
+async fn page(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    let list = match providers(&state, &me).await {
+        Ok(l) => l,
+        Err(r) => return r,
+    };
+    let mut r = Render::new();
+    r.confirm_remove = q.remove;
+    if q.new.is_some() {
+        r.edit = Some(edit_form(&state, None));
+    }
+    r.notice = match q.done.as_deref() {
+        Some("saved") => "Provider saved.".into(),
+        Some("removed") => "Provider removed. People who used it now sign in another way.".into(),
+        Some("on") => "Provider turned on.".into(),
+        Some("off") => {
+            "Provider turned off. Its people sign in another way until it is back.".into()
+        }
+        _ => String::new(),
+    };
+    render(&state, &me, list, r).await
+}
+
+/// `GET /admin/settings/single-sign-on/provider?id=`: the list with one provider open to edit.
+async fn edit_page(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    let list = match providers(&state, &me).await {
+        Ok(l) => l,
+        Err(r) => return r,
+    };
+    let Some(v) = q.id.and_then(|id| list.iter().find(|p| p.id == id)) else {
+        return gate::not_found();
+    };
+    let mut r = Render::new();
+    r.edit = Some(edit_form(&state, Some(v)));
+    if q.done.as_deref() == Some("tested") {
+        r.notice = String::new();
+    }
+    render(&state, &me, list, r).await
+}
+
+#[derive(Deserialize, Default)]
+pub struct ProviderForm {
+    /// Set when testing a saved provider's edited settings.
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    vendor: String,
+    #[serde(default)]
+    issuer_url: String,
+    #[serde(default)]
+    client_id: String,
+    #[serde(default)]
+    client_secret: String,
+    #[serde(default)]
+    email_domains: String,
+    #[serde(default)]
+    sso_only: Option<String>,
+    #[serde(default)]
+    jit_create: Option<String>,
+    #[serde(default)]
+    single_logout: Option<String>,
+}
+
+impl ProviderForm {
+    fn domains(&self) -> Vec<String> {
+        self.email_domains
+            .split([',', ' ', '\n'])
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn input(&self) -> oidc::ProviderInput {
+        oidc::ProviderInput {
+            name: Some(self.name.clone()),
+            vendor: Some(self.vendor.clone()),
+            issuer_url: Some(self.issuer_url.clone()),
+            client_id: Some(self.client_id.clone()),
+            // Blank keeps the saved secret: it is never shown, so it is never sent back.
+            client_secret: Some(self.client_secret.clone()).filter(|s| !s.trim().is_empty()),
+            email_domains: Some(self.domains()),
+            sso_only: Some(self.sso_only.is_some()),
+            jit_create: Some(self.jit_create.is_some()),
+            single_logout: Some(self.single_logout.is_some()),
+            ..oidc::ProviderInput::default()
+        }
+    }
+
+    /// The form as typed, to show again with a message.
+    fn again(&self, state: &AppState, saved: Option<&oidc::ProviderView>) -> EditForm {
+        let mut e = edit_form(state, saved);
+        e.name = self.name.clone();
+        e.vendor = self.vendor.clone();
+        e.issuer_url = self.issuer_url.clone();
+        e.client_id = self.client_id.clone();
+        e.domains = self.email_domains.clone();
+        e.secret_typed = self.client_secret.clone();
+        e.sso_only = self.sso_only.is_some();
+        e.jit_create = self.jit_create.is_some();
+        e.single_logout = self.single_logout.is_some();
+        e
+    }
+}
+
+async fn create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Form(f): Form<ProviderForm>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    let mut input = f.input();
+    input.enabled = Some(true);
+    match oidc::create_provider(State(state.clone()), me.clone(), ApiJson(input)).await {
+        Ok((_, axum::Json(v))) => {
+            gate::see_other(&format!("{BASE}/provider?id={}&done=saved#edit", v.id))
+        }
+        Err(e) if e.status.is_client_error() => {
+            let list = match providers(&state, &me).await {
+                Ok(l) => l,
+                Err(r) => return r,
+            };
+            let mut r = Render::new();
+            r.edit = Some(f.again(&state, None));
+            r.error = e.message;
+            r.status = e.status;
+            render(&state, &me, list, r).await
+        }
+        Err(e) => gate::api_problem(e),
+    }
+}
+
+async fn update(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+    Form(f): Form<ProviderForm>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    let mut input = f.input();
+    // A partial post (the load test, or a script) changes only what it sends.
+    if f.issuer_url.is_empty() {
+        input.issuer_url = None;
+    }
+    if f.client_id.is_empty() {
+        input.client_id = None;
+    }
+    if f.email_domains.is_empty() && f.issuer_url.is_empty() {
+        input.email_domains = None;
+    }
+    match oidc::update_provider(State(state.clone()), me.clone(), Path(id), ApiJson(input)).await {
+        Ok(_) => gate::see_other(&format!("{BASE}?done=saved")),
+        Err(e) if e.status.is_client_error() && e.status != StatusCode::NOT_FOUND => {
+            let list = match providers(&state, &me).await {
+                Ok(l) => l,
+                Err(r) => return r,
+            };
+            let saved = list.iter().find(|p| p.id == id);
+            let mut r = Render::new();
+            r.edit = Some(f.again(&state, saved));
+            r.error = e.message;
+            r.status = e.status;
+            render(&state, &me, list, r).await
+        }
+        Err(e) => gate::api_problem(e),
+    }
+}
+
+/// `POST …/{id}/test`: test the saved settings; the result shows in the form.
+async fn test_saved(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    match oidc::test_provider(State(state.clone()), me, Path(id)).await {
+        Ok(_) => gate::see_other(&format!("{BASE}/provider?id={id}#test-result")),
+        Err(e) => gate::api_problem(e),
+    }
+}
+
+/// `POST …/test`: test the issuer typed into an unsaved form, and show the form again.
+async fn test_unsaved(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Form(f): Form<ProviderForm>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    let list = match providers(&state, &me).await {
+        Ok(l) => l,
+        Err(r) => return r,
+    };
+    let result = oidc::test_unsaved(
+        State(state.clone()),
+        me.clone(),
+        ApiJson(oidc::TestInput {
+            issuer_url: f.issuer_url.clone(),
+        }),
+    )
+    .await;
+    let saved =
+        f.id.parse::<Uuid>()
+            .ok()
+            .and_then(|id| list.iter().find(|p| p.id == id));
+    let mut edit = f.again(&state, saved);
+    edit.test = Some(match result {
+        Ok(axum::Json(t)) => (t.ok, t.message),
+        Err(e) => (false, e.message),
+    });
+    let mut r = Render::new();
+    r.edit = Some(edit);
+    render(&state, &me, list, r).await
+}
+
+#[derive(Deserialize)]
+pub struct TurnQuery {
+    #[serde(default)]
+    on: Option<bool>,
+}
+
+async fn turn(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TurnQuery>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    let on = q.on.unwrap_or(false);
+    let input = oidc::ProviderInput {
+        enabled: Some(on),
+        ..oidc::ProviderInput::default()
+    };
+    match oidc::update_provider(State(state.clone()), me, Path(id), ApiJson(input)).await {
+        Ok(_) => gate::see_other(&format!("{BASE}?done={}", if on { "on" } else { "off" })),
+        Err(e) => gate::api_problem(e),
+    }
+}
+
+async fn remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    match oidc::delete_provider(State(state.clone()), me, Path(id)).await {
+        Ok(_) => gate::see_other(&format!("{BASE}?done=removed")),
+        Err(e) => gate::api_problem(e),
+    }
+}

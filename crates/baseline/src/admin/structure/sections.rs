@@ -430,7 +430,7 @@ async fn create(State(s): State<AppState>, ed: Editor, form: Form) -> PageResult
             )
             .await
         }
-        Err(p) => Err(p),
+        Err(p) => Err(p.into()),
     }
 }
 
@@ -466,7 +466,7 @@ async fn save(
             )
             .await
         }
-        Err(p) => Err(p),
+        Err(p) => Err(p.into()),
     }
 }
 
