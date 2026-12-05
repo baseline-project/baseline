@@ -1,5 +1,5 @@
 //! Sign-in end to end, through the real router, against a throwaway database
-//! per test (`#[sqlx::test]`) and a mock OpenID Connect provider.
+//! per test (`baseline::db::test_database`) and a mock OpenID Connect provider.
 use axum::{
     Router,
     body::Body,
@@ -186,8 +186,9 @@ fn now() -> u64 {
 
 /// Invite, accept with a password, set up TOTP, sign out, sign in again with a
 /// recovery code, and check codes cannot be replayed.
-#[sqlx::test(migrations = "./migrations")]
-async fn invitation_password_and_second_step(db: PgPool) {
+#[tokio::test]
+async fn invitation_password_and_second_step() {
+    let db = baseline::db::test_database().await;
     let app = app(db);
     let admin = app.admin().await;
     let editor = app.role(&admin, "Editor", &["content.edit"]).await;
@@ -327,8 +328,9 @@ async fn invitation_password_and_second_step(db: PgPool) {
     assert_eq!(reused.code(), "wrong_code");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn password_attempts_are_rate_limited_per_account(db: PgPool) {
+#[tokio::test]
+async fn password_attempts_are_rate_limited_per_account() {
+    let db = baseline::db::test_database().await;
     let app = app(db);
     for i in 0..10 {
         let r = app
@@ -360,8 +362,9 @@ async fn password_attempts_are_rate_limited_per_account(db: PgPool) {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sessions_list_revoke_and_expire(db: PgPool) {
+#[tokio::test]
+async fn sessions_list_revoke_and_expire() {
+    let db = baseline::db::test_database().await;
     let app = app(db.clone());
     let a = app.admin().await;
     let b = app.admin().await;
@@ -435,8 +438,9 @@ async fn sessions_list_revoke_and_expire(db: PgPool) {
     assert_eq!(n, 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn permissions_are_enforced(db: PgPool) {
+#[tokio::test]
+async fn permissions_are_enforced() {
+    let db = baseline::db::test_database().await;
     let app = app(db);
     let admin = app.admin().await;
     let r = app
@@ -476,8 +480,9 @@ async fn permissions_are_enforced(db: PgPool) {
     assert_eq!(r.body["total"], 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn reset_sets_a_new_password_and_ends_sessions(db: PgPool) {
+#[tokio::test]
+async fn reset_sets_a_new_password_and_ends_sessions() {
+    let db = baseline::db::test_database().await;
     let app = app(db.clone());
     let admin = app.admin().await;
     sqlx::query("UPDATE person SET email = 'owner@example.org'")
@@ -537,8 +542,9 @@ async fn reset_sets_a_new_password_and_ends_sessions(db: PgPool) {
     assert_eq!(app.mailer.sent().len(), before);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn bootstrap_only_once(db: PgPool) {
+#[tokio::test]
+async fn bootstrap_only_once() {
+    let db = baseline::db::test_database().await;
     let app = app(db);
     let r = app
         .post(
@@ -565,8 +571,9 @@ async fn bootstrap_only_once(db: PgPool) {
 }
 
 /// The 15ms budget: the endpoints that run on every page stay far below it.
-#[sqlx::test(migrations = "./migrations")]
-async fn hot_endpoints_are_fast(db: PgPool) {
+#[tokio::test]
+async fn hot_endpoints_are_fast() {
+    let db = baseline::db::test_database().await;
     let app = app(db);
     let admin = app.admin().await;
     for (path, body) in [
@@ -718,8 +725,9 @@ impl Sso {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sso_happy_path_with_jit_and_role_mapping(db: PgPool) {
+#[tokio::test]
+async fn sso_happy_path_with_jit_and_role_mapping() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, true, false).await;
     let r = s
         .sign_in("luis.ferreira@portalder.gov", |c| {
@@ -812,8 +820,9 @@ async fn sso_happy_path_with_jit_and_role_mapping(db: PgPool) {
     assert_eq!(m.body["rules"][0]["people"], 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sso_check_a_person_and_default_role(db: PgPool) {
+#[tokio::test]
+async fn sso_check_a_person_and_default_role() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, true, false).await;
     let url = format!("/api/v1/auth/providers/{}/mapping/check", s.provider);
     let r = s
@@ -870,8 +879,9 @@ async fn sso_check_a_person_and_default_role(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sso_rejects_wrong_nonce(db: PgPool) {
+#[tokio::test]
+async fn sso_rejects_wrong_nonce() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, true, false).await;
     let r = s
         .sign_in("a@portalder.gov", |c| c.nonce = "not-the-nonce".into())
@@ -880,8 +890,9 @@ async fn sso_rejects_wrong_nonce(db: PgPool) {
     assert!(r.cookie("baseline_session").is_none());
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sso_rejects_wrong_audience(db: PgPool) {
+#[tokio::test]
+async fn sso_rejects_wrong_audience() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, true, false).await;
     let r = s
         .sign_in("a@portalder.gov", |c| c.aud = "some-other-app".into())
@@ -889,8 +900,9 @@ async fn sso_rejects_wrong_audience(db: PgPool) {
     assert_eq!(r.location(), "/sign-in?sso_error=audience_mismatch");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sso_rejects_expired_token(db: PgPool) {
+#[tokio::test]
+async fn sso_rejects_expired_token() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, true, false).await;
     let r = s
         .sign_in("a@portalder.gov", |c| {
@@ -901,8 +913,9 @@ async fn sso_rejects_expired_token(db: PgPool) {
     assert_eq!(r.location(), "/sign-in?sso_error=token_expired");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sso_rejects_a_token_signed_with_another_key(db: PgPool) {
+#[tokio::test]
+async fn sso_rejects_a_token_signed_with_another_key() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, true, false).await;
     let r = s
         .sign_in("a@portalder.gov", |c| c.sign_with_rogue_key = true)
@@ -910,8 +923,9 @@ async fn sso_rejects_a_token_signed_with_another_key(db: PgPool) {
     assert_eq!(r.location(), "/sign-in?sso_error=bad_signature");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sso_rejects_state_from_another_browser(db: PgPool) {
+#[tokio::test]
+async fn sso_rejects_state_from_another_browser() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, true, false).await;
     let start = s
         .app
@@ -931,8 +945,9 @@ async fn sso_rejects_state_from_another_browser(db: PgPool) {
     assert_eq!(r.location(), "/sign-in?sso_error=state_mismatch");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn sso_without_jit_needs_an_account(db: PgPool) {
+#[tokio::test]
+async fn sso_without_jit_needs_an_account() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, false, false).await;
     let r = s
         .sign_in("new.person@portalder.gov", |c| {
@@ -978,8 +993,9 @@ async fn sso_without_jit_needs_an_account(db: PgPool) {
     assert_eq!(r.location(), "/sign-in?sso_error=domain_not_claimed");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn domain_routing_and_sso_only(db: PgPool) {
+#[tokio::test]
+async fn domain_routing_and_sso_only() {
+    let db = baseline::db::test_database().await;
     let s = sso(db.clone(), true, true).await;
     let r = s
         .app
@@ -1095,8 +1111,9 @@ async fn domain_routing_and_sso_only(db: PgPool) {
     assert_eq!(r.code(), "last_emergency_access");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn test_connection_reports_plainly(db: PgPool) {
+#[tokio::test]
+async fn test_connection_reports_plainly() {
+    let db = baseline::db::test_database().await;
     let s = sso(db, true, false).await;
     let r = s
         .app
@@ -1165,8 +1182,9 @@ async fn test_connection_reports_plainly(db: PgPool) {
 }
 
 /// Content's `Actor` reads the session, so the content API works with a cookie.
-#[sqlx::test(migrations = "./migrations")]
-async fn content_api_takes_a_session(db: PgPool) {
+#[tokio::test]
+async fn content_api_takes_a_session() {
+    let db = baseline::db::test_database().await;
     let app = app(db);
     assert_eq!(
         app.get("/api/v1/content-types", None).await.status,
@@ -1178,8 +1196,9 @@ async fn content_api_takes_a_session(db: PgPool) {
 }
 
 /// Auth changes land in the shared, append-only audit log.
-#[sqlx::test(migrations = "./migrations")]
-async fn auth_events_are_audited(db: PgPool) {
+#[tokio::test]
+async fn auth_events_are_audited() {
+    let db = baseline::db::test_database().await;
     let app = app(db.clone());
     let admin = app.admin().await;
     app.role(&admin, "Reviewer", &["content.review"]).await;

@@ -10,6 +10,9 @@
 {%- when Some with ((from, to, error)) %}
 <section class="nf-make" id="make" aria-labelledby="nf-make-t" tabindex="-1">
   <h2 class="hm-h nf-make-h" id="nf-make-t">Make a redirect from <span class="mono nf-path">{{ from }}</span></h2>
+  {%- if !error.is_empty() %}
+  <div class="err-sum" role="alert" id="error-summary"><p class="err-sum-title"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>No redirect was made. Fix this:</p><ul class="err-sum-list"><li><a href="#nf-to">{{ error }}</a></li></ul></div>
+  {%- endif %}
   <form method="post" action="/admin/reports/not-found/redirect" novalidate>
     <input type="hidden" name="from" value="{{ from }}">
     <div class="fld">
@@ -34,7 +37,7 @@
       <td class="cell-main"><span class="mono nf-path">{{ r.path }}</span></td>
       <td class="nf-hits"><span class="nf-bar" aria-hidden="true"><span style="width: {{ r.bar }}%"></span></span><strong>{{ r.hits }}</strong><span class="sr-only"> hits</span></td>
       <td class="nf-from"><span class="hide-d">From </span>{{ r.from }}</td>
-      <td class="cell-act"><a class="nf-act" href="{{ r.href }}">Make a redirect<span class="sr-only"> from {{ r.path }}</span></a></td>
+      <td class="cell-act"><a class="btn btn-s btn-outline nf-act" href="{{ r.href }}"><span class="btn-label">Make a redirect</span><span class="sr-only"> from {{ r.path }}</span></a></td>
     </tr>
     {%- endfor %}
   </tbody>

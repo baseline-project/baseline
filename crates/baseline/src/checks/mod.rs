@@ -14,7 +14,7 @@
 //! The scheduler ([`spawn`]) enqueues each task on the job queue when it is due; the work
 //! itself runs in the job worker (`crate::jobs`), so it never holds up a request.
 use crate::jobs::{self, Handlers, Job};
-use chrono::{DateTime, Timelike, Utc};
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use std::time::Duration;
 
@@ -30,7 +30,7 @@ pub mod traffic;
 #[derive(Clone, Copy, Debug)]
 pub enum When {
     Every(Duration),
-    /// Each day at this UTC hour and minute. TODO(sites): the site's time zone.
+    /// Each day at this hour and minute on the site's clock (its time zone, from Site basics).
     Daily(u32, u32),
 }
 
@@ -81,22 +81,34 @@ pub const TASKS: &[Task] = &[
     },
 ];
 
-/// Whether `task` is due at `now`, given when it last ran.
+/// Whether `task` is due at `now`, given when it last ran. Nightly tasks follow the site's clock.
 pub fn due(when: When, last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    let zone = crate::admin::content::fmt::tz(&crate::admin::content::fmt::site_zone_name());
+    due_in(when, last, now, &zone)
+}
+
+/// [`due`], with nightly times on `zone`'s clock.
+fn due_in(
+    when: When,
+    last: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    zone: &jiff::tz::TimeZone,
+) -> bool {
+    use crate::admin::content::fmt::{from_local, local};
     let Some(last) = last else { return true };
     match when {
         When::Every(d) => now - last >= chrono::Duration::from_std(d).unwrap_or_default(),
         When::Daily(h, m) => {
-            let today = now
-                .with_hour(h)
-                .and_then(|t| t.with_minute(m))
-                .and_then(|t| t.with_second(0))
-                .and_then(|t| t.with_nanosecond(0))
-                .unwrap_or(now);
-            let slot = if now >= today {
-                today
+            let at = |day: chrono::NaiveDate| {
+                day.and_hms_opt(h, m, 0)
+                    .and_then(|t| from_local(t, zone))
+                    .unwrap_or(now)
+            };
+            let today = local(now, zone).date();
+            let slot = if now >= at(today) {
+                at(today)
             } else {
-                today - chrono::Duration::days(1)
+                today.pred_opt().map_or(now, at)
             };
             last < slot
         }
@@ -200,6 +212,8 @@ mod tests {
     fn nightly_tasks_run_once_a_night() {
         let at = |d, h, m| Utc.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
         let w = When::Daily(2, 0);
+        let utc = jiff::tz::TimeZone::UTC;
+        let due = |w, last, now| due_in(w, last, now, &utc);
         assert!(!due(w, Some(at(4, 2, 0)), at(4, 9, 0)));
         assert!(due(w, Some(at(3, 2, 0)), at(4, 2, 1)));
         assert!(!due(w, Some(at(3, 23, 0)), at(4, 1, 59)));
@@ -208,5 +222,16 @@ mod tests {
         let e = When::Every(Duration::from_secs(60));
         assert!(due(e, Some(at(4, 1, 0)), at(4, 1, 1)));
         assert!(!due(e, Some(at(4, 1, 0)), at(4, 1, 0)));
+    }
+
+    #[test]
+    fn nightly_tasks_follow_the_site_clock() {
+        // 2:00 am in Los Angeles is 10:00 UTC in December.
+        let la = crate::admin::content::fmt::tz("America/Los_Angeles");
+        let at = |d, h, m| Utc.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
+        let w = When::Daily(2, 0);
+        assert!(!due_in(w, Some(at(3, 10, 0)), at(4, 9, 59), &la));
+        assert!(due_in(w, Some(at(3, 10, 0)), at(4, 10, 0), &la));
+        assert!(!due_in(w, Some(at(4, 10, 0)), at(4, 23, 0), &la));
     }
 }

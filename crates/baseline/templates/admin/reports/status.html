@@ -4,6 +4,7 @@
 {% block title %}Site status{% endblock %}
 {% block main %}
 {% call ui::header("Site status", "chart-column") %}
+<p class="zone-note">{{ crate::admin::content::fmt::zone_line() }}</p>
 <p class="rs-head">{% if attention > 0 %}{% call ui::mark("warning") %}{% else %}{% call ui::mark("passed") %}{% endif %}<span>{{ headline }}</span></p>
 {%- for g in groups %}
 <section class="rs-group" aria-labelledby="rs-{{ loop.index }}">

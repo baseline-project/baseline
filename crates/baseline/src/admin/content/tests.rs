@@ -1,4 +1,4 @@
-//! The Content screens end to end against a real Postgres (`#[sqlx::test]`: a throwaway
+//! The Content screens end to end against a real Postgres (`db::test_database`: a throwaway
 //! database per test, every migration applied), through the router with form posts.
 
 use crate::AppState;
@@ -108,8 +108,9 @@ impl App {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn signed_out_goes_to_sign_in(db: PgPool) {
+#[tokio::test]
+async fn signed_out_goes_to_sign_in() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let res = a
         .router
@@ -128,8 +129,9 @@ async fn signed_out_goes_to_sign_in(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn create_edit_check_and_publish(db: PgPool) {
+#[tokio::test]
+async fn create_edit_check_and_publish() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let (s, loc, _) = a
         .send(
@@ -302,8 +304,9 @@ async fn create_edit_check_and_publish(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn bulk_trash_restore_and_delete(db: PgPool) {
+#[tokio::test]
+async fn bulk_trash_restore_and_delete() {
+    let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
     let mut ids = Vec::new();
     for t in ["One", "Two"] {
@@ -365,8 +368,9 @@ async fn bulk_trash_restore_and_delete(db: PgPool) {
     assert_eq!(left, 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn missing_permissions_show_x03(db: PgPool) {
+#[tokio::test]
+async fn missing_permissions_show_x03() {
+    let db = crate::db::test_database().await;
     let a = app(db).await;
     let (_, loc, _) = a
         .send("POST", "/admin/content/new/page", &[("v.title", "Permits")])

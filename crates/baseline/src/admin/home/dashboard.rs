@@ -339,7 +339,7 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
                     _ => "Accessibility scan",
                 }
             ),
-            None => "Checks run nightly from 2:00 AM.".into(),
+            None => "Checks run nightly from 2:00 am.".into(),
         },
         unread,
     };

@@ -372,6 +372,12 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 .pager a.pg[aria-current] { background: var(--color-black); color: var(--color-white); }
 .pager a.pg-next { gap: 6px; padding: 0 12px; }
 .pager .pg-wide { display: none; }
+/* Phones: Previous and Next keep their words for screen readers but show only the arrow,
+   so a full pager (Previous 1 2 3 Next) fits one line at 320px. */
+@media (max-width: 29.99rem) {
+  .pager a.pg-next { padding: 0; }
+  .pager .pg-word { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+}
 
 /* Status: shape + colour + words. */
 .status { display: inline-flex; align-items: center; gap: 10px; font-weight: 500; white-space: nowrap; }
@@ -2284,6 +2290,10 @@ a.sr-hit { color: var(--color-black); text-decoration: none; font-weight: 400; }
 .sr-hit:hover .sx-title { text-decoration: underline 3px; text-underline-offset: 4px; }
 .sx-title { flex: 1 1 12rem; font-size: var(--text-lg); font-weight: 700; color: var(--color-black); overflow-wrap: anywhere; }
 .sx-meta { font-size: var(--text-sm); color: var(--color-ink-2); }
+/* H02 on a phone: the meta always on its own line under the title, short title or long. */
+.sr-hit .sx-meta { flex-basis: 100%; margin-left: 34px; }
+/* A line naming the site's time zone, on each page that shows times. */
+.zone-note { margin: 0 0 20px; font-size: var(--text-sm); color: var(--color-ink-2); }
 
 /* The ⌘K overlay (search.js). A <dialog>: full screen on phones, a box under the band on desktop. */
 .sx { width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; background: var(--color-white); color: var(--color-black); }
@@ -2359,8 +2369,9 @@ kbd.key { display: inline-grid; place-items: center; min-width: 30px; height: 30
 .nf-make .hm-h { overflow-wrap: anywhere; }
 .nf-make form { display: flex; flex-direction: column; gap: 16px; }
 .nf-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.ts-person-btns { margin-top: 16px; }
 .nf-hits { display: flex; align-items: center; gap: 16px; }
-.nf-hits strong { min-width: 3ch; }
+.nf-hits strong { min-width: 3ch; margin-left: 12px; }
 .nf-make-h { display: block; }
 .nf-bar { display: inline-block; width: 120px; height: 14px; background: var(--color-soft); flex-shrink: 0; }
 .nf-bar > span { display: block; height: 100%; background: var(--color-black); }
@@ -2447,6 +2458,8 @@ kbd.key { display: inline-grid; place-items: center; min-width: 30px; height: 30
   .sx-keys { display: inline-flex; align-items: center; gap: 10px; }
   .sx-opt { flex-wrap: nowrap; }
   .sx-opt .sx-meta { flex-basis: auto; margin-left: auto; text-align: right; white-space: nowrap; }
+  .sr-hit { flex-wrap: nowrap; }
+  .sr-hit .sx-meta { flex-basis: auto; margin-left: auto; text-align: right; white-space: nowrap; }
   .rd-tbl td.cell-act, .rl-tbl td.cell-act, .sz-tbl td.cell-act { width: 8.5rem; min-width: 8.5rem; }
   .rg-tbl td.cell-act { width: 11rem; min-width: 11rem; }
   .ts-pair { align-items: flex-end; }

@@ -209,8 +209,9 @@ fn err(result: &Value) -> String {
     result["content"][0]["text"].as_str().unwrap().to_owned()
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn mcp_handshake(db: PgPool) {
+#[tokio::test]
+async fn mcp_handshake() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (_, token) = app.agent("Reader", &["content.view"], "read_only").await;
 
@@ -354,8 +355,9 @@ async fn mcp_handshake(db: PgPool) {
     assert_eq!(meta.body["authorization_servers"][0], ORIGIN);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn tools_list_has_every_operation(db: PgPool) {
+#[tokio::test]
+async fn tools_list_has_every_operation() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (_, token) = app.agent("Reader", &["content.view"], "read_only").await;
     let r = app
@@ -385,8 +387,9 @@ async fn tools_list_has_every_operation(db: PgPool) {
     assert_eq!(catalogue["mcp_url"], format!("{ORIGIN}/mcp"));
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn permission_denied_names_the_permission_and_roles(db: PgPool) {
+#[tokio::test]
+async fn permission_denied_names_the_permission_and_roles() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     app.role("Writer", &["content.view", "content.edit"]).await;
     let (_, token) = app.agent("Looker", &["content.view"], "act_alone").await;
@@ -453,8 +456,9 @@ const EDITOR: &[&str] = &[
     "content.delete",
 ];
 
-#[sqlx::test(migrations = "./migrations")]
-async fn act_alone(db: PgPool) {
+#[tokio::test]
+async fn act_alone() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (agent, token) = app.agent("Clerk", EDITOR, "act_alone").await;
     let r = app
@@ -481,8 +485,9 @@ async fn act_alone(db: PgPool) {
     assert_eq!(actor.to_string(), agent);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn draft_people_publish(db: PgPool) {
+#[tokio::test]
+async fn draft_people_publish() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (_, token) = app.agent("Drafter", EDITOR, "draft").await;
     let r = app
@@ -535,8 +540,9 @@ async fn draft_people_publish(db: PgPool) {
     assert_eq!(list["counts"]["delete"], 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn suggest_only(db: PgPool) {
+#[tokio::test]
+async fn suggest_only() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let page = app.page("Transfer station").await;
     let id = page["id"].as_str().unwrap();
@@ -589,8 +595,9 @@ async fn suggest_only(db: PgPool) {
     assert_eq!(ok(&r)["status"], "pending");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn read_only(db: PgPool) {
+#[tokio::test]
+async fn read_only() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (_, token) = app.agent("Link checker", EDITOR, "read_only").await;
     let r = app.tool(&token, "content.list", json!({})).await;
@@ -606,8 +613,9 @@ async fn read_only(db: PgPool) {
     assert_eq!(r["structuredContent"]["error"]["code"], "read_only");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn approve_and_decline(db: PgPool) {
+#[tokio::test]
+async fn approve_and_decline() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let page = app.page("Holiday hours").await;
     let id = page["id"].as_str().unwrap();
@@ -773,8 +781,9 @@ async fn approve_and_decline(db: PgPool) {
     assert_eq!(calls["items"].as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn token_expiry_and_revocation(db: PgPool) {
+#[tokio::test]
+async fn token_expiry_and_revocation() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (agent, token) = app.agent("Importer", &["content.view"], "act_alone").await;
     let r = app
@@ -892,8 +901,9 @@ async fn token_expiry_and_revocation(db: PgPool) {
     assert_eq!(r.body["error"]["code"], "invalid_token");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn audit_entries(db: PgPool) {
+#[tokio::test]
+async fn audit_entries() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (agent, token) = app.agent("Clerk", EDITOR, "act_alone").await;
     app.tool(&token, "content.list", json!({"limit": 3})).await;
@@ -990,8 +1000,9 @@ async fn audit_entries(db: PgPool) {
     assert_eq!(list["items"][0]["connects_as"], "Claude, over MCP");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn limits(db: PgPool) {
+#[tokio::test]
+async fn limits() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (agent, token) = app.agent("Busy", EDITOR, "act_alone").await;
     app.admin_ok(
@@ -1035,8 +1046,9 @@ async fn limits(db: PgPool) {
     assert!(err(&r).contains("agents.connect"));
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn oauth_flow(db: PgPool) {
+#[tokio::test]
+async fn oauth_flow() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let meta = app
         .send(
@@ -1219,8 +1231,9 @@ async fn oauth_flow(db: PgPool) {
     assert_eq!(again.body["error"], "invalid_grant");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn structure_tools(db: PgPool) {
+#[tokio::test]
+async fn structure_tools() {
+    let db = baseline::db::test_database().await;
     let app = app(db).await;
     let (_, token) = app
         .agent(

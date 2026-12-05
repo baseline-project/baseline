@@ -1,6 +1,6 @@
 //! The importer against a mock Drupal: an axum server answering realistic JSON:API documents
 //! for two node types, two paragraph types, a vocabulary with a hierarchy, a menu, media and
-//! files, users, aliases and redirects. Each `#[sqlx::test]` gets its own database.
+//! files, users, aliases and redirects. Each test gets its own (`db::test_database`) database.
 
 use super::*;
 use crate::auth::crypto::SecretBox;
@@ -765,8 +765,9 @@ fn counts(run: &RunView) -> std::collections::BTreeMap<String, run::Counter> {
     serde_json::from_value(run.counts.clone()).unwrap()
 }
 
-#[sqlx::test]
-async fn plan_then_import_then_import_again(db: PgPool) {
+#[tokio::test]
+async fn plan_then_import_then_import_again() {
+    let db = crate::db::test_database().await;
     let (m, a) = setup(&db, 0, true).await;
     drain(&db).await;
 
@@ -1176,8 +1177,9 @@ async fn plan_then_import_then_import_again(db: PgPool) {
     );
 }
 
-#[sqlx::test]
-async fn anonymous_plan_works_fields_out_from_content(db: PgPool) {
+#[tokio::test]
+async fn anonymous_plan_works_fields_out_from_content() {
+    let db = crate::db::test_database().await;
     let (_m, a) = setup(&db, 0, false).await;
     drain(&db).await;
     let st = status(&db, &a).await.unwrap();
@@ -1214,8 +1216,9 @@ async fn anonymous_plan_works_fields_out_from_content(db: PgPool) {
     assert_eq!(src, ("none".into(), None));
 }
 
-#[sqlx::test]
-async fn credentials_are_stored_encrypted(db: PgPool) {
+#[tokio::test]
+async fn credentials_are_stored_encrypted() {
+    let db = crate::db::test_database().await;
     let (m, _a) = setup(&db, 0, true).await;
     let (kind, user, enc, hint): (String, String, Vec<u8>, String) =
         sqlx::query_as("SELECT auth_kind, username, secret_enc, secret_hint FROM import_source")
@@ -1285,8 +1288,9 @@ async fn credentials_are_stored_encrypted(db: PgPool) {
     );
 }
 
-#[sqlx::test]
-async fn a_few_hundred_pages_import_quickly(db: PgPool) {
+#[tokio::test]
+async fn a_few_hundred_pages_import_quickly() {
+    let db = crate::db::test_database().await;
     let (m, a) = setup(&db, 300, true).await;
     drain(&db).await;
     let t = std::time::Instant::now();
@@ -1325,8 +1329,9 @@ async fn a_few_hundred_pages_import_quickly(db: PgPool) {
     assert_eq!(counts(&run)["nodes:article"].unchanged, 301);
 }
 
-#[sqlx::test]
-async fn screens_show_each_state(db: PgPool) {
+#[tokio::test]
+async fn screens_show_each_state() {
+    let db = crate::db::test_database().await;
     use tower::ServiceExt;
     seed::ensure_site(&db).await.unwrap();
     let admin_id = crate::auth::dev::ensure_loadtest_admin(&db).await.unwrap();

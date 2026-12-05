@@ -1,5 +1,5 @@
 //! Home, search, notifications, settings and reports through the real router, against a
-//! throwaway database per test (`#[sqlx::test]`), signed in as the load-test administrator.
+//! throwaway database per test (`baseline::db::test_database`), signed in as the load-test administrator.
 use axum::{
     Router,
     body::Body,
@@ -124,8 +124,9 @@ impl App {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn every_screen_renders(db: PgPool) {
+#[tokio::test]
+async fn every_screen_renders() {
+    let db = baseline::db::test_database().await;
     let a = app(db).await;
     for path in [
         "/admin",
@@ -156,8 +157,9 @@ async fn every_screen_renders(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn search_finds_by_prefix_typo_synonym_and_pin(db: PgPool) {
+#[tokio::test]
+async fn search_finds_by_prefix_typo_synonym_and_pin() {
+    let db = baseline::db::test_database().await;
     let a = app(db).await;
     let permit = a
         .page(
@@ -267,8 +269,9 @@ async fn search_finds_by_prefix_typo_synonym_and_pin(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn notifications_come_from_events(db: PgPool) {
+#[tokio::test]
+async fn notifications_come_from_events() {
+    let db = baseline::db::test_database().await;
     let a = app(db).await;
     // A second person who can review, and a submit by the administrator naming them.
     let reviewer = uuid::Uuid::now_v7();
@@ -358,8 +361,9 @@ async fn notifications_come_from_events(db: PgPool) {
     assert_eq!(r.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn live_timing_beacon_and_not_found(db: PgPool) {
+#[tokio::test]
+async fn live_timing_beacon_and_not_found() {
+    let db = baseline::db::test_database().await;
     let a = app(db).await;
     a.page(
         "Snow emergency routes",
@@ -455,8 +459,9 @@ async fn live_timing_beacon_and_not_found(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn link_checker_finds_and_clears_broken_links(db: PgPool) {
+#[tokio::test]
+async fn link_checker_finds_and_clears_broken_links() {
+    let db = baseline::db::test_database().await;
     let a = app(db).await;
     let id = a
         .page(
@@ -505,8 +510,9 @@ async fn link_checker_finds_and_clears_broken_links(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn settings_take_effect(db: PgPool) {
+#[tokio::test]
+async fn settings_take_effect() {
+    let db = baseline::db::test_database().await;
     let a = app(db).await;
     // T01: errors beside the fields, then a save.
     let bad = a
@@ -700,8 +706,9 @@ async fn settings_take_effect(db: PgPool) {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn reports_and_their_api(db: PgPool) {
+#[tokio::test]
+async fn reports_and_their_api() {
+    let db = baseline::db::test_database().await;
     let a = app(db).await;
     checks::activity::log(
         &a.db,
@@ -745,8 +752,9 @@ async fn reports_and_their_api(db: PgPool) {
     assert_eq!(csv.headers[header::CONTENT_TYPE], "text/csv; charset=utf-8");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn the_scheduler_enqueues_due_work_once(db: PgPool) {
+#[tokio::test]
+async fn the_scheduler_enqueues_due_work_once() {
+    let db = baseline::db::test_database().await;
     let first = checks::tick(&db).await.unwrap();
     assert!(first.contains(&baseline::search::SYNC_JOB), "{first:?}");
     assert!(

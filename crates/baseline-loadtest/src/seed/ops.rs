@@ -75,7 +75,7 @@ const STEPS: &[(&str, &str)] = &[
                   WHEN 3 THEN 'Search index rebuilt. 9,800 pages in 38 seconds.'
                   WHEN 4 THEN 'Link checker found ' || (1 + g % 9) || CASE WHEN g % 9 = 0 THEN ' broken link.' ELSE ' broken links.' END
                   WHEN 5 THEN 'PDF check read 412 files; 38 cannot be used by everyone.'
-                  WHEN 6 THEN 'axe-core scanned 300 pages; 12 have problems.'
+                  WHEN 6 THEN 'The accessibility checker scanned 300 pages; 12 have problems.'
                   WHEN 7 THEN 'Image \"harbor-' || g || '.tiff\" could not be resized: file is damaged.'
                   WHEN 8 THEN 'Permit Desk agent asked for approval on \"Item ' || g || '\".'
                   WHEN 9 THEN 'Someone cleared the cache: 1,284 pages.'
@@ -89,18 +89,22 @@ const STEPS: &[(&str, &str)] = &[
         "INSERT INTO notification (id, principal_id, kind, title, body, href, action, actor_id, source_key, created_at, read_at)
          SELECT md5(p.id::text || g)::uuid, p.id,
                 (ARRAY['review','agent','check','mention'])[1 + g % 4],
-                CASE g % 4 WHEN 0 THEN 'Someone asked you to review ' || i.title
+                CASE g % 4 WHEN 0 THEN who.name || ' asked you to review ' || i.title
                            WHEN 1 THEN 'Permit Desk agent wants to publish ' || i.title
                            WHEN 2 THEN 'Check failed: Link checker found ' || (1 + g % 5) || CASE WHEN g % 5 = 0 THEN ' broken link' ELSE ' broken links' END
-                           ELSE 'Someone mentioned you in ' || i.title END,
+                           ELSE who.name || ' mentioned you in ' || i.title END,
                 CASE g % 4 WHEN 2 THEN 'On ' || i.title || '.' ELSE 'Page.' END,
                 '/admin/content/' || i.id || '/edit',
                 (ARRAY['Review','See changes','See links','Open page'])[1 + g % 4],
-                NULL, 'seed:' || g, now() - (g * interval '97 minutes'),
+                CASE WHEN g % 4 IN (0, 3) THEN who.id END, 'seed:' || g, now() - (g * interval '97 minutes'),
                 CASE WHEN g > 6 THEN now() - (g * interval '90 minutes') END
            FROM person p
            CROSS JOIN generate_series(1, 120) g
            JOIN LATERAL (SELECT id, title FROM content_item ORDER BY id OFFSET (g * 37) % 5000 LIMIT 1) i ON true
+           -- A colleague who asked or mentioned, named as the live notifications name them.
+           JOIN LATERAL (SELECT q.id, q.name FROM person q
+                          WHERE q.status = 'active' AND q.id <> p.id AND q.name <> ''
+                          ORDER BY md5(q.id::text || g) LIMIT 1) who ON true
           WHERE p.status = 'active'",
     ),
     (

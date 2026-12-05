@@ -4,6 +4,7 @@
 {% block title %}Activity log{% endblock %}
 {% block main %}
 {% call ui::header("Activity log", "chart-column") %}
+<p class="zone-note">{{ crate::admin::content::fmt::zone_line() }}</p>
 <form class="ra-filters hide-m-any" method="get" action="/admin/reports/activity-log">
   <div class="inp-wrap ra-q">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="ra-q">Search messages</label><input class="inp" id="ra-q" name="q" type="search" value="{{ q }}" placeholder="Search messages"></div>
   <div class="ra-sels">

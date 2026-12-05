@@ -233,7 +233,7 @@ async fn update(
             if !POLICIES.iter().any(|(p, ..)| *p == v.default_policy) {
                 return Err(ApiError::bad_request(
                     "invalid_value",
-                    "default_policy is suggest, draft or act_alone.",
+                    "default_policy is read_only, suggest, draft or act_alone.",
                 ));
             }
             store::put(db, &v, me.id).await?;

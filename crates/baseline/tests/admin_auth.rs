@@ -1,6 +1,6 @@
 //! The sign-in, install, account and SSO screens as a browser without script
 //! uses them: HTML form posts through the real router, against a throwaway
-//! database per test (`#[sqlx::test]`). The browser version (WebAuthn, the
+//! database per test (`baseline::db::test_database`). The browser version (WebAuthn, the
 //! mock provider, axe) is `tests/browser/auth_e2e.mjs`.
 use axum::{
     Router,
@@ -158,8 +158,9 @@ fn now() -> u64 {
 
 /// G05 → G06 → G07 → G04 (password) → G02 (app) → recovery codes → signed in,
 /// then the installer is locked; then sign out and back in with password + TOTP.
-#[sqlx::test(migrations = "./migrations")]
-async fn install_then_password_and_totp_without_script(db: PgPool) {
+#[tokio::test]
+async fn install_then_password_and_totp_without_script() {
+    let db = baseline::db::test_database().await;
     let mut b = Browser::new(db.clone());
     let p = b.get("/install").await;
     assert_eq!(p.status, StatusCode::OK);
@@ -348,8 +349,9 @@ async fn install_then_password_and_totp_without_script(db: PgPool) {
 }
 
 /// `next` only ever leads to a path on this site, and cross-site form posts are refused.
-#[sqlx::test(migrations = "./migrations")]
-async fn next_and_origin_are_checked(db: PgPool) {
+#[tokio::test]
+async fn next_and_origin_are_checked() {
+    let db = baseline::db::test_database().await;
     let mut b = Browser::new(db);
     let p = b
         .post(
@@ -381,8 +383,9 @@ async fn next_and_origin_are_checked(db: PgPool) {
 }
 
 /// T12 and P12 with an administrator, and the 403 page for someone without settings access.
-#[sqlx::test(migrations = "./migrations")]
-async fn single_sign_on_screens(db: PgPool) {
+#[tokio::test]
+async fn single_sign_on_screens() {
+    let db = baseline::db::test_database().await;
     let mut b = Browser::new(db.clone());
     let id = dev::ensure_loadtest_admin(&db).await.unwrap();
     let cookie = dev::mint_session_cookie(&db, &AuthConfig::new(ORIGIN).unwrap(), id)
@@ -554,8 +557,9 @@ async fn single_sign_on_screens(db: PgPool) {
 }
 
 /// Reset access: always "sent", and the link sets a password and goes to the second step.
-#[sqlx::test(migrations = "./migrations")]
-async fn reset_access_by_form(db: PgPool) {
+#[tokio::test]
+async fn reset_access_by_form() {
+    let db = baseline::db::test_database().await;
     let mut b = Browser::new(db.clone());
     let p = b
         .post(

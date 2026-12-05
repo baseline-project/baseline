@@ -199,7 +199,7 @@ pub async fn fresh(db: &PgPool) -> sqlx::Result<Vec<Check>> {
         } else if c.links_ran.is_some() {
             "Every link worked at the last check.".into()
         } else {
-            "No broken links found yet. Links are checked nightly at 2:00.".into()
+            "No broken links found yet. Links are checked nightly at 2:00 am.".into()
         },
         "See broken links",
         "/admin/reports/broken-links",
@@ -357,7 +357,7 @@ pub async fn fresh(db: &PgPool) -> sqlx::Result<Vec<Check>> {
             "Jobs",
             "Accessibility scan",
             format!(
-                "axe-core in headless Chrome. {} scanned.",
+                "The accessibility checker, in a browser. {} scanned.",
                 fmt::count(c.axe_scanned, "page", "pages")
             ),
         ),
