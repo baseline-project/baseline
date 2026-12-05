@@ -1,0 +1,154 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{% if dialog == "replace" %}Replace {{ filename }}{% else if dialog == "delete" %}Delete {{ filename }}{% else %}{{ title }}{% endif %}{% endblock %}
+{% block inert %}{% if !dialog.is_empty() %} inert{% endif %}{% endblock %}
+{% block main %}
+<p class="md-back"><a href="/admin/media">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Media</a></p>
+{% call ui::header_open(title, icon) %}
+  {%- if can_edit %}{% call ui::btn("Save changes", form = "m03", extra = "md-save") %}{% endif %}
+{% call ui::header_close() %}
+{%- if !notice.is_empty() %}
+<div class="md-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>
+{%- endif %}
+{%- if !form_error.is_empty() %}
+<div class="md-notice">{% call ui::alert(form_error, kind = "failed", live = true) %}</div>
+{%- endif %}
+<form id="m03" method="post" action="/admin/media/{{ id }}">
+<div class="md-cols">
+  <div class="md-main">
+    <div class="md-stage">
+      {%- if is_image %}
+      <div class="md-frame" data-focal>{{ preview|safe }}<span class="md-ring" style="left: {{ focal_x }}%; top: {{ focal_y }}%" aria-hidden="true"></span></div>
+      {%- else if kind == "video" %}
+      <video class="md-media" controls preload="metadata" src="{{ file_url }}"><a href="{{ file_url }}">Download {{ filename }}</a></video>
+      {%- else if kind == "audio" %}
+      <audio class="md-media" controls preload="metadata" src="{{ file_url }}"><a href="{{ file_url }}">Download {{ filename }}</a></audio>
+      {%- else %}
+      <span class="md-doc">{{ baseline_ui::icon(icon, 48) }}</span>
+      {%- endif %}
+    </div>
+    {%- if is_image %}
+    <p class="help md-focal-words" id="m03-focal-help">Focal point: {{ focal_x }}% across, {{ focal_y }}% down. Click the picture or enter the numbers to move it. Crops keep this spot in view.</p>
+    {%- if can_edit %}
+    <fieldset class="md-focal" aria-describedby="m03-focal-help{% if !focal_error.is_empty() %} m03-focal-error{% endif %}">
+      <legend class="sr-only">Focal point</legend>
+      <div class="fld"><label class="lbl" for="m03-fx"><span class="lbl-text">Across (%)</span></label><input class="inp" id="m03-fx" name="focal_x" type="number" min="0" max="100" step="1" value="{{ focal_x }}"></div>
+      <div class="fld"><label class="lbl" for="m03-fy"><span class="lbl-text">Down (%)</span></label><input class="inp" id="m03-fy" name="focal_y" type="number" min="0" max="100" step="1" value="{{ focal_y }}"></div>
+      {%- if !focal_error.is_empty() %}<p class="fld-error" id="m03-focal-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ focal_error }}</p>{% endif %}
+    </fieldset>
+    {%- endif %}
+    {%- if !derive_note.is_empty() %}<p class="help">{{ derive_note }}</p>{% endif %}
+    {%- else %}
+    <p><a href="{{ file_url }}">Open {{ filename }}</a></p>
+    {%- endif %}
+  </div>
+  <div class="md-rail">
+    {% call ui::panel_open("Details") %}
+    <dl class="md-dl">
+      {%- for (k, v) in details %}
+      <div><dt>{{ k }}</dt><dd>{{ v }}</dd></div>
+      {%- endfor %}
+    </dl>
+    {% call ui::panel_close() %}
+    {%- if is_image %}
+    <section class="panel">
+      <h2 class="panel-title"><label for="m03-alt">Alt text</label></h2>
+      <input class="inp" id="m03-alt" name="alt_text" type="text" value="{{ alt }}" aria-describedby="m03-alt-help{% if !alt_error.is_empty() %} m03-alt-error{% endif %}"{% if !alt_error.is_empty() %} aria-invalid="true"{% endif %}{% if !can_edit %} disabled{% endif %}>
+      <p class="help" id="m03-alt-help">What the image shows, for people who cannot see it.</p>
+      {%- if !alt_error.is_empty() %}<p class="fld-error" id="m03-alt-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ alt_error }}</p>{% endif %}
+      {% call ui::check("m03-deco", "Decorative: it adds nothing to the text", "decorative", checked = decorative, disabled = !can_edit) %}
+    </section>
+    {%- endif %}
+    <section class="panel">
+      <h2 class="panel-title"><label for="m03-caption">Caption</label></h2>
+      <textarea class="area" id="m03-caption" name="caption" rows="2"{% if !can_edit %} disabled{% endif %}>{{ caption }}</textarea>
+    </section>
+    <section class="panel">
+      <h2 class="panel-title"><label for="m03-credit">Credit</label></h2>
+      <input class="inp" id="m03-credit" name="credit" type="text" value="{{ credit }}"{% if !can_edit %} disabled{% endif %}>
+    </section>
+    {%- if !crops.is_empty() %}
+    {% call ui::panel_open("Crops") %}
+    <ul class="md-crops">
+      {%- for c in crops %}
+      <li><span class="md-crop-box"><span class="md-crop" style="width: {{ c.box_w }}px; height: {{ c.box_h }}px">{% if c.thumb.is_empty() %}{{ baseline_ui::icon("image", 14) }}{% else %}<img src="{{ c.thumb }}" alt="" width="{{ c.box_w }}" height="{{ c.box_h }}" loading="lazy">{% endif %}</span></span><span><strong>{{ c.label }}</strong><span class="md-meta">{{ c.shape }}</span></span></li>
+      {%- endfor %}
+    </ul>
+    {% call ui::panel_close() %}
+    {%- endif %}
+    {% call ui::panel_open("Used on") %}
+    {%- if used.is_empty() %}
+    <p class="help md-unused">Not used anywhere yet.</p>
+    {%- else %}
+    <ul class="md-used">
+      {%- for u in used %}<li><a href="{{ u.href }}">{{ u.title }}</a></li>{% endfor %}
+    </ul>
+    {%- if !used_more.is_empty() %}<p class="help">{{ used_more }}</p>{% endif %}
+    {%- endif %}
+    {% call ui::panel_close() %}
+    <div class="md-acts">
+      {%- if can_edit %}{% call ui::btn("Replace file", icon = "replace", href = replace_href, variant = "outline") %}{% endif %}
+      {%- if can_delete %}{% call ui::btn("Delete", icon = "trash-2", href = delete_href, variant = "outline", danger = true) %}{% endif %}
+    </div>
+  </div>
+</div>
+</form>
+{%- if can_edit && is_image %}<script src="{{ baseline_ui::assets::url("media.js") }}" defer></script>{% endif %}
+{% endblock %}
+{% block after %}
+{%- if dialog == "replace" %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/media/{{ id }}/replace" enctype="multipart/form-data">
+<div class="dialog md-dialog" role="dialog" aria-modal="true" aria-labelledby="m04-title">
+  <div class="dialog-head"><h2 id="m04-title">Replace {{ filename }}</h2></div>
+  <div class="dialog-body">
+    {%- if !d_error.is_empty() %}{% call ui::alert(d_error, kind = "failed", live = true) %}{% endif %}
+    <div class="md-swap">
+      <div>
+        <p class="md-swap-h">Current file</p>
+        <span class="md-thumb md-thumb-l">{% if thumb.is_empty() %}{{ baseline_ui::icon(icon, 24) }}{% else %}<img src="{{ thumb }}" alt="" width="320" height="240">{% endif %}</span>
+        <p class="md-swap-name">{{ filename }}</p>
+        <p class="md-meta">{% if !dims.is_empty() %}{{ dims }}<br>{% endif %}{{ size }}</p>
+      </div>
+      <div>
+        <p class="md-swap-h"><label for="m04-file">New file</label></p>
+        <span class="md-thumb md-thumb-l" id="m04-preview">{{ baseline_ui::icon(icon, 24) }}</span>
+        <input class="md-file-inp" id="m04-file" name="file" type="file" accept="{{ accept }}" required>
+      </div>
+    </div>
+    <p class="box md-pages">{{ baseline_ui::icon_stroke("files", 20, "2.2") }}<strong>{{ usage_words }}</strong></p>
+    {%- if is_image %}
+    {% call ui::check("m04-keep", "Keep the current alt text", "keep_alt", checked = d_keep_alt, help = current_alt) %}
+    <div class="fld md-new-alt">
+      <label class="lbl" for="m04-alt"><span class="lbl-text">Alt text for the new file</span></label>
+      <input class="inp" id="m04-alt" name="alt_text" type="text" value="{{ d_alt }}">
+    </div>
+    {%- endif %}
+  </div>
+  <div class="dialog-foot">
+    <a class="btn btn-outline" href="/admin/media/{{ id }}"><span class="btn-label">Cancel</span></a>
+    {% call ui::btn("Replace file") %}
+  </div>
+</div>
+</form>
+{% call ui::overlay_close() %}
+<script src="{{ baseline_ui::assets::url("media.js") }}" defer></script>
+{%- else if dialog == "delete" %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/media/{{ id }}/delete">
+{% call ui::dialog_open("x04", delete_title) %}
+  {%- if used.is_empty() %}
+  <p>Nothing uses it. You cannot undo this.</p>
+  {%- else %}
+  <p>{{ used_words }} use it:</p>
+  <ul>{% for u in used %}<li>{{ u.title }}</li>{% endfor %}</ul>
+  <p>Those pages will lose it. You cannot undo this.</p>
+  {%- endif %}
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="/admin/media/{{ id }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn("Delete", danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

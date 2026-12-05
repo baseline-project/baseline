@@ -106,7 +106,10 @@ pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) ->
         page: p.page.max(1),
         per_page: 18,
     };
-    let (shell, page) = tokio::join!(shell(&s, &me, Vec::new()), media::list(&s.db, &me.actor, &lq));
+    let (shell, page) = tokio::join!(
+        shell(&s, &me, Vec::new()),
+        media::list(&s.db, &me.actor, &lq)
+    );
     let page = page?;
     let c = &page.counts;
 
@@ -135,14 +138,26 @@ pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) ->
             usage == Some(u) && kind.is_none(),
         ));
     }
-    let use_options: Vec<Choice> = [None, Some(Usage::Used), Some(Usage::Unused), Some(Usage::NoAlt)]
-        .into_iter()
-        .map(|u| Choice::new(u.map_or("", Usage::as_str), use_label(u), "", u == usage))
-        .collect();
-    let mut kind_choices = vec![Choice::new("", "All media", &thousands(c.all), kind.is_none())];
-    kind_choices.extend(Kind::ALL.into_iter().map(|k| {
-        Choice::new(k.as_str(), k.plural(), &thousands(c.of(k)), kind == Some(k))
-    }));
+    let use_options: Vec<Choice> = [
+        None,
+        Some(Usage::Used),
+        Some(Usage::Unused),
+        Some(Usage::NoAlt),
+    ]
+    .into_iter()
+    .map(|u| Choice::new(u.map_or("", Usage::as_str), use_label(u), "", u == usage))
+    .collect();
+    let mut kind_choices = vec![Choice::new(
+        "",
+        "All media",
+        &thousands(c.all),
+        kind.is_none(),
+    )];
+    kind_choices.extend(
+        Kind::ALL
+            .into_iter()
+            .map(|k| Choice::new(k.as_str(), k.plural(), &thousands(c.of(k)), kind == Some(k))),
+    );
     let use_choices: Vec<Choice> = [
         (None, String::new()),
         (Some(Usage::Used), thousands(c.all - c.unused)),
@@ -161,7 +176,12 @@ pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) ->
     let summary = if page.total == 0 {
         "No files".to_string()
     } else {
-        format!("{}–{} of {}", thousands(from), thousands(to), thousands(page.total))
+        format!(
+            "{}–{} of {}",
+            thousands(from),
+            thousands(to),
+            thousands(page.total)
+        )
     };
     let lo = cur.saturating_sub(2).max(1);
     let hi = (cur + 2).min(last);

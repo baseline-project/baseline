@@ -20,12 +20,12 @@ use crate::AppState;
 use crate::content::Problem;
 use crate::content::error::FieldError;
 use crate::manifest::{Auth, Body, Kind as RouteKind, Method, Route, Routes};
+use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
-use axum::Json;
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,7 +34,7 @@ use uuid::Uuid;
 type ApiResult<T = Response> = Result<T, Problem>;
 
 /// `baseline-loadtest id media 0`: `harbor-ferry-dock.jpg`, used on three pages.
-pub const SAMPLE: (&str, &str) = ("id", "c3a8e6f8-1d9b-8d5d-9a3e-3d4e1f0a7b21");
+pub const SAMPLE: (&str, &str) = ("id", "364d5d8d-600b-8c0b-b65c-b0f8e42a26c5");
 
 const JSON_BODY: &str = "application/json";
 
@@ -130,10 +130,7 @@ pub fn view(m: &Media) -> Value {
         o.insert("url".into(), json!(m.url()));
         o.insert("title".into(), json!(m.title()));
         o.insert("missing_alt".into(), json!(m.missing_alt()));
-        o.insert(
-            "thumb_url".into(),
-            json!(html::thumb(m).map(|d| d.url())),
-        );
+        o.insert("thumb_url".into(), json!(html::thumb(m).map(|d| d.url())));
         let ready: Vec<Value> = m
             .ready()
             .iter()
@@ -194,11 +191,7 @@ fn list_query(p: &ListParams) -> Result<ListQuery, Problem> {
     })
 }
 
-async fn list(
-    State(s): State<AppState>,
-    actor: Actor,
-    Query(p): Query<ListParams>,
-) -> ApiResult {
+async fn list(State(s): State<AppState>, actor: Actor, Query(p): Query<ListParams>) -> ApiResult {
     let page = svc::list(&s.db, &actor, &list_query(&p)?).await?;
     let items: Vec<Value> = page.items.iter().map(view).collect();
     Ok(Json(json!({
@@ -231,7 +224,8 @@ fn parse_json<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, Problem> {
     } else {
         body
     };
-    serde_json::from_slice(b).map_err(|e| Problem::bad_request(format!("The body is not valid JSON for this call: {e}")))
+    serde_json::from_slice(b)
+        .map_err(|e| Problem::bad_request(format!("The body is not valid JSON for this call: {e}")))
 }
 
 async fn update(
@@ -402,9 +396,17 @@ async fn one_file(s: &AppState, req: Request) -> Result<OneFile, Problem> {
             .map_err(|e| Problem::bad_request(e.body_text()))?;
         let form = read_multipart(mp).await?;
         let get = |k: &str| form.get(k).to_string();
-        let (alt_text, decorative, caption, credit) =
-            (get("alt_text"), form.flag("decorative"), get("caption"), get("credit"));
-        let keep_alt = Some(form.flag("keep_alt"));
+        let (alt_text, decorative, caption, credit) = (
+            get("alt_text"),
+            form.flag("decorative"),
+            get("caption"),
+            get("credit"),
+        );
+        let keep_alt = form
+            .fields
+            .iter()
+            .any(|(k, _)| k == "keep_alt")
+            .then(|| form.flag("keep_alt"));
         let Some(f) = form.files.into_iter().find(|f| f.field == "file") else {
             return Err(Problem::validation(vec![FieldError::new(
                 "file",

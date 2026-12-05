@@ -174,13 +174,15 @@ pub async fn claim(
     .bind(&cfg.name)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(id, kind, payload, attempt, max_attempts)| Claimed {
-        id,
-        kind,
-        payload,
-        attempt,
-        max_attempts,
-    }))
+    Ok(
+        row.map(|(id, kind, payload, attempt, max_attempts)| Claimed {
+            id,
+            kind,
+            payload,
+            attempt,
+            max_attempts,
+        }),
+    )
 }
 
 /// Seconds before retry `attempt` (1-based): 2, 4, 8 … up to an hour.
@@ -321,7 +323,10 @@ mod tests {
         let b = enqueue(&db, Job::new(&kind, serde_json::json!({})).dedupe(&key))
             .await
             .unwrap();
-        assert!(b.is_none(), "a waiting job with the same key is not queued twice");
+        assert!(
+            b.is_none(),
+            "a waiting job with the same key is not queued twice"
+        );
 
         static RUNS: AtomicUsize = AtomicUsize::new(0);
         let h = Handlers::new().on(&kind, |_db, payload| {

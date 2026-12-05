@@ -211,9 +211,15 @@ mod tests {
             d("thumb", "webp", 320, "stale"),
         ]));
         let html = picture(&m, &Pic::new("(min-width: 64rem) 50vw, 100vw").eager());
-        assert!(html.starts_with("<picture><source type=\"image/avif\" srcset=\""), "{html}");
+        assert!(
+            html.starts_with("<picture><source type=\"image/avif\" srcset=\""),
+            "{html}"
+        );
         assert!(html.contains(" 320w, "));
-        assert!(!html.contains("image/webp"), "stale derivatives are ignored: {html}");
+        assert!(
+            !html.contains("image/webp"),
+            "stale derivatives are ignored: {html}"
+        );
         assert!(html.contains("width=\"960\" height=\"640\""));
         assert!(html.contains("fetchpriority=\"high\""));
         let mut deco = m.clone();

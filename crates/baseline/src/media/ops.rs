@@ -132,7 +132,12 @@ pub const OPS: &[Op] = &[
         method: Method::Delete,
         path: "/api/v1/media/{id}",
         permission: Some(super::MEDIA_DELETE),
-        input: || obj(json!({"id": id(), "confirm": boolean("Delete even if pages use it")}), &["id"]),
+        input: || {
+            obj(
+                json!({"id": id(), "confirm": boolean("Delete even if pages use it")}),
+                &["id"],
+            )
+        },
         ..Op::write(Effect::Delete, "delete")
     },
     Op {

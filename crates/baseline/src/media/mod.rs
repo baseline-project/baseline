@@ -97,7 +97,7 @@ impl Kind {
             Kind::Image => "image",
             Kind::Document => "file-text",
             Kind::Video => "video",
-            Kind::Audio => "file-audio",
+            Kind::Audio => "file",
         }
     }
 }
@@ -185,7 +185,11 @@ pub fn title_from_filename(name: &str) -> String {
     if let Some(f) = out.get(..1) {
         out = f.to_uppercase() + &out[1..];
     }
-    if out.is_empty() { name.to_string() } else { out }
+    if out.is_empty() {
+        name.to_string()
+    } else {
+        out
+    }
 }
 
 /// `2457600` → `2.4 MB`.
@@ -228,7 +232,10 @@ pub mod keys {
         let Some((hash, ext)) = file.split_once('.') else {
             return false;
         };
-        let hexy = |s: &str| s.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase());
+        let hexy = |s: &str| {
+            s.bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        };
         matches!(top, "o" | "d")
             && fan.len() == 2
             && hexy(fan)
@@ -335,7 +342,10 @@ mod unit {
         let sha = "ab".repeat(32);
         let k = keys::original(&sha, "jpg");
         assert!(keys::valid(&k), "{k}");
-        assert!(keys::valid(&keys::derivative("cd0123456789abcdef0123", "avif")));
+        assert!(keys::valid(&keys::derivative(
+            "cd0123456789abcdef0123",
+            "avif"
+        )));
         for bad in [
             "o/ab/../../etc.jpg",
             "x/ab/abababababababababab.jpg",

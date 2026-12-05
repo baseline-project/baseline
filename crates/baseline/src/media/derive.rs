@@ -208,7 +208,10 @@ pub struct Spec {
 impl Spec {
     fn describe(&self) -> String {
         let r = self.src;
-        format!("{},{},{},{}>{}x{}", r.x, r.y, r.w, r.h, self.out_w, self.out_h)
+        format!(
+            "{},{},{},{}>{}x{}",
+            r.x, r.y, r.w, r.h, self.out_w, self.out_h
+        )
     }
 }
 
@@ -240,7 +243,10 @@ pub fn plan(m: &Media, w: u32, h: u32, sizes: &[Size], crops: &[CropStyle]) -> V
         let (ow, oh) = if rect.w >= rw {
             (rw, rh)
         } else {
-            (rect.w, ((f64::from(rect.w) * f64::from(rh) / f64::from(rw)).round() as u32).max(1))
+            (
+                rect.w,
+                ((f64::from(rect.w) * f64::from(rh) / f64::from(rw)).round() as u32).max(1),
+            )
         };
         out.push(Spec {
             names: vec![c.name.clone()],
@@ -328,7 +334,12 @@ pub struct Made {
 }
 
 /// Every derivative of `bytes` (CPU-bound: call from a blocking thread).
-pub fn make_all(m: &Media, bytes: &[u8], sizes: &[Size], crops: &[CropStyle]) -> anyhow::Result<Vec<Made>> {
+pub fn make_all(
+    m: &Media,
+    bytes: &[u8],
+    sizes: &[Size],
+    crops: &[CropStyle],
+) -> anyhow::Result<Vec<Made>> {
     let img = decode(bytes).context("decode the original")?;
     let (w, h) = (img.width(), img.height());
     let fallback = match m.ext.as_str() {
@@ -455,10 +466,26 @@ mod tests {
     fn focal_crops_stay_inside_and_follow_the_point() {
         // 2400×1600, 3:1 banner: full width, 800 tall, centred on y = 0.38 → 608 - 400.
         let r = focal_crop(2400, 1600, 0.62, 0.38, 3, 1);
-        assert_eq!(r, Rect { x: 0, y: 208, w: 2400, h: 800 });
+        assert_eq!(
+            r,
+            Rect {
+                x: 0,
+                y: 208,
+                w: 2400,
+                h: 800
+            }
+        );
         // Square: 1600 wide, centred on x = 0.62 → 1488 - 800 = 688.
         let r = focal_crop(2400, 1600, 0.62, 0.38, 1, 1);
-        assert_eq!(r, Rect { x: 688, y: 0, w: 1600, h: 1600 });
+        assert_eq!(
+            r,
+            Rect {
+                x: 688,
+                y: 0,
+                w: 1600,
+                h: 1600
+            }
+        );
         // A point at the edge pins the crop to that edge.
         let r = focal_crop(2400, 1600, 1.0, 0.0, 1, 1);
         assert_eq!(r.x + r.w, 2400);
@@ -470,7 +497,15 @@ mod tests {
     fn explicit_crops_take_the_style_shape() {
         let v = json!({"x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0});
         let r = explicit_crop(&v, 2000, 1000, 1, 1).unwrap();
-        assert_eq!(r, Rect { x: 0, y: 0, w: 1000, h: 1000 });
+        assert_eq!(
+            r,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 1000,
+                h: 1000
+            }
+        );
         assert!(explicit_crop(&json!({"x": 0.2}), 10, 10, 1, 1).is_none());
     }
 }

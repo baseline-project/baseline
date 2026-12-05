@@ -91,15 +91,23 @@ async fn file(Path(key): Path<String>, headers: HeaderMap) -> Response {
     let mut h = HeaderMap::new();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     // Nothing served from here may run script, even if a browser is talked into rendering it.
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'"),
+        HeaderValue::from_static(
+            "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
+        ),
     );
     if attachment {
-        h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment"),
+        );
     }
     if let Some(r) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         let len = bytes.len();

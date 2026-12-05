@@ -1,0 +1,53 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/media/_tile.html" as m -%}
+{% block title %}{{ heading }}{% endblock %}
+{% block inert %} inert{% endblock %}
+{% block main %}{% endblock %}
+{% block after %}
+<div class="overlay md-pick-overlay">
+<div class="dialog md-picker" role="dialog" aria-modal="true" aria-labelledby="m06-title">
+  <div class="dialog-head md-pick-head"><h1 id="m06-title">{{ heading }}</h1><a class="iconbtn" href="{{ return_to }}" aria-label="Close">{{ baseline_ui::icon_stroke("x", 22, "2.2") }}</a></div>
+  <form class="md-pick-tools" method="get" action="/admin/media/picker" role="search">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <input type="hidden" name="field" value="{{ field }}">
+    {%- if !selected.is_empty() %}<input type="hidden" name="selected" value="{{ selected }}">{% endif %}
+    <div class="inp-wrap md-q">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="m06-q">Search media</label><input class="inp" id="m06-q" name="q" type="search" value="{{ q }}" placeholder="Search media"></div>
+    <div class="md-pick-row">
+      {% call ui::sel("m06-kind", "kind", kinds, label = "Kind of file") %}
+      {% call ui::btn("Search", variant = "outline") %}
+      {% call ui::btn("Upload", icon = "upload", href = upload_href, variant = "outline") %}
+    </div>
+  </form>
+  <div class="md-pick-body">
+    {%- if tiles.is_empty() %}
+    <p class="help">Nothing matches. Try other words, or upload a file.</p>
+    {%- else %}
+    <ul class="md-grid md-grid-pick" aria-label="Files to choose from">
+      {%- for t in tiles %}<li>{% call m::tile(t) %}</li>{% endfor %}
+    </ul>
+    {% call ui::pager(summary, pages, next_href = next_href, label = "Pages of files") %}
+    {%- endif %}
+  </div>
+  <form class="md-pick-foot" method="post" action="/admin/media/picker">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <input type="hidden" name="field" value="{{ field }}">
+    <input type="hidden" name="selected" value="{{ selected }}">
+    {%- if selected.is_empty() %}
+    <p class="help md-pick-none">{% if alt_error.is_empty() %}Choose a file above.{% else %}{{ alt_error }}{% endif %}</p>
+    {%- else %}
+    {%- if selected_image %}
+    <div class="fld md-pick-alt">
+      <label class="lbl" for="m06-alt"><span class="lbl-text">Alt text for {{ selected_name }}</span></label>
+      <input class="inp" id="m06-alt" name="alt_text" type="text" value="{{ alt }}"{% if !can_edit %} readonly{% endif %}{% if !alt_error.is_empty() %} aria-invalid="true" aria-describedby="m06-alt-error"{% endif %}>
+      {%- if !alt_error.is_empty() %}<p class="fld-error" id="m06-alt-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ alt_error }}</p>{% endif %}
+    </div>
+    {%- else %}
+    <p class="md-pick-name"><strong>{{ selected_name }}</strong></p>
+    {%- endif %}
+    {% call ui::btn(use_label, icon = "check", extra = "md-use-btn") %}
+    {%- endif %}
+  </form>
+</div>
+</div>
+{% endblock %}

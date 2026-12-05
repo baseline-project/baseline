@@ -112,9 +112,8 @@ pub fn routes(r: Routes) -> Routes {
     )
     .add(
         post("/admin/media/upload", MULTIPART),
-        axum::routing::post(upload::receive).layer(axum::extract::DefaultBodyLimit::max(
-            upload::request_limit(),
-        )),
+        axum::routing::post(upload::receive)
+            .layer(axum::extract::DefaultBodyLimit::max(upload::request_limit())),
     )
     .add(
         post("/admin/media/upload/finish", FORM),

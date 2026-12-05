@@ -103,7 +103,11 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage>
     actor.require(perm::MEDIA_VIEW)?;
     let mut conn = db.acquire().await?;
     let site = site(&mut conn).await?;
-    let per_page = if q.per_page == 0 { 18 } else { q.per_page.min(100) };
+    let per_page = if q.per_page == 0 {
+        18
+    } else {
+        q.per_page.min(100)
+    };
     let page = q.page.max(1);
     let counts: Counts = timing::db(
         sqlx::query_as(
@@ -151,14 +155,16 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage>
         (None, Some(Usage::Unused), true) => counts.unused,
         (None, Some(Usage::Used), true) => counts.all - counts.unused,
         (None, Some(Usage::NoAlt), true) => counts.no_alt,
-        _ => timing::db(
-            sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM media WHERE {wh}"))
-                .bind(site)
-                .bind(kind)
-                .bind(&like)
-                .fetch_one(&mut *conn),
-        )
-        .await?,
+        _ => {
+            timing::db(
+                sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM media WHERE {wh}"))
+                    .bind(site)
+                    .bind(kind)
+                    .bind(&like)
+                    .fetch_one(&mut *conn),
+            )
+            .await?
+        }
     };
     let sql = format!(
         "SELECT {COLUMNS} FROM media WHERE {wh} ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5"
@@ -296,13 +302,21 @@ pub fn alt_problems(alt: &str, filename: &str, caption: &str) -> Vec<FieldError>
             FieldError::new(
                 "alt_text",
                 "a11y",
-                format!("{} {}", i.message.trim(), i.fix.trim()).trim().to_string(),
+                format!("{} {}", i.message.trim(), i.fix.trim())
+                    .trim()
+                    .to_string(),
             )
         })
         .collect()
 }
 
-fn check_alt(kind: Kind, alt: &str, decorative: bool, filename: &str, caption: &str) -> Vec<FieldError> {
+fn check_alt(
+    kind: Kind,
+    alt: &str,
+    decorative: bool,
+    filename: &str,
+    caption: &str,
+) -> Vec<FieldError> {
     let mut errs = Vec::new();
     if alt.chars().count() > 1000 {
         errs.push(FieldError::new(
@@ -325,7 +339,11 @@ fn check_alt(kind: Kind, alt: &str, decorative: bool, filename: &str, caption: &
 }
 
 fn too_large(size: i64) -> Problem {
-    Problem::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", too_large_words(size))
+    Problem::new(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "too_large",
+        too_large_words(size),
+    )
 }
 
 /// "Too large: 48 MB, limit 25 MB"
@@ -380,10 +398,16 @@ pub fn clean_filename(raw: &str, ext: &str) -> String {
         || (ext == "jpg" && given == "jpeg")
         || (ext == "mov" && given == "qt")
         || (ext == "m4a" && given == "mp4");
-    if !same {
-        let stem = if stem.is_empty() { "file".to_string() } else { stem };
-        name = format!("{stem}.{ext}");
-    }
+    let stem = if stem.is_empty() {
+        "file".to_string()
+    } else {
+        stem
+    };
+    name = if same {
+        format!("{stem}.{given}")
+    } else {
+        format!("{stem}.{ext}")
+    };
     while name.len() > 255 {
         let cut = name.len() - 255;
         let (s, e) = name.rsplit_once('.').unwrap_or((&name, ""));
@@ -480,11 +504,16 @@ pub async fn upload(db: &PgPool, actor: &Actor, input: UploadInput) -> Result<Me
     let filename = clean_filename(&input.filename, c.sniffed.ext);
     let alt = input.alt_text.trim().to_string();
     if !alt.is_empty() || input.decorative {
-        let errs: Vec<FieldError> =
-            check_alt(c.sniffed.kind, &alt, input.decorative, &filename, &input.caption)
-                .into_iter()
-                .filter(|e| e.code != "required")
-                .collect();
+        let errs: Vec<FieldError> = check_alt(
+            c.sniffed.kind,
+            &alt,
+            input.decorative,
+            &filename,
+            &input.caption,
+        )
+        .into_iter()
+        .filter(|e| e.code != "required")
+        .collect();
         Problem::from_errors(errs)?;
     }
     let size = input.bytes.len() as i64;
@@ -521,8 +550,17 @@ pub async fn upload(db: &PgPool, actor: &Actor, input: UploadInput) -> Result<Me
     )
     .await?;
     if let Some(batch) = input.batch {
-        record_upload(&mut tx, batch, actor.id, &filename, size, c.sniffed.kind, Some(id), "")
-            .await?;
+        record_upload(
+            &mut tx,
+            batch,
+            actor.id,
+            &filename,
+            size,
+            c.sniffed.kind,
+            Some(id),
+            "",
+        )
+        .await?;
     }
     if m.is_image() && derive::can_derive(&m.ext) {
         timing::db(derive::queue(&mut *tx, id)).await?;
@@ -650,7 +688,11 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) ->
     if let Some(v) = &input.filename {
         let v = v.trim();
         if v.is_empty() {
-            errs.push(FieldError::new("filename", "required", "Give the file a name."));
+            errs.push(FieldError::new(
+                "filename",
+                "required",
+                "Give the file a name.",
+            ));
         } else {
             m.filename = clean_filename(v, &m.ext);
         }
@@ -695,12 +737,20 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) ->
         }
         m.crops = Value::Object(map);
     }
-    let alt_touched = input.alt_text.is_some() || input.decorative.is_some() || input.caption.is_some();
+    let alt_touched =
+        input.alt_text.is_some() || input.decorative.is_some() || input.caption.is_some();
     if alt_touched {
-        errs.extend(check_alt(m.kind(), &m.alt_text, m.decorative, &m.filename, &m.caption));
+        errs.extend(check_alt(
+            m.kind(),
+            &m.alt_text,
+            m.decorative,
+            &m.filename,
+            &m.caption,
+        ));
     }
     Problem::from_errors(errs)?;
-    let rederive = m.focal_x != before.focal_x || m.focal_y != before.focal_y || m.crops != before.crops;
+    let rederive =
+        m.focal_x != before.focal_x || m.focal_y != before.focal_y || m.crops != before.crops;
     let sql = format!(
         "UPDATE media SET alt_text = $2, decorative = $3, caption = $4, credit = $5, focal_x = $6,
                 focal_y = $7, crops = $8, filename = $9, updated_at = now()
@@ -856,7 +906,12 @@ pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid, confirm: bool) -> Resu
         )
         .detail("Send confirm: true to delete it anyway. Those pages will lose it."));
     }
-    timing::db(sqlx::query("DELETE FROM media WHERE id = $1").bind(id).execute(&mut *tx)).await?;
+    timing::db(
+        sqlx::query("DELETE FROM media WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx),
+    )
+    .await?;
     let shared: bool = timing::db(
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media WHERE sha256 = $1)")
             .bind(&m.sha256)

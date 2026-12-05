@@ -333,7 +333,9 @@ pub fn from_env() -> Box<dyn Store> {
             &var("BASELINE_MEDIA_S3_SECRET_KEY").unwrap_or_default(),
         ));
     }
-    let dir = var("BASELINE_MEDIA_DIR").map(PathBuf::from).unwrap_or_else(default_dir);
+    let dir = var("BASELINE_MEDIA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_dir);
     Box::new(LocalStore::new(dir))
 }
 
@@ -358,7 +360,10 @@ mod tests {
     fn sigv4_matches_the_aws_example() {
         let empty = hex(&Sha256::digest(b""));
         let headers = vec![
-            ("host".to_string(), "examplebucket.s3.amazonaws.com".to_string()),
+            (
+                "host".to_string(),
+                "examplebucket.s3.amazonaws.com".to_string(),
+            ),
             ("range".to_string(), "bytes=0-9".to_string()),
             ("x-amz-content-sha256".to_string(), empty.clone()),
             ("x-amz-date".to_string(), "20130524T000000Z".to_string()),
@@ -388,13 +393,16 @@ mod tests {
     async fn local_store_round_trip() {
         let dir = std::env::temp_dir().join(format!("bl-store-{}", uuid::Uuid::now_v7()));
         let s = LocalStore::new(&dir);
-        let key = "o/ab/abcdef.jpg";
+        let key = "o/ab/abcdef0123456789abcdef.jpg";
         assert!(!s.exists(key).await.unwrap());
         s.put(key, Bytes::from_static(b"hello"), "image/jpeg")
             .await
             .unwrap();
         assert!(s.exists(key).await.unwrap());
-        assert_eq!(s.get(key).await.unwrap().unwrap(), Bytes::from_static(b"hello"));
+        assert_eq!(
+            s.get(key).await.unwrap().unwrap(),
+            Bytes::from_static(b"hello")
+        );
         s.delete(key).await.unwrap();
         assert_eq!(s.get(key).await.unwrap(), None);
         assert!(s.put("../x", Bytes::new(), "").await.is_err());

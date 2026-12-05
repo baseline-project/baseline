@@ -109,7 +109,8 @@ pub fn sniff(b: &[u8]) -> Option<Sniffed> {
     if at(0, b"fLaC") {
         return by_ext("flac");
     }
-    if at(0, b"ID3") || (b.len() >= 2 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0 && b[1] & 0x06 != 0) {
+    if at(0, b"ID3") || (b.len() >= 2 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0 && b[1] & 0x06 != 0)
+    {
         return by_ext("mp3");
     }
     if at(0, b"PK\x03\x04") {
