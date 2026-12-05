@@ -802,20 +802,36 @@ pub async fn invite(
         .map(|p| p.name.as_str())
         .filter(|n| !n.is_empty())
         .unwrap_or("An administrator");
+    let note = input
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(|n| format!("{n}\n\n"))
+        .unwrap_or_default();
+    // "Dec 11, 2026" on the site's clock.
+    let expires_day = {
+        use crate::admin::content::fmt;
+        fmt::local(expires, &fmt::tz(&fmt::site_zone_name()))
+            .format("%b %-d, %Y")
+            .to_string()
+    };
+    let (subject, text) = super::templates::render(
+        &state.db,
+        "invitation",
+        &[
+            ("inviter", who),
+            ("site", site),
+            ("link", &link),
+            ("expires", &expires_day),
+            ("note", &note),
+        ],
+    )
+    .await;
     let mail = Email {
         to: email.clone(),
-        subject: format!("{who} invited you to {site}"),
-        text: format!(
-            "{}{who} invited you to {site}.\n\nAccept the invitation here:\n{link}\n\nThe link works once and expires on {}.\n",
-            input
-                .note
-                .as_deref()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(|n| format!("{n}\n\n"))
-                .unwrap_or_default(),
-            expires.format("%-d %B %Y")
-        ),
+        subject,
+        text,
     };
     if let Err(e) = state.auth.mailer.send(mail).await {
         tracing::error!(error = %e, "could not send invitation");
@@ -1079,14 +1095,18 @@ pub async fn request_reset(
     .execute(&state.db))
     .await?;
     let site = &state.auth.config.site_name;
+    let link = format!("{}/reset/{token}", state.auth.config.base());
+    let minutes = ttl.num_minutes().to_string();
+    let (subject, text) = super::templates::render(
+        &state.db,
+        "reset",
+        &[("site", site), ("link", &link), ("minutes", &minutes)],
+    )
+    .await;
     let mail = Email {
         to: email,
-        subject: format!("Reset your sign-in for {site}"),
-        text: format!(
-            "Someone asked to reset the password for this email on {site}.\n\nChoose a new password here:\n{}/reset/{token}\n\nThe link works once, for {} minutes. If it was not you, ignore this email.\n",
-            state.auth.config.base(),
-            ttl.num_minutes()
-        ),
+        subject,
+        text,
     };
     if let Err(e) = state.auth.mailer.send(mail).await {
         tracing::error!(error = %e, "could not send reset mail");

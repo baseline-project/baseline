@@ -49,19 +49,57 @@
         </select>
       </div>
     </div>
-    <p class="help" id="st-sched-help">{{ scheduled_note }}</p>
+    <div class="grid-2">
+      <div class="fld">
+        <label class="lbl" for="st-undate"><span class="lbl-text">Unpublish on</span></label>
+        <input class="inp" id="st-undate" name="unpublish_on" type="date" value="{{ unpublish_on }}" aria-describedby="st-sched-help{% if !unpublish_error.is_empty() %} st-undate-error{% endif %}"{% if !unpublish_error.is_empty() %} aria-invalid="true"{% endif %}>
+      </div>
+      <div class="fld">
+        <label class="lbl" for="st-untime"><span class="lbl-text">Time</span></label>
+        <select class="sel" id="st-untime" name="unpublish_time">
+          {%- for o in unpublish_times %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+        </select>
+      </div>
+    </div>
+    <p class="help" id="st-sched-help">{{ scheduled_note }} Unpublish on takes the page off the site then; leave it empty to keep it up.</p>
     {%- if !schedule_error.is_empty() %}<p class="fld-error" id="st-sched-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ schedule_error }}</p>{% endif %}
+    {%- if !unpublish_error.is_empty() %}<p class="fld-error" id="st-undate-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ unpublish_error }}</p>{% endif %}
   </section>
-  {%- if has_summary %}
   <section class="panel" aria-labelledby="st-search">
     <h2 class="panel-title" id="st-search">Search and sharing</h2>
+    <div class="fld">
+      <label class="lbl" for="st-search-title"><span class="lbl-text">Title for search</span><span class="help" id="st-search-title-help">{{ search_title_help }}</span></label>
+      <input class="inp" id="st-search-title" name="search_title" type="text" value="{{ search_title }}" aria-describedby="st-search-title-help{% if !search_title_error.is_empty() %} st-search-title-error{% endif %}"{% if !search_title_error.is_empty() %} aria-invalid="true"{% endif %}>
+      {%- if !search_title_error.is_empty() %}<p class="fld-error" id="st-search-title-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ search_title_error }}</p>{% endif %}
+    </div>
+    {%- if has_summary %}
     <div class="fld">
       <label class="lbl" for="st-summary"><span class="lbl-text">Description</span><span class="help" id="st-summary-help">{{ summary_help }}</span></label>
       <textarea class="area" id="st-summary" name="summary" rows="3" aria-describedby="st-summary-help{% if !summary_error.is_empty() %} st-summary-error{% endif %}"{% if !summary_error.is_empty() %} aria-invalid="true"{% endif %}>{{ summary }}</textarea>
       {%- if !summary_error.is_empty() %}<p class="fld-error" id="st-summary-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ summary_error }}</p>{% endif %}
     </div>
+    {%- endif %}
+    <div class="fld" id="st-share">
+      <p class="lbl"><span class="lbl-text">Sharing image</span><span class="help" id="st-share-help">Shown when the page is shared. 1200 by 630 works best.</span></p>
+      <input type="hidden" name="share_image" value="{{ share_image }}">
+      <div class="st-share">
+        {%- if share_thumb.is_empty() %}
+        <span class="st-share-img st-share-none" aria-hidden="true">{{ baseline_ui::icon_stroke("image", 36, "2") }}</span>
+        {%- else %}
+        <img class="st-share-img" src="{{ share_thumb }}" alt="" width="300" height="158">
+        {%- endif %}
+        <div class="st-share-side">
+          {%- if !share_name.is_empty() %}<p class="st-share-name">{{ share_name }}</p>{% endif %}
+          {%- if !share_note.is_empty() %}<p class="help">{{ share_note }}</p>{% endif %}
+          <div class="st-share-btns">
+            {% call ui::sbtn("Choose image", href = pick_href) %}
+            {%- if !share_image.is_empty() %}<a class="btn btn-s btn-outline" href="{{ action }}?pick=share_image&amp;media=none#st-share">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}<span class="btn-label">Remove<span class="sr-only"> the sharing image</span></span></a>{% endif %}
+          </div>
+        </div>
+      </div>
+      {%- if !share_error.is_empty() %}<p class="fld-error" id="st-share-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ share_error }}</p>{% endif %}
+    </div>
   </section>
-  {%- endif %}
   <div class="ed-actions">{% call ui::btn("Save settings") %}</div>
 </form>
 </div>

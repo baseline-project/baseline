@@ -1,0 +1,58 @@
+{#- Structure › Alert bar: one site-wide notice at the top of every public page. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Alert bar{% endblock %}
+{% block main %}
+{% include "admin/sitebuild/_style.html" %}
+{% call ui::header("Alert bar", "megaphone") %}
+<div class="ab">
+<p class="lead ab-lead">A short notice at the top of every page of the site, for closures, emergencies and deadlines.</p>
+{%- if !notice.is_empty() %}<div class="sb-saved">{% call ui::alert(notice, kind = "saved", live = true) %}</div>{% endif %}
+{% call ui::error_summary(errors) %}
+<p class="ab-state">{% call ui::status(state_kind, label = state_words.clone()) %}</p>
+<form class="ab-form" method="post" action="/admin/structure/alert-bar" novalidate>
+  {% call ui::panel_open("What it says") %}
+    {% call ui::fld_area("message", "Notice", value = message, help = "One or two sentences of plain text, up to 300 characters.", error = self.err("message"), rows = 3, fit = true) %}
+    <fieldset class="ab-sev">
+      <legend class="lbl-text">How it shows</legend>
+      {% call ui::check("sev-info", "Notice", "severity", value = "info", checked = !urgent, kind = "radio", help = "\u{201c}Notice:\u{201d} before the words.") %}
+      {% call ui::check("sev-urgent", "Urgent", "severity", value = "urgent", checked = urgent, kind = "radio", help = "\u{201c}Urgent:\u{201d} before the words, all in bold. For emergencies.") %}
+    </fieldset>
+    <div class="grid-2 ab-pair">
+      {% call ui::fld_inp("link_url", "Link address", value = link_url, help = "Optional. A page here, like /winter-parking, or a full https:// address.", error = self.err("link_url"), mono = true, autocomplete = "off") %}
+      {% call ui::fld_inp("link_text", "Link words", value = link_text, help = "Where the link goes, like Parking rules.", error = self.err("link_text"), autocomplete = "off") %}
+    </div>
+  {% call ui::panel_close() %}
+  {% call ui::panel_open("When it shows") %}
+    <p class="help" id="ab-zone">{{ zone_line }} Leave a day empty to start now or to keep it up until you take it down.</p>
+    <div class="grid-2 ab-pair">
+      <div class="fld">
+        <label class="lbl" for="starts_on"><span class="lbl-text">Starts on</span></label>
+        <input class="inp" id="starts_on" name="starts_on" type="date" value="{{ starts_on }}" aria-describedby="ab-zone{% if !self.err("starts_on").is_empty() %} starts_on-error{% endif %}"{% if !self.err("starts_on").is_empty() %} aria-invalid="true"{% endif %}>
+        {%- if !self.err("starts_on").is_empty() %}<p class="fld-error" id="starts_on-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("starts_on") }}</p>{% endif %}
+      </div>
+      <div class="fld">
+        <label class="lbl" for="starts_at"><span class="lbl-text">Time</span></label>
+        <select class="sel" id="starts_at" name="starts_at">{% for o in starts_times %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+      </div>
+    </div>
+    <div class="grid-2 ab-pair">
+      <div class="fld">
+        <label class="lbl" for="ends_on"><span class="lbl-text">Ends on</span></label>
+        <input class="inp" id="ends_on" name="ends_on" type="date" value="{{ ends_on }}" aria-describedby="ab-zone{% if !self.err("ends_on").is_empty() %} ends_on-error{% endif %}"{% if !self.err("ends_on").is_empty() %} aria-invalid="true"{% endif %}>
+        {%- if !self.err("ends_on").is_empty() %}<p class="fld-error" id="ends_on-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("ends_on") }}</p>{% endif %}
+      </div>
+      <div class="fld">
+        <label class="lbl" for="ends_at"><span class="lbl-text">Time</span></label>
+        <select class="sel" id="ends_at" name="ends_at">{% for o in ends_times %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+      </div>
+    </div>
+  {% call ui::panel_close() %}
+  <div class="ab-actions">
+    {% call ui::btn("Save alert bar", icon = "check") %}
+    {%- if is_set %}{% call ui::btn("Take it down", icon = "x", variant = "outline", danger = true, form = "ab-clear") %}{% endif %}
+  </div>
+</form>
+{%- if is_set %}<form id="ab-clear" method="post" action="/admin/structure/alert-bar/clear"></form>{% endif %}
+</div>
+{% endblock %}

@@ -3,9 +3,13 @@
 //! | Method and path | What |
 //! |---|---|
 //! | `GET /api/v1/import` | the source (no secret), the newest run and the newest finished plan |
-//! | `POST /api/v1/import/source` | `{url, username?, password?, token?}`: set the source and start a plan |
-//! | `POST /api/v1/import/plan` | make the plan again |
-//! | `POST /api/v1/import/run` | import (or import again: changed things are updated) |
+//! | `POST /api/v1/import/source` | `{url, username?, password?, token?, keep?}`: set the source and start a plan |
+//! | `POST /api/v1/import/plan` | `{password?, token?}`: make the plan again |
+//! | `POST /api/v1/import/run` | `{password?, token?}`: import (or import again: changed things are updated) |
+//!
+//! The sign-in is kept (encrypted) only with `keep: true`. Otherwise it is wiped when the plan
+//! it started ends, and `plan` and `run` need the `password` (or `token`) again: without it
+//! they answer 422 with an error on that field.
 //! | `POST /api/v1/import/cancel` | stop the running plan or import after its current page |
 //! | `GET /api/v1/import/runs/{id}/problems?page=` | what could not be brought across, 50 a page |
 
@@ -87,13 +91,33 @@ async fn source(
         .into_response())
 }
 
-async fn plan(State(s): State<AppState>, actor: Actor) -> ApiResult {
-    let run = super::start(&s.db, &actor, "plan").await?;
+/// The sign-in for a source whose sign-in was not kept.
+#[derive(Deserialize, Default)]
+struct SignIn {
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    token: String,
+}
+
+fn sign_in(body: &[u8]) -> String {
+    let s: SignIn = serde_json::from_slice(body).unwrap_or_default();
+    if s.token.trim().is_empty() {
+        s.password
+    } else {
+        s.token.trim().to_owned()
+    }
+}
+
+async fn plan(State(s): State<AppState>, actor: Actor, body: axum::body::Bytes) -> ApiResult {
+    let secrets = s.auth.secrets().ok();
+    let run = super::start_signed_in(&s.db, &actor, secrets, "plan", &sign_in(&body)).await?;
     Ok((StatusCode::ACCEPTED, Json(run)).into_response())
 }
 
-async fn run(State(s): State<AppState>, actor: Actor) -> ApiResult {
-    let run = super::start(&s.db, &actor, "import").await?;
+async fn run(State(s): State<AppState>, actor: Actor, body: axum::body::Bytes) -> ApiResult {
+    let secrets = s.auth.secrets().ok();
+    let run = super::start_signed_in(&s.db, &actor, secrets, "import", &sign_in(&body)).await?;
     Ok((StatusCode::ACCEPTED, Json(run)).into_response())
 }
 
@@ -135,7 +159,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "import.source",
         title: "Set the Drupal site to import from",
-        description: "Saves the Drupal site's address (its core JSON:API module must be on) and starts a read-only plan. Optionally a Drupal account (username and password) or an OAuth token, so field settings and email addresses can be read; they are stored encrypted.",
+        description: "Saves the Drupal site's address (its core JSON:API module must be on) and starts a read-only plan. Optionally a Drupal account (username and password) or an OAuth token, so field settings and email addresses can be read. They are kept (encrypted) for importing again only with keep: true; otherwise they are used for this plan and wiped, and import.plan and import.run ask for them again.",
         path: "/api/v1/import/source",
         permission: Some(SETTINGS_CHANGE),
         input: || {
@@ -145,6 +169,7 @@ pub const OPS: &[Op] = &[
                     "username": string("A Drupal account to read as (optional)"),
                     "password": string("Its password"),
                     "token": string("Or an OAuth access token"),
+                    "keep": {"type": "boolean", "description": "Keep this sign-in for importing again (stored encrypted). Default false: you sign in again each time."},
                 }),
                 &["url"],
             )
@@ -154,17 +179,35 @@ pub const OPS: &[Op] = &[
     Op {
         name: "import.plan",
         title: "Plan the Drupal import",
-        description: "Reads the Drupal site again and works out what would be made and what cannot be brought across. Writes nothing but the plan.",
+        description: "Reads the Drupal site again and works out what would be made and what cannot be brought across. Writes nothing but the plan. When the source signs in and its sign-in was not kept, send the password (or token) again.",
         path: "/api/v1/import/plan",
         permission: Some(SETTINGS_CHANGE),
+        input: || {
+            obj(
+                json!({
+                    "password": string("The Drupal password, when the sign-in was not kept"),
+                    "token": string("Or the access token, when it was not kept"),
+                }),
+                &[],
+            )
+        },
         ..Op::write(Effect::Admin, "change")
     },
     Op {
         name: "import.run",
         title: "Import from Drupal",
-        description: "Starts the import in the background: types, people, terms, media, pages, menus and redirects. Running it again updates what changed in Drupal and makes no copies.",
+        description: "Starts the import in the background: types, people, terms, media, pages, menus and redirects. Running it again updates what changed in Drupal and makes no copies. When the source signs in and its sign-in was not kept, send the password (or token) again.",
         path: "/api/v1/import/run",
         permission: Some(SETTINGS_CHANGE),
+        input: || {
+            obj(
+                json!({
+                    "password": string("The Drupal password, when the sign-in was not kept"),
+                    "token": string("Or the access token, when it was not kept"),
+                }),
+                &[],
+            )
+        },
         ..Op::write(Effect::Admin, "create")
     },
     Op {

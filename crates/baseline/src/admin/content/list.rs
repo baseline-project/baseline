@@ -39,6 +39,9 @@ struct Params {
     page: u32,
     confirm: String,
     ids: Vec<Uuid>,
+    /// Move: the address typed, and what was wrong with it.
+    parent: String,
+    parent_error: String,
     done: String,
     ok: u32,
     failed: u32,
@@ -64,6 +67,8 @@ impl Params {
                 "page" => p.page = v.parse().unwrap_or(1).clamp(1, 100_000),
                 "confirm" if OPS.contains(&v.as_str()) => p.confirm = v,
                 "ids" => p.ids.extend(Uuid::parse_str(&v).ok()),
+                "parent" => p.parent = v,
+                "parent_error" => p.parent_error = v,
                 "done" if OPS.contains(&v.as_str()) => p.done = v,
                 "ok" => p.ok = v.parse().unwrap_or(0),
                 "failed" => p.failed = v.parse().unwrap_or(0),
@@ -151,7 +156,7 @@ const UPDATED: &[(&str, &str, i64)] = &[
     ("week", "Last 7 days", 7),
     ("month", "Last 30 days", 30),
 ];
-const OPS: &[&str] = &["publish", "archive", "assign", "trash"];
+const OPS: &[&str] = &["publish", "archive", "assign", "move", "trash"];
 
 pub struct Row {
     pub id: String,
@@ -194,6 +199,10 @@ pub struct Confirm {
     pub ids: Vec<String>,
     pub back: String,
     pub cancel: String,
+    /// Move: ask for the address to put them under.
+    pub ask_parent: bool,
+    pub parent: String,
+    pub parent_error: String,
 }
 
 pub struct Notice {
@@ -586,6 +595,18 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
             format!("Publish {items}"),
             false,
         ),
+        "move" => (
+            format!("Move {items}?"),
+            format!(
+                "{these} {} under a new address:",
+                if n == 1 { "goes" } else { "go" }
+            ),
+            "Each keeps the last part of its address: /news/permit-fees under /services becomes \
+             /services/permit-fees. The old addresses send visitors on."
+                .to_string(),
+            format!("Move {items}"),
+            false,
+        ),
         "assign" => (
             format!("Send {items} for review?"),
             format!("{these} go to the review queue:"),
@@ -614,6 +635,9 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
         ids: p.ids.iter().map(Uuid::to_string).collect(),
         back: p.here(),
         cancel: href(&cancel),
+        ask_parent: p.confirm == "move",
+        parent: p.parent.clone(),
+        parent_error: p.parent_error.clone(),
     })
 }
 
@@ -626,6 +650,7 @@ fn notice(p: &Params) -> Option<Notice> {
         "trash" => format!("Moved {ok} to the trash."),
         "archive" => format!("Archived {ok}."),
         "publish" => format!("Published {ok}."),
+        "move" => format!("Moved {ok}."),
         _ => format!("Sent {ok} for review."),
     };
     if p.failed > 0 {
@@ -633,10 +658,16 @@ fn notice(p: &Params) -> Option<Notice> {
             "trash" => "moved to the trash",
             "archive" => "archived",
             "publish" => "published",
+            "move" => "moved",
             _ => "sent for review",
         };
+        let why = if p.done == "move" {
+            ": the new address is taken, or it is the home page"
+        } else {
+            " from where they are in the workflow"
+        };
         text.push_str(&format!(
-            " {} could not be {verb} from where they are in the workflow.",
+            " {} could not be {verb}{why}.",
             fmt::count(i64::from(p.failed), "item", "items")
         ));
     }
@@ -668,6 +699,48 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
         return Ok(see_other(&href(&back.here())));
     }
     let (mut ok, mut failed) = (0u32, 0u32);
+    if op == "move" {
+        let parent = f.str("parent").trim().to_string();
+        match crate::content::page::move_items(&s.db, &me.actor, &ids, &parent).await {
+            Ok(moved) => {
+                for m in moved {
+                    if m.error.is_empty() {
+                        ok += 1;
+                    } else {
+                        failed += 1;
+                    }
+                }
+            }
+            Err(e) if e.status == axum::http::StatusCode::UNPROCESSABLE_ENTITY => {
+                // A bad address: the dialog again, with the problem.
+                let mut q = back.here();
+                if !q.is_empty() {
+                    q.push('&');
+                }
+                q.push_str("confirm=move");
+                for id in &ids {
+                    q.push_str(&format!("&ids={id}"));
+                }
+                q.push_str(&format!(
+                    "&parent={}&parent_error={}",
+                    fmt::q(&parent),
+                    fmt::q(
+                        &e.errors
+                            .first()
+                            .map(|x| x.message.clone())
+                            .unwrap_or(e.title)
+                    )
+                ));
+                return Ok(see_other(&href(&q)));
+            }
+            Err(e) => return Err(e.into()),
+        }
+        let here = back.here();
+        let sep = if here.is_empty() { "" } else { "&" };
+        return Ok(see_other(&href(&format!(
+            "{here}{sep}done=move&ok={ok}&failed={failed}"
+        ))));
+    }
     for id in ids {
         let done = match op {
             "trash" => items::trash(&s.db, &me.actor, id)

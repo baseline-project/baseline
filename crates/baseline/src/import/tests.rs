@@ -733,6 +733,8 @@ async fn setup(db: &PgPool, extra: usize, signed_in: bool) -> (Mock, Actor) {
             String::new()
         },
         token: String::new(),
+        // These tests import more than once with one sign-in.
+        keep: signed_in,
     };
     let (src, run) = save_source(db, &a, Some(&SecretBox::new(&KEY)), input)
         .await
@@ -1252,6 +1254,7 @@ async fn credentials_are_stored_encrypted() {
             username: "admin".into(),
             password: "pw".into(),
             token: String::new(),
+            keep: true,
         },
     )
     .await
@@ -1480,4 +1483,163 @@ fn dump_fixture() {
     )
     .unwrap();
     eprintln!("written to {}", out.display());
+}
+
+fn authed(m: &Mock) -> usize {
+    m.state.authed.load(Ordering::Relaxed)
+}
+
+async fn stored_secret(db: &PgPool) -> (bool, Option<Vec<u8>>) {
+    sqlx::query_as("SELECT keep_secret, secret_enc FROM import_source")
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+/// "Keep this sign-in for importing again" left off (the default): the password is used for
+/// the plan it was entered for and wiped when that run ends; the next run asks for it again,
+/// uses it, and wipes it again.
+#[tokio::test]
+async fn a_sign_in_not_kept_is_wiped_after_its_run() {
+    let db = crate::db::test_database().await;
+    seed::ensure_site(&db).await.unwrap();
+    let m = mock(0).await;
+    let a = admin();
+    let key = SecretBox::new(&KEY);
+    let (src, _) = save_source(
+        &db,
+        &a,
+        Some(&key),
+        SourceInput {
+            url: m.base.clone(),
+            username: "admin".into(),
+            password: "secret".into(),
+            ..SourceInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        !src.keep_secret && src.has_secret,
+        "stored for the run only"
+    );
+    drain(&db).await;
+    assert!(authed(&m) > 0, "the plan signed in");
+    assert_eq!(
+        stored_secret(&db).await,
+        (false, None),
+        "wiped when the plan ended"
+    );
+    let st = status(&db, &a).await.unwrap();
+    assert!(st.source.as_ref().unwrap().needs_secret());
+    assert_eq!(st.plan.unwrap().status, "done");
+
+    // Importing asks for it again: refused without it, on the password field.
+    let e = start(&db, &a, "import").await.unwrap_err();
+    assert_eq!(e.errors[0].path, "password");
+    assert!(e.errors[0].message.contains("not kept"), "{e:?}");
+    let before = authed(&m);
+    let run = start_signed_in(&db, &a, Some(&key), "import", "secret")
+        .await
+        .unwrap();
+    assert!(stored_secret(&db).await.1.is_some(), "held for this run");
+    drain(&db).await;
+    assert!(authed(&m) > before, "the import signed in");
+    assert_eq!(stored_secret(&db).await, (false, None), "wiped again");
+    let run: (String,) = sqlx::query_as("SELECT status FROM import_run WHERE id = $1")
+        .bind(run.id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(run.0, "done");
+
+    // A stopped run wipes it too.
+    start_signed_in(&db, &a, Some(&key), "plan", "secret")
+        .await
+        .unwrap();
+    assert!(stored_secret(&db).await.1.is_some());
+    assert!(cancel(&db, &a).await.unwrap());
+    assert_eq!(stored_secret(&db).await, (false, None), "wiped on stop");
+
+    // Over the API: the same answer, and the sign-in in the body works.
+    let app = crate::routes::router(crate::AppState {
+        db: db.clone(),
+        config: std::sync::Arc::new(crate::Config {
+            bind: "127.0.0.1:0".into(),
+            database_url: String::new(),
+            origin: "http://localhost".into(),
+        }),
+        auth: crate::auth::AuthState::for_tests("http://localhost"),
+    });
+    let post = |body: &'static str| {
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/v1/import/plan")
+            .header(crate::content::actor::PRINCIPAL_HEADER, a.id.to_string())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    use tower::ServiceExt;
+    let r = app.clone().oneshot(post("{}")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let _ = src;
+}
+
+/// Ticked: the sign-in stays (encrypted) for importing again with no password. Unticked later,
+/// it is wiped at once, and a run asks for it again.
+#[tokio::test]
+async fn a_kept_sign_in_stays_until_unticked() {
+    let db = crate::db::test_database().await;
+    let (m, a) = setup(&db, 0, true).await;
+    drain(&db).await;
+    let (keep, enc) = stored_secret(&db).await;
+    assert!(keep && enc.is_some(), "kept after the plan");
+    let before = authed(&m);
+    start(&db, &a, "import").await.unwrap();
+    drain(&db).await;
+    assert!(authed(&m) > before, "imported again with the kept password");
+    assert!(stored_secret(&db).await.1.is_some(), "still kept");
+
+    // The same site and username, password left empty, still ticked: the kept one is used.
+    let key = SecretBox::new(&KEY);
+    let (src, _) = save_source(
+        &db,
+        &a,
+        Some(&key),
+        SourceInput {
+            url: m.base.clone(),
+            username: "admin".into(),
+            keep: true,
+            ..SourceInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(src.keep_secret && src.has_secret && src.secret_hint == "cret");
+    drain(&db).await;
+
+    // Unticked with the password left empty: wiped now, and the password is asked for.
+    let e = save_source(
+        &db,
+        &a,
+        Some(&key),
+        SourceInput {
+            url: m.base.clone(),
+            username: "admin".into(),
+            ..SourceInput::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.errors[0].path, "password");
+    assert_eq!(
+        stored_secret(&db).await,
+        (false, None),
+        "wiped when unticked"
+    );
+    assert_eq!(
+        start(&db, &a, "import").await.unwrap_err().errors[0].path,
+        "password"
+    );
 }

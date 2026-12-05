@@ -907,6 +907,8 @@ async fn canvas_html(
             description: &description,
             path: &l.item.path,
             body,
+            search_title: "",
+            share_image: None,
         },
         &mut deps,
     )

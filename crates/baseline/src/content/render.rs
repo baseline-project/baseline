@@ -155,6 +155,8 @@ struct LiveRow {
     sections: Value,
     site_name: String,
     origin: String,
+    search_title: String,
+    share_image: Option<Uuid>,
 }
 
 /// Renders the published revision of an item and stores it. Returns `None` (and stores
@@ -180,11 +182,22 @@ async fn render_item_inner(
     item_id: Uuid,
     store: bool,
 ) -> Result<Option<Rendered>> {
+    // Related-content listings on the page run against this item.
+    crate::theme::CURRENT_ITEM
+        .scope(item_id, render_item_body(conn, item_id, store))
+        .await
+}
+
+async fn render_item_body(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    store: bool,
+) -> Result<Option<Rendered>> {
     let row: Option<LiveRow> = timing::db(
         sqlx::query_as(
             "SELECT i.site_id, i.type AS type_name, i.path, r.id AS revision_id, r.title,
                     r.field_values, r.sections, s.name AS site_name,
-                    s.origin
+                    s.origin, i.search_title, i.share_image
                FROM content_item i
                JOIN content_revision r ON r.id = i.published_revision_id
                JOIN site s ON s.id = i.site_id
@@ -290,6 +303,8 @@ async fn render_item_inner(
             description: &description,
             path: &row.path,
             body: &body,
+            search_title: &row.search_title,
+            share_image: row.share_image,
         },
         &mut deps,
     )

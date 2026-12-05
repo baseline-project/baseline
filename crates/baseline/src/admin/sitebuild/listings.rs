@@ -171,6 +171,7 @@ fn draft_of(l: Listing) -> Draft {
                         date.to_string()
                     }
                     Rule::DateField { when, .. } => when.key().to_owned(),
+                    Rule::Related => String::new(),
                 },
             )
         })
@@ -213,7 +214,15 @@ fn parse(f: &Form, machine_name: &str, errors: &mut Vec<(String, String)>) -> Dr
     match f.get("then") {
         "add_rule" => {
             let k = f.get("new_rule");
-            if ["term", "author", "published_after", "published_before"].contains(&k) {
+            if [
+                "term",
+                "author",
+                "published_after",
+                "published_before",
+                "related",
+            ]
+            .contains(&k)
+            {
                 rules.push((k.to_owned(), String::new()));
             } else if k.starts_with("date_field:") {
                 rules.push((k.to_owned(), Relative::TodayOrLater.key().to_owned()));
@@ -247,6 +256,7 @@ fn parse(f: &Form, machine_name: &str, errors: &mut Vec<(String, String)>) -> Dr
                 .map(|author| Rule::Author { author }),
             "published_after" => date(v).map(|date| Rule::PublishedAfter { date }),
             "published_before" => date(v).map(|date| Rule::PublishedBefore { date }),
+            "related" => Some(Rule::Related),
             other => other.strip_prefix("date_field:").and_then(|field| {
                 Relative::parse(v).map(|when| Rule::DateField {
                     field: field.to_owned(),
@@ -354,6 +364,8 @@ struct BuilderPage {
     rows: Vec<Vec<String>>,
     cards: Vec<Card>,
     result_count: String,
+    /// For related content: which page the preview runs as on.
+    as_on: String,
     errors: Errors,
     saved: bool,
     delete_href: String,
@@ -502,6 +514,12 @@ async fn render(
                 }
                 "published_after" => ("Published".to_owned(), "on or after", "date", Vec::new()),
                 "published_before" => ("Published".to_owned(), "before", "date", Vec::new()),
+                "related" => (
+                    "Shares a term".to_owned(),
+                    "with the page it is on",
+                    "none",
+                    Vec::new(),
+                ),
                 other => {
                     let field = other.strip_prefix("date_field:").unwrap_or(other);
                     let o = Relative::ALL
@@ -527,6 +545,9 @@ async fn render(
                 groups,
                 note: if k.starts_with("date_field:") {
                     today_note.clone()
+                } else if k == "related" {
+                    "Related content: items with any of the page's terms, never the page itself."
+                        .to_owned()
                 } else {
                     String::new()
                 },
@@ -540,6 +561,14 @@ async fn render(
         Choice::new("term", "Term is…", "", true),
         Choice::new("author", "Author is…", "", false),
     ];
+    if !l.filters.rules.contains(&Rule::Related) {
+        new_rules.push(Choice::new(
+            "related",
+            "Shares a term with the page it is on (related content)",
+            "",
+            false,
+        ));
+    }
     for (name, label) in &dates {
         new_rules.push(Choice::new(
             &format!("date_field:{name}"),
@@ -602,9 +631,24 @@ async fn render(
         && !l.fields.is_empty()
         && l.fields.iter().all(|f| choices.iter().any(|(k, _)| k == f))
         && ty.is_none_or(|t| ctx.types.iter().any(|x| x.0 == t));
+    let mut as_on = String::new();
     if runnable {
         let shown = i64::from(l.per_page).min(25);
-        let res = svc::run(c, site, l, l.filters.status, shown, 0).await?;
+        // Related content runs as on an example page.
+        let example = if svc::is_related(l) {
+            svc::example_page(c, site).await?
+        } else {
+            None
+        };
+        let res = match &example {
+            Some((id, title)) => {
+                as_on = format!("As on \u{201c}{title}\u{201d}, the newest page with a term.");
+                crate::theme::CURRENT_ITEM
+                    .scope(*id, svc::run(c, site, l, l.filters.status, shown, 0))
+                    .await?
+            }
+            None => svc::run(c, site, l, l.filters.status, shown, 0).await?,
+        };
         columns = res.columns.iter().map(|(_, lb)| lb.clone()).collect();
         for r in &res.rows {
             let cells: Vec<String> = r.cells.iter().map(|c| c.text.clone()).collect();
@@ -679,6 +723,7 @@ async fn render(
             rows,
             cards,
             result_count,
+            as_on,
             errors,
             saved,
         }),

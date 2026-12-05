@@ -29,6 +29,8 @@
 //! 0540–0579 home, search, notifications, settings and reports (`checks` and friends).
 //! 0600–0619 forms (`forms`, `admin::forms`).
 //! 0620–0639 import from Drupal (`import`, `admin::import`).
+//! 0720–0749 the items owed before release: the alert bar (`theme::alert`), email templates
+//! (`auth::templates`), page settings and moves (`content::page`).
 
 pub mod admin;
 pub mod agents;
@@ -75,6 +77,7 @@ pub async fn app(config: Config) -> anyhow::Result<Router> {
         auth.config.secret_key,
     );
     let handlers = forms::work::handlers(handlers, auth.mailer.clone(), auth.config.base());
+    let handlers = content::page::handlers(theme::alert::handlers(handlers));
     jobs::spawn_worker(db.clone(), handlers, jobs::WorkerConfig::default());
     checks::spawn(db.clone());
     let state = AppState {

@@ -14,9 +14,11 @@ fn definition() -> Value {
              {\"kind\": \"author\", \"author\": uuid}, {\"kind\": \"published_after\", \"date\": \"YYYY-MM-DD\"}, \
              {\"kind\": \"published_before\", \"date\": \"YYYY-MM-DD\"}, \
              {\"kind\": \"date_field\", \"field\": \"<date field of the content type>\", \
-             \"when\": \"today_or_later\" | \"before_today\"}]}. Every rule must hold; a term rule \
-             includes the terms under it; a date_field rule needs content_type and compares the \
-             field's day with today on the site's clock (upcoming meetings: today_or_later)."
+             \"when\": \"today_or_later\" | \"before_today\"}, {\"kind\": \"related\"}]}. Every rule must \
+             hold; a term rule includes the terms under it; a date_field rule needs content_type and \
+             compares the field's day with today on the site's clock (upcoming meetings: \
+             today_or_later); a related rule keeps items sharing a term with the page the listing is \
+             on, never that page (related content: put the listing on a page or in the page frame)."
         ),
         "sort": string(
             "Order: newest, oldest, title, title_desc, updated, or f:<date field> (soonest first) \
@@ -63,10 +65,15 @@ pub const OPS: &[Op] = &[
     Op {
         name: "listings.preview",
         title: "Try a listing",
-        description: "Runs a listing definition without saving it and returns the first page of results.",
+        description: "Runs a listing definition without saving it and returns the first page of results. A related-content listing runs as on `item` (a content item id; the query string), else the newest page with a term; `as_on` says which.",
         path: "/api/v1/listing-preview",
         permission: Some(STRUCTURE),
-        input: || obj(definition(), &["label"]),
+        input: || {
+            let mut d = definition();
+            d["item"] = string("For related content: the page (content item id) to run it as on");
+            obj(d, &["label"])
+        },
+        query: &["item"],
         ..Op {
             method: Method::Post,
             ..Op::GET
@@ -108,10 +115,15 @@ pub const OPS: &[Op] = &[
     Op {
         name: "listings.read",
         title: "Read a listing",
-        description: "Runs a saved listing: a page of items (title, path, status and the chosen fields), with the total.",
+        description: "Runs a saved listing: a page of items (title, path, status and the chosen fields), with the total. A related-content listing runs as on `item` (a content item id), else the newest page with a term; `as_on` says which.",
         path: "/api/v1/listings/{name}/results",
         permission: Some(STRUCTURE),
-        input: || named(json!({"page": integer("Page number, from 1")}), &[]),
+        input: || {
+            named(
+                json!({"page": integer("Page number, from 1"), "item": string("For related content: the page (content item id) to run it as on")}),
+                &[],
+            )
+        },
         ..Op::GET
     },
 ];

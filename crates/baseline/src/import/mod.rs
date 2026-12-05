@@ -131,6 +131,18 @@ pub struct SourceView {
     pub username: String,
     pub secret_hint: String,
     pub created_at: DateTime<Utc>,
+    /// "Keep this sign-in for importing again" was ticked.
+    pub keep_secret: bool,
+    /// A password or token is stored now. When the source signs in and this is false, the
+    /// next plan or import asks for it again.
+    pub has_secret: bool,
+}
+
+impl SourceView {
+    /// Signs in to Drupal but has no password or token stored: ask for it before a run.
+    pub fn needs_secret(&self) -> bool {
+        self.auth_kind != "none" && !self.has_secret
+    }
 }
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
@@ -180,7 +192,8 @@ pub async fn status(db: &PgPool, actor: &Actor) -> Result<Status> {
     actor.require(PERMISSION)?;
     let source: Option<SourceView> = timing::db(
         sqlx::query_as(
-            "SELECT s.id, s.base_url, s.auth_kind, s.username, s.secret_hint, s.created_at
+            "SELECT s.id, s.base_url, s.auth_kind, s.username, s.secret_hint, s.created_at,
+                    s.keep_secret, s.secret_enc IS NOT NULL AS has_secret
                FROM import_source s
               WHERE s.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
               ORDER BY s.created_at DESC LIMIT 1",
@@ -525,6 +538,10 @@ pub struct SourceInput {
     /// … or an OAuth token.
     #[serde(default)]
     pub token: String,
+    /// "Keep this sign-in for importing again". Off: the password or token is used for the
+    /// plan this starts, then wiped; each later run asks for it again.
+    #[serde(default)]
+    pub keep: bool,
 }
 
 /// Saves the Drupal site to read from and starts a plan. The same address again updates the
@@ -540,6 +557,47 @@ pub async fn save_source(
     let base = source::normalise_base(&input.url)
         .map_err(|m| errors.push(FieldError::new("url", "url", m)))
         .unwrap_or_default();
+    // The same address and username again with the password left empty: the stored
+    // password, when it was kept and still is.
+    let kept: Option<(Vec<u8>, String)> = if !base.is_empty()
+        && !input.username.trim().is_empty()
+        && input.password.is_empty()
+        && input.token.trim().is_empty()
+    {
+        timing::db(
+            sqlx::query_as(
+                "SELECT secret_enc, secret_hint FROM import_source
+                  WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+                    AND base_url = $1 AND auth_kind = 'basic' AND username = $2
+                    AND keep_secret AND secret_enc IS NOT NULL
+                  ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(&base)
+            .bind(input.username.trim())
+            .fetch_optional(db),
+        )
+        .await?
+    } else {
+        None
+    };
+    if !input.keep && !base.is_empty() {
+        // Unticked: nothing stays stored for this site, whatever happens next.
+        timing::db(
+            sqlx::query(
+                "UPDATE import_source SET keep_secret = false,
+                        secret_enc = CASE WHEN EXISTS (SELECT 1 FROM import_run r
+                                                        WHERE r.source_id = import_source.id
+                                                          AND r.status IN ('queued', 'running'))
+                                          THEN secret_enc END
+                  WHERE base_url = $1
+                    AND site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)",
+            )
+            .bind(&base)
+            .execute(db),
+        )
+        .await?;
+    }
+    let kept = kept.filter(|_| input.keep);
     let (kind, secret) = match (
         input.username.trim(),
         input.password.as_str(),
@@ -547,6 +605,7 @@ pub async fn save_source(
     ) {
         (_, _, t) if !t.is_empty() => ("bearer", t.to_string()),
         (u, p, _) if !u.is_empty() && !p.is_empty() => ("basic", p.to_string()),
+        (u, _, _) if !u.is_empty() && kept.is_some() => ("basic", String::new()),
         (u, _, _) if !u.is_empty() => {
             errors.push(FieldError::new(
                 "password",
@@ -557,7 +616,12 @@ pub async fn save_source(
         }
         _ => ("none", String::new()),
     };
-    let enc = if kind == "none" {
+    let enc = if let Some((enc, _)) = kept
+        .as_ref()
+        .filter(|_| kind == "basic" && secret.is_empty())
+    {
+        Some(enc.clone())
+    } else if kind == "none" {
         None
     } else {
         match secrets {
@@ -580,6 +644,8 @@ pub async fn save_source(
     Problem::from_errors(errors)?;
     let hint: String = if kind == "none" {
         String::new()
+    } else if secret.is_empty() {
+        kept.as_ref().map(|k| k.1.clone()).unwrap_or_default()
     } else {
         let c: Vec<char> = secret.chars().collect();
         c[c.len().saturating_sub(4)..].iter().collect()
@@ -615,12 +681,13 @@ pub async fn save_source(
     };
     let src: SourceView = timing::db(
         sqlx::query_as(
-            "INSERT INTO import_source (id, site_id, base_url, auth_kind, username, secret_enc, secret_hint, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            "INSERT INTO import_source (id, site_id, base_url, auth_kind, username, secret_enc, secret_hint, created_by, keep_secret)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (id) DO UPDATE SET auth_kind = excluded.auth_kind, username = excluded.username,
                 secret_enc = excluded.secret_enc, secret_hint = excluded.secret_hint,
-                created_at = now(), updated_at = now()
-             RETURNING id, base_url, auth_kind, username, secret_hint, created_at",
+                keep_secret = excluded.keep_secret, created_at = now(), updated_at = now()
+             RETURNING id, base_url, auth_kind, username, secret_hint, created_at, keep_secret,
+                       secret_enc IS NOT NULL AS has_secret",
         )
         .bind(id)
         .bind(site)
@@ -630,6 +697,7 @@ pub async fn save_source(
         .bind(enc)
         .bind(&hint)
         .bind(actor.id)
+        .bind(input.keep && kind != "none")
         .fetch_one(&mut *tx),
     )
     .await?;
@@ -640,7 +708,7 @@ pub async fn save_source(
         "import_source",
         id,
         None,
-        Some(json!({"url": base, "auth": kind})),
+        Some(json!({"url": base, "auth": kind, "keep_sign_in": input.keep && kind != "none"})),
     )
     .await?;
     let run = new_run(&mut tx, actor, id, "plan").await?;
@@ -719,6 +787,19 @@ async fn new_run(
 
 /// Starts a plan or an import of the current source.
 pub async fn start(db: &PgPool, actor: &Actor, mode: &str) -> Result<RunView> {
+    start_signed_in(db, actor, None, mode, "").await
+}
+
+/// [`start`], with the password (or token) for a source whose sign-in was not kept. It is
+/// stored encrypted for this run and wiped when the run ends. Without it, such a source is
+/// refused with a `password` (or `token`) error that asks for it.
+pub async fn start_signed_in(
+    db: &PgPool,
+    actor: &Actor,
+    secrets: Option<&SecretBox>,
+    mode: &str,
+    secret: &str,
+) -> Result<RunView> {
     actor.require(PERMISSION)?;
     if mode != "plan" && mode != "import" {
         return Err(Problem::bad_request("mode is plan or import"));
@@ -737,6 +818,41 @@ pub async fn start(db: &PgPool, actor: &Actor, mode: &str) -> Result<RunView> {
         ));
     }
     let mut tx = db.begin().await?;
+    if src.needs_secret() {
+        let field = if src.auth_kind == "bearer" {
+            "token"
+        } else {
+            "password"
+        };
+        if secret.is_empty() {
+            return Err(Problem::validation(vec![FieldError::new(
+                field,
+                "required",
+                if field == "token" {
+                    "Enter the access token again: it was not kept."
+                } else {
+                    "Enter the Drupal password again: it was not kept."
+                },
+            )]));
+        }
+        let Some(b) = secrets else {
+            return Err(Problem::validation(vec![FieldError::new(
+                field,
+                "secret_key_missing",
+                "BASELINE_SECRET_KEY is not set, so Baseline cannot use a password even for one run. \
+                 Set it and restart, or import without signing in.",
+            )]));
+        };
+        timing::db(
+            sqlx::query(
+                "UPDATE import_source SET secret_enc = $2, updated_at = now() WHERE id = $1",
+            )
+            .bind(src.id)
+            .bind(b.encrypt(secret.as_bytes()))
+            .execute(&mut *tx),
+        )
+        .await?;
+    }
     let run = new_run(&mut tx, actor, src.id, mode).await?;
     tx.commit().await?;
     Ok(run)

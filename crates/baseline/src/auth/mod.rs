@@ -55,6 +55,7 @@ pub mod password;
 pub mod people;
 pub mod principal;
 pub mod session;
+pub mod templates;
 pub mod throttle;
 pub mod totp;
 

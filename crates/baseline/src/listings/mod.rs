@@ -2,7 +2,8 @@
 //!
 //! A listing picks items of one content type (or any), keeps those that pass every rule
 //! (a term and everything under it, an author, published after or before a date, a date field
-//! of the type against today), sorts them and shows some of their fields. The Listing section shows one on a public page.
+//! of the type against today, or "shares a term with this page": related content), sorts them
+//! and shows some of their fields. The Listing section shows one on a public page.
 //!
 //! **Speed.** Every query is one indexed scan: `content_item_live_by_type` (newest first),
 //! `content_item_live_by_type_title` (A to Z), `content_item_term_newest` for term rules. At
@@ -14,6 +15,13 @@
 //! invalidates exactly the pages showing it. A rule against today (a date field "is today or
 //! later") also depends on [`DAY_KEY`]: [`NEW_DAY_JOB`] rebuilds those pages at the site's
 //! midnight, since nothing else changes when yesterday's meeting drops off.
+//!
+//! **Related content.** [`Rule::Related`] keeps items that carry any of the live terms of the
+//! page the listing is drawn on ([`crate::theme::current_item`]), and never that page itself.
+//! Such a page also depends on `term:<uuid>` for each of its own terms; its own changes rebuild
+//! it anyway, and another item gaining or losing a term is a publish (`listing:<type>`). With
+//! no page (S12's preview, agents), it runs as on an example page: the given `item`, else the
+//! newest live page with a term ([`example_page`]).
 
 pub mod api;
 pub mod ops;
@@ -58,6 +66,8 @@ pub enum Rule {
     /// A date field of the listing's content type against today, on the site's clock
     /// ("Meeting date is today or later").
     DateField { field: String, when: Relative },
+    /// Shares a term with the page the listing is on (related content); never that page.
+    Related,
 }
 
 /// A date compared with today, on the site's clock.
@@ -104,6 +114,7 @@ impl Rule {
             Rule::PublishedAfter { .. } => "published_after",
             Rule::PublishedBefore { .. } => "published_before",
             Rule::DateField { .. } => "date_field",
+            Rule::Related => "related",
         }
     }
 }
@@ -488,6 +499,9 @@ pub fn describe(l: &Listing, ctx: &Context) -> String {
     if !terms.is_empty() {
         s.push_str(&format!(" about {}", terms.join(" and ")));
     }
+    if l.filters.rules.contains(&Rule::Related) {
+        s.push_str(" sharing a term with the page");
+    }
     for r in &l.filters.rules {
         if let Rule::DateField { field, when } = r {
             let label = ctx.field_label(l.content_type.as_deref(), &format!("f:{field}"));
@@ -823,9 +837,63 @@ async fn push_where(
                 });
                 q.push("to_char(now() AT TIME ZONE s.time_zone, 'YYYY-MM-DD'))");
             }
+            Rule::Related => {
+                let page = crate::theme::current_item();
+                let terms = match page {
+                    Some(p) => page_terms(conn, p).await?,
+                    None => Vec::new(),
+                };
+                match page {
+                    Some(p) if !terms.is_empty() => {
+                        q.push(" AND i.id <> ").push_bind(p);
+                        q.push(" AND EXISTS (SELECT 1 FROM content_item_term ct WHERE ct.item_id = i.id AND ct.term_id = ANY (")
+                            .push_bind(terms)
+                            .push("))");
+                    }
+                    // No page, or a page with no terms: nothing is related.
+                    _ => {
+                        q.push(" AND false");
+                    }
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// The live terms of a page, read from its published revision (`content_item_term_refs`), so
+/// a page drawn in the transaction that publishes it sees its new terms: `content_item_term`
+/// is brought up to date only at commit.
+pub async fn page_terms(conn: &mut PgConnection, item: Uuid) -> Result<Vec<Uuid>> {
+    Ok(timing::db(
+        sqlx::query_scalar(
+            "SELECT DISTINCT term_id FROM content_item_term_refs(ARRAY[$1]::uuid[])",
+        )
+        .bind(item)
+        .fetch_all(conn),
+    )
+    .await?)
+}
+
+/// For running a related-content listing with no page (S12's preview, agents): the newest live
+/// page that carries a term, with its title.
+pub async fn example_page(conn: &mut PgConnection, site: Uuid) -> Result<Option<(Uuid, String)>> {
+    Ok(timing::db(
+        sqlx::query_as(
+            "SELECT i.id, i.title FROM content_item i
+              WHERE i.site_id = $1 AND i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL
+                AND EXISTS (SELECT 1 FROM content_item_term ct WHERE ct.item_id = i.id)
+              ORDER BY i.published_at DESC NULLS LAST, i.id LIMIT 1",
+        )
+        .bind(site)
+        .fetch_optional(conn),
+    )
+    .await?)
+}
+
+/// Whether a listing shows related content (needs a page to run against).
+pub fn is_related(l: &Listing) -> bool {
+    l.filters.rules.contains(&Rule::Related)
 }
 
 /// The revision a listing reads fields from.
@@ -1297,6 +1365,16 @@ pub async fn public_html(
         return Ok(String::new());
     };
     keys(&l, deps);
+    if is_related(&l)
+        && let Some(page) = crate::theme::current_item()
+    {
+        deps.extend(
+            page_terms(conn, page)
+                .await?
+                .iter()
+                .map(|t| format!("term:{t}")),
+        );
+    }
     let per = limit.unwrap_or(l.per_page as i64).max(1);
     let page = i64::from(crate::theme::listing_page());
     let res = run(conn, site, &l, Status::Published, per, (page - 1) * per).await?;

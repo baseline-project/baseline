@@ -1083,3 +1083,590 @@ async fn lists_offer_drag_and_the_api_keeps_a_drop() {
     );
     assert!(frame.contains("data-sort-pos"));
 }
+
+/// S12 related content: a rule that keeps items sharing a term with the page the listing is on,
+/// never that page; the API and the builder run it as on a page; pages are rebuilt when a
+/// related item is published.
+#[tokio::test]
+async fn listings_show_related_content() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let (permits, building) = topics(&a).await;
+    let other = a
+        .ok(
+            "POST",
+            "/api/v1/vocabularies/topics/terms",
+            Some(json!({"name": "Parks"})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        Some(json!({"label": "Related", "content_type": "page",
+                    "filters": {"rules": [{"kind": "related"}]},
+                    "sort": "title", "fields": ["title"]})),
+    )
+    .await;
+    let section =
+        json!([{"type": "listing", "values": {"heading": "Related", "listing": "related"}}]);
+    let fees = a
+        .publish(
+            "page",
+            "Permit fees",
+            "/permit-fees",
+            json!({"topics": [permits]}),
+            section.clone(),
+        )
+        .await;
+    a.publish(
+        "page",
+        "Apply for a permit",
+        "/apply",
+        json!({"topics": [permits, building]}),
+        json!([]),
+    )
+    .await;
+    a.publish(
+        "page",
+        "Building inspections",
+        "/inspections",
+        json!({"topics": [building]}),
+        json!([]),
+    )
+    .await;
+    a.publish(
+        "page",
+        "Park hours",
+        "/parks",
+        json!({"topics": [other]}),
+        section.clone(),
+    )
+    .await;
+    a.publish("page", "No topics", "/none", json!({}), section.clone())
+        .await;
+
+    let p = a.page("/permit-fees").await;
+    assert_eq!(p.status, StatusCode::OK);
+    let related = p
+        .body
+        .split("aria-labelledby")
+        .nth(1)
+        .unwrap_or("")
+        .to_owned();
+    assert!(related.contains("Apply for a permit"), "{}", p.body);
+    assert!(
+        !related.contains(">Permit fees<"),
+        "never the page itself: {}",
+        p.body
+    );
+    assert!(!related.contains("Park hours") && !related.contains("Building inspections"));
+    let p = a.page("/none").await;
+    assert!(
+        p.body.contains("Nothing here yet."),
+        "no terms, nothing related"
+    );
+    let p = a.page("/parks").await;
+    assert!(p.body.contains("Nothing here yet."), "{}", p.body);
+
+    // A new page sharing the term rebuilds the pages that list related content of its type.
+    assert!(a.stored("/permit-fees").await);
+    a.publish(
+        "page",
+        "Permit appeals",
+        "/appeals",
+        json!({"topics": [permits]}),
+        json!([]),
+    )
+    .await;
+    assert!(!a.stored("/permit-fees").await, "invalidated");
+    assert!(a.page("/permit-fees").await.body.contains("Permit appeals"));
+
+    // The API runs it as on a given page, or the newest page with a term.
+    let titles = |r: &Value| -> Vec<String> {
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let r = a
+        .ok(
+            "GET",
+            &format!("/api/v1/listings/related/results?item={fees}"),
+            None,
+        )
+        .await;
+    assert_eq!(titles(&r), ["Apply for a permit", "Permit appeals"]);
+    assert_eq!(r["as_on"]["title"], "Permit fees");
+    let r = a
+        .ok(
+            "POST",
+            "/api/v1/listing-preview",
+            Some(json!({"label": "R", "filters": {"rules": [{"kind": "related"}]}, "fields": ["title"], "sort": "title"})),
+        )
+        .await;
+    assert_eq!(
+        r["as_on"]["title"], "Permit appeals",
+        "the newest with a term"
+    );
+    assert_eq!(titles(&r), ["Apply for a permit", "Permit fees"]);
+    let l = a.ok("GET", "/api/v1/listings", None).await;
+    assert!(
+        l["items"][0]["shows"]
+            .as_str()
+            .unwrap()
+            .contains("sharing a term with the page"),
+        "{l}"
+    );
+
+    // The builder offers it, shows it without a value, and previews as on an example.
+    let r = a
+        .get("/admin/structure/listings/related?draft=1&label=Related&type=page&status=published&sort=title&per_page=10&field=title&field_pos=1&rule_kind=term&rule_value=&then=add_rule&new_rule=related")
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(
+        r.body
+            .contains("<b>Shares a term</b> with the page it is on")
+    );
+    assert!(r.body.contains("As on \u{201c}Permit appeals\u{201d}"));
+    assert!(!r.body.contains("value=\"related\">Shares"), "offered once");
+    let r = a
+        .post(
+            "/admin/structure/listings/related",
+            "label=Related&type=page&status=published&rule_kind=related&rule_value=&sort=title&per_page=10&field=title&field_pos=1",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let l = a.ok("GET", "/api/v1/listings/related", None).await;
+    assert_eq!(l["filters"]["rules"], json!([{"kind": "related"}]));
+}
+
+/// The alert bar: set over the API (and the screen), drawn at the top of every public page as
+/// plain HTML, every stored page dropped when it changes, starts or ends; taken down again.
+#[tokio::test]
+async fn the_alert_bar_shows_on_every_page_on_time() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    a.publish("page", "Parking", "/parking", json!({}), json!([]))
+        .await;
+    a.publish("page", "Parks", "/parks", json!({}), json!([]))
+        .await;
+    assert!(!a.page("/parking").await.body.contains("site-alert"));
+    assert!(a.stored("/parking").await && a.stored("/parks").await);
+
+    // Refused: no words, a link with no words, an end in the past.
+    for (body, path) in [
+        (json!({"message": " "}), "message"),
+        (
+            json!({"message": "m", "link_url": "/winter-parking"}),
+            "link_text",
+        ),
+        (
+            json!({"message": "m", "ends_at": "2020-01-01T00:00:00Z"}),
+            "ends_at",
+        ),
+    ] {
+        let r = a.api("PUT", "/api/v1/alert", Some(body)).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+        assert!(
+            r.body.contains(&format!("\"path\":\"{path}\"")),
+            "{}",
+            r.body
+        );
+    }
+
+    let r = a
+        .ok(
+            "PUT",
+            "/api/v1/alert",
+            Some(json!({"message": "Snow emergency: no parking on Front Street.",
+                        "link_url": "/parking", "link_text": "Parking rules", "severity": "urgent"})),
+        )
+        .await;
+    assert_eq!(r["showing"], true);
+    assert!(
+        !a.stored("/parking").await && !a.stored("/parks").await,
+        "every page dropped"
+    );
+    let p = a.page("/parks").await.body;
+    assert!(
+        p.contains("<section class=\"site-alert site-alert-urgent\" aria-label=\"Urgent notice\">"),
+        "{p}"
+    );
+    assert!(p.contains(
+        "<strong>Urgent: Snow emergency: no parking on Front Street.</strong> <a href=\"/parking\">Parking rules</a>"
+    ));
+    assert!(!p.contains("role=\"alert\""), "a static page");
+    let at = |s: &str| p.find(s).unwrap();
+    assert!(at("site-alert") < at("<header"), "first on the page");
+    assert!(crate::theme::browser_sized_targets(&p), "still no CSS");
+
+    // Starts tomorrow: pages lose it now, and a job is queued for the start and the end.
+    let start = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+    let end = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
+    let r = a
+        .ok(
+            "PUT",
+            "/api/v1/alert",
+            Some(json!({"message": "Offices close at noon.", "starts_at": start, "ends_at": end})),
+        )
+        .await;
+    assert_eq!(r["showing"], false);
+    assert!(!a.page("/parks").await.body.contains("site-alert"));
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM job WHERE kind = 'alert.edge'")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(queued, 2, "one for the start, one for the end");
+    // The start comes: the job drops the stored pages and they are drawn with it.
+    sqlx::query("UPDATE site_alert SET starts_at = now() - interval '1 minute'")
+        .execute(&a.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE job SET run_at = now() WHERE kind = 'alert.edge'")
+        .execute(&a.db)
+        .await
+        .unwrap();
+    assert!(a.stored("/parks").await);
+    let h = crate::theme::alert::handlers(crate::jobs::Handlers::new());
+    assert_eq!(crate::jobs::drain(&a.db, &h).await.unwrap(), 2);
+    assert!(!a.stored("/parks").await);
+    let p = a.page("/parks").await.body;
+    assert!(
+        p.contains(
+            "aria-label=\"Notice\">\n  <p><strong>Notice:</strong> Offices close at noon.</p>"
+        ),
+        "{p}"
+    );
+
+    // The screen shows it and needs content.publish.
+    let r = a.get("/admin/structure/alert-bar").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(
+        r.body.contains("Offices close at noon.") && r.body.contains("Showing on every page until")
+    );
+    let r = a
+        .post(
+            "/admin/structure/alert-bar",
+            "message=&severity=info&link_url=&link_text=&starts_on=&starts_at=08:00&ends_on=nope&ends_at=17:00",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("The alert bar was not saved. Fix these:"));
+    assert!(r.body.contains("href=\"#ends_on\""), "{}", r.body);
+    let r = a
+        .post(
+            "/admin/structure/alert-bar",
+            "message=Library+closed+today.&severity=info&link_url=&link_text=&starts_on=&starts_at=08:00&ends_on=&ends_at=17:00",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(
+        a.page("/parks")
+            .await
+            .body
+            .contains("Library closed today.")
+    );
+    let r = a.post("/admin/structure/alert-bar/clear", "").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(!a.page("/parks").await.body.contains("site-alert"));
+    assert_eq!(
+        a.ok("GET", "/api/v1/alert", None).await["alert"],
+        Value::Null
+    );
+}
+
+/// C10 over the API: "Unpublish on" takes the page down through the job queue; the title for
+/// search and the sharing image reach the page's head; the site's default image fills in.
+#[tokio::test]
+async fn page_settings_unpublish_on_and_share() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let id = a
+        .publish("page", "Winter parking", "/winter", json!({}), json!([]))
+        .await;
+    let soon = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+    let r = a
+        .ok(
+            "PATCH",
+            &format!("/api/v1/content/{id}/settings"),
+            Some(
+                json!({"unpublish_at": soon, "search_title": "Winter parking rules | Port Alder"}),
+            ),
+        )
+        .await;
+    assert!(r["unpublish_at"].is_string());
+    let p = a.page("/winter").await.body;
+    assert!(
+        p.contains("<title>Winter parking rules | Port Alder</title>"),
+        "{p}"
+    );
+    assert!(p.contains("<meta property=\"og:title\" content=\"Winter parking\">"));
+    assert!(!p.contains("og:image"), "no image anywhere yet");
+    // Too long a title; a past time; something that is not an image.
+    for (body, path) in [
+        (json!({"search_title": "x".repeat(61)}), "search_title"),
+        (
+            json!({"unpublish_at": "2020-01-01T00:00:00Z"}),
+            "unpublish_at",
+        ),
+        (json!({"share_image": Uuid::now_v7()}), "share_image"),
+    ] {
+        let r = a
+            .api(
+                "PATCH",
+                &format!("/api/v1/content/{id}/settings"),
+                Some(body),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+        assert!(
+            r.body.contains(&format!("\"path\":\"{path}\"")),
+            "{}",
+            r.body
+        );
+    }
+    // The time comes: the job unpublishes it.
+    let job: i64 = sqlx::query_scalar("SELECT count(*) FROM job WHERE kind = 'content.unpublish'")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(job, 1);
+    sqlx::query(
+        "UPDATE content_item SET unpublish_at = now() - interval '1 second' WHERE path = '/winter'",
+    )
+    .execute(&a.db)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE job SET run_at = now() WHERE kind = 'content.unpublish'")
+        .execute(&a.db)
+        .await
+        .unwrap();
+    let h = crate::content::page::handlers(crate::jobs::Handlers::new());
+    assert_eq!(crate::jobs::drain(&a.db, &h).await.unwrap(), 1);
+    assert_eq!(a.page("/winter").await.status, StatusCode::NOT_FOUND);
+    let v = a.ok("GET", &format!("/api/v1/content/{id}"), None).await;
+    assert_eq!(v["status"], "draft");
+    assert_eq!(v["unpublish_at"], Value::Null);
+
+    // Unpublishing by hand clears a pending date; a job for an old time does nothing.
+    let id2 = a
+        .publish("page", "Fees", "/fees", json!({}), json!([]))
+        .await;
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/content/{id2}/settings"),
+        Some(json!({"unpublish_at": soon})),
+    )
+    .await;
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{id2}/transitions"),
+        Some(json!({"action": "unpublish"})),
+    )
+    .await;
+    let v = a.ok("GET", &format!("/api/v1/content/{id2}"), None).await;
+    assert_eq!(v["unpublish_at"], Value::Null);
+    assert!(
+        !crate::content::page::unpublish_due(&a.db, Uuid::parse_str(&id2).unwrap())
+            .await
+            .unwrap()
+    );
+
+    // Sharing images: the page's own, else the site's default (T01).
+    let img: Uuid = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, width, height, alt_text, uploaded_by)
+         VALUES ($1, (SELECT id FROM site LIMIT 1), 'image', 'harbour.jpg', 'image/jpeg', 'jpg', 10, $2, 1200, 630, 'The harbour', $3)",
+    )
+    .bind(img)
+    .bind("ab".repeat(32))
+    .bind(a.editor)
+    .execute(&a.db)
+    .await
+    .unwrap();
+    let other = a
+        .publish("page", "Harbour", "/harbour", json!({}), json!([]))
+        .await;
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/content/{other}/settings"),
+        Some(json!({"share_image": img})),
+    )
+    .await;
+    let p = a.page("/harbour").await.body;
+    assert!(
+        p.contains("<meta property=\"og:image\" content=\"http"),
+        "{p}"
+    );
+    assert!(p.contains("<meta property=\"og:image:alt\" content=\"The harbour\">"));
+    assert!(p.contains("summary_large_image"));
+    a.publish("page", "Plain", "/plain", json!({}), json!([]))
+        .await;
+    assert!(!a.page("/plain").await.body.contains("og:image\""));
+    let mut b: crate::admin::settings::store::Basics =
+        crate::admin::settings::store::get(&a.db).await;
+    b.share_image = Some(img);
+    crate::admin::settings::store::put(&a.db, &b, a.editor)
+        .await
+        .unwrap();
+    let mut c = a.db.acquire().await.unwrap();
+    crate::content::render::invalidate(&mut c, None, &[crate::theme::SITE_SHARE_KEY.to_owned()])
+        .await
+        .unwrap()
+        .send();
+    assert!(
+        a.page("/plain").await.body.contains("og:image\" content="),
+        "the site's default"
+    );
+}
+
+/// C03 Move over the API: pages go under another address, keeping their last part, with a
+/// redirect from the old address; a taken address is reported and the rest still move.
+#[tokio::test]
+async fn pages_move_under_another_address() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let fees = a
+        .publish(
+            "page",
+            "Permit fees",
+            "/news/permit-fees",
+            json!({}),
+            json!([]),
+        )
+        .await;
+    let hours = a
+        .publish("page", "Hours", "/news/hours", json!({}), json!([]))
+        .await;
+    a.publish("page", "Old hours", "/services/hours", json!({}), json!([]))
+        .await;
+    let r = a
+        .ok(
+            "POST",
+            "/api/v1/content/move",
+            Some(json!({"ids": [fees, hours], "parent": "/services"})),
+        )
+        .await;
+    assert_eq!(r["items"][0]["to"], "/services/permit-fees");
+    assert_eq!(r["items"][0]["error"], "");
+    assert!(
+        r["items"][1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("already used"),
+        "{r}"
+    );
+    assert_eq!(a.page("/services/permit-fees").await.status, StatusCode::OK);
+    assert_eq!(
+        a.page("/news/permit-fees").await.status,
+        StatusCode::MOVED_PERMANENTLY
+    );
+    let r = a
+        .api(
+            "POST",
+            "/api/v1/content/move",
+            Some(json!({"ids": [fees], "parent": "/Not Valid"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The bulk bar's Move asks for the address in its dialog, then moves.
+    let r = a
+        .get(&format!("/admin/content?confirm=move&ids={fees}"))
+        .await;
+    assert!(r.body.contains("Put them under"), "{}", r.body);
+    let r = a
+        .post(
+            "/admin/content/bulk",
+            &format!("op=move&ids={fees}&back=&parent=%2Fpermits"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(
+        r.location.contains("done=move&ok=1&failed=0"),
+        "{}",
+        r.location
+    );
+    assert_eq!(a.page("/permits/permit-fees").await.status, StatusCode::OK);
+}
+
+/// T07 template editing over the API: placeholders checked, preview, save, reset; the
+/// sender uses the edited words.
+#[tokio::test]
+async fn email_templates_edit_preview_and_reset() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let r = a.ok("GET", "/api/v1/email-templates", None).await;
+    assert_eq!(r["items"].as_array().unwrap().len(), 3);
+    assert_eq!(r["items"][0]["edited"], false);
+    let r = a
+        .api(
+            "PUT",
+            "/api/v1/email-templates/invitation",
+            Some(json!({"subject": "Join {site}", "body": "Hello {name}"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("{name} is not a placeholder"), "{}", r.body);
+    let r = a
+        .ok(
+            "POST",
+            "/api/v1/email-templates/reset/preview",
+            Some(json!({"subject": "Reset for {site}", "body": "Go here: {link}"})),
+        )
+        .await;
+    assert_eq!(r["subject"], "Reset for Port Alder");
+    let r = a
+        .ok(
+            "PUT",
+            "/api/v1/email-templates/reset",
+            Some(json!({"subject": "Your {site} sign-in", "body": "New password: {link}\nWithin {minutes} minutes."})),
+        )
+        .await;
+    assert_eq!(r["edited"], true);
+    let (subject, body) = crate::auth::templates::render(
+        &a.db,
+        "reset",
+        &[
+            ("site", "Harbour"),
+            ("link", "https://x/reset/1"),
+            ("minutes", "30"),
+        ],
+    )
+    .await;
+    assert_eq!(subject, "Your Harbour sign-in");
+    assert_eq!(
+        body,
+        "New password: https://x/reset/1\nWithin 30 minutes.\n"
+    );
+    let r = a.ok("DELETE", "/api/v1/email-templates/reset", None).await;
+    assert_eq!(r["edited"], false);
+    let (subject, _) = crate::auth::templates::render(&a.db, "reset", &[("site", "Harbour")]).await;
+    assert_eq!(subject, "Reset your sign-in for Harbour");
+    assert_eq!(
+        a.api("GET", "/api/v1/email-templates/nope", None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    // Without settings.change: refused in the service.
+    let r = a
+        .send(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/email-templates")
+                .header(
+                    crate::content::actor::PRINCIPAL_HEADER,
+                    a.editor.to_string(),
+                )
+                .header(crate::content::actor::PERMISSIONS_HEADER, "content.view")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}

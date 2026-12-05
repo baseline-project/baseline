@@ -18,6 +18,8 @@
 //! | `GET /api/v1/content/{id}/compare?from&to` | structured diff of two revisions |
 //! | `POST /api/v1/content/{id}/transitions` | `{"action": "publish"}` etc. |
 //! | `PUT /api/v1/content/{id}/path` | change the address (makes a redirect) |
+//! | `PATCH /api/v1/content/{id}/settings` | "Unpublish on", title for search, sharing image (`content::page`) |
+//! | `POST /api/v1/content/move` | move pages under another address (`content::page`) |
 //! | `POST /api/v1/content/{id}/trash`, `.../untrash` | to and from the trash |
 //! | `DELETE /api/v1/content/{id}` | delete a trashed item for good |
 //! | `GET /api/v1/trash` | the trash |
@@ -43,7 +45,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{delete, get, post, put},
+    routing::{delete, get, patch, post, put},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -259,6 +261,28 @@ pub fn routes(r: Routes) -> Routes {
             )
         },
         put(set_path),
+    )
+    .add(
+        Route {
+            params: item,
+            ..write(
+                Method::Patch,
+                "/api/v1/content/{id}/settings",
+                r#"{"search_title":""}"#,
+            )
+        },
+        patch(page_settings),
+    )
+    .add(
+        Route {
+            expect_status: 422,
+            ..write(
+                Method::Post,
+                "/api/v1/content/move",
+                r#"{"ids":[],"parent":"/about"}"#,
+            )
+        },
+        post(move_pages),
     )
     .add(
         Route {
@@ -549,6 +573,34 @@ async fn set_path(
     let (v, purge) = items::set_path(&s.db, &a, id, &input.path).await?;
     purge.send();
     Ok(Json(v).into_response())
+}
+
+async fn page_settings(
+    State(s): State<AppState>,
+    a: Actor,
+    Path(id): Path<Uuid>,
+    Json(input): Json<crate::content::page::SettingsInput>,
+) -> ApiResult {
+    let (v, purge) = crate::content::page::update(&s.db, &a, id, input).await?;
+    purge.send();
+    Ok(Json(v).into_response())
+}
+
+#[derive(Deserialize)]
+struct MoveInput {
+    #[serde(default)]
+    ids: Vec<Uuid>,
+    #[serde(default)]
+    parent: String,
+}
+
+async fn move_pages(
+    State(s): State<AppState>,
+    a: Actor,
+    Json(input): Json<MoveInput>,
+) -> ApiResult {
+    let moved = crate::content::page::move_items(&s.db, &a, &input.ids, &input.parent).await?;
+    Ok(Json(json!({ "items": moved })).into_response())
 }
 
 async fn trash(State(s): State<AppState>, a: Actor, Path(id): Path<Uuid>) -> ApiResult {

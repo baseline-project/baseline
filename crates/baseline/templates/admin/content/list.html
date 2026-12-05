@@ -53,6 +53,7 @@
       {%- endif %}
       {%- if can_edit %}
       <button class="bulk-op js-dialog" type="submit" name="confirm" value="assign">{{ baseline_ui::icon_stroke("send", 18, "2.2") }}<span>Send for review</span></button>
+      <button class="bulk-op js-dialog" type="submit" name="confirm" value="move">{{ baseline_ui::icon_stroke("folder-input", 18, "2.2") }}<span>Move</span></button>
       <span class="bulk-sep" aria-hidden="true"></span>
       <button class="bulk-op js-dialog" type="submit" name="confirm" value="trash">{{ baseline_ui::icon_stroke("trash-2", 18, "2.2") }}<span>Delete</span></button>
       {%- endif %}
@@ -100,6 +101,9 @@
   </ul>
   {%- endif %}
   <p class="x04-p">{{ c.after }}</p>
+  {%- if c.ask_parent %}
+  {% call ui::fld_inp("parent", "Put them under", value = c.parent, help = "An address on this site, like /services. Use / for the top level.", error = c.parent_error, mono = true, autocomplete = "off", required = true) %}
+  {%- endif %}
 {% call ui::dialog_foot() %}
   <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
   {% call ui::btn(c.button, danger = c.danger) %}

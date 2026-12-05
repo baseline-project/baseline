@@ -36,8 +36,10 @@
     {%- endif %}
     <div class="sb-rule">
       <input type="hidden" name="rule_kind" value="{{ r.kind }}">
-      <span class="sb-rule-text"><label for="{{ r.id }}"><b>{{ r.subject }}</b> {{ r.verb }}</label>
-        {%- if r.widget == "date" %}
+      <span class="sb-rule-text">{% if r.widget == "none" %}<span><b>{{ r.subject }}</b> {{ r.verb }}</span>{% else %}<label for="{{ r.id }}"><b>{{ r.subject }}</b> {{ r.verb }}</label>{% endif %}
+        {%- if r.widget == "none" %}
+        <input type="hidden" name="rule_value" value="">
+        {%- elif r.widget == "date" %}
         <input class="inp" type="date" id="{{ r.id }}" name="rule_value" value="{{ r.value }}"{% if !r.error.is_empty() %} aria-invalid="true" aria-describedby="{{ r.id }}-error"{% endif %}>
         {%- else %}
         <select class="sel" id="{{ r.id }}" name="rule_value"{% if !r.error.is_empty() %} aria-invalid="true" aria-describedby="{{ r.id }}-error"{% endif %}>
@@ -101,6 +103,7 @@
     <h2 id="preview-h">Preview</h2>
     <p>{{ result_count }}</p>
   </div>
+  {%- if !as_on.is_empty() %}<p class="help sb-as-on">{{ as_on }}</p>{% endif %}
   <p style="margin:12px 0 0"><button class="btn btn-s btn-outline" type="submit" formmethod="get" formaction="{{ here }}" formnovalidate name="then" value="preview">{{ baseline_ui::icon_stroke("refresh-cw", 18, "2.4") }}<span class="btn-label">Update preview</span></button></p>
   {%- if columns.is_empty() %}
   <p class="sb-empty">Fix the settings above to see the results.</p>
