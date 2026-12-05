@@ -1,0 +1,50 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Upload{% endblock %}
+{% block main %}
+<p class="md-back"><a href="{{ back_href }}">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}{{ back_label }}</a></p>
+{% call ui::header_open("Upload", "upload") %}
+  {% call ui::btn("Finish upload", form = "m02-finish", extra = "md-finish") %}
+{% call ui::header_close() %}
+{%- if !form_error.is_empty() %}
+<div class="md-notice">{% call ui::alert(form_error, kind = "failed", live = true) %}</div>
+{%- endif %}
+<form class="md-drop" id="m02-drop" method="post" action="{{ action }}" enctype="multipart/form-data" data-batch="{{ batch }}">
+  {{ baseline_ui::icon_stroke("upload", 32, "2") }}
+  <h2 class="md-drop-title">Drop files here or choose files</h2>
+  <p class="md-drop-help" id="m02-help">Images, PDFs, video and audio. Up to {{ limit }} each.</p>
+  <input class="md-file" id="m02-files" name="files" type="file" multiple required aria-describedby="m02-help">
+  <label class="btn btn-outline md-choose" for="m02-files">{{ baseline_ui::icon_stroke("folder-open", 18, "2.4") }}<span class="btn-label">Choose files</span></label>
+  <p class="md-chosen">Files chosen.</p>
+  {% call ui::btn("Upload chosen files", icon = "upload", extra = "md-send") %}
+</form>
+<p class="md-lead">Describe each image as it uploads. Screen reader users depend on it, and it is hard to add later.</p>
+<form id="m02-finish" method="post" action="/admin/media/upload/finish">
+  <input type="hidden" name="batch" value="{{ batch }}">
+  {%- if !return_to.is_empty() %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+  <section class="panel md-queue" aria-labelledby="m02-queue">
+    <h2 class="panel-title" id="m02-queue">{{ queue_title }}</h2>
+    <ul class="md-rows" id="m02-rows" aria-live="polite">
+      {%- for r in rows %}
+      <li class="md-row">
+        <span class="md-row-icon">{{ baseline_ui::icon(r.icon, 20) }}</span>
+        <span class="md-row-name"><strong>{{ r.filename }}</strong><span class="md-meta">{{ r.meta }}</span></span>
+        <span class="md-row-status{% if r.failed %} md-bad{% endif %}">{% call ui::status(r.status, label = r.status_label) %}</span>
+        {%- if r.is_image %}
+        <div class="md-row-alt">
+          <div class="fld">
+            <label class="lbl" for="alt-{{ r.id }}"><span class="lbl-text">Alt text<span class="sr-only"> for {{ r.filename }}</span></span></label>
+            <input class="inp" id="alt-{{ r.id }}" name="alt.{{ r.id }}" type="text" value="{{ r.alt }}"{% if !r.alt_error.is_empty() %} aria-invalid="true" aria-describedby="alt-{{ r.id }}-error"{% endif %}>
+            {%- if !r.alt_error.is_empty() %}<p class="fld-error" id="alt-{{ r.id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ r.alt_error }}</p>{% endif %}
+          </div>
+          <label class="check" for="deco-{{ r.id }}"><input class="checkbox" type="checkbox" id="deco-{{ r.id }}" name="deco.{{ r.id }}" value="on"{% if r.decorative %} checked{% endif %}><span class="check-text"><span>Decorative<span class="sr-only"> ({{ r.filename }})</span>: no alt text needed</span></span></label>
+        </div>
+        {%- endif %}
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- if rows.is_empty() %}<p class="help md-none" id="m02-none">Files you upload appear here.</p>{% endif %}
+  </section>
+</form>
+<script src="{{ baseline_ui::assets::url("media.js") }}" defer></script>
+{% endblock %}

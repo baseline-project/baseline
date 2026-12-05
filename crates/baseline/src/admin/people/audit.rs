@@ -458,7 +458,7 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
     let (mut actors, mut targets): (Option<Vec<Uuid>>, Vec<(String, String)>) =
         (who.clone(), vec![]);
     if let Some(pat) = &search {
-        let names: Vec<(Uuid, bool)> = crate::timing::db(
+        let names = crate::timing::db(
             sqlx::query_as(
                 "SELECT p.id, p.kind = 'agent' FROM principal p
                    LEFT JOIN person pe ON pe.id = p.id LEFT JOIN agent a ON a.id = p.id
@@ -466,16 +466,16 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
             )
             .bind(pat)
             .fetch_all(db),
-        )
-        .await?;
-        let items: Vec<String> = crate::timing::db(
+        );
+        let items = crate::timing::db(
             sqlx::query_scalar(
                 "SELECT id::text FROM content_item WHERE title ILIKE $1 ORDER BY updated_at DESC LIMIT 100",
             )
             .bind(pat)
             .fetch_all(db),
-        )
-        .await?;
+        );
+        let (names, items) = tokio::join!(names, items);
+        let (names, items): (Vec<(Uuid, bool)>, Vec<String>) = (names?, items?);
         let matched: Vec<Uuid> = names
             .iter()
             .map(|(id, _)| *id)
@@ -508,9 +508,13 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
            FROM (",
         label_sql()
     ));
+    // The index a branch walks is pinned with a range (`x >= v AND x <= v`) and an ORDER BY on
+    // its columns: with `x = v` a generic plan may walk the whole table by id instead, looking
+    // for a rare actor or kind of action. `lead` keeps that column's order matched to `dir`.
+    let lead = if back { "DESC" } else { "ASC" };
     // Conditions shared by every branch.
-    let conds = |qb: &mut QueryBuilder<Postgres>, with_who: bool| {
-        if let Some(c) = category {
+    let conds = |qb: &mut QueryBuilder<Postgres>, with_who: bool, with_category: bool| {
+        if with_category && let Some(c) = category {
             qb.push(" AND audit_category(e.action) = ").push_bind(c);
         }
         if let Some(lo) = lo {
@@ -530,9 +534,11 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
     let by_actor = |qb: &mut QueryBuilder<Postgres>, ids: &[Uuid]| {
         qb.push("SELECT e.* FROM unnest(")
             .push_bind(ids.to_vec())
-            .push("::uuid[]) a(id) CROSS JOIN LATERAL (SELECT * FROM audit_event e WHERE e.actor_id = a.id");
-        conds(qb, false);
-        qb.push(format!(" ORDER BY e.id {dir} LIMIT {lim}) e"));
+            .push("::uuid[]) a(id) CROSS JOIN LATERAL (SELECT * FROM audit_event e WHERE e.actor_id >= a.id AND e.actor_id <= a.id");
+        conds(qb, false, true);
+        qb.push(format!(
+            " ORDER BY e.actor_id {lead}, e.id {dir} LIMIT {lim}) e"
+        ));
     };
     match (&search, &actors) {
         (Some(_), Some(ids)) => {
@@ -543,26 +549,42 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
                 .push("::text[], ")
                 .push_bind(targets.iter().map(|t| t.1.clone()).collect::<Vec<_>>())
                 .push("::text[]) t(tt, ti) CROSS JOIN LATERAL (SELECT * FROM audit_event e WHERE e.target_type = t.tt AND e.target_id = t.ti");
-            conds(&mut qb, true);
+            conds(&mut qb, true, true);
             qb.push(format!(" ORDER BY e.id {dir} LIMIT {lim}) e) u"));
             qb.push(format!(" ORDER BY id {dir} LIMIT {lim}"));
         }
         (None, Some(ids)) if ids.len() == 1 => {
-            qb.push("SELECT * FROM audit_event e WHERE e.actor_id = ")
+            qb.push("SELECT * FROM audit_event e WHERE e.actor_id >= ")
+                .push_bind(ids[0])
+                .push(" AND e.actor_id <= ")
                 .push_bind(ids[0]);
-            conds(&mut qb, false);
-            qb.push(format!(" ORDER BY e.id {dir} LIMIT {lim}"));
+            conds(&mut qb, false, true);
+            qb.push(format!(
+                " ORDER BY e.actor_id {lead}, e.id {dir} LIMIT {lim}"
+            ));
         }
         (None, Some(ids)) => {
             qb.push("SELECT * FROM (");
             by_actor(&mut qb, ids);
             qb.push(format!(") u ORDER BY id {dir} LIMIT {lim}"));
         }
-        _ => {
-            qb.push("SELECT * FROM audit_event e WHERE true");
-            conds(&mut qb, false);
-            qb.push(format!(" ORDER BY e.id {dir} LIMIT {lim}"));
-        }
+        _ => match category {
+            Some(c) => {
+                qb.push("SELECT * FROM audit_event e WHERE audit_category(e.action) >= ")
+                    .push_bind(c)
+                    .push(" AND audit_category(e.action) <= ")
+                    .push_bind(c);
+                conds(&mut qb, false, false);
+                qb.push(format!(
+                    " ORDER BY audit_category(e.action) {lead}, e.id {dir} LIMIT {lim}"
+                ));
+            }
+            None => {
+                qb.push("SELECT * FROM audit_event e WHERE true");
+                conds(&mut qb, false, false);
+                qb.push(format!(" ORDER BY e.id {dir} LIMIT {lim}"));
+            }
+        },
     }
     qb.push(format!(
         ") e CROSS JOIN (SELECT {ZONE_SQL} AS z) z

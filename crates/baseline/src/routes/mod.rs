@@ -14,6 +14,7 @@ pub fn register(r: Routes) -> Routes {
     let r = kit::routes(r);
     let r = auth::routes(r);
     let r = crate::admin::routes(r);
+    let r = crate::media::routes(r);
     let r = content::routes(r);
     let r = crate::agents::api::routes(r);
     crate::mcp::routes(r)

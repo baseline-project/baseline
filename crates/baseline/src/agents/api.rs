@@ -656,7 +656,8 @@ const AGENT_SELECT: &str = "SELECT a.id, a.name, a.description, a.connects_as, a
                       WHERE t.agent_id = a.id AND t.revoked_at IS NULL
                       ORDER BY t.expires_at DESC LIMIT 1) lt ON true
   LEFT JOIN LATERAL (SELECT tool, result, at, target_type, target_id FROM agent_call c
-                      WHERE c.agent_id = a.id ORDER BY c.agent_id, c.id DESC LIMIT 1) lc ON true";
+                      WHERE c.agent_id >= a.id AND c.agent_id <= a.id
+                      ORDER BY c.agent_id, c.id DESC LIMIT 1) lc ON true";
 
 /// "What it may do" (P08, P09), from its permissions and policy.
 pub(crate) fn may_do(perms: &[String], policy: Policy) -> Vec<Value> {
@@ -976,9 +977,11 @@ async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
     // Only the filters in use, so each list is one index scan on (filter, id).
     let mut filters = Vec::new();
     let mut n = 1;
+    // A range, not `=`, so the planner keeps the (column, id) order and walks that index;
+    // with `=` it may walk the whole table by id looking for a rare value (a generic plan).
     let mut add = |f: &str, on: bool| {
         if on {
-            filters.push(format!("c.{f} = ${n}"));
+            filters.push(format!("c.{f} >= ${n} AND c.{f} <= ${n}"));
             n += 1;
         }
     };
@@ -1006,8 +1009,7 @@ async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
         } else {
             format!("WHERE {}", filters.join(" AND "))
         },
-        // With one filter, order by its index's columns, so the planner walks that index
-        // (an agent with few calls would otherwise scan the whole table by id).
+        // With one filter, order by its index's columns (see `add` above).
         match (q.agent.is_some(), q.tool.is_some(), q.result.is_some()) {
             (true, false, false) => "c.agent_id, ",
             (false, true, false) => "c.tool, ",

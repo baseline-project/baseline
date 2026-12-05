@@ -1,0 +1,81 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- import "admin/media/_tile.html" as m -%}
+{% block title %}Media{% endblock %}
+{% block main %}
+{% call ui::header_open("Media", "image") %}
+  {%- if can_upload && !empty_library %}{% call ui::btn("Upload", icon = "upload", href = "/admin/media/upload", extra = "md-upload") %}{% endif %}
+{% call ui::header_close() %}
+{%- if let Some(n) = notice %}
+<div class="md-notice">{% call ui::alert(n.text, kind = n.kind, live = true) %}</div>
+{%- endif %}
+{%- if empty_library %}
+{% call ui::chips(chips, label = "Filter by kind", phone = false) %}
+<div class="md-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("image", 36) }}</div>
+  <h2 class="h2">Photos, documents and files for your pages go here.</h2>
+  {%- if can_upload %}{% call ui::btn("Upload media", icon = "upload", href = "/admin/media/upload") %}{% endif %}
+  <p class="help">You can add {{ accepted }} files up to {{ limit }}.</p>
+</div>
+{%- else %}
+{% call ui::chips(chips, label = "Filter media", phone = false) %}
+<form class="md-tools" method="get" action="/admin/media" role="search">
+  {%- if !kind.is_empty() %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+  {%- if list_view %}<input type="hidden" name="view" value="list">{% endif %}
+  <div class="inp-wrap md-q">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="md-q">Search file names and alt text</label><input class="inp" id="md-q" name="q" type="search" value="{{ q }}" placeholder="Search file names and alt text"></div>
+  <div class="md-use">{% call ui::sel("md-use", "use", use_options, label = "Use") %}</div>
+  {% call ui::btn("Search", variant = "outline", extra = "md-go") %}
+  <ul class="md-views" aria-label="View">
+    <li><a class="md-view" href="{{ grid_href }}"{% if !list_view %} aria-current="true"{% endif %} aria-label="Grid view">{{ baseline_ui::icon_stroke("layout-grid", 20, "2.2") }}</a></li>
+    <li><a class="md-view" href="{{ list_href }}"{% if list_view %} aria-current="true"{% endif %} aria-label="List view">{{ baseline_ui::icon_stroke("list", 20, "2.2") }}</a></li>
+  </ul>
+</form>
+<div class="md-phone">
+  <form class="md-q-m" method="get" action="/admin/media" role="search">
+    {%- if !kind.is_empty() %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+    {%- if !usage.is_empty() %}<input type="hidden" name="use" value="{{ usage }}">{% endif %}
+    {%- if list_view %}<input type="hidden" name="view" value="list">{% endif %}
+    <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="md-q-m">Search media</label><input class="inp" id="md-q-m" name="q" type="search" value="{{ q }}" placeholder="Search media"></div>
+  </form>
+  {% call ui::filters_m("m01-sheet", active = active, summary = summary_m) %}
+</div>
+{%- if tiles.is_empty() %}
+<div class="md-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("search-x", 36) }}</div>
+  <h2 class="h2">Nothing matches these filters.</h2>
+  {% call ui::btn("Clear filters", href = clear_href, variant = "outline") %}
+</div>
+{%- else if list_view %}
+{% call ui::table_open("Media, newest first") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Preview", class = "md-col-thumb", hidden = true) %}{% call ui::th("Name") %}{% call ui::th("Kind", class = "hide-m") %}{% call ui::th("Size", class = "hide-m") %}{% call ui::th("Used on", class = "hide-m") %}{% call ui::th("Uploaded", class = "cell-end") %}
+{% call ui::thead_close() %}
+  {%- for t in tiles %}
+  <tr>
+    <td class="md-col-thumb"><span class="md-thumb md-thumb-s">{% if t.thumb.is_empty() %}{{ baseline_ui::icon(t.icon, 18) }}{% else %}<img src="{{ t.thumb }}" width="{{ t.thumb_w }}" height="{{ t.thumb_h }}" alt="" loading="lazy" decoding="async">{% endif %}</span></td>
+    <td class="cell-main">{% call ui::row_title(t.filename, href = t.href, sub = t.meta) %}{% if t.no_alt %}<span class="md-noalt"><span class="mark mark-triangle mark-black" aria-hidden="true"></span>No alt text</span>{% endif %}</td>
+    <td class="hide-m">{{ t.kind }}</td>
+    <td class="hide-m">{{ t.size }}</td>
+    <td class="hide-m">{{ t.used }}</td>
+    <td class="cell-end cell-muted">{{ t.uploaded }}</td>
+  </tr>
+  {%- endfor %}
+{% call ui::table_close() %}
+{%- else %}
+<ul class="md-grid" aria-label="Media, newest first">
+  {%- for t in tiles %}
+  <li>{% call m::tile(t) %}</li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{%- if !tiles.is_empty() %}
+<div class="md-pager">{% call ui::pager(summary, pages, next_href = next_href, label = "Media pages") %}</div>
+{%- endif %}
+{%- endif %}
+{% call ui::filter_sheet_open("m01-sheet", "/admin/media") %}
+  {%- if !q.is_empty() %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+  {%- if list_view %}<input type="hidden" name="view" value="list">{% endif %}
+  {% call ui::group_open("Kind") %}{% call ui::radio_rows("kind", kind_choices) %}{% call ui::group_close() %}
+  {% call ui::group_open("Use") %}{% call ui::radio_rows("use", use_choices) %}{% call ui::group_close() %}
+{% call ui::filter_sheet_close("Show files", clear_href) %}
+{% endblock %}

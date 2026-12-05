@@ -1,0 +1,12 @@
+{#- A library or picker tile (admin::media::Tile): picture or kind icon, name, kind and size. -#}
+{% macro tile(t) %}
+<a class="md-tile" href="{{ t.href }}"{% if t.selected %} aria-current="true"{% endif %}>
+  <span class="md-thumb">
+    {%- if t.thumb.is_empty() %}{{ baseline_ui::icon(t.icon, 24) }}{% else %}<img src="{{ t.thumb }}" width="{{ t.thumb_w }}" height="{{ t.thumb_h }}" alt="" loading="lazy" decoding="async">{% endif -%}
+    {%- if t.selected %}<span class="md-check">{{ baseline_ui::icon_stroke("check", 20, "3") }}</span>{% endif -%}
+  </span>
+  <span class="md-name">{{ t.filename }}{% if t.selected %}<span class="sr-only"> (chosen)</span>{% endif %}</span>
+  <span class="md-meta">{{ t.meta }}</span>
+  {%- if t.no_alt %}<span class="md-noalt"><span class="mark mark-triangle mark-black" aria-hidden="true"></span>No alt text</span>{% endif %}
+</a>
+{% endmacro %}

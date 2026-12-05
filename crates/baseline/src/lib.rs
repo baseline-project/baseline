@@ -7,6 +7,10 @@
 //! - `admin::account`, `admin::install`, `admin::sso`: sign-in, install, problem pages, My account
 //!   and single sign-on screens (G01–G08, H04, T12, P12); `admin::gate` is shared by every admin module
 //! - `admin::structure`: the Structure screens (S01–S06, S14) and their JSON additions
+//! - `admin::people`, `admin::agents`: the People and Agents screens (P01–P11, R07, the OAuth
+//!   consent page), the audit log and who-can APIs
+//! - `media`, `admin::media`, `jobs`: the media library (M01–M06), its JSON API and files, and
+//!   the background job queue it uses for image derivatives
 //! - `auth` and `routes::auth`: sign-in (passkey, password + TOTP, OIDC), sessions, invitations
 //! - `agents`, `mcp`: agent tokens and policies, approvals, the call log, the MCP server and
 //!   the operation registry, OAuth for MCP clients
@@ -14,7 +18,8 @@
 //! Migrations live in `migrations/` and use number ranges per area:
 //! 0001–0099 core and install, 0100–0199 auth and people, 0200–0299 content,
 //! 0300–0319 content admin (accessibility check results), 0340–0359 the account screens.
-//! 0320–0339 structure (`admin::structure`), 0360–0379 MCP and agents.
+//! 0320–0339 structure (`admin::structure`), 0360–0379 MCP and agents, 0400–0419 media and
+//! the job queue, 0440–0459 the People and Agents screens (`admin::people`, `admin::agents`).
 
 pub mod admin;
 pub mod agents;
@@ -22,8 +27,10 @@ pub mod auth;
 pub mod config;
 pub mod content;
 pub mod db;
+pub mod jobs;
 pub mod manifest;
 pub mod mcp;
+pub mod media;
 pub mod routes;
 pub mod timing;
 
@@ -42,6 +49,11 @@ pub async fn app(config: Config) -> anyhow::Result<Router> {
     let db = db::connect(&config.database_url).await?;
     db::migrate(&db).await?;
     content::spawn_scheduler(db.clone());
+    jobs::spawn_worker(
+        db.clone(),
+        media::handlers(jobs::Handlers::new()),
+        jobs::WorkerConfig::default(),
+    );
     let auth = auth::AuthState::from_env(&config)?;
     let state = AppState {
         db,

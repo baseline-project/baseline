@@ -221,6 +221,7 @@ deterministic uuids, and batched `COPY … FROM STDIN`. It applies migrations
 first, refuses to write into non-empty tables unless `--reset`, and fails if
 it takes over 60s.
 
-Implemented: `site`. Stubbed until their tables exist: `editors` (50),
-`media` (5,000), `content` (10,000). To implement one, see the module docs in
-`seed/mod.rs` and copy `seed/site.rs`.
+Implemented: `site`, `editors` (50), `content` (10,000) and `media` (5,000
+rows plus where each is used; rows only, no files, so the screens show
+placeholders). To add one, see the module docs in `seed/mod.rs` and copy
+`seed/site.rs`.

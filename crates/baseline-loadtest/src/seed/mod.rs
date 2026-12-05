@@ -26,6 +26,7 @@ pub mod activity;
 pub mod content;
 pub mod copy;
 pub mod editors;
+pub mod media;
 pub mod pending;
 pub mod people;
 pub mod rng;
@@ -84,13 +85,8 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
         Box::new(site::Site),
         Box::new(editors::Editors),
         Box::new(people::People),
-        Box::new(pending::Pending {
-            name: "media",
-            table: "media",
-            rows: |p| p.media,
-            owner: "content model",
-        }),
         Box::new(content::Content),
+        Box::new(media::Media),
         Box::new(activity::Activity),
     ]
 }
