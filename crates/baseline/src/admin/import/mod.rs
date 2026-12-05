@@ -798,7 +798,10 @@ fn severity_groups(groups: Vec<import::ProblemGroup>) -> Vec<SeverityGroup> {
                 .map(|mut r| {
                     // A subject that only names the group again ("People") is dropped.
                     if r.subject == next.heading
-                        || matches!(r.subject.as_str(), "People" | "Menus" | "Field settings")
+                        || matches!(
+                            r.subject.as_str(),
+                            "People" | "Menus" | "Menu links" | "Field settings"
+                        )
                     {
                         r.subject.clear();
                     }
