@@ -189,6 +189,29 @@ pub fn routes(r: Routes) -> Routes {
     )
 }
 
+/// For the MCP registry: an agent says it is on a page, and which section it is working on,
+/// so people in the editor see it (X05) and it sees them.
+pub const OPS: &[crate::mcp::registry::Op] = &[crate::mcp::registry::Op {
+    name: "content.presence",
+    title: "Say you are working on a page",
+    description: "Tells people editing this page in the inline editor that you are working on it, and on which section (null for none). Call it every 15 seconds while you work; send gone: true when you finish. Returns who else is on the page and which sections they have, so you can leave those alone.",
+    method: Method::Post,
+    path: "/api/v1/content/{id}/presence",
+    permission: Some(perm::CONTENT_VIEW),
+    input: || {
+        crate::mcp::registry::obj(
+            json!({
+                "id": crate::mcp::registry::uuid("The content item's id"),
+                "session": crate::mcp::registry::uuid("Any id you choose, the same on every call while you work"),
+                "section": crate::mcp::registry::uuid("The section you are working on, or null"),
+                "gone": {"type": "boolean", "description": "true when you have finished"},
+            }),
+            &["id", "session"],
+        )
+    },
+    ..crate::mcp::registry::Op::write(crate::mcp::registry::Effect::Read, "announce")
+}];
+
 // --- Shared lookups ------------------------------------------------------------------------
 
 /// A person's or agent's name ("Someone" if gone).
@@ -790,7 +813,10 @@ async fn load(
 }
 
 /// The content to show: the working copy if there is one, else the latest revision.
-fn content(l: &Loaded) -> Result<(String, Map<String, Value>, Vec<Section>, Uuid), Problem> {
+/// Title, item values, sections and the base revision.
+type Shown = (String, Map<String, Value>, Vec<Section>, Uuid);
+
+fn content(l: &Loaded) -> Result<Shown, Problem> {
     Ok(match &l.working {
         Some(w) => (
             w.title.clone(),

@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 pub mod content;
 pub mod copy;
 pub mod editors;
+pub mod media;
 pub mod pending;
 pub mod rng;
 pub mod site;
@@ -81,13 +82,8 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
     vec![
         Box::new(site::Site),
         Box::new(editors::Editors),
-        Box::new(pending::Pending {
-            name: "media",
-            table: "media",
-            rows: |p| p.media,
-            owner: "content model",
-        }),
         Box::new(content::Content),
+        Box::new(media::Media),
     ]
 }
 
