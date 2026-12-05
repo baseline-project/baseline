@@ -629,7 +629,7 @@ async fn settings_take_effect(db: PgPool) {
     let r = a
         .form(
             "/admin/settings/mcp-and-api",
-            &[("enabled", "on"), ("policy", "suggest"), ("rate", "60")],
+            &[("enabled", "on"), ("policy", "suggest"), ("rate", "0")],
         )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);

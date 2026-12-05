@@ -171,7 +171,8 @@ impl Default for Mcp {
         Mcp {
             enabled: true,
             default_policy: "suggest".into(),
-            rate_limit: 60,
+            // No limit until someone sets one: agents' hourly action limits still apply.
+            rate_limit: 0,
         }
     }
 }
