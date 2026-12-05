@@ -91,7 +91,7 @@ Then add `let r = content::routes(r);` in `routes::register`.
 | `params` | `&[]` | a sample value for every `{param}`; use seeded ids |
 | `query` | `""` | query string for the sample request, without `?` |
 | `body` | `None` | sent by the load test on non-GET routes |
-| `auth` | `Public` | `Editor`/`Admin` routes need `BASELINE_SESSION_COOKIE` in the gates |
+| `auth` | `Public` | `Editor`/`Admin` routes need `BASELINE_SESSION_COOKIE` in the gates; `Agent` routes (`/mcp`) need `BASELINE_AGENT_TOKEN` |
 | `kind` | `Html` | `Html` routes are scanned by axe and Lighthouse |
 | `templates` | `&[]` | repo-relative template files; drives PR scoping |
 | `load_test` | `true` | `false` only with a comment saying why (e.g. sends email) |
@@ -119,6 +119,17 @@ the tools read that.
 non-public routes, and fail them if it isn't set. `baseline session-cookie`
 prints one (`name=value`) for a fixed load-test administrator, creating it if
 needed (`crate::auth::dev`); CI exports it before the load test.
+
+**Agent routes** (`auth: agent`, i.e. `POST /mcp`): the load test sends
+`Authorization: Bearer $BASELINE_AGENT_TOKEN`. `baseline agent-token` prints a
+one-day token for a fixed, read-only load-test agent, creating it if needed
+(`crate::agents::dev`); CI exports it next to the cookie. The `/mcp` sample is a
+`tools/call` of `content.list`, so it measures the whole agent path: token,
+gate, dispatch, the query and the call log.
+
+**Operations** (`crate::mcp::registry`): every signed-in JSON route under
+`/api/` also needs an operation, so agents get a matching MCP tool;
+`every_api_route_has_a_tool` fails otherwise.
 
 ## Server-Timing
 

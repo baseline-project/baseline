@@ -10,6 +10,9 @@ commands:
   session-cookie
             print a session cookie (name=value) for the load-test administrator,
             for BASELINE_SESSION_COOKIE in the gates; needs DATABASE_URL
+  agent-token
+            print a one-day token for the read-only load-test agent, for
+            BASELINE_AGENT_TOKEN in the gates (drives /mcp); needs DATABASE_URL
 ";
 
 #[tokio::main]
@@ -39,6 +42,13 @@ async fn main() -> anyhow::Result<()> {
                 "{}",
                 baseline::auth::dev::loadtest_cookie(&db, &config.origin).await?
             );
+            Ok(())
+        }
+        Some("agent-token") => {
+            let config = baseline::Config::from_env()?;
+            let db = baseline::db::connect(&config.database_url).await?;
+            baseline::db::migrate(&db).await?;
+            println!("{}", baseline::agents::dev::loadtest_token(&db).await?);
             Ok(())
         }
         Some("help" | "--help" | "-h") => {

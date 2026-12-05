@@ -10,20 +10,24 @@
 //! - `media`, `admin::media`, `jobs`: the media library (M01–M06), its JSON API and files, and
 //!   the background job queue it uses for image derivatives
 //! - `auth` and `routes::auth`: sign-in (passkey, password + TOTP, OIDC), sessions, invitations
+//! - `agents`, `mcp`: agent tokens and policies, approvals, the call log, the MCP server and
+//!   the operation registry, OAuth for MCP clients
 //!
 //! Migrations live in `migrations/` and use number ranges per area:
 //! 0001–0099 core and install, 0100–0199 auth and people, 0200–0299 content,
 //! 0300–0319 content admin (accessibility check results), 0340–0359 the account screens.
-//! 0320–0339 structure (`admin::structure`). Reserved: 0360–0379 MCP and agents.
-//! 0400–0419 media and the job queue.
+//! 0320–0339 structure (`admin::structure`), 0360–0379 MCP and agents, 0400–0419 media and
+//! the job queue.
 
 pub mod admin;
+pub mod agents;
 pub mod auth;
 pub mod config;
 pub mod content;
 pub mod db;
 pub mod jobs;
 pub mod manifest;
+pub mod mcp;
 pub mod media;
 pub mod routes;
 pub mod timing;

@@ -15,7 +15,9 @@ pub fn register(r: Routes) -> Routes {
     let r = auth::routes(r);
     let r = crate::admin::routes(r);
     let r = crate::media::routes(r);
-    content::routes(r)
+    let r = content::routes(r);
+    let r = crate::agents::api::routes(r);
+    crate::mcp::routes(r)
 }
 
 /// The route manifest, as `baseline routes` prints it.
@@ -24,10 +26,9 @@ pub fn manifest() -> Vec<Route> {
 }
 
 pub fn router(state: AppState) -> Router {
-    register(Routes::new())
-        .into_router()
+    // The agent gate on every route, and in-process dispatch for MCP (see crate::mcp).
+    crate::mcp::wire(register(Routes::new()).into_router(), state)
         .layer(middleware::from_fn(crate::timing::server_timing))
-        .with_state(state)
 }
 
 #[cfg(test)]

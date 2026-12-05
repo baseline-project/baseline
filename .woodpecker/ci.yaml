@@ -61,6 +61,8 @@ steps:
     commands:
       # A session for the load-test administrator, for auth routes.
       - export BASELINE_SESSION_COOKIE="$$(./target/release/baseline session-cookie)"
+      # A token for the read-only load-test agent, for /mcp.
+      - export BASELINE_AGENT_TOKEN="$$(./target/release/baseline agent-token)"
       - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then DURATION=2; else DURATION=5; fi
       - ./target/release/baseline-loadtest run --base-url http://serve:8090 --manifest target/routes.json --concurrency 8 --duration "$${DURATION}" --json target/loadtest.json
 

@@ -76,6 +76,8 @@ pub mod permissions {
     pub const AGENTS_CONNECT: &str = "agents.connect";
     /// Site settings, including roles and single sign-on.
     pub const SETTINGS_CHANGE: &str = "settings.change";
+    /// See agent requests and activity, and decide on requests (P10, R07).
+    pub const AGENTS_REVIEW: &str = "agents.review";
     /// See content, its revisions, the trash and redirects.
     pub const CONTENT_VIEW: &str = "content.view";
     /// Create and change content, send it for review, move it to and from the trash.
@@ -129,6 +131,7 @@ pub mod permissions {
         ("People", PEOPLE_MANAGE, "Change roles and departments"),
         ("Settings", AGENTS_CONNECT, "Connect agents"),
         ("Settings", SETTINGS_CHANGE, "Change site settings"),
+        ("Settings", AGENTS_REVIEW, "Review what agents ask to do"),
         (
             "Structure",
             STRUCTURE_CHANGE,
