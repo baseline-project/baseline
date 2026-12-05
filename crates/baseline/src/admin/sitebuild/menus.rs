@@ -266,9 +266,8 @@ struct EditorPage {
     base: String,
     lead: String,
     rows: Vec<LinkRow>,
-    preview: Vec<String>,
+    preview: Vec<(String, Vec<String>)>,
     preview_note: String,
-    site_name: String,
     label_value: String,
     description: String,
     add_label: String,
@@ -328,12 +327,6 @@ async fn editor_page(
         .find(|x| x.menu.machine_name == name)
         .map(|x| x.appears)
         .unwrap_or_default();
-    let site_name: String = crate::timing::db(
-        sqlx::query_scalar("SELECT name FROM site WHERE id = $1")
-            .bind(site)
-            .fetch_one(&mut *c),
-    )
-    .await?;
     let (shell, _) = shell(
         c,
         ed,
@@ -407,10 +400,18 @@ async fn editor_page(
             }
         })
         .collect();
-    let preview: Vec<String> = tops
+    // As visitors get it: the raw-HTML theme draws the menu as a plain nested list.
+    let preview: Vec<(String, Vec<String>)> = tops
         .iter()
         .filter(|t| t.link.live)
-        .map(|t| t.link.label.clone())
+        .map(|t| {
+            let kids = links
+                .iter()
+                .filter(|x| x.link.parent_id == Some(t.link.id) && x.link.live)
+                .map(|x| x.link.label.clone())
+                .collect();
+            (t.link.label.clone(), kids)
+        })
         .collect();
     let preview_note = tops
         .iter()
@@ -428,8 +429,12 @@ async fn editor_page(
                 n => format!("{} and {}", kids[..n - 1].join(", "), kids[n - 1]),
             };
             Some(format!(
-                "{names} {} in a list under {} on the pages they cover.",
-                if kids.len() == 1 { "opens" } else { "open" },
+                "The header shows the top level. {names} {} beside the pages under {}.",
+                if kids.len() == 1 {
+                    "is listed"
+                } else {
+                    "are listed"
+                },
                 t.link.label
             ))
         })
@@ -458,7 +463,6 @@ async fn editor_page(
             rows,
             preview,
             preview_note,
-            site_name,
             label_value: view.label_value.unwrap_or(m.label),
             description: view.description.unwrap_or(m.description),
             add_label: view.add_label,

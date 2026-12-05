@@ -2365,6 +2365,9 @@ kbd.key { display: inline-grid; place-items: center; min-width: 30px; height: 30
 .rl-bot .icon { flex-shrink: 0; color: var(--color-black); }
 .rl-intro a { display: inline-flex; align-items: center; min-height: var(--target); }
 .rl-url { font-size: var(--text-sm); }
+/* Phones: First seen and Actions always on their own lines, so every row is laid out the same however long its
+   status is ("Site did not answer" left room for it beside First seen). */
+.rl-tbl td.cell-muted, .rl-tbl td.cell-act { flex-basis: 100%; }
 .nf-make { border: var(--border); padding: 20px; margin-bottom: 28px; max-width: 45rem; }
 .nf-make .hm-h { overflow-wrap: anywhere; }
 .nf-make form { display: flex; flex-direction: column; gap: 16px; }
@@ -2375,6 +2378,8 @@ kbd.key { display: inline-grid; place-items: center; min-width: 30px; height: 30
 .nf-make-h { display: block; }
 .nf-bar { display: inline-block; width: 120px; height: 14px; background: var(--color-soft); flex-shrink: 0; }
 .nf-bar > span { display: block; height: 100%; background: var(--color-black); }
+/* The row being edited is grey, the track's own colour: draw the track white there. */
+.tbl tr.row-soft .nf-bar { background: var(--color-white); }
 .nf-from { color: var(--color-ink-2); }
 .nf-act { display: inline-flex; align-items: center; min-height: var(--target); white-space: nowrap; }
 .rg-n strong { font-size: var(--text-lg); }

@@ -294,9 +294,9 @@ fn parse(f: &Form, machine_name: &str, errors: &mut Vec<(String, String)>) -> Dr
 fn status_of(f: &Form) -> Status {
     if f.has("remove_status") {
         Status::Any
-    } else if f.get("then") == "add_rule" && f.get("new_rule") == "status" {
-        Status::Published
-    } else if f.get("status") == "published" {
+    } else if (f.get("then") == "add_rule" && f.get("new_rule") == "status")
+        || f.get("status") == "published"
+    {
         Status::Published
     } else {
         Status::Any

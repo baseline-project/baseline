@@ -322,11 +322,7 @@ pub async fn site(db: &sqlx::PgPool) -> AdminResult<Site> {
             "Baseline is not installed yet",
         )
     })?;
-    let host = origin
-        .split_once("://")
-        .map_or(origin.as_str(), |(_, h)| h)
-        .trim_end_matches('/')
-        .to_string();
+    let host = crate::admin::gate::band_host(&origin);
     if SITE_NAME.read().is_ok_and(|r| r.0 != name)
         && let Ok(mut w) = SITE_NAME.write()
     {

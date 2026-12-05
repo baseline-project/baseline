@@ -40,7 +40,7 @@ const SCREENS = [
   ['S13-add', `${S}/page-frame?region=side&add=text`],
   // Third element: a step run before the shot (focus, open a select, add a rule).
   ['S08-focus', `${S}/taxonomies/topics`, async (p) => { await p.keyboard.press('Tab'); await p.focus('.sb-end a.link'); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab'); }],
-  ['S12-rule-open', `${S}/listings/permit_pages`, async (p) => { await p.evaluate(() => { const s = document.getElementById('new_rule'); s.size = s.options.length; s.style.height = 'auto'; s.style.backgroundImage = 'none'; }); }],
+  ['S12-rule-open', `${S}/listings/permit_pages`, async (p) => { await p.evaluate(() => { const s = document.getElementById('new_rule'); s.size = s.options.length; s.style.height = (s.options.length * 26 + 16) + 'px'; s.style.backgroundImage = 'none'; }); }],
   ['S12-date', `${S}/listings/permit_pages`, async (p) => { await p.selectOption('#new_rule', 'published_after'); await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle' }), p.click('button[value=add_rule]')]); }],
   ['public-home', `/`],
   ['public-sections', `/services/permits`],
@@ -113,12 +113,15 @@ for (const width of widths) {
     for (const forced of STATES) {
       for (const nodeId of nodeIds) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: forced });
       await page.waitForTimeout(150);
-      const res = await page.evaluate(async () => {
+      // public-* pages use the raw-HTML theme: target-size off there only (tools/lib/common.mjs).
+      const off = code.startsWith('public-') ? ['target-size'] : [];
+      const res = await page.evaluate(async (off) => {
         const r = await window.axe.run(document, {
           runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] },
+          rules: Object.fromEntries(off.map((id) => [id, { enabled: false }])),
         });
         return r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 5).map((n) => n.target.join(' ') + ' :: ' + n.failureSummary.split('\n').slice(1, 2).join('')) }));
-      });
+      }, off);
       const label = forced.length ? forced.join('+') : 'plain';
       if (res.length) {
         failures += res.length;

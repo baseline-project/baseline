@@ -230,6 +230,32 @@ pub async fn scan_html(setup: &Setup, html: &str) -> Result<Vec<Value>, String> 
     read_result(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// The checker's rule in plain words, for the ones editors meet most; others keep axe-core's
+/// own wording. Migration 0631 rewords rows stored before this.
+pub fn plain(rule: &str) -> Option<&'static str> {
+    Some(match rule {
+        "target-size" => "Buttons and links are too small or too close together",
+        "color-contrast" => "Text does not stand out enough from its background",
+        "image-alt" => "An image has no text alternative",
+        "link-name" => "A link has no words that say where it goes",
+        "button-name" => "A button has no words that say what it does",
+        "label" => "A form field has no label",
+        "heading-order" => "A heading skips a level",
+        "empty-heading" => "A heading is empty",
+        "document-title" => "The page has no title",
+        "html-has-lang" => "The page does not say its language",
+        "list" => "A list holds something other than list items",
+        "listitem" => "A list item is outside a list",
+        "duplicate-id-aria" => "Two elements share an id that labels or describes something",
+        "frame-title" => "An embedded frame has no title",
+        "video-caption" => "A video has no captions",
+        "aria-allowed-attr" => "An element has an ARIA attribute it cannot use",
+        "link-in-text-block" => "A link in text looks the same as the text around it",
+        "meta-viewport" => "The page stops people zooming in",
+        _ => return None,
+    })
+}
+
 type Due = (Uuid, Uuid, String);
 
 /// Scans published pages whose visible revision has not been scanned, changed pages first.
@@ -365,7 +391,11 @@ pub async fn record(
             .await?;
         for (i, v) in short.iter().enumerate() {
             let impact = v["impact"].as_str().unwrap_or("serious");
-            let help = v["help"].as_str().unwrap_or("Accessibility problem");
+            let help = v["id"]
+                .as_str()
+                .and_then(plain)
+                .or_else(|| v["help"].as_str())
+                .unwrap_or("Accessibility problem");
             let n = v["nodes"].as_i64().unwrap_or(1);
             sqlx::query(
                 "INSERT INTO a11y_issue (item_id, n, rule, check_id, severity, wcag, title, message)

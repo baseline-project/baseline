@@ -35,6 +35,13 @@
 .sb-mono{font-family:var(--font-mono);font-size:var(--text-sm);color:var(--color-ink-2);overflow-wrap:anywhere}
 .sb-hidden{font-size:var(--text-sm);color:var(--color-ink-2)}
 .sb-link-acts{display:flex;gap:20px}
+/* The row's delete form is empty (its button lives in Actions); it must not take a gap. */
+.sb-link-acts > form{display:none}
+.sb-raw{border:var(--border);padding:12px 16px;font-family:Times,'Times New Roman',serif;font-size:1rem;line-height:1.4;color:#000;background:#fff}
+.sb-raw ul{margin:0;padding-left:28px;list-style:disc}
+.sb-raw ul ul{list-style:circle}
+.sb-raw-a{color:#00e;text-decoration:underline}
+.sb-count-line{margin:0;color:var(--color-ink);font-size:var(--text-base)}
 .sb-preview{background:#1f2f5c;color:#fff;border:2px solid #000;padding:14px 18px;display:grid;gap:8px}
 .sb-preview b{font-size:1.25rem}
 .sb-preview ul{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0;padding:0;list-style:none;font-weight:700;font-size:var(--text-sm)}

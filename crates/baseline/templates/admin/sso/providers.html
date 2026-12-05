@@ -95,8 +95,8 @@
           {%- endmatch %}
         </div>
         <div class="au-row">
-          {% call ui::sbtn("Save provider", variant = "fill") %}
-          {% call ui::sbtn("Cancel", href = crate::admin::sso::BASE) %}
+          {% call ui::btn("Save provider") %}
+          {% call ui::btn("Cancel", href = crate::admin::sso::BASE, variant = "outline") %}
         </div>
       </form>
     </section>

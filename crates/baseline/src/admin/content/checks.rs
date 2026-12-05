@@ -238,8 +238,15 @@ pub async fn forget(conn: &mut PgConnection, item_id: Uuid) -> Result<(), Proble
 }
 
 /// The site's results. TODO(sites): one site per install for now.
-const LIVE: &str = "FROM a11y_page_check c
+/// The checked pages R04 and R09 both count: live (published, not in the trash) on this site.
+/// Both reports use this and [`PUBLISHED`], so their numbers agree.
+pub const LIVE: &str = "FROM a11y_page_check c
+   JOIN content_item li ON li.id = c.item_id
+    AND li.published_revision_id IS NOT NULL AND li.trashed_at IS NULL
    WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)";
+
+/// Published pages: what visitors can see (a draft over a live revision counts).
+pub const PUBLISHED: &str = "SELECT count(*) FROM content_item WHERE published_revision_id IS NOT NULL AND trashed_at IS NULL";
 
 pub struct Group {
     pub rule: String,
@@ -306,13 +313,14 @@ pub async fn report(
         "SELECT count(*) FILTER (WHERE c.problems > 0),
                 coalesce(sum(c.problems), 0)::bigint,
                 count(*) FILTER (WHERE c.problems = 0),
-                (SELECT count(*) FROM content_item
-                  WHERE published_revision_id IS NOT NULL AND trashed_at IS NULL)
+                ({PUBLISHED})
          {LIVE}"
     );
     let groups_sql =
         "SELECT a.rule, count(*) AS n, count(DISTINCT a.item_id), min(a.title) FROM a11y_issue a
            JOIN a11y_page_check c ON c.item_id = a.item_id
+           JOIN content_item li ON li.id = c.item_id
+            AND li.published_revision_id IS NOT NULL AND li.trashed_at IS NULL
           WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
           GROUP BY a.rule ORDER BY n DESC, a.rule";
     let (site, summary, counts) = tokio::try_join!(

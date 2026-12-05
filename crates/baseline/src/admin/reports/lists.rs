@@ -1025,10 +1025,22 @@ async fn page_rows(
            FROM c JOIN content_item i ON i.id = c.item_id
            LEFT JOIN content_type t ON t.machine_name = i.type
            LEFT JOIN page_visits v ON v.path = i.path
-          WHERE i.trashed_at IS NULL {filter} AND $2::uuid IS NOT NULL
+          WHERE i.trashed_at IS NULL AND i.published_revision_id IS NOT NULL {filter} AND $2::uuid IS NOT NULL
           ORDER BY c.blocks DESC, c.problems * ln(coalesce(v.visits_30d, 0) + 2.718) DESC, i.title, i.id
           LIMIT $1 OFFSET $3"
     );
+    let totals_sql = format!(
+                // The same pages R04 counts (`LIVE`), so the two reports agree.
+                "SELECT count(*) FILTER (WHERE c.problems > 0),
+                        coalesce(sum(c.problems), 0)::bigint,
+                        count(*) FILTER (WHERE c.problems > 0 AND EXISTS (
+                            SELECT 1 FROM a11y_issue a WHERE a.item_id = c.item_id AND a.severity = 'error')),
+                        count(*) FILTER (WHERE c.problems > 0
+                               AND (li.created_by = $1 OR li.updated_by = $1)),
+                        (SELECT count(*) FROM axe_scan)
+                   {}",
+                crate::admin::content::checks::LIVE
+            );
     tokio::try_join!(
         crate::timing::db(
             sqlx::query_as::<_, PageDbRow>(&sql)
@@ -1038,25 +1050,12 @@ async fn page_rows(
                 .fetch_all(&s.db)
         ),
         crate::timing::db(
-            sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(
-                "SELECT count(*) FILTER (WHERE pc.problems > 0),
-                        coalesce(sum(pc.problems), 0)::bigint,
-                        count(*) FILTER (WHERE pc.problems > 0 AND EXISTS (
-                            SELECT 1 FROM a11y_issue a WHERE a.item_id = pc.item_id AND a.severity = 'error')),
-                        count(*) FILTER (WHERE pc.problems > 0 AND EXISTS (
-                            SELECT 1 FROM content_item i WHERE i.id = pc.item_id
-                               AND (i.created_by = $1 OR i.updated_by = $1))),
-                        (SELECT count(*) FROM axe_scan)
-                   FROM a11y_page_check pc",
-            )
-            .bind(me)
-            .fetch_one(&s.db)
+            sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(&totals_sql)
+                .bind(me)
+                .fetch_one(&s.db)
         ),
         crate::timing::db(
-            sqlx::query_scalar::<_, i64>(
-                "SELECT coalesce(sum(n), 0)::bigint FROM content_status_count WHERE bucket = 'published'"
-            )
-            .fetch_one(&s.db)
+            sqlx::query_scalar::<_, i64>(crate::admin::content::checks::PUBLISHED).fetch_one(&s.db)
         ),
     )
 }

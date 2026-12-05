@@ -165,11 +165,21 @@ pub async fn site(state: &AppState) -> Site {
             state.auth.config.base(),
         )
     });
-    let host = url::Url::parse(&origin)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .unwrap_or_else(|| origin.clone());
+    let host = band_host(&origin);
     Site { name, host, origin }
+}
+
+/// The public site's address as the band shows it, the same on every screen: the host, with
+/// the port when the address has one (`portalder.gov`, `localhost:8090`).
+pub fn band_host(origin: &str) -> String {
+    match url::Url::parse(origin) {
+        Ok(u) => match (u.host_str(), u.port()) {
+            (Some(h), Some(p)) => format!("{h}:{p}"),
+            (Some(h), None) => h.to_owned(),
+            _ => origin.to_owned(),
+        },
+        Err(_) => origin.trim_end_matches('/').to_owned(),
+    }
 }
 
 /// The admin shell (band, menu, crumbs) for `me`. Set the section with `.at(…)`.

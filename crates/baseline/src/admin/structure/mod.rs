@@ -215,11 +215,7 @@ pub(crate) async fn shell(
             "Baseline is not installed yet",
         )
     })?;
-    let host = origin
-        .split_once("://")
-        .map_or(origin.as_str(), |(_, h)| h)
-        .trim_end_matches('/')
-        .to_owned();
+    let host = crate::admin::gate::band_host(&origin);
     let mut s = Shell::new(name, user)
         .site(host, origin)
         .at(Section::Structure, page);

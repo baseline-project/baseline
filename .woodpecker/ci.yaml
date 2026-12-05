@@ -72,6 +72,8 @@ steps:
 
   # Gate: zero WCAG 2.2 A/AA violations at rest, with hover and with focus
   # forced. PRs scan only routes whose templates changed; main scans all.
+  # Visitor pages of the raw-HTML public theme skip axe's target-size rule: their links keep
+  # the browser's own size, which WCAG 2.5.8 exempts. Admin pages keep it (tools/lib/common.mjs).
   - name: axe
     image: mcr.microsoft.com/playwright:v1.61.1-noble
     commands:
@@ -92,6 +94,7 @@ steps:
         branch: main
 
   # Gate: Lighthouse 100 in all four categories, mobile. Same scoping as axe.
+  # Same target-size exemption for raw-theme pages (a separate run with skipAudits).
   - name: lighthouse
     image: mcr.microsoft.com/playwright:v1.61.1-noble
     commands:
