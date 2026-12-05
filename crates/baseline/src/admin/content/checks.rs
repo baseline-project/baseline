@@ -6,7 +6,7 @@
 //! problem at the foot of its section. Published pages are checked as whole documents when
 //! they are rendered for visitors (`content::render::render_item` calls [`record`]).
 
-use super::{AdminResult, Editor, fmt, render_page, see_other, shell, site};
+use super::{AdminError, AdminResult, Editor, fmt, render_page, see_other, shell, site};
 use crate::AppState;
 use crate::content::Problem;
 use crate::content::html::escape;
@@ -228,19 +228,30 @@ pub async fn record(
     Ok(())
 }
 
-/// Only results for the revision visitors see now count.
+/// Drops a page's result when visitors can no longer see it (`render_item` calls this).
+pub async fn forget(conn: &mut PgConnection, item_id: Uuid) -> Result<(), Problem> {
+    crate::timing::db(
+        sqlx::query("DELETE FROM a11y_page_check WHERE item_id = $1")
+            .bind(item_id)
+            .execute(&mut *conn),
+    )
+    .await?;
+    Ok(())
+}
+
+/// The site's results. TODO(sites): one site per install for now.
 const LIVE: &str = "FROM a11y_page_check c
-    JOIN content_item i ON i.id = c.item_id AND i.published_revision_id = c.revision_id
-                       AND i.trashed_at IS NULL
    WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)";
 
 pub struct Group {
     pub rule: String,
     pub title: String,
     pub sub: String,
-    pub count: i64,
+    pub count_text: String,
     pub rows: Vec<GroupRow>,
     pub more: i64,
+    /// Opens this group (its pages load only when open).
+    pub href: String,
     pub open: bool,
 }
 
@@ -263,23 +274,21 @@ struct ChecksPage {
     running: bool,
 }
 
-/// Pages per group shown before "and N more".
+/// Pages shown in the open group before "and N more".
 const PER_GROUP: i64 = 25;
 
-#[derive(sqlx::FromRow)]
-struct IssueRow {
-    rule: String,
-    rule_total: i64,
-    item_id: Uuid,
-    page: String,
-    message: String,
-    n: i64,
-    rn: i64,
-}
-
-/// R04: accessibility problems across published pages, grouped by what is wrong.
-pub async fn report(State(s): State<AppState>, me: Editor) -> AdminResult<Response> {
-    let site = site(&s.db).await?;
+/// R04: accessibility problems across published pages, grouped by what is wrong. Three
+/// queries: the totals, one line per rule, and the pages for the open rule (`?rule=`, else the
+/// rule with most problems).
+pub async fn report(
+    State(s): State<AppState>,
+    me: Editor,
+    axum::extract::RawQuery(q): axum::extract::RawQuery,
+) -> AdminResult<Response> {
+    let wanted = super::form::pairs(q.as_deref().unwrap_or(""))
+        .into_iter()
+        .find(|(k, _)| k == "rule")
+        .map(|(_, v)| v);
     let summary_sql = format!(
         "SELECT count(*) FILTER (WHERE c.problems > 0),
                 coalesce(sum(c.problems), 0)::bigint,
@@ -288,28 +297,50 @@ pub async fn report(State(s): State<AppState>, me: Editor) -> AdminResult<Respon
                   WHERE published_revision_id IS NOT NULL AND trashed_at IS NULL)
          {LIVE}"
     );
-    let rows_sql = format!(
-        "WITH per_page AS (
-                    SELECT a.rule, i.id AS item_id, i.title AS page, min(a.message) AS message,
-                           count(*) AS n
-                      FROM a11y_issue a JOIN a11y_page_check c ON c.item_id = a.item_id
-                      JOIN content_item i ON i.id = c.item_id
-                       AND i.published_revision_id = c.revision_id AND i.trashed_at IS NULL
-                     WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
-                     GROUP BY a.rule, i.id, i.title
-                 ), ranked AS (
-                    SELECT *, sum(n) OVER (PARTITION BY rule)::bigint AS rule_total,
-                           row_number() OVER (PARTITION BY rule ORDER BY page, item_id) AS rn
-                      FROM per_page
-                 )
-                 SELECT rule, rule_total, item_id, page, message, n, rn FROM ranked
-                  WHERE rn <= {PER_GROUP} + 1
-                  ORDER BY rule_total DESC, rule, rn"
-    );
-    let (summary, rows) = tokio::try_join!(
-        crate::timing::db(sqlx::query_as::<_, (i64, i64, i64, i64)>(&summary_sql).fetch_one(&s.db)),
-        crate::timing::db(sqlx::query_as::<_, IssueRow>(&rows_sql).fetch_all(&s.db)),
+    let groups_sql = "SELECT a.rule, count(*) AS n FROM a11y_issue a
+           JOIN a11y_page_check c ON c.item_id = a.item_id
+          WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+          GROUP BY a.rule ORDER BY n DESC, a.rule";
+    let (site, summary, counts) = tokio::try_join!(
+        async { site(&s.db).await },
+        async {
+            Ok::<_, AdminError>(
+                crate::timing::db(
+                    sqlx::query_as::<_, (i64, i64, i64, i64)>(&summary_sql).fetch_one(&s.db),
+                )
+                .await?,
+            )
+        },
+        async {
+            Ok::<_, AdminError>(
+                crate::timing::db(sqlx::query_as::<_, (String, i64)>(groups_sql).fetch_all(&s.db))
+                    .await?,
+            )
+        },
     )?;
+    let open = wanted
+        .filter(|w| counts.iter().any(|(r, _)| r == w))
+        .or_else(|| counts.first().map(|(r, _)| r.clone()));
+    let rows: Vec<(Uuid, String, String, i64)> = match &open {
+        Some(rule) => {
+            crate::timing::db(
+                sqlx::query_as(
+                    "SELECT i.id, i.title, min(a.message), count(*)
+                       FROM a11y_issue a
+                       JOIN a11y_page_check c ON c.item_id = a.item_id
+                       JOIN content_item i ON i.id = c.item_id
+                      WHERE a.rule = $1
+                        AND c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+                      GROUP BY i.id, i.title ORDER BY i.title, i.id LIMIT $2",
+                )
+                .bind(rule)
+                .bind(PER_GROUP)
+                .fetch_all(&s.db),
+            )
+            .await?
+        }
+        None => Vec::new(),
+    };
     let (pages, issues, passing, published) = summary;
     let rules = baseline_a11y::rule_set();
     let checks: HashMap<&str, &str> = rules
@@ -317,49 +348,66 @@ pub async fn report(State(s): State<AppState>, me: Editor) -> AdminResult<Respon
         .iter()
         .map(|c| (c.id.as_str(), c.title.as_str()))
         .collect();
-    let mut groups: Vec<Group> = Vec::new();
-    for r in rows {
-        if groups.last().is_none_or(|g| g.rule != r.rule) {
-            let meta = rules.get(&r.rule);
-            let title = meta.map_or(r.rule.clone(), |m| {
-                m.title
-                    .replace("\"{text}\"", "\"click here\"")
-                    .replace("{text}", "click here")
+    let groups: Vec<Group> = counts
+        .into_iter()
+        .map(|(rule, count)| {
+            let meta = rules.get(&rule);
+            let title = match rule.as_str() {
+                "reading-level" => "Reading level above the target".to_string(),
+                "link-ambiguous" => "Link text like \"click here\"".to_string(),
+                _ => meta.map_or(rule.clone(), |m| {
+                    // Titles with {placeholders} are written for one page; keep the words.
+                    m.title
+                        .split('{')
+                        .next()
+                        .unwrap_or(&m.title)
+                        .trim_end_matches([' ', '"'])
+                        .to_string()
+                }),
+            };
+            let sub = meta.map_or(String::new(), |m| {
+                let check = checks.get(m.check.as_str()).copied().unwrap_or("");
+                format!("{check} · WCAG {}", m.wcag)
             });
-            let sub = meta
-                .and_then(|m| checks.get(m.check.as_str()))
-                .map_or(String::new(), |t| {
-                    format!("{t} · WCAG {}", meta.unwrap().wcag)
-                });
-            groups.push(Group {
-                rule: r.rule.clone(),
+            let is_open = open.as_deref() == Some(rule.as_str());
+            let shown: Vec<GroupRow> = if is_open {
+                rows.iter()
+                    .map(|(id, page, message, n)| GroupRow {
+                        title: if page.trim().is_empty() {
+                            "Untitled".into()
+                        } else {
+                            page.clone()
+                        },
+                        what: if *n > 1 {
+                            format!("{n} problems like this. {message}")
+                        } else {
+                            message.clone()
+                        },
+                        href: format!("/admin/content/{id}#checks"),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            Group {
+                href: format!(
+                    "/admin/reports/accessibility?rule={}#r-{rule}",
+                    fmt::q(&rule)
+                ),
+                more: if is_open {
+                    (count - shown.len() as i64).max(0)
+                } else {
+                    0
+                },
+                count_text: fmt::num(count),
+                rows: shown,
+                open: is_open,
+                rule,
                 title,
                 sub,
-                count: r.rule_total,
-                rows: Vec::new(),
-                more: 0,
-                open: groups.is_empty(),
-            });
-        }
-        let g = groups.last_mut().unwrap();
-        if r.rn > PER_GROUP {
-            g.more = g.count - g.rows.len() as i64;
-            continue;
-        }
-        g.rows.push(GroupRow {
-            title: if r.page.trim().is_empty() {
-                "Untitled".into()
-            } else {
-                r.page
-            },
-            what: if r.n > 1 {
-                format!("{} problems like this. {}", r.n, r.message)
-            } else {
-                r.message
-            },
-            href: format!("/admin/content/{}#checks", r.item_id),
-        });
-    }
+            }
+        })
+        .collect();
     render_page(&ChecksPage {
         shell: shell(&site, &me, MenuSection::Reports, "Accessibility"),
         headline: if issues == 0 {
@@ -401,6 +449,7 @@ pub async fn run(State(s): State<AppState>, _me: Editor) -> AdminResult<Response
 }
 
 async fn check_unchecked(db: &sqlx::PgPool) -> Result<(), Problem> {
+    let mut tried = std::collections::HashSet::new();
     loop {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT i.id FROM content_item i
@@ -411,6 +460,8 @@ async fn check_unchecked(db: &sqlx::PgPool) -> Result<(), Problem> {
         )
         .fetch_all(db)
         .await?;
+        // A page that renders but still has no result would come back forever: stop then.
+        let ids: Vec<Uuid> = ids.into_iter().filter(|id| tried.insert(*id)).collect();
         if ids.is_empty() {
             return Ok(());
         }

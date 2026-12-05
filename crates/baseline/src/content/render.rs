@@ -185,6 +185,7 @@ pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Optio
                 .execute(&mut *conn),
         )
         .await?;
+        crate::admin::content::forget_checks(conn, item_id).await?;
         return Ok(None);
     };
     let ct = types::content_type(conn, &row.type_name)

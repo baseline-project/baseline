@@ -6,7 +6,6 @@ use super::form::pairs;
 use super::{AdminResult, Editor, fmt, render_page, see_other, shell};
 use crate::AppState;
 use crate::content::items;
-use crate::content::types;
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::Response;
@@ -165,17 +164,9 @@ pub async fn page(
             .find(|(kk, _)| kk == k)
             .and_then(|(_, v)| v.parse::<i32>().ok())
     };
-    let (site, revs, item) = tokio::try_join!(
-        async { super::site(&s.db).await },
-        async { Ok(items::revisions(&s.db, id).await?) },
-        async {
-            let mut c =
-                s.db.acquire()
-                    .await
-                    .map_err(crate::content::Problem::from)?;
-            Ok::<_, super::AdminError>(items::view(&mut c, id).await?)
-        },
-    )?;
+    let (site, revs) = tokio::try_join!(async { super::site(&s.db).await }, async {
+        Ok::<_, super::AdminError>(items::revisions(&s.db, id).await?)
+    },)?;
     let latest = revs.first().map_or(1, |r| r.number);
     let to = num("to")
         .filter(|n| revs.iter().any(|r| r.number == *n))
@@ -274,15 +265,11 @@ pub async fn page(
             cancel: format!("{base}?from={from}&to={to}"),
             latest,
         });
-    let title = if item.title.trim().is_empty() {
-        "Untitled".to_string()
-    } else {
-        item.title.clone()
-    };
-    let mut c = s.db.acquire().await?;
-    let type_label = types::content_type(&mut c, &item.type_name)
-        .await?
-        .map_or(item.type_name.clone(), |t| t.label);
+    let title = revs
+        .first()
+        .map(|r| r.title.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Untitled".to_string());
     render_page(&RevisionsPage {
         shell: shell(&site, &me, Section::Content, "All content").crumbs(vec![
             Crumb::link("Content", "/admin/content"),
@@ -290,7 +277,10 @@ pub async fn page(
             Crumb::link(title.clone(), format!("/admin/content/{id}")),
             Crumb::here("Revisions"),
         ]),
-        sub: format!("{title} · {type_label}"),
+        sub: format!(
+            "{title} · {}",
+            fmt::count(revs.len() as i64, "revision", "revisions")
+        ),
         edit_href: format!("/admin/content/{id}"),
         rows,
         from,

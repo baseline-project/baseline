@@ -24,13 +24,16 @@
 {%- else %}
 <div class="r4">
   {%- for g in groups %}
-  <details class="r4-group"{% if g.open %} open{% endif %}>
-    <summary><span class="r4-chev">{{ baseline_ui::icon_stroke("chevron-right", 20, "2.4") }}</span><span class="r4-head"><span class="r4-title">{{ g.title }}</span><span class="r4-sub">{{ g.sub }}</span></span><span class="r4-n">{{ g.count }}<span class="sr-only"> problems</span></span></summary>
+  <details class="r4-group" id="r-{{ g.rule }}"{% if g.open %} open{% endif %}>
+    <summary><span class="r4-chev">{{ baseline_ui::icon_stroke("chevron-right", 20, "2.4") }}</span><span class="r4-head"><span class="r4-title">{{ g.title }}</span><span class="r4-sub">{{ g.sub }}</span></span><span class="r4-n">{{ g.count_text }}<span class="sr-only"> problems</span></span></summary>
+    {%- if !g.open %}<p class="r4-load"><a href="{{ g.href }}">Show the pages with this problem</a></p>{% endif %}
+    {%- if !g.rows.is_empty() %}
     <ul class="r4-rows">
       {%- for r in g.rows %}
       <li class="r4-row"><span class="r4-page">{{ r.title }}</span><span class="r4-what">{{ r.what }}</span><a class="r4-fix" href="{{ r.href }}">Fix<span class="sr-only"> {{ r.title }}</span></a></li>
       {%- endfor %}
     </ul>
+    {%- endif %}
     {%- if g.more > 0 %}<p class="help r4-more">And {{ g.more }} more like this.</p>{% endif %}
   </details>
   {%- endfor %}

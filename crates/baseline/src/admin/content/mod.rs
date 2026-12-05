@@ -29,7 +29,10 @@ mod revisions;
 mod settings;
 mod trash;
 
-pub use checks::record as record_checks;
+#[cfg(test)]
+mod tests;
+
+pub use checks::{forget as forget_checks, record as record_checks};
 
 use crate::AppState;
 use crate::auth::CurrentPrincipal;

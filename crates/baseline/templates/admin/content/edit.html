@@ -4,6 +4,7 @@
 {% block title %}Edit {{ title.value }}{% endblock %}
 {% block main %}
 <link rel="stylesheet" href="{{ crate::admin::content::css_href() }}">
+<h1 class="sr-only">Edit {% if title.value.is_empty() %}an untitled item{% else %}{{ title.value }}{% endif %}</h1>
 {%- if problems > 0 %}
 <section class="a11y-strip" aria-labelledby="a11y-strip-h">
   <h2 class="a11y-count" id="a11y-strip-h"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ problems }} accessibility {% if problems == 1 %}problem{% else %}problems{% endif %} on this page</h2>

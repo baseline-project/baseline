@@ -11,6 +11,8 @@
 .link-btn:hover { text-decoration-thickness: 3px; }
 .ed-notice, .cl-notice { margin-bottom: 20px; }
 .mark-white-tri { background: var(--color-white); }
+/* The skip link opens under the band, so it never covers the band's own controls. */
+.skip:focus { top: 64px; }
 
 /* ---------- C01 list ---------- */
 .header-actions .cl-new { flex: 1; }
@@ -187,6 +189,9 @@ a.rail-link:hover .rail-name { text-decoration: underline 3px; text-underline-of
 .pv-body h2 { margin: 24px 0 10px; font-size: 1.5rem; line-height: 1.2; }
 .pv-body p { margin: 0 0 14px; }
 .pv-body ol, .pv-body ul { margin: 0 0 14px; padding-left: 1.4em; }
+.pv-body ol { list-style: decimal; }
+.pv-body ul { list-style: disc; }
+.pv-body h3, .pv-body h4 { margin: 18px 0 8px; font-size: 1.2rem; }
 .pv-body li { padding: 6px 0; border-bottom: 1px solid #d9d9d9; }
 .pv-body a { color: #0039a6; }
 .pv-body .summary { font-size: 1.25rem; color: #3a4a64; }
@@ -231,6 +236,7 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
 .rv-cmp { margin: 0; font-size: var(--text-xl); line-height: 1.25; font-weight: 800; letter-spacing: var(--tracking-head); }
 .rv-key { margin: 6px 0 24px; color: var(--color-ink-2); }
 .rv-diff del { color: var(--color-ink-2); text-decoration: line-through; }
+.rv-diff del + ins, .rv-diff ins + del { margin-left: .3em; }
 .rv-diff ins { color: var(--color-black); text-decoration: underline 2px; text-underline-offset: 4px; font-weight: 800; }
 .rv-block { padding-top: 12px; margin-top: 20px; border-top: var(--rule); }
 .rv-label { margin: 0 0 12px; font-size: var(--text-xs); font-weight: 800; }
@@ -269,10 +275,13 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
 .r4-page { font-weight: 700; font-size: var(--text-md); }
 .r4-what { color: var(--color-ink-2); }
 .r4-fix { align-self: flex-start; display: inline-block; padding: 10px 0; }
+.r4-load { margin: 0 0 18px 36px; }
+.r4-load a { display: inline-block; padding: 10px 0; }
 .r4-more { margin: -10px 0 18px 36px; }
 
 /* ---------- Desktop ---------- */
 @media (width >= 48rem) {
+  .skip:focus { top: 132px; left: auto; right: 8px; }
   .header-actions .cl-new { flex: none; }
   .cl-filters { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
   .cl-filters .chips { margin-bottom: 18px; }

@@ -1,7 +1,7 @@
 -- Accessibility check results for published pages (R04), from baseline-a11y. Written whenever
--- a page is rendered for visitors (on publish, and when a page it shows changes), so a result
--- belongs to one published revision. The report only counts results whose revision is still
--- the one visitors see, so unpublished, archived and trashed pages drop out without a delete.
+-- a page is rendered for visitors (on publish, and when a page it shows changes), and deleted
+-- when it stops being visible (unpublished, archived, trashed), so the table holds exactly the
+-- pages visitors can see and the report reads it without joining content_item.
 
 CREATE TABLE a11y_page_check (
     item_id        uuid PRIMARY KEY REFERENCES content_item (id) ON DELETE CASCADE,

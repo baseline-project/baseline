@@ -187,7 +187,7 @@ pub fn field_view(
         }
         FieldKind::FormattedText { .. } => {
             v.widget = "area";
-            v.value = text_of(value);
+            v.value = plain_paragraphs(&text_of(value));
             v.rows = (v.value.len() as u32 / 70 + 3).clamp(4, 14);
             add_help(
                 &mut help,
@@ -275,6 +275,32 @@ pub fn field_view(
     v.described = d.join(" ");
     v.help = help;
     v
+}
+
+/// Formatted text that is only paragraphs is shown as plain text, a blank line between
+/// paragraphs (the form turns it back into paragraphs on save). Anything richer stays HTML.
+fn plain_paragraphs(html: &str) -> String {
+    let t = html.trim();
+    let Some(inner) = t.strip_prefix("<p>").and_then(|x| x.strip_suffix("</p>")) else {
+        return t.to_string();
+    };
+    let paras: Vec<&str> = inner.split("</p><p>").collect();
+    if paras.iter().any(|p| p.replace("<br>", "").contains('<')) {
+        return t.to_string();
+    }
+    paras
+        .iter()
+        .map(|p| {
+            p.replace("<br>", "\n")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&nbsp;", "\u{a0}")
+                .replace("&amp;", "&")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// The item's title field, and the rest.
@@ -1161,6 +1187,17 @@ pub async fn section_save(
 mod tests {
     use super::*;
     use crate::content::error::FieldError;
+
+    #[test]
+    fn plain_paragraphs_round_trip() {
+        assert_eq!(
+            plain_paragraphs("<p>One &amp; two</p><p>Three<br>four</p>"),
+            "One & two\n\nThree\nfour"
+        );
+        let rich = "<p>A <a href=\"/x\">link</a></p>";
+        assert_eq!(plain_paragraphs(rich), rich);
+        assert_eq!(plain_paragraphs("<h2>Hi</h2>"), "<h2>Hi</h2>");
+    }
 
     #[test]
     fn maps_error_paths() {
