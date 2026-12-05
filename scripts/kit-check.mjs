@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Screenshot every /_kit page at 375 and 1440 and run axe-core (WCAG 2.2 AA) on each, first as
+// Screenshot every /_kit page at 320, 375 and 1440 (full page and viewport), fail if any page
+// scrolls sideways (document scrollWidth > viewport width), and run axe-core (WCAG 2.2 AA) on each, first as
 // rendered, then with :hover, :focus + :focus-visible and :active forced on every interactive
 // element through CDP (CSS.forcePseudoState).
 //
@@ -8,7 +9,7 @@
 //        python3 -m http.server -d /tmp/kit 8765 &
 //        node scripts/kit-check.mjs http://127.0.0.1:8765 /tmp/kit-shots
 // Needs Playwright and axe-core; set PLAYWRIGHT and AXE to override the paths below.
-// Exit code 1 if axe finds any violation.
+// Exit code 1 if axe finds any violation or a page scrolls sideways.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +24,7 @@ const axeSrc = fs.readFileSync(AXE, 'utf8');
 const base = (process.argv[2] || 'http://127.0.0.1:8765').replace(/\/$/, '');
 const out = process.argv[3] || 'kit-shots';
 const pages = (process.env.PAGES || ',n01,c02,x01,x02,x03,x04,x05,x06,g08').split(',');
-const widths = [375, 1440];
+const widths = [320, 375, 1440];
 const INTERACTIVE = 'a[href], button, input, select, textarea, summary, label';
 const STATES = [[], ['hover'], ['focus', 'focus-visible'], ['active']];
 fs.mkdirSync(out, { recursive: true });
@@ -42,6 +43,12 @@ for (const width of widths) {
     await page.evaluate(() => document.fonts.ready);
     const name = `${slug || 'index'}_${width}`;
     await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
+    await page.screenshot({ path: path.join(out, `${name}_view.png`) });
+    const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+    if (sw > width) {
+      failures += 1;
+      console.log(`FAIL ${name} scrolls sideways: scrollWidth ${sw} > ${width}`);
+    }
 
     const cdp = await ctx.newCDPSession(page);
     await cdp.send('DOM.enable');
@@ -72,5 +79,5 @@ for (const width of widths) {
   await ctx.close();
 }
 await browser.close();
-console.log(failures ? `${failures} violation(s)` : 'axe: 0 violations');
+console.log(failures ? `${failures} failure(s)` : 'axe: 0 violations; no sideways scroll');
 process.exit(failures ? 1 : 0);

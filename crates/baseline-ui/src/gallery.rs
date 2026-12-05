@@ -379,7 +379,6 @@ impl Default for X02 {
 #[template(path = "kit/gallery/x03.html")]
 pub struct X03 {
     pub shell: Shell,
-    pub chips: Vec<Chip>,
 }
 impl X03 {
     pub fn new() -> Self {
@@ -389,15 +388,7 @@ impl X03 {
             Crumb::link("Site basics", Section::Settings.page_href("Site basics")),
             Crumb::here("Domains"),
         ];
-        X03 {
-            shell,
-            chips: vec![
-                Chip::new("General", "", "#general", false),
-                Chip::new("Domains", "", "#domains", true),
-                Chip::new("Email", "", "#email", false),
-                Chip::new("Security", "", "#security", false),
-            ],
-        }
+        X03 { shell }
     }
 }
 impl Default for X03 {

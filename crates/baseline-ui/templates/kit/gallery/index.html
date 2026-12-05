@@ -60,10 +60,12 @@
     {%- endfor %}
   </div>
   <h3 class="h3">actions (row menu; destructive items are red)</h3>
-  <div class="kit-row" style="align-items:flex-start;min-height:250px">
+  <div class="kit-row">
     {% call ui::actions(review_actions, row = "Apply for a building permit", align = "start") %}
     {% call ui::actions(review_actions, row = "Transfer station hours", align = "start", state = "hover") %}
     {% call ui::actions(review_actions, row = "Board of Health meeting", align = "start", state = "focus") %}
+  </div>
+  <div class="kit-row" style="align-items:flex-start;min-height:250px">
     {% call ui::actions(row_actions, row = "Town staff accounts", open = true, align = "start") %}
   </div>
 </section>
