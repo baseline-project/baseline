@@ -16,7 +16,7 @@
     {%- for t in templates %}
     <li class="ts-row ts-row-wrap">
       <span class="ts-row-text"><span class="lbl-text">{{ t.name }}</span><span class="help">{{ t.when }}</span></span>
-      {%- if t.sent %}<a href="/admin/settings/email/templates/{{ t.id }}">Edit<span class="sr-only"> the {{ t.name|lower }} email</span></a>{% endif %}
+      {%- if t.sent %}<a class="btn btn-s btn-outline" href="/admin/settings/email/templates/{{ t.id }}"><span class="btn-label">Edit<span class="sr-only"> the {{ t.name|lower }} email</span></span></a>{% endif %}
     </li>
     {%- endfor %}
   </ul>

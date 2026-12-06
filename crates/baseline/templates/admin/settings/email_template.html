@@ -6,7 +6,7 @@
 <p class="ts-back"><a href="/admin/settings/email#templates">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}All email templates</a></p>
 <section class="ts-sec" aria-labelledby="tpl-h">
   <h3 class="ts-h" id="tpl-h">Template</h3>
-  <p class="help ts-tpl-when">{{ when }}{% if edited %} Edited here.{% endif %}</p>
+  <p class="help ts-tpl-when">{{ when }}{% if edited %} You have changed this template.{% endif %}</p>
   <form class="ts-form" method="post" action="/admin/settings/email/templates/{{ name }}" novalidate>
     {% call ui::fld_inp("subject", "Subject", value = subject, error = subject_error, autocomplete = "off") %}
     {% call ui::fld_area("body", "Email", value = body, help = "Plain text. Placeholders in braces are filled in when it is sent.", error = body_error, rows = 12) %}

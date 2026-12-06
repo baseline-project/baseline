@@ -76,13 +76,36 @@ struct AlertPage {
     /// "Times are Toronto time (America/Toronto), the site's time zone."
     zone_line: String,
     notice: String,
+    /// The summary's lines, each named by its field ("Ends: …").
     errors: FormErrors,
+    /// The message beside each field, without the field's name: the label is right there.
+    fields: Vec<(&'static str, String)>,
 }
 
 impl AlertPage {
     fn err(&self, id: &str) -> String {
-        self.errors.get(id).to_owned()
+        self.fields
+            .iter()
+            .find(|(f, _)| *f == id)
+            .map(|(_, m)| m.clone())
+            .unwrap_or_default()
     }
+}
+
+/// A problem with a field: named in the summary, plain beside the field.
+fn problem(
+    errors: &mut FormErrors,
+    fields: &mut Vec<(&'static str, String)>,
+    id: &'static str,
+    label: &str,
+    message: &str,
+) {
+    let mut m = message.to_owned();
+    if let Some(first) = m.get(..1) {
+        m = first.to_uppercase() + &m[1..];
+    }
+    errors.add(id, format!("{label}: {m}"));
+    fields.push((id, m));
 }
 
 fn times(current: &str) -> Vec<Choice> {
@@ -132,6 +155,7 @@ async fn draw(
     typed: Option<Typed>,
     notice: String,
     errors: FormErrors,
+    fields: Vec<(&'static str, String)>,
     status: StatusCode,
 ) -> PageResult {
     let mut c = s.db.acquire().await?;
@@ -198,6 +222,7 @@ async fn draw(
         ),
         notice,
         errors,
+        fields,
     };
     html(status, crate::timing::render(&page))
 }
@@ -212,9 +237,17 @@ async fn page(State(s): State<AppState>, me: Editor, RawQuery(q): RawQuery) -> R
         _ => "",
     }
     .to_owned();
-    draw(&s, &me, None, notice, FormErrors::new(), StatusCode::OK)
-        .await
-        .into_response()
+    draw(
+        &s,
+        &me,
+        None,
+        notice,
+        FormErrors::new(),
+        Vec::new(),
+        StatusCode::OK,
+    )
+    .await
+    .into_response()
 }
 
 /// A typed day and time on the site's clock as an instant; `Err` when the day cannot be read.
@@ -259,18 +292,13 @@ async fn save(
         ends_at: f.get("ends_at").to_owned(),
     };
     let mut errors = FormErrors::new();
-    let starts = instant(&typed.starts_on, &typed.starts_at, &zone).unwrap_or_else(|_| {
-        errors.add(
-            "starts_on",
-            "Starts: enter the day as year-month-day, like 2026-12-09.",
-        );
+    let mut fields = Vec::new();
+    let starts = instant(&typed.starts_on, &typed.starts_at, &zone).unwrap_or_else(|m| {
+        problem(&mut errors, &mut fields, "starts_on", "Starts", m);
         None
     });
-    let ends = instant(&typed.ends_on, &typed.ends_at, &zone).unwrap_or_else(|_| {
-        errors.add(
-            "ends_on",
-            "Ends: enter the day as year-month-day, like 2026-12-09.",
-        );
+    let ends = instant(&typed.ends_on, &typed.ends_at, &zone).unwrap_or_else(|m| {
+        problem(&mut errors, &mut fields, "ends_on", "Ends", m);
         None
     });
     let input = AlertInput {
@@ -306,7 +334,7 @@ async fn save(
                         "ends_at" => ("ends_on", "Ends"),
                         _ => ("starts_on", "Starts"),
                     };
-                    errors.add(id, format!("{label}: {}", e.message));
+                    problem(&mut errors, &mut fields, id, label, &e.message);
                 }
             }
             Err(p) => return crate::admin::structure::PageError(p).into_response(),
@@ -319,6 +347,7 @@ async fn save(
         Some(typed),
         String::new(),
         errors,
+        fields,
         StatusCode::UNPROCESSABLE_ENTITY,
     )
     .await

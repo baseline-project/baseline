@@ -2849,3 +2849,9 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .pv-saved { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 0 16px; font-size: var(--text-sm); font-weight: 700; white-space: nowrap; }
 .pv-saved-m { display: none; }
 @media (width < 48rem) { .edit-band .pv-saved { display: none; } .pv-saved-m { display: flex; margin: 0 0 8px; } }
+/* owed-site-c: whole picker rows are the target; small outline buttons for Remove and Edit. */
+.mv-place { width: 100%; box-sizing: border-box; min-height: var(--target); padding: 8px 4px; }
+.mv-place:hover, .mv-place:focus-visible { background: var(--color-soft); }
+.mv-count { margin: 12px 0 0; }
+.st-old .st-remove { flex: none; }
+.ts-row > a.btn { min-width: 0; }

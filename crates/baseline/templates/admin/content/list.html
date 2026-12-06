@@ -103,13 +103,14 @@
       {% call ui::sbtn("Search", icon = "", variant = "outline") %}
     </div>
   </div>
+  {%- if !mv.count_line.is_empty() %}<p class="help mv-count" role="status">{{ mv.count_line }}</p>{% endif %}
+  {%- if !mv.q.is_empty() && mv.results.is_empty() %}<p class="help mv-count" role="status">No page is called that. Try other words, choose Top level, or type the address below.</p>{% endif %}
   <ul class="mv-results" aria-label="Places to move to">
     <li><a class="mv-place" href="{{ mv.top_href }}">{{ baseline_ui::icon_stroke("house", 20, "2.2") }}<span><b>Top level</b><span class="mono">/</span></span></a></li>
     {%- for (t, path, h) in mv.results %}
     <li><a class="mv-place" href="{{ h }}">{{ baseline_ui::icon_stroke("file-text", 20, "2.2") }}<span><b>{{ t }}</b><span class="mono">{{ path }}</span></span></a></li>
     {%- endfor %}
   </ul>
-  {%- if !mv.q.is_empty() && mv.results.is_empty() %}<p class="help">No page is called that. Try other words, or type the address below.</p>{% endif %}
   <details class="mv-typed"{% if !mv.typed_error.is_empty() %} open{% endif %}>
     <summary>Or type an address</summary>
     {% call ui::fld_inp("parent", "Address to put it under", value = mv.typed, help = "Like /services. Use / for the top level.", error = mv.typed_error, mono = true, autocomplete = "off") %}

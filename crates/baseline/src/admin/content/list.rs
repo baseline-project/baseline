@@ -219,6 +219,8 @@ pub struct MoveView {
     pub q: String,
     /// Search results: (title, path, choose href).
     pub results: Vec<(String, String, String)>,
+    /// "7 pages match" (the first eight are listed); empty before a search.
+    pub count_line: String,
     pub top_href: String,
     /// The typed address and what was wrong with it.
     pub typed: String,
@@ -704,6 +706,7 @@ async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()>
         hidden,
         q: p.under_q.clone(),
         results: Vec::new(),
+        count_line: String::new(),
         top_href: with("parent=%2F"),
         typed: String::new(),
         typed_error: p.parent_error.clone(),
@@ -762,6 +765,27 @@ async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()>
             .fetch_all(&s.db),
         )
         .await?;
+        let total: i64 = crate::timing::db(
+            sqlx::query_scalar(
+                "SELECT count(*) FROM (SELECT 1 FROM content_item
+                  WHERE trashed_at IS NULL AND title ILIKE $1 AND NOT (id = ANY($2)) LIMIT 1000) m",
+            )
+            .bind(&pattern)
+            .bind(&p.ids)
+            .fetch_one(&s.db),
+        )
+        .await?;
+        mv.count_line = match total {
+            0 => String::new(),
+            1 => "1 page matches.".into(),
+            n if n <= found.len() as i64 => format!("{n} pages match."),
+            n => format!(
+                "{}{} pages match; the first {} are listed. Add words to narrow them.",
+                fmt::num(n),
+                if n >= 1000 { "+" } else { "" },
+                found.len()
+            ),
+        };
         mv.results = found
             .into_iter()
             .map(|(t, path)| {

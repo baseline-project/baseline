@@ -1378,6 +1378,47 @@ async fn the_alert_bar_shows_on_every_page_on_time() {
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(r.body.contains("The alert bar was not saved. Fix these:"));
     assert!(r.body.contains("href=\"#ends_on\""), "{}", r.body);
+    // S18-error: the summary names the field; the message beside it does not repeat it.
+    assert!(
+        r.body.contains(">Ends: Enter the day as year-month-day"),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains("</span>Enter the day as year-month-day"),
+        "{}",
+        r.body
+    );
+    let r = a
+        .post(
+            "/admin/structure/alert-bar",
+            "message=&severity=info&link_url=&link_text=&starts_on=&starts_at=&ends_on=&ends_at=",
+        )
+        .await;
+    assert!(
+        r.body
+            .contains(">Notice: Write the notice visitors will see."),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body
+            .contains("</span>Write the notice visitors will see."),
+        "{}",
+        r.body
+    );
+    // A day with no time is asked for, not mistaken for a bad day.
+    let r = a
+        .post(
+            "/admin/structure/alert-bar",
+            "message=Closed.&severity=info&link_url=&link_text=&starts_on=2030-01-01&starts_at=&ends_on=&ends_at=",
+        )
+        .await;
+    assert!(
+        r.body.contains("Choose a time as well as the day."),
+        "{}",
+        r.body
+    );
     let r = a
         .post(
             "/admin/structure/alert-bar",
@@ -1614,6 +1655,13 @@ async fn pages_move_under_another_address() {
         r.body
     );
     assert!(r.body.contains("Or type an address"));
+    assert!(r.body.contains("1 page matches."), "{}", r.body);
+    let r = a
+        .get(&format!(
+            "/admin/content?confirm=move&ids={fees}&under_q=zzqq"
+        ))
+        .await;
+    assert!(r.body.contains("No page is called that."), "{}", r.body);
     // Chosen: the place, Change, and the new address.
     let r = a
         .get(&format!(

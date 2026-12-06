@@ -23,7 +23,7 @@
     {%- else %}
     <ul class="st-old">
       {%- for o in old %}
-      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span><button class="link-btn st-remove" type="submit" formaction="{{ o.remove }}" formmethod="post">Remove<span class="sr-only"> {{ o.path }}</span></button></li>
+      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span><button class="btn btn-s btn-outline btn-danger st-remove" type="submit" formaction="{{ o.remove }}" formmethod="post"><span class="btn-label">Remove<span class="sr-only"> {{ o.path }}</span></span></button></li>
       {%- endfor %}
     </ul>
     {%- endif %}

@@ -1521,9 +1521,9 @@ async fn email_rows(s: &AppState) -> Vec<Template1> {
             name: t.label,
             when: if t.edited {
                 match t.name {
-                    "invitation" => "Sent when someone is invited to join. Edited.",
-                    "reset" => "Sent when someone loses a password or passkey. Edited.",
-                    _ => "Sent to the form's addresses for each answer. Edited.",
+                    "invitation" => "Sent when someone is invited to join. You have changed this template.",
+                    "reset" => "Sent when someone loses a password or passkey. You have changed this template.",
+                    _ => "Sent to the form's addresses for each answer. You have changed this template.",
                 }
             } else {
                 t.when
