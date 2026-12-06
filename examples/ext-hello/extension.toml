@@ -1,9 +1,9 @@
 [extension]
 name = "hello"
 title = "Hello"
-description = "A friendly greeting, and a short list of the newest pages."
-version = "1.0.0"
-api = "1.0"
+description = "A friendly greeting, the newest pages, and events with a place and a time."
+version = "1.1.0"
+api = "1.1"
 publisher = "Baseline project"
 licence = "MIT OR Apache-2.0"
 icon = "hand-helping"
@@ -50,5 +50,92 @@ max = 10
 decimals = 0
 default = 3
 
+[[content_type]]
+name = "event"
+label = "Event"
+description = "Something happening, with a place and a time."
+icon = "calendar"
+url_pattern = "/events/{title}"
+
+[[content_type.field]]
+name = "starts"
+label = "Starts"
+kind = "date"
+required = true
+
+[[content_type.field]]
+name = "place"
+label = "Place"
+kind = "location"
+
+[[field_type]]
+name = "location"
+label = "Location"
+description = "An address, with a point on a map."
+
+[[field_type.part]]
+name = "address"
+label = "Address"
+kind = "text"
+max_length = 200
+
+[[field_type.part]]
+name = "lat"
+label = "Latitude"
+kind = "number"
+min = -90
+max = 90
+decimals = 6
+
+[[field_type.part]]
+name = "lng"
+label = "Longitude"
+kind = "number"
+min = -180
+max = 180
+decimals = 6
+
+[[listing]]
+name = "upcoming"
+label = "Upcoming events"
+content_type = "event"
+sort = "newest"
+per_page = 10
+
+[[tool]]
+name = "count_events"
+title = "Count events"
+description = "How many events are published, with their titles and addresses."
+effect = "read"
+permission = "content.view"
+
+[[tool]]
+name = "draft_event"
+title = "Draft an event"
+description = "Makes a draft event with a title and a start date (YYYY-MM-DD). A person publishes it."
+effect = "draft"
+permission = "content.edit"
+required = ["title", "starts"]
+
+[tool.input.title]
+type = "string"
+description = "The event's name"
+
+[tool.input.starts]
+type = "string"
+description = "When it starts, YYYY-MM-DD"
+
+[hooks]
+check = ["event"]
+after_publish = ["event"]
+
+[[setting]]
+name = "sign_off"
+label = "Sign-off"
+kind = "text"
+max_length = 120
+help = 'A line under every greeting, like "The Port Alder team".'
+
 [access]
-read = ["page"]
+read = ["page", "event"]
+write = ["event", "page"]

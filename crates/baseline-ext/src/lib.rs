@@ -25,9 +25,9 @@ pub use runtime::{
     ContentRead, ExtError, Grants, Item, Limits, Loaded, NoContent, RenderInput, Runtime,
 };
 
-/// The extension API this host runs: `baseline:ext@1.0`.
+/// The extension API this host runs: `baseline:ext@1.1`.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 0;
+pub const API_MINOR: u32 = 1;
 
 /// The WIT for `baseline:ext@1`, as extension authors get it.
 pub const WIT: &str = include_str!("../../baseline-ext-sdk/wit/baseline-ext.wit");

@@ -5,7 +5,7 @@
 // MIT OR Apache-2.0, not Baseline's own licence, because they are compiled into every extension.
 //
 // Version 1.x only grows: new functions arrive with `@since`, and nothing in 1.0 changes shape.
-package baseline:ext@1.0.0;
+package baseline:ext@1.1.0;
 
 /// Types shared by the interfaces below.
 interface types {
@@ -23,6 +23,13 @@ interface types {
         /// When it was first published (RFC 3339).
         published-at: string,
     }
+
+    /// A problem with what an editor is saving, for one field (empty: the whole item).
+    @since(version = 1.1.0)
+    record problem {
+        field: string,
+        message: string,
+    }
 }
 
 /// Read published content on the site the call is for.
@@ -39,6 +46,26 @@ interface content-read {
 
     /// The newest published items of one type, newest first. `limit` is capped at 50.
     %list: func(type-name: string, limit: u32) -> list<item>;
+}
+
+/// Make draft content on the site the call is for.
+///
+/// Granted by `write = [...]` under `[access]`. Only tools and the after-publish hook may write;
+/// drawing a section or checking a save never can. Every item made is a draft, recorded in the
+/// audit log as made by whoever called the tool (or published the item, for a hook).
+@since(version = 1.1.0)
+interface content-write {
+    /// A new draft item of a type in `write`: its title and field values (a JSON object).
+    /// Returns its id, or why not.
+    create-draft: func(type-name: string, title: string, values: string) -> result<string, string>;
+}
+
+/// The extension's settings on this site, as a site administrator set them on its page.
+@since(version = 1.1.0)
+interface settings {
+    /// The values of the `[[setting]]`s in extension.toml, as a JSON object. Reading them while
+    /// drawing a section makes the page depend on them.
+    get: func() -> string;
 }
 
 /// Section types the extension adds (`[[section]]` in extension.toml).
@@ -63,8 +90,64 @@ interface section {
     render: func(input: render-input) -> result<string, string>;
 }
 
-/// What an extension is: it may read content and must draw its sections.
+/// Tools for AI agents and the API (`[[tool]]` in extension.toml).
+///
+/// Each tool is an MCP tool and `POST /api/v1/x/<extension>/<tool>`. Baseline checks the
+/// permission, the agent's policy (act alone, draft, suggest, read only) and logs the call before
+/// it reaches the extension, exactly as for its own tools.
+@since(version = 1.1.0)
+interface tools {
+    /// Runs the tool `name` with its arguments (a JSON object that matched the tool's input
+    /// schema). Returns a JSON result, or a short reason it failed.
+    call: func(name: string, args: string) -> result<string, string>;
+}
+
+/// Hooks on the content types the extension adds (`[hooks]` in extension.toml).
+@since(version = 1.1.0)
+interface hooks {
+    use types.{item, problem};
+
+    record save-input {
+        /// The content type, without the extension's prefix.
+        type-name: string,
+        title: string,
+        /// The field values being saved, a JSON object.
+        values: string,
+    }
+
+    /// Checks a save. Problems refuse it, with their messages shown at the fields. Must be
+    /// quick (a few milliseconds) and can't read or write content.
+    check: func(input: save-input) -> list<problem>;
+
+    /// After an item of one of its types is published, in the background. It can't change or
+    /// stop the publish. It may run more than once for one publish, so make it idempotent.
+    after-publish: func(item: item) -> result<_, string>;
+}
+
+/// Field types the extension adds (`[[field_type]]`): a group of Baseline's own fields, with the
+/// extension's checks and display. Their values arrive as a JSON object of the parts.
+@since(version = 1.1.0)
+interface fields {
+    /// Problems with a value, in words for the editor. Empty when it is fine.
+    validate: func(field-type: string, value: string) -> list<string>;
+
+    /// The value as visitors see it, an HTML fragment (sanitised like a section's).
+    display: func(field-type: string, value: string, lang: string) -> result<string, string>;
+}
+
+/// What an extension is. In 1.0 it read content and drew sections; 1.1 adds the rest. A 1.0
+/// extension keeps working: Baseline uses only what a component exports.
 world extension {
     import content-read;
+    @since(version = 1.1.0)
+    import content-write;
+    @since(version = 1.1.0)
+    import settings;
     export section;
+    @since(version = 1.1.0)
+    export tools;
+    @since(version = 1.1.0)
+    export hooks;
+    @since(version = 1.1.0)
+    export fields;
 }

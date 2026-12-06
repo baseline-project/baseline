@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Hello: a sample Baseline extension with two section types.
+//! Hello: a sample Baseline extension.
 //!
-//! - `hello.greeting` draws a heading and a short welcome from the section's own values.
-//! - `hello.newest` reads content (`read = ["page"]` in extension.toml) and links to the newest
+//! - `hello.greeting` draws a heading and a short welcome from the section's own values, and
+//!   the site's sign-off setting under it.
+//! - `hello.newest` reads content (`read = [...]` in extension.toml) and links to the newest
 //!   pages. Baseline records the read, so the page is drawn again when a page is published.
+//! - `hello.event` is a content type (declared in extension.toml) with a `location` field: its
+//!   own field type, checked and drawn here. Saves are checked (`check`); publishing one makes a
+//!   draft announcement page (`after_publish`).
+//! - Two tools for agents: `count_events` and `draft_event`.
 //!
 //! Build it with `./build.sh` (see docs/extensions.md).
-use baseline_ext_sdk::{RenderInput, Section, content, esc};
+use baseline_ext_sdk::{
+    Fields, Hooks, Item, Problem, RenderInput, SaveInput, Section, Tools, content, esc, settings,
+};
 use serde_json::Value;
 
 struct Hello;
@@ -33,6 +40,11 @@ impl Section for Hello {
                 let message = text("message");
                 if !message.is_empty() {
                     out.push_str(&format!("<p>{}</p>\n", esc(&message)));
+                }
+                // The site's setting: reading it makes the page depend on it.
+                let s: Value = serde_json::from_str(&settings::get()).unwrap_or(Value::Null);
+                if let Some(sign_off) = s["sign_off"].as_str().filter(|t| !t.trim().is_empty()) {
+                    out.push_str(&format!("<p>{}</p>\n", esc(sign_off.trim())));
                 }
                 out.push_str("</section>\n");
                 Ok(out)
@@ -65,6 +77,94 @@ impl Section for Hello {
             }
             other => Err(format!("Hello has no section called {other}.")),
         }
+    }
+}
+
+impl Tools for Hello {
+    fn call(name: String, args: String) -> Result<String, String> {
+        let a: Value = serde_json::from_str(&args).map_err(|e| e.to_string())?;
+        match name.as_str() {
+            "count_events" => {
+                let events = content::list("event", 50);
+                let list: Vec<Value> = events
+                    .iter()
+                    .map(|e| {
+                        let v: Value = serde_json::from_str(&e.values).unwrap_or(Value::Null);
+                        serde_json::json!({"title": e.title, "path": e.path,
+                                           "address": v["place__address"]})
+                    })
+                    .collect();
+                Ok(serde_json::json!({"published": list.len(), "events": list}).to_string())
+            }
+            "draft_event" => {
+                let title = a["title"].as_str().unwrap_or("").trim();
+                let starts = a["starts"].as_str().unwrap_or("").trim();
+                if title.is_empty() || starts.len() != 10 {
+                    return Err("Send a title and starts as YYYY-MM-DD.".into());
+                }
+                let values = serde_json::json!({"starts": starts}).to_string();
+                let id = content::create_draft("event", title, &values)?;
+                Ok(serde_json::json!({"id": id, "status": "draft"}).to_string())
+            }
+            other => Err(format!("Hello has no tool called {other}.")),
+        }
+    }
+}
+
+impl Hooks for Hello {
+    fn check(input: SaveInput) -> Vec<Problem> {
+        let mut out = Vec::new();
+        if input.type_name == "event" && input.title.to_uppercase().contains("TBD") {
+            out.push(Problem {
+                field: "title".into(),
+                message: "Give the event its real name; TBD is not one.".into(),
+            });
+        }
+        out
+    }
+
+    fn after_publish(item: Item) -> Result<(), String> {
+        if item.type_name.ends_with("event") {
+            // Idempotent: Baseline hands back the draft that already has this title.
+            let values = serde_json::json!({}).to_string();
+            content::create_draft("page", &format!("Coming up: {}", item.title), &values)?;
+        }
+        Ok(())
+    }
+}
+
+impl Fields for Hello {
+    fn validate(field_type: String, value: String) -> Vec<String> {
+        let v: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
+        let mut out = Vec::new();
+        if field_type == "location" && v["lat"].is_null() != v["lng"].is_null() {
+            out.push("Give both the latitude and the longitude, or neither.".into());
+        }
+        out
+    }
+
+    fn display(field_type: String, value: String, _lang: String) -> Result<String, String> {
+        if field_type != "location" {
+            return Err(format!("no field type called {field_type}"));
+        }
+        let v: Value = serde_json::from_str(&value).map_err(|e| e.to_string())?;
+        let address = v["address"].as_str().unwrap_or("").trim();
+        let mut out = String::new();
+        if !address.is_empty() {
+            out.push_str(&format!("<span>{}</span>", esc(address)));
+        }
+        if let (Some(lat), Some(lng)) = (v["lat"].as_f64(), v["lng"].as_f64()) {
+            let place = if address.is_empty() {
+                "this place"
+            } else {
+                address
+            };
+            out.push_str(&format!(
+                " <a href=\"https://www.openstreetmap.org/?mlat={lat}&amp;mlon={lng}\">See {} on a map</a>",
+                esc(place)
+            ));
+        }
+        Ok(out)
     }
 }
 
