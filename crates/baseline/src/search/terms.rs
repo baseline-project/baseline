@@ -20,7 +20,9 @@ use axum::{
 };
 use serde::Deserialize;
 use sqlx::PgPool;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 use uuid::Uuid;
 
 /// The periods R06 offers, in days.
@@ -59,24 +61,124 @@ pub fn term_of(q: &str) -> Option<String> {
     Some(t)
 }
 
+/// How long a counted search waits before it is written. Searches for the same term on the same
+/// site in that time become one write.
+pub const FLUSH_AFTER: Duration = Duration::from_secs(2);
+
+/// One term's searches not yet written.
+#[derive(Default)]
+struct Count {
+    searches: i64,
+    empty: i64,
+    /// What the latest search found.
+    results: i32,
+}
+
+struct Pending {
+    db: PgPool,
+    counts: HashMap<(Uuid, String), Count>,
+}
+
+/// Counted searches waiting to be written, per database (the tests run many at once).
+static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Default::default);
+
+fn database(db: &PgPool) -> String {
+    db.connect_options()
+        .get_database()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// Counts one search for `q` on `site` that found `results`.
-pub async fn record(db: &PgPool, site: Uuid, q: &str, results: i64) -> sqlx::Result<()> {
+///
+/// The count is kept in memory and written within [`FLUSH_AFTER`], one upsert for all the terms
+/// searched meanwhile. Writing it on the request would make every search for a popular term wait
+/// on the one `(site, day, term)` row, and on a commit, in turn. A crash loses at most those few
+/// seconds of counts; a clean shutdown writes them ([`flush_all`]).
+pub fn record(db: &PgPool, site: Uuid, q: &str, results: i64) {
     let Some(term) = term_of(q) else {
-        return Ok(());
+        return;
     };
-    timing::db(
-        sqlx::query(
-            "INSERT INTO search_term_day (site_id, day, term, searches, empty, results)
-             VALUES ($4, current_date, $1, 1, $2, $3)
-             ON CONFLICT (site_id, day, term) DO UPDATE SET searches = search_term_day.searches + 1,
-                 empty = search_term_day.empty + excluded.empty, results = excluded.results",
-        )
-        .bind(term)
-        .bind(i64::from(results == 0))
-        .bind(results.clamp(0, i32::MAX as i64) as i32)
-        .bind(site)
-        .execute(db),
+    let key = database(db);
+    let first = {
+        let mut all = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        let p = all.entry(key.clone()).or_insert_with(|| Pending {
+            db: db.clone(),
+            counts: HashMap::new(),
+        });
+        let first = p.counts.is_empty();
+        let c = p.counts.entry((site, term)).or_default();
+        c.searches += 1;
+        c.empty += i64::from(results == 0);
+        c.results = results.clamp(0, i32::MAX as i64) as i32;
+        first
+    };
+    if first {
+        tokio::spawn(async move {
+            tokio::time::sleep(FLUSH_AFTER).await;
+            if let Err(e) = flush_database(&key).await {
+                tracing::warn!(error = %e, "search terms: writing counts failed");
+            }
+        });
+    }
+}
+
+/// Writes this database's counted searches now (tests, and before reading them back).
+pub async fn flush(db: &PgPool) -> sqlx::Result<()> {
+    flush_database(&database(db)).await
+}
+
+/// Writes every counted search now: on shutdown.
+pub async fn flush_all() {
+    let keys: Vec<String> = PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .cloned()
+        .collect();
+    for k in keys {
+        if let Err(e) = flush_database(&k).await {
+            tracing::warn!(error = %e, "search terms: writing counts failed");
+        }
+    }
+}
+
+async fn flush_database(key: &str) -> sqlx::Result<()> {
+    let (db, counts) = {
+        let mut all = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        match all.get_mut(key) {
+            Some(p) if !p.counts.is_empty() => (p.db.clone(), std::mem::take(&mut p.counts)),
+            _ => return Ok(()),
+        }
+    };
+    let n = counts.len();
+    let (mut sites, mut terms) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    let (mut searches, mut empty, mut results) = (
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
+    for ((site, term), c) in counts {
+        sites.push(site);
+        terms.push(term);
+        searches.push(c.searches);
+        empty.push(c.empty);
+        results.push(c.results);
+    }
+    sqlx::query(
+        "INSERT INTO search_term_day (site_id, day, term, searches, empty, results)
+         SELECT s, current_date, t, n, e, r
+           FROM unnest($1::uuid[], $2::text[], $3::bigint[], $4::bigint[], $5::int[]) AS u(s, t, n, e, r)
+         ON CONFLICT (site_id, day, term) DO UPDATE SET
+             searches = search_term_day.searches + excluded.searches,
+             empty = search_term_day.empty + excluded.empty, results = excluded.results",
     )
+    .bind(sites)
+    .bind(terms)
+    .bind(searches)
+    .bind(empty)
+    .bind(results)
+    .execute(&db)
     .await?;
     Ok(())
 }
@@ -99,6 +201,8 @@ pub async fn most_searched(
     days: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Term>> {
+    // What was searched in the last few seconds too.
+    flush(db).await?;
     let rows: Vec<(String, i64)> = timing::db(
         sqlx::query_as(
             "SELECT term, sum(searches)::bigint FROM search_term_day
@@ -129,6 +233,8 @@ pub async fn found_nothing(
     days: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Term>> {
+    // What was searched in the last few seconds too.
+    flush(db).await?;
     let rows: Vec<(String, i64, bool)> = timing::db(
         sqlx::query_as(
             "WITH t AS (
@@ -230,7 +336,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     };
     let site_id = crate::sites::id(&s.db).await;
     if let (false, 1, Ok(site)) = (q.is_empty(), page, &site_id) {
-        record(&s.db, *site, &q, total).await?;
+        record(&s.db, *site, &q, total);
     }
     let mut body = String::from(
         "<header class=\"page-head\">\n<h1>Search</h1>\n</header>\n<form class=\"site-search\" method=\"get\" action=\"/search\" role=\"search\">\n<label for=\"site-search-q\">Search this site</label>\n",

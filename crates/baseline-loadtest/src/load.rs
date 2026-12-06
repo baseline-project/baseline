@@ -121,6 +121,13 @@ pub async fn main(argv: impl Iterator<Item = String>) -> anyhow::Result<i32> {
         routes.retain(|r| r.path.contains(filter));
     }
     anyhow::ensure!(!routes.is_empty(), "no routes to test");
+    let mut opts = opts;
+    if opts.agent_token.is_none() && routes.iter().any(|r| r.auth == "agent") {
+        // Like `baseline agent-token`: with the database at hand, mint one rather than fail /mcp.
+        if let Some(db) = args.str_or_env("database-url", "DATABASE_URL") {
+            opts.agent_token = Some(mint_agent_token(&db).await?);
+        }
+    }
 
     // Keep `_server` alive for the whole run; dropping it stops the binary.
     let (_server, authority) = match args.str("base-url") {
@@ -173,6 +180,18 @@ pub async fn main(argv: impl Iterator<Item = String>) -> anyhow::Result<i32> {
         _ => print!("{}", table(&report)),
     }
     Ok(if report.pass { 0 } else { 1 })
+}
+
+/// A one-day token for the read-only load-test agent (`baseline::agents::dev`).
+async fn mint_agent_token(database_url: &str) -> anyhow::Result<String> {
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(database_url)
+        .await
+        .context("connect to the database to mint an agent token")?;
+    let token = baseline::agents::dev::loadtest_token(&db).await?;
+    db.close().await;
+    Ok(token)
 }
 
 struct Sample {

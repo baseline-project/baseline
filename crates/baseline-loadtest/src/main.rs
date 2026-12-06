@@ -16,7 +16,8 @@ run     drive every registered route and fail if any p99 server time is over bud
           --budget-ms MS      p99 server-time budget (default 15)
           --route TEXT        only routes whose path contains TEXT
           --cookie VALUE      Cookie header for auth routes (default $BASELINE_SESSION_COOKIE)
-          --agent-token T     Bearer token for agent routes like /mcp (default $BASELINE_AGENT_TOKEN)
+          --agent-token T     Bearer token for agent routes like /mcp (default $BASELINE_AGENT_TOKEN;
+                              without either, one is minted when the database URL is known)
           --json FILE         also write the JSON report to FILE
           --format F          table (default) or json on stdout
 

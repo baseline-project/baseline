@@ -40,6 +40,7 @@ const TABLES: &[&str] = &[
     "search_pin",
     "site_setting",
     "ops_schedule",
+    "backup",
     "a11y_issue",
     "a11y_page_check",
 ];
@@ -215,7 +216,15 @@ const STEPS: &[(&str, &str)] = &[
         "ops_schedule",
         "INSERT INTO ops_schedule (task, last_run_at) VALUES
            ('links.check', now()), ('pdf.check', now()), ('axe.scan', now()), ('retention', now()),
-           ('search.sync', now()), ('traffic.rollup', now())",
+           ('search.sync', now()), ('traffic.rollup', now()), ('backups.tick', now())",
+    ),
+    (
+        // Last night's backup is done, so a server started on the seed doesn't dump the whole
+        // site in the background while the load test measures it.
+        "backup",
+        "INSERT INTO backup (id, site_id, reason, status, started_at, finished_at)
+         SELECT '01938a00-0000-7000-8000-0000000005c1', id, 'scheduled', 'complete', now(), now()
+           FROM site",
     ),
 ];
 
@@ -235,6 +244,9 @@ impl Seeder for Ops {
             }
             // The load test signs in as this administrator; give it an inbox too.
             baseline::auth::dev::ensure_loadtest_admin(&cx.db).await?;
+            // The agent screens and APIs use the load-test agent as their sample id, so it must
+            // exist even when the run has no `BASELINE_AGENT_TOKEN` (which would have made it).
+            baseline::agents::dev::ensure_loadtest_agent(&cx.db).await?;
             let mut rows = 0u64;
             for (what, sql) in STEPS {
                 let r = sqlx::raw_sql(sql)

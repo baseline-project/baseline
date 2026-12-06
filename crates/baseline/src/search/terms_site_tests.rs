@@ -58,6 +58,7 @@ async fn search_terms_and_public_search_stay_on_their_site() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 
     // Counts are per site.
+    super::terms::flush(&t.db).await.unwrap();
     let rows: Vec<(uuid::Uuid, String, i64)> = sqlx::query_as(
         "SELECT site_id, term, empty FROM search_term_day ORDER BY site_id = $1 DESC, term",
     )

@@ -199,5 +199,7 @@ async fn serve() -> anyhow::Result<()> {
         let _ = tokio::signal::ctrl_c().await;
     })
     .await?;
+    // Counts the public search keeps in memory for a moment (`search::terms::record`).
+    baseline::search::terms::flush_all().await;
     Ok(())
 }

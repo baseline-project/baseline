@@ -150,6 +150,30 @@ impl App {
 // ---- R06 -------------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn search_counts_are_written_shortly_after_without_waiting_on_the_search() {
+    let db = baseline::db::test_database().await;
+    let a = app(db).await;
+    a.page("Building permits", "/building-permits").await;
+    baseline::search::sync(&a.db).await.unwrap();
+    for _ in 0..5 {
+        a.get("/search?q=building+permit").await;
+    }
+    let count = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COALESCE(sum(searches), 0)::bigint FROM search_term_day",
+        )
+        .fetch_one(&a.db)
+        .await
+        .unwrap()
+    };
+    // Not on the request: five searches, at most one write, a moment later.
+    assert_eq!(count().await, 0);
+    tokio::time::sleep(baseline::search::terms::FLUSH_AFTER + std::time::Duration::from_secs(1))
+        .await;
+    assert_eq!(count().await, 5);
+}
+
+#[tokio::test]
 async fn search_terms_are_counted_without_personal_data_and_reported() {
     let db = baseline::db::test_database().await;
     let a = app(db).await;
@@ -179,6 +203,7 @@ async fn search_terms_are_counted_without_personal_data_and_reported() {
     a.get("/search?q=555+123+4567").await;
     a.get("/search?q=building+permit&page=2").await;
 
+    baseline::search::terms::flush(&a.db).await.unwrap();
     let kept: Vec<(String, i64, i64)> =
         sqlx::query_as("SELECT term, searches, empty FROM search_term_day ORDER BY term")
             .fetch_all(&a.db)
