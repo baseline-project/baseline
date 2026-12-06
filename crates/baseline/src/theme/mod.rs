@@ -165,6 +165,35 @@ pub struct PageParts<'a> {
     pub search_title: &'a str,
     /// C10 sharing image (a media id); the site's default (T01) when `None`.
     pub share_image: Option<Uuid>,
+    /// Languages (T02, C13): `None` for a site in one language.
+    pub i18n: Option<PageLang<'a>>,
+}
+
+/// One language a page is in: an `hreflang` link and a line in the language switcher.
+#[derive(Clone, Debug)]
+pub struct Alternate {
+    pub code: String,
+    /// In the language itself: "Español".
+    pub name: String,
+    /// Absolute, for `<link rel="alternate">`.
+    pub href: String,
+    /// The address on this site, for the switcher.
+    pub path: String,
+    /// The language of the page being drawn.
+    pub current: bool,
+}
+
+/// How a page sits among the site's languages.
+pub struct PageLang<'a> {
+    /// The languages this page is in, the default first (empty or one: no switcher).
+    pub alternates: &'a [Alternate],
+    /// The frame's language (menus, breadcrumbs, footer) when it is not the page's.
+    pub frame_lang: Option<&'a str>,
+    /// "Not available in Spanish yet": (words, their language).
+    pub notice: Option<(&'a str, &'a str)>,
+    /// The page's own address (`/es/about`); `PageParts::path` stays the original's, so menus
+    /// still find the current page.
+    pub public_path: &'a str,
 }
 
 /// The picture shown when a page is shared (`og:image`), with an absolute address.
@@ -205,6 +234,12 @@ pub struct DefaultPage<'a> {
     pub frame: &'a FrameView,
     pub crumbs: Vec<Crumb>,
     pub section: Option<SectionNav>,
+    /// `hreflang` links and the language switcher (two or more, else empty).
+    pub alternates: &'a [Alternate],
+    /// The frame's language when it is not the page's: `lang` on the header, menus and footer.
+    pub frame_lang: &'a str,
+    /// "Not available in Spanish yet", and the words' language.
+    pub notice: Option<(&'a str, &'a str)>,
 }
 
 /// Breadcrumbs from the main menu: Home, the link above this page, this page.
@@ -311,7 +346,15 @@ pub fn draw(
 ) -> Result<String> {
     let nav = frame.main_nav();
     let home = parts.path == "/";
+    let public_path = parts.i18n.as_ref().map_or(parts.path, |l| l.public_path);
+    let alternates: &[Alternate] = match parts.i18n.as_ref() {
+        Some(l) if l.alternates.len() > 1 => l.alternates,
+        _ => &[],
+    };
     let page = DefaultPage {
+        alternates,
+        frame_lang: parts.i18n.as_ref().and_then(|l| l.frame_lang).unwrap_or(""),
+        notice: parts.i18n.as_ref().and_then(|l| l.notice),
         lang: parts.lang,
         site_name: parts.site_name,
         title: parts.title,
@@ -326,11 +369,11 @@ pub fn draw(
         alert,
         description: parts.description,
         canonical: match listing_page() {
-            1 => format!("{}{}", parts.origin.trim_end_matches('/'), parts.path),
+            1 => format!("{}{}", parts.origin.trim_end_matches('/'), public_path),
             n => format!(
                 "{}{}?page={n}",
                 parts.origin.trim_end_matches('/'),
-                parts.path
+                public_path
             ),
         },
         body: parts.body,

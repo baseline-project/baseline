@@ -648,6 +648,9 @@ pub struct TransitionInput {
     pub publish_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub message: String,
+    /// Move this language's translation instead of the original (`content::translations`).
+    #[serde(default)]
+    pub lang: Option<String>,
 }
 
 impl TransitionInput {
@@ -680,6 +683,13 @@ pub async fn transition(
             "trashed",
             "This item is in the trash. Restore it first.",
         ));
+    }
+    if let Some(lang) = input.lang.clone() {
+        let purge =
+            super::translations::apply_transition(&mut tx, actor, &item, &lang, &input).await?;
+        let v = view(&mut tx, id).await?;
+        tx.commit().await?;
+        return Ok((v, purge));
     }
     let pos = workflows::position(&mut tx, &item.type_name, item.status(), item.state_id).await?;
     let m = pos.pick(input.action, input.to)?;

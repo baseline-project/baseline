@@ -95,6 +95,8 @@ fn target_type(path: &str) -> Option<&'static str> {
         p if p.starts_with("/api/v1/content-types") => "content_type",
         p if p.starts_with("/api/v1/section-types") => "section_type",
         p if p.starts_with("/api/v1/suggestions/") => "content_suggestion",
+        p if p.starts_with("/api/v1/translation-suggestions/") => "translation_suggestion",
+        p if p.starts_with("/api/v1/languages") => "site_language",
         p if p.starts_with("/api/v1/redirects") => "redirect",
         p if p.starts_with("/api/v1/people/roles") => "role",
         p if p.starts_with("/api/v1/people/agents") => "agent",
@@ -373,6 +375,21 @@ async fn run(
                     .await;
             }
             Decision::Approve | Decision::SuggestOrApprove => {
+                if decision == Decision::SuggestOrApprove && op.name == "translations.save" {
+                    match approvals::suggest_translation_instead(&app.db, &principal, &args).await {
+                        Ok(Some(v)) => {
+                            log.done(calls::SUGGESTED, StatusCode::ACCEPTED, None).await;
+                            return (StatusCode::ACCEPTED, Json(v)).into_response();
+                        }
+                        Ok(None) => {}
+                        Err(res) => {
+                            let status = res.status();
+                            log.done(calls::ERROR, status, Some("could not suggest".into()))
+                                .await;
+                            return res;
+                        }
+                    }
+                }
                 if decision == Decision::SuggestOrApprove && op.name == "content.draft.save" {
                     match approvals::suggest_instead(&app.db, &agent, &principal, &args).await {
                         Ok(Some(v)) => {

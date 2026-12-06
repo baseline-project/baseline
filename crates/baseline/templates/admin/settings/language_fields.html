@@ -1,0 +1,29 @@
+{#- T02 Settings › Languages › one content type: translate each field, or keep it the same in every language. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block page %}
+<p class="ts-back"><a href="/admin/settings/languages">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}All languages</a></p>
+{%- if !type_on %}
+<div class="ts-error">{% call ui::alert("This type is not translated: its pages stay in the default language. Tick it under What gets translated to use these choices.", kind = "warning") %}</div>
+{%- endif %}
+<form class="ts-form" method="post" action="/admin/settings/languages/types/{{ type_name }}" novalidate>
+  {%- for g in groups %}
+  <section class="ts-sec" aria-labelledby="tl-g{{ loop.index }}">
+    <h3 class="ts-h" id="tl-g{{ loop.index }}">{{ g.title }}</h3>
+    {%- for fc in g.fields %}
+    <fieldset class="ts-radios tl-field"><legend class="lbl-text">{{ fc.label }}</legend>
+      {% call ui::check(fc.id ~ "-t", "Translate", "f." ~ fc.key, value = "translate", checked = fc.on, kind = "radio") %}
+      {% call ui::check(fc.id ~ "-s", "Same in every language", "f." ~ fc.key, value = "same", checked = !fc.on, kind = "radio") %}
+    </fieldset>
+    {%- endfor %}
+  </section>
+  {%- endfor %}
+  {%- if !fixed.is_empty() %}
+  <section class="ts-sec" aria-labelledby="tl-fixed">
+    <h3 class="ts-h" id="tl-fixed">Always the same in every language</h3>
+    <p class="help">Numbers, dates, images, links to other pages and choices from a list are not translated: {{ fixed.join(", ") }}.</p>
+  </section>
+  {%- endif %}
+  <div class="tl-save">{% call ui::btn("Save") %}</div>
+</form>
+{% endblock %}

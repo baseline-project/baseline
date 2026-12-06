@@ -24,13 +24,19 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
-/// The site language. TODO(sites): from the site's settings once there are languages (T02).
-const LANGUAGE: &str = "en";
-
-fn context(mode: Mode) -> Context {
+/// What the checker is told about a page in `lang`: its language (the `<html lang>` it should
+/// have, and the language its words should be in), and the reading-level rule, which scores
+/// English only, for English pages.
+pub fn context(mode: Mode, lang: &str) -> Context {
+    let english = lang.split('-').next() == Some("en");
     Context {
-        language: Some(LANGUAGE.into()),
+        language: Some(lang.into()),
         mode,
+        reading_level: if english {
+            Context::default().reading_level
+        } else {
+            None
+        },
         ..Context::default()
     }
 }
@@ -80,9 +86,15 @@ pub async fn render_sections(
     Ok((out, each))
 }
 
-/// Checks rendered sections (a fragment: page-level rules are the template's job).
+/// Checks rendered sections in the site's default language (a fragment: page-level rules are
+/// the template's job).
 pub fn check_sections(html: &str) -> Report {
-    crate::timing::tpl(|| baseline_a11y::check(html, &context(Mode::Fragment)))
+    check_sections_in(html, &crate::content::languages::default_cached())
+}
+
+/// Checks rendered sections written in `lang` (C13 checks a translation in its language).
+pub fn check_sections_in(html: &str, lang: &str) -> Report {
+    crate::timing::tpl(|| baseline_a11y::check(html, &context(Mode::Fragment, lang)))
 }
 
 /// One line in the rail's "Accessibility checks", passed or failed.
@@ -170,8 +182,9 @@ pub async fn record(
     item_id: Uuid,
     revision_id: Uuid,
     html: &str,
+    lang: &str,
 ) -> Result<(), Problem> {
-    let report = crate::timing::tpl(|| baseline_a11y::check(html, &context(Mode::Document)));
+    let report = crate::timing::tpl(|| baseline_a11y::check(html, &context(Mode::Document, lang)));
     let problems: Vec<&Issue> = report.problems().collect();
     crate::timing::db(
         sqlx::query(

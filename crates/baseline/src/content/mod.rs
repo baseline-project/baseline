@@ -18,6 +18,8 @@
 //! - `diff`: compare two revisions (C12)
 //! - `audit`: the append-only audit trail
 //! - `actor`: who is acting (placeholder until the auth work lands)
+//! - `languages`: the site's languages, fallbacks and what gets translated (T02)
+//! - `translations`: translations of items, part by part, through the workflow (C13)
 //! - `seed`: bulk seeding for tests and load checks
 
 pub mod actor;
@@ -27,6 +29,7 @@ pub mod error;
 pub mod fields;
 pub mod html;
 pub mod items;
+pub mod languages;
 pub mod page;
 pub mod path;
 pub mod plain;
@@ -35,6 +38,8 @@ pub mod render;
 pub mod schema;
 pub mod seed;
 pub mod suggestions;
+pub mod translate_api;
+pub mod translations;
 pub mod types;
 pub mod validate;
 pub mod views;

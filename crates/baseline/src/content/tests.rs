@@ -1797,3 +1797,620 @@ async fn workflows_are_checked_and_guarded() {
             .unwrap();
     assert_eq!(t, built_in);
 }
+
+// --- Translation (T02, C13) ------------------------------------------------------------------
+
+/// Adds Spanish, live.
+async fn spanish(a: &App) {
+    let (s, v) = a
+        .call(
+            "POST",
+            "/api/v1/languages",
+            Some(json!({"code": "es", "live": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+}
+
+async fn translated_permit_page(a: &App) -> (String, Value) {
+    let item = a
+        .create_page(
+            "Apply for a building permit",
+            json!({"path": "/permits", "values": {"title": "Apply for a building permit",
+                "summary": "<p>Apply online or at the counter.</p>"},
+             "sections": [
+                {"type": "text", "values": {"body": "<p>Most permits take 5 days.</p>"}},
+                {"type": "steps", "values": {"steps": ["Check", "Upload", "Pay", "Book"]}},
+                {"type": "contact", "values": {"name": "Inspections", "email": "i@portalder.gov"}}]}),
+        )
+        .await;
+    (id(&item), item)
+}
+
+fn part<'a>(t: &'a Value, key_start: &str, n: usize) -> &'a Value {
+    t["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["key"].as_str().unwrap().starts_with(key_start))
+        .nth(n)
+        .unwrap_or_else(|| panic!("no part {key_start} {n} in {t:#}"))
+}
+
+#[tokio::test]
+async fn languages_are_added_checked_and_removed() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let (s, v) = a
+        .call("POST", "/api/v1/languages", Some(json!({"code": ""})))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(codes(&v), [("code".into(), "code".into())]);
+    let (s, _) = a
+        .call("POST", "/api/v1/languages", Some(json!({"code": "ES"})))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "codes are lower case");
+    spanish(&a).await;
+    let (s, _) = a
+        .call("POST", "/api/v1/languages", Some(json!({"code": "es"})))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "no duplicates");
+    let pt = a
+        .ok(
+            "POST",
+            "/api/v1/languages",
+            Some(json!({"code": "pt", "fallback": ["es", "en", "pt"]})),
+        )
+        .await;
+    assert_eq!(pt["name"], "Portuguese");
+    assert_eq!(pt["native_name"], "Português");
+    assert_eq!(pt["live"], false);
+    assert_eq!(
+        pt["fallback"],
+        json!(["es"]),
+        "the default and itself are never in the chain"
+    );
+    let (s, _) = a
+        .call(
+            "PATCH",
+            "/api/v1/languages/pt",
+            Some(json!({"fallback": ["fr"]})),
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "only the site's own languages"
+    );
+
+    let list = a.ok("GET", "/api/v1/languages", None).await;
+    let codes_: Vec<&str> = list["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes_, ["en", "es", "pt"], "the default first");
+    assert_eq!(list["languages"][0]["default"], true);
+    assert_eq!(list["missing"], "notice");
+
+    let (s, _) = a.call("DELETE", "/api/v1/languages/en", None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "the default stays");
+    let (s, _) = a.call("DELETE", "/api/v1/languages/es", None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let list = a.ok("GET", "/api/v1/languages", None).await;
+    assert_eq!(list["languages"][2], Value::Null);
+    assert_eq!(
+        list["languages"][1]["fallback"],
+        json!([]),
+        "dropped from chains"
+    );
+
+    // A language with no translations can become the default; the old one keeps going.
+    a.ok(
+        "PATCH",
+        "/api/v1/languages/pt",
+        Some(json!({"make_default": true})),
+    )
+    .await;
+    let list = a.ok("GET", "/api/v1/languages", None).await;
+    assert_eq!(list["languages"][0]["code"], "pt");
+    assert_eq!(list["languages"][0]["live"], true, "the default is live");
+}
+
+#[tokio::test]
+async fn translations_go_part_by_part_and_notice_changes() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    spanish(&a).await;
+    let (iid, item) = translated_permit_page(&a).await;
+    let base = format!("/api/v1/content/{iid}/translations/es");
+    let t = a.ok("GET", &base, None).await;
+    assert_eq!(t["exists"], false);
+    assert_eq!(t["from_lang"], "en");
+    let keys: Vec<&str> = t["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["Title", "Summary", "Text", "Steps", "Contact"]);
+    assert!(
+        t["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["state"]["state"] == "not_started")
+    );
+    // The email is the same in every language: not part of the contact to translate.
+    let contact = part(&t, "section:", 2);
+    let names: Vec<&str> = contact["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["name"]);
+
+    let text_id = item["latest_revision"]["sections"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let steps_id = item["latest_revision"]["sections"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Problems are named by where they are.
+    let (s, v) = a
+        .call(
+            "PUT",
+            &base,
+            Some(json!({"values": {"fee": "x"}, "sections": {text_id.clone(): {"body": "<script>x</script>"}}})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    let c = codes(&v);
+    assert!(
+        c.iter()
+            .any(|(p, k)| p == "values.fee" && k == "not_translated"),
+        "{c:?}"
+    );
+    assert!(
+        c.iter()
+            .any(|(p, _)| p.starts_with(&format!("sections.{text_id}.body"))),
+        "{c:?}"
+    );
+
+    let t = a
+        .ok(
+            "PUT",
+            &base,
+            Some(
+                json!({"values": {"title": "Solicitar un permiso de construcción",
+                                    "summary": "<p>Solicite en línea.</p>"},
+                        "sections": {text_id.clone(): {"body": "<p>La mayoría tarda 5 días.</p>"},
+                                     steps_id.clone(): {"steps": ["Compruebe", "Suba", "Pague"]}}}),
+            ),
+        )
+        .await;
+    assert_eq!(t["exists"], true);
+    assert_eq!(t["status"], "draft");
+    assert_eq!(t["latest_revision"]["number"], 1);
+    assert_eq!(t["translated"], 3);
+    assert_eq!(t["total"], 5);
+    assert_eq!(part(&t, "field:title", 0)["state"]["state"], "translated");
+    let steps = part(&t, "section:", 1);
+    assert_eq!(steps["state"]["state"], "started");
+    assert_eq!(steps["state"]["done"], 3);
+    assert_eq!(steps["state"]["total"], 4);
+    assert_eq!(part(&t, "section:", 2)["state"]["state"], "not_started");
+
+    // Someone else saved since: refused, nothing lost.
+    let (s, _) = a
+        .call(
+            "PUT",
+            &base,
+            Some(json!({"values": {"title": "Otra"}, "base_revision_id": Uuid::now_v7()})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // The original changes its text: only that part is marked.
+    let mut sections = item["latest_revision"]["sections"].clone();
+    sections[0]["values"]["body"] = json!("<p>Most permits take 3 days.</p>");
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{iid}/draft"),
+        Some(json!({"values": item["latest_revision"]["values"], "sections": sections})),
+    )
+    .await;
+    let t = a.ok("GET", &base, None).await;
+    assert_eq!(part(&t, "section:", 0)["state"]["state"], "changed");
+    assert_eq!(part(&t, "field:title", 0)["state"]["state"], "translated");
+    assert_eq!(t["translated"], 2);
+    // Saving another part leaves the mark; translating the part again clears it.
+    let t = a
+        .ok("PUT", &base, Some(json!({"sections": {steps_id.clone(): {"steps": ["Compruebe", "Suba", "Pague", "Reserve"]}}})))
+        .await;
+    assert_eq!(part(&t, "section:", 0)["state"]["state"], "changed");
+    assert_eq!(part(&t, "section:", 1)["state"]["state"], "translated");
+    let t = a
+        .ok(
+            "PUT",
+            &base,
+            Some(
+                json!({"sections": {text_id.clone(): {"body": "<p>La mayoría tarda 3 días.</p>"}}}),
+            ),
+        )
+        .await;
+    assert_eq!(part(&t, "section:", 0)["state"]["state"], "translated");
+    assert_eq!(t["latest_revision"]["number"], 3);
+
+    // A type that is not translated has no translations.
+    a.ok(
+        "PATCH",
+        "/api/v1/translation-settings",
+        Some(json!({"types": ["news"]})),
+    )
+    .await;
+    let (s, v) = a.call("GET", &base, None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    a.ok(
+        "PATCH",
+        "/api/v1/translation-settings",
+        Some(json!({"types": ["page", "news"], "fields": {"page": {"summary": false}}})),
+    )
+    .await;
+    let t = a.ok("GET", &base, None).await;
+    assert!(
+        !t["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["key"] == "field:summary"),
+        "summary is now the same in every language"
+    );
+    // The default language is not a translation.
+    let (s, _) = a
+        .call(
+            "GET",
+            &format!("/api/v1/content/{iid}/translations/en"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+}
+
+async fn stored_lang(db: &PgPool, path: &str) -> Option<(String, Vec<String>)> {
+    sqlx::query_as("SELECT lang, dependencies FROM rendered_page WHERE path = $1")
+        .bind(path)
+        .fetch_optional(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn translated_pages_for_visitors() {
+    let db = crate::db::test_database().await;
+    let a = app(db.clone()).await;
+    spanish(&a).await;
+    let (iid, item) = translated_permit_page(&a).await;
+    let text_id = item["latest_revision"]["sections"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    a.act(&iid, "publish").await;
+    let base = format!("/api/v1/content/{iid}/translations/es");
+
+    // No translation yet: the English page at the Spanish address, with a notice in Spanish.
+    let (s, _, html) = a.page("/es/permits", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("<html lang=\"en\">"), "{html}");
+    assert!(html.contains(
+        "<p class=\"lang-notice\" lang=\"es\">Esta página aún no está disponible en español."
+    ));
+    assert!(
+        !html.contains("hreflang"),
+        "no alternates until there is a translation"
+    );
+
+    a.ok(
+        "PUT",
+        &base,
+        Some(json!({"values": {"title": "Solicitar un permiso"},
+                    "sections": {text_id.clone(): {"body": "<p>La mayoría tarda 5 días.</p>"}}})),
+    )
+    .await;
+    // Not published yet: visitors still get the notice page.
+    assert!(a.page("/es/permits", None).await.2.contains("lang-notice"));
+    let (s, v) = a
+        .call(
+            "POST",
+            &format!("{base}/transitions"),
+            Some(json!({"action": "schedule"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let t = a
+        .ok(
+            "POST",
+            &format!("{base}/transitions"),
+            Some(json!({"action": "publish"})),
+        )
+        .await;
+    assert_eq!(t["status"], "published");
+    assert_eq!(t["published_revision"], 1);
+
+    let (s, _, html) = a.page("/es/permits", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("<html lang=\"es\">"));
+    assert!(html.contains("<h1>Solicitar un permiso</h1>"));
+    assert!(html.contains("<p>La mayoría tarda 5 días.</p>"));
+    assert!(!html.contains("lang-notice"));
+    // Untranslated parts keep the original's words, marked as English; so is the frame.
+    assert!(
+        html.contains("<div lang=\"en\">\n<section class=\"steps\""),
+        "{html}"
+    );
+    assert!(html.contains("<footer class=\"site-foot\" lang=\"en\">"));
+    // Alternates and the switcher, on both pages.
+    for p in ["/es/permits", "/permits"] {
+        let html = a.page(p, None).await.2;
+        assert!(
+            html.contains(
+                "<link rel=\"alternate\" hreflang=\"en\" href=\"https://portalder.gov/permits\">"
+            ),
+            "{p}: {html}"
+        );
+        assert!(html.contains(
+            "<link rel=\"alternate\" hreflang=\"es\" href=\"https://portalder.gov/es/permits\">"
+        ));
+        assert!(html.contains(
+            "<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://portalder.gov/permits\">"
+        ));
+        assert!(html.contains("<a href=\"/es/permits\" hreflang=\"es\" lang=\"es\""));
+    }
+    assert!(
+        a.page("/es/permits", None)
+            .await
+            .2
+            .contains("<link rel=\"canonical\" href=\"https://portalder.gov/es/permits\">")
+    );
+
+    // The store keeps one page per language, both built from the item.
+    let (lang, deps) = stored_lang(&db, "/es/permits").await.expect("stored");
+    assert_eq!(lang, "es");
+    assert!(deps.contains(&format!("item:{iid}")));
+    assert!(deps.contains(&"languages".to_owned()));
+    assert_eq!(stored_lang(&db, "/permits").await.unwrap().0, "");
+    // A new original revision going live drops both; a settings change drops both.
+    a.act(&iid, "unpublish").await;
+    assert!(stored_lang(&db, "/es/permits").await.is_none());
+    assert_eq!(
+        a.page("/es/permits", None).await.0,
+        StatusCode::NOT_FOUND,
+        "the original is off"
+    );
+    a.act(&iid, "publish").await;
+    a.page("/es/permits", None).await;
+    assert!(stored_lang(&db, "/es/permits").await.is_some());
+    a.ok(
+        "PATCH",
+        "/api/v1/translation-settings",
+        Some(json!({"missing": "not_found"})),
+    )
+    .await;
+    assert!(stored_lang(&db, "/es/permits").await.is_none());
+    assert!(stored_lang(&db, "/permits").await.is_none());
+
+    // Trailing slashes and odd case go to the address.
+    let (s, h, _) = a.page("/es/permits/", None).await;
+    assert_eq!(s, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(h["location"], "/es/permits");
+
+    // A page with no translation: by the setting.
+    let other = id(&a.create_page("Parking", json!({"path": "/parking"})).await);
+    a.act(&other, "publish").await;
+    assert_eq!(a.page("/es/parking", None).await.0, StatusCode::NOT_FOUND);
+    a.ok(
+        "PATCH",
+        "/api/v1/translation-settings",
+        Some(json!({"missing": "home"})),
+    )
+    .await;
+    let (s, h, _) = a.page("/es/parking", None).await;
+    assert_eq!(s, StatusCode::FOUND);
+    assert_eq!(h["location"], "/es");
+
+    // Portuguese falls back to Spanish before English.
+    a.ok(
+        "POST",
+        "/api/v1/languages",
+        Some(json!({"code": "pt", "live": true, "fallback": ["es"]})),
+    )
+    .await;
+    let (s, _, html) = a.page("/pt/permits", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("<html lang=\"es\">"));
+    assert!(html.contains("<p class=\"lang-notice\" lang=\"pt\">Esta página ainda não está disponível em português. (Español)</p>"), "{html}");
+    // A language that is not live has no addresses.
+    a.ok(
+        "PATCH",
+        "/api/v1/languages/pt",
+        Some(json!({"live": false})),
+    )
+    .await;
+    assert_eq!(a.page("/pt/permits", None).await.0, StatusCode::NOT_FOUND);
+
+    // A type that is not translated lives only at its own address.
+    a.ok(
+        "PATCH",
+        "/api/v1/translation-settings",
+        Some(json!({"types": ["news"]})),
+    )
+    .await;
+    let (s, h, _) = a.page("/es/permits", None).await;
+    assert_eq!(s, StatusCode::FOUND);
+    assert_eq!(h["location"], "/permits");
+    assert!(!a.page("/permits", None).await.2.contains("hreflang"));
+}
+
+#[tokio::test]
+async fn suggested_translations_are_accepted_or_dismissed() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    spanish(&a).await;
+    let (iid, item) = translated_permit_page(&a).await;
+    let steps_id = item["latest_revision"]["sections"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let agent = Uuid::now_v7();
+    let base = format!("/api/v1/content/{iid}/translations/es");
+    a.ok("POST", &format!("{base}/request"), None).await;
+    let r = a.ok("GET", "/api/v1/translation-requests", None).await;
+    assert_eq!(r["items"][0]["item_id"], iid.as_str());
+
+    let (s, v) = a
+        .call_as(
+            agent,
+            "POST",
+            &format!("{base}/suggestions"),
+            Some(json!({"part": format!("section:{steps_id}"),
+                        "values": {"steps": ["Compruebe", "Suba", "Pague", "Reserve"]},
+                        "note": "Machine translation, checked"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let sid = id(&v);
+    let r = a.ok("GET", "/api/v1/translation-requests", None).await;
+    assert_eq!(r["items"], json!([]), "answered");
+    let (s, _) = a
+        .call_as(
+            agent,
+            "POST",
+            &format!("{base}/suggestions"),
+            Some(json!({"part": "field:nope", "values": {"x": "y"}})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let t = a.ok("GET", &base, None).await;
+    assert_eq!(t["pending_suggestions"][0]["id"], sid.as_str());
+
+    let t = a
+        .ok(
+            "POST",
+            &format!("/api/v1/translation-suggestions/{sid}/accept"),
+            None,
+        )
+        .await;
+    assert_eq!(part(&t, "section:", 1)["state"]["state"], "translated");
+    assert_eq!(
+        t["latest_revision"]["credited_ids"][0],
+        agent.to_string().as_str()
+    );
+    assert_eq!(t["pending_suggestions"], json!([]));
+    let (s, _) = a
+        .call(
+            "POST",
+            &format!("/api/v1/translation-suggestions/{sid}/accept"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "decided once");
+
+    let v = a
+        .ok(
+            "POST",
+            &format!("{base}/suggestions"),
+            Some(json!({"part": "field:title", "values": {"title": "Permiso"}})),
+        )
+        .await;
+    let d = a
+        .ok(
+            "POST",
+            &format!("/api/v1/translation-suggestions/{}/dismiss", id(&v)),
+            Some(json!({"reason": "Too short"})),
+        )
+        .await;
+    assert_eq!(d["status"], "dismissed");
+}
+
+#[tokio::test]
+async fn translations_follow_the_workflow() {
+    let db = crate::db::test_database().await;
+    let a = app(db.clone()).await;
+    spanish(&a).await;
+    let (iid, _) = translated_permit_page(&a).await;
+    let base = format!("/api/v1/content/{iid}/translations/es");
+    let (s, _) = a
+        .call(
+            "POST",
+            &format!("{base}/transitions"),
+            Some(json!({"action": "publish"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "nothing to publish yet");
+    let t = a
+        .ok("PUT", &base, Some(json!({"values": {"title": "Permiso"}})))
+        .await;
+    let names: Vec<&str> = t["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"Send for review"), "{names:?}");
+    assert!(
+        !t["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["status"] == "scheduled")
+    );
+    let t = a
+        .ok(
+            "POST",
+            &format!("{base}/transitions"),
+            Some(json!({"action": "submit"})),
+        )
+        .await;
+    assert_eq!(t["status"], "in_review");
+    // Saving keeps it in review, as with the original.
+    let t = a
+        .ok("PUT", &base, Some(json!({"values": {"title": "Permisos"}})))
+        .await;
+    assert_eq!(t["status"], "in_review");
+    let t = a
+        .ok(
+            "POST",
+            &format!("{base}/transitions"),
+            Some(json!({"action": "publish"})),
+        )
+        .await;
+    assert_eq!(t["status"], "published");
+    // A new revision over a published translation goes back to draft; visitors keep revision 2.
+    let t = a
+        .ok(
+            "PUT",
+            &base,
+            Some(json!({"values": {"title": "Permisos de obra"}})),
+        )
+        .await;
+    assert_eq!(t["status"], "draft");
+    assert_eq!(t["published_revision"], 2);
+    // The audit trail has each step.
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_event WHERE target_id = $1 AND action LIKE 'translation.%'",
+    )
+    .bind(&iid)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(n, 5, "three saves, submit, publish");
+    let list = a
+        .ok("GET", &format!("/api/v1/content/{iid}/translations"), None)
+        .await;
+    assert_eq!(list["items"][0]["lang"], "es");
+    assert_eq!(list["items"][0]["published"], true);
+}

@@ -1,0 +1,43 @@
+{#- T02 Settings › Languages: your languages, what gets translated, and what visitors see when a page has no translation. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block page %}
+<section class="ts-sec" aria-labelledby="tl-yours">
+  <h3 class="ts-h" id="tl-yours">Your languages</h3>
+  <table class="tbl tl-tbl">
+    <caption class="sr-only">Your languages</caption>
+    <thead><tr><th scope="col">Language</th><th scope="col">Status</th><th scope="col">Translated</th><th scope="col"><span class="sr-only">Change</span></th></tr></thead>
+    <tbody>
+      {%- for l in rows %}
+      <tr>
+        <td class="cell-main tl-lang"><span class="tl-name">{{ l.name }}</span>{% if l.default %} <span class="tl-default">(default)</span>{% endif %}</td>
+        <td class="tl-status">{% if l.live %}{% call ui::status("on", label = "Live") %}{% else %}{% call ui::status("off", label = "Not live yet") %}{% endif %}</td>
+        <td class="tl-count">{{ l.translated }}</td>
+        <td class="cell-act tl-act"><a href="{{ l.href }}">Edit<span class="sr-only"> {{ l.name }}</span></a></td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  <div class="tl-add">{% call ui::btn("Add a language", icon = "plus", href = "/admin/settings/languages/new", variant = "outline", extra = "tl-add-btn") %}</div>
+</section>
+<form class="ts-form" method="post" action="/admin/settings/languages" novalidate>
+  <section class="ts-sec" aria-labelledby="tl-what">
+    <h3 class="ts-h" id="tl-what">What gets translated</h3>
+    <p class="help">Untranslated types stay in the default language.</p>
+    <fieldset class="ts-checks tl-types"><legend class="sr-only">Content types that are translated</legend>
+      {%- for t in types %}
+      <div class="tl-type">{% call ui::check("type-" ~ t.name, t.label, "types", value = t.name, checked = t.on) %}<a class="tl-fields" href="{{ t.fields_href }}">Fields<span class="sr-only"> of {{ t.label }}</span></a></div>
+      {%- endfor %}
+    </fieldset>
+  </section>
+  <section class="ts-sec tl-last" aria-labelledby="tl-missing">
+    <h3 class="ts-h" id="tl-missing">When a page has no translation, show</h3>
+    <fieldset class="ts-radios"><legend class="sr-only">When a page has no translation, show</legend>
+      {%- for (value, label, on) in missing %}
+      {% call ui::check("missing-" ~ value, label, "missing", value = value, checked = *on, kind = "radio") %}
+      {%- endfor %}
+    </fieldset>
+  </section>
+  <div class="tl-save">{% call ui::btn("Save") %}</div>
+</form>
+{% endblock %}

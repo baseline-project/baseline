@@ -914,13 +914,14 @@ async fn canvas_html(
     let summary = values.get("summary").and_then(Value::as_str).unwrap_or("");
     let description = crate::theme::description(&visible(summary), body, title);
     let mut deps = std::collections::BTreeSet::new();
+    let lang = crate::content::languages::default_cached();
     crate::theme::render_page(
         conn,
         &crate::theme::PageParts {
             site_id: l.item.site_id,
             site_name: &l.site.name,
             origin: &l.site.origin,
-            lang: "en",
+            lang: &lang,
             type_name: &l.item.type_name,
             title,
             description: &description,
@@ -928,6 +929,7 @@ async fn canvas_html(
             body,
             search_title: "",
             share_image: None,
+            i18n: None,
         },
         &mut deps,
     )

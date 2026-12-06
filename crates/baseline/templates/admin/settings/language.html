@@ -1,0 +1,62 @@
+{#- T02 Settings › Languages › one language: its names, live, and its fallback chain; or adding one. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block inert %}{% if confirm_remove %} inert{% endif %}{% endblock %}
+{% block page %}
+<p class="ts-back"><a href="/admin/settings/languages">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}All languages</a></p>
+<form class="ts-form" method="post" action="{{ action }}" novalidate>
+  <section class="ts-sec" aria-labelledby="tl-lang">
+    <h3 class="ts-h" id="tl-lang">Language</h3>
+    {%- if adding %}
+    {% call ui::fld_sel("code", "Language", options, error = self.err("code")) %}
+    {% call ui::fld_inp("name", "Name in English", value = name, help = "Leave empty to use the usual name.", error = self.err("name"), autocomplete = "off") %}
+    {% call ui::fld_inp("native_name", "Name in the language itself", value = native_name, help = "Visitors see this in the language switcher. Leave empty to use the usual name.", error = self.err("native_name"), autocomplete = "off") %}
+    {%- else %}
+    <dl class="ts-kv">
+      <div><dt>Code</dt><dd class="mono">{{ code }}</dd></div>
+      <div><dt>Address</dt><dd class="mono">{% if is_default %}/about{% else %}/{{ code }}/about{% endif %}</dd></div>
+      {%- if !is_default %}<div><dt>Translated</dt><dd>{{ translated }}</dd></div>{% endif %}
+    </dl>
+    {% call ui::fld_inp("name", "Name in English", value = name, error = self.err("name"), autocomplete = "off") %}
+    {% call ui::fld_inp("native_name", "Name in the language itself", value = native_name, help = "Visitors see this in the language switcher.", error = self.err("native_name"), autocomplete = "off") %}
+    {%- endif %}
+    {%- if is_default %}
+    <p class="help">The default language is always live. Pages are written in it, and its addresses have no language code.</p>
+    {%- else %}
+    <div class="ts-switches">{% call ui::switch("live", "Live", "live", checked = live, help = "Visitors can reach pages in this language. Until then, only editors see its translations.") %}</div>
+    {%- endif %}
+  </section>
+  {%- if !is_default %}
+  <section class="ts-sec" aria-labelledby="tl-fb">
+    <h3 class="ts-h" id="tl-fb">When a page has no translation in this language</h3>
+    <p class="help">Show the first of these that has one. {{ default_name }} always comes last.</p>
+    {%- if fallback.is_empty() %}
+    <p>Add another language to choose it here.</p>
+    {%- else %}
+    {%- for (id, label, opts) in fallback %}
+    {% call ui::fld_sel(id, label, opts, error = self.err(id)) %}
+    {%- endfor %}
+    {%- endif %}
+  </section>
+  {%- endif %}
+  <div class="ts-tpl-actions">
+    {%- if adding %}{% call ui::btn("Add language", icon = "plus") %}{% else %}{% call ui::btn("Save") %}{% endif %}
+    {%- if can_be_default %}{% call ui::btn("Make this the default", variant = "outline", name = "do", value = "default") %}{% endif %}
+    {%- if !adding && !is_default %}{% call ui::btn("Remove language", href = remove_href, variant = "outline", danger = true) %}{% endif %}
+  </div>
+</form>
+{% endblock %}
+{% block after %}
+{%- if confirm_remove %}
+{% call ui::overlay_open() %}
+<form method="post" action="{{ action }}/remove">
+{% call ui::dialog_open("x04", remove_title) %}
+  <p class="x04-p">{{ name }} and its {{ translated }} are deleted for good. Its pages stop working at once, and visitors who go to them get the {{ default_name }} page.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ action }}" autofocus><span class="btn-label">Keep {{ name }}</span></a>
+  {% call ui::btn("Remove language", danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

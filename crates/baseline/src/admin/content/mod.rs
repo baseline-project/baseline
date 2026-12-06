@@ -10,6 +10,7 @@
 //! | C10 page settings | `GET, POST /admin/content/{id}/settings` |
 //! | C12 revisions and compare, restore with X04 | `GET /admin/content/{id}/revisions`, `POST .../revisions/{n}/restore` |
 //! | C15 trash, delete for good with X04 | `GET /admin/content/trash`, `POST .../trash/{id}/restore`, `.../delete` |
+//! | C13 translate, side by side | `GET, POST /admin/content/{id}/translate/{lang}`, `.../request`, `.../suggestions/{sid}/accept`, `.../dismiss` |
 //! | R04 accessibility checks | `GET /admin/reports/accessibility`, `POST .../run` |
 //!
 //! API-first: every screen reads and writes through the same service functions as the JSON API
@@ -28,6 +29,7 @@ mod list;
 mod new;
 mod revisions;
 mod settings;
+mod translate;
 mod trash;
 
 #[cfg(test)]
@@ -405,6 +407,15 @@ const T_SETTINGS: &[&str] = &[
 const T_REVISIONS: &[&str] = &["crates/baseline/templates/admin/content/revisions.html"];
 const T_TRASH: &[&str] = &["crates/baseline/templates/admin/content/trash.html"];
 const T_CHECKS: &[&str] = &["crates/baseline/templates/admin/content/checks.html"];
+const T_TRANSLATE: &[&str] = &["crates/baseline/templates/admin/content/translate.html"];
+/// `id content 0` in Spanish: the reference seed translates `/about`.
+const TRANSLATION: &[(&str, &str)] = &[ITEM, ("lang", "es")];
+/// No translation suggestion is in the reference seed: the route check gets the 404 page.
+const TRANSLATION_SUGGESTION: &[(&str, &str)] = &[
+    ITEM,
+    ("lang", "es"),
+    ("sid", "01938a00-0000-7000-8000-0000000000c4"),
+];
 
 pub fn routes(r: Routes) -> Routes {
     let item = &[ITEM][..];
@@ -538,5 +549,54 @@ pub fn routes(r: Routes) -> Routes {
     .add(
         write("/admin/reports/accessibility/run", &[]),
         post(checks::run),
+    )
+    .add(
+        Route {
+            path: "/admin/content/{id}/translate",
+            params: item,
+            kind: crate::manifest::Kind::Redirect,
+            expect_status: 303,
+            ..SCREEN
+        },
+        get(translate::first),
+    )
+    .add(
+        Route {
+            path: "/admin/content/{id}/translate/{lang}",
+            params: TRANSLATION,
+            templates: T_TRANSLATE,
+            ..SCREEN
+        },
+        get(translate::page),
+    )
+    .add(
+        write("/admin/content/{id}/translate/{lang}", TRANSLATION),
+        post(translate::save),
+    )
+    .add(
+        write("/admin/content/{id}/translate/{lang}/request", TRANSLATION),
+        post(translate::ask),
+    )
+    .add(
+        Route {
+            expect_status: 404,
+            kind: crate::manifest::Kind::Html,
+            ..write(
+                "/admin/content/{id}/translate/{lang}/suggestions/{sid}/accept",
+                TRANSLATION_SUGGESTION,
+            )
+        },
+        post(translate::accept),
+    )
+    .add(
+        Route {
+            expect_status: 404,
+            kind: crate::manifest::Kind::Html,
+            ..write(
+                "/admin/content/{id}/translate/{lang}/suggestions/{sid}/dismiss",
+                TRANSLATION_SUGGESTION,
+            )
+        },
+        post(translate::dismiss),
     )
 }

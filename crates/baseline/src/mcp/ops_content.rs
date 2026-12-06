@@ -53,7 +53,7 @@ fn type_definition(kind: &str) -> Value {
 
 /// Submitting, returning and unarchiving move work between people; the rest change what
 /// visitors see. The permission is the one the content service checks for the action.
-fn classify_transition(args: &Map<String, Value>) -> Class {
+pub(crate) fn classify_transition(args: &Map<String, Value>) -> Class {
     use crate::content::workflow::Action;
     let action: Option<Action> = args
         .get("action")

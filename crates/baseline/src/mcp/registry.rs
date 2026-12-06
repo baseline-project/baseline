@@ -298,6 +298,7 @@ pub const SOURCES: &[&[Op]] = &[
     super::ops_auth::OPS,
     super::ops_content::OPS,
     crate::content::views::OPS,
+    crate::content::translate_api::OPS,
     super::ops_structure::OPS,
     crate::agents::api::OPS,
     super::oauth::OPS,
