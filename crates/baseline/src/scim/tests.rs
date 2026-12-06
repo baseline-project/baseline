@@ -1209,7 +1209,10 @@ async fn t12_status_confirm_and_stop() {
         .await
         .unwrap();
     let (_, b) = t.get(A, &edit).await;
-    assert!(b.contains(">Paused</a>"), "{b}");
+    assert!(
+        b.contains("Paused") && b.contains(">See the agent</a>"),
+        "{b}"
+    );
     sqlx::query("UPDATE agent SET status = 'active'")
         .execute(&t.db)
         .await

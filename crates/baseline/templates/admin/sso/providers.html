@@ -128,7 +128,7 @@
     {%- when Some with (s) %}
     <section class="au-sec" id="scim" aria-labelledby="scim-title">
       <h3 id="scim-title">Provisioning (SCIM)</h3>
-      <p class="scim-state">{% if s.state_href.is_empty() %}{% call ui::status(s.state_kind, label = s.state_label) %}{% else %}<span class="status">{% call ui::mark(s.state_kind) %}<a href="{{ s.state_href }}">{{ s.state_label }}</a></span>{% endif %}</p>
+      <p class="scim-state">{% if s.state_href.is_empty() %}{% call ui::status(s.state_kind, label = s.state_label) %}{% else %}{% call ui::status(s.state_kind, label = s.state_label) %} <a href="{{ s.state_href }}">See the agent</a>{% endif %}</p>
       <p class="sec-help">Lets {{ e.name }} add people to this site, keep their details and groups up to date, and turn them off when they leave. Groups give roles through Role mapping; a group with no rule gives nothing. Nobody is ever deleted.</p>
       {%- if !s.agent_name.is_empty() %}
       <p class="scim-agent">Changes are made by the agent {% call pp::who(s.agent_name, "", true, href = s.agent_href) %}</p>

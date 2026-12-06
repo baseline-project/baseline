@@ -2252,6 +2252,8 @@ a.pp-who-name:hover { text-decoration: underline 3px; text-underline-offset: 3px
 .pp-factrow.pp-factrow-stack { grid-template-columns: minmax(0, 1fr); margin: 0; }
 .scim-state { margin: -6px 0 0; }
 .scim-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; }
+/* The agent's name here is a link in running text: blue and underlined like every link. */
+.scim-agent a.pp-who-name { color: var(--color-link); font-weight: 400; text-decoration: underline; }
 .pp-newtoken { display: flex; flex-direction: column; gap: 12px; margin-bottom: 28px; padding-top: 12px; border-top: var(--rule); }
 .pp-calls tr { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; }
 .pp-calls .pp-k-item { flex-basis: 100%; order: -1; font-weight: 700; font-size: var(--text-md); }
