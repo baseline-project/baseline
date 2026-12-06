@@ -3,8 +3,11 @@
 {% macro help(f) %}{% if !f.help.is_empty() %}<span class="help help-lines" id="{{ f.id }}-help">{{ f.help }}</span>{% endif %}{% endmacro %}
 
 {% macro field(f) %}
+{%- if !f.group_start.is_empty() %}
+<fieldset class="fld-group"><legend class="lbl"><span class="lbl-text">{{ f.group_start }}</span></legend><div class="fld-group-parts">
+{%- endif %}
 {%- if f.widget == "check" %}
-<div class="fld">
+<div class="fld{{ f.cell }}">
   <label class="check" for="{{ f.id }}"><input class="checkbox" type="checkbox" id="{{ f.id }}" name="{{ f.name }}" value="on"{% if f.checked %} checked{% endif %}{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}><span class="check-text"><span>{{ f.label }}</span>{% call help(f) %}</span></label>
   {% call error(f) %}
 </div>
@@ -61,7 +64,7 @@
   {% call error(f) %}
 </fieldset>
 {%- else %}
-<div class="fld">
+<div class="fld{{ f.cell }}">
   <label class="lbl" for="{{ f.id }}"><span class="lbl-text">{{ f.label }}</span>{% call help(f) %}</label>
   {%- if f.widget == "area" %}
   <textarea class="area{% if f.mono %} inp-mono{% endif %}{% if f.grow %} area-grow{% endif %}" id="{{ f.id }}" name="{{ f.name }}" rows="{{ f.rows }}"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}{% if !f.error.is_empty() %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
@@ -76,6 +79,7 @@
   {% call error(f) %}
 </div>
 {%- endif %}
+{%- if f.group_end %}</div></fieldset>{% endif %}
 {% endmacro %}
 
 {#- Problems from the accessibility check, at the foot of a section (C16). -#}

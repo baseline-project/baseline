@@ -148,6 +148,23 @@ async fn a_content_type_with_a_field_type_a_check_and_an_after_publish_hook() {
     let (s, body) = t.send("DELETE", A, "/api/v1/extensions/hello", None).await;
     assert_eq!(s, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("in_use"), "{body}");
+    // The Remove dialog says why, and where those items are (no JavaScript).
+    let (_, dlg) = t.get(A, "/admin/extend/hello/remove").await;
+    assert!(
+        dlg.contains("Hello can&#39;t be removed yet")
+            || dlg.contains("Hello can't be removed yet"),
+        "{dlg}"
+    );
+    assert!(
+        dlg.contains("1 Event is still on the site or in the trash. Delete it for good first.")
+    );
+    assert!(dlg.contains("href=\"/admin/content?type=hello.event\">See the 1 Event</a>"));
+    assert!(!dlg.contains("What happens to your content"));
+    assert!(!dlg.contains("form=\"rm-form\""));
+    // The editor's form groups the field type's parts.
+    let (_, form) = t.get(A, &format!("/admin/content/{id}")).await;
+    assert!(form.contains("<fieldset class=\"fld-group\"><legend class=\"lbl\"><span class=\"lbl-text\">Place</span></legend>"), "{form}");
+    assert!(form.contains(">Latitude<") && !form.contains("Place: Latitude"));
 
     // Its listing is a site listing.
     let (_, listings) = t.get(A, "/api/v1/listings").await;
@@ -335,6 +352,8 @@ async fn settings_are_a_form_and_pages_that_read_them_are_drawn_again() {
         )
         .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
+    let (_, saved) = t.get(A, "/admin/extend/hello?done=settings").await;
+    assert!(saved.contains("Saved your settings."));
     let gone: Option<String> =
         sqlx::query_scalar("SELECT html FROM rendered_page WHERE path = '/hi'")
             .fetch_optional(&t.db)
@@ -368,8 +387,8 @@ async fn settings_are_a_form_and_pages_that_read_them_are_drawn_again() {
     // E02 lists what it adds now.
     let (_, e02) = t.get(A, "/admin/extend/hello").await;
     for want in [
-        "One content type: <strong>Event</strong>",
-        "One listing: <strong>Upcoming events</strong>",
+        "One content type: <a class=\"ex-add-link\" href=\"/admin/structure/content-types/hello.event\">Event</a>",
+        "One listing: <a class=\"ex-add-link\" href=\"/admin/structure/listings/hello.upcoming\">Upcoming events</a>",
         "Two tools for AI agents (MCP):",
         "<code>hello.count_events</code>",
         "Makes drafts of Events and Pages",

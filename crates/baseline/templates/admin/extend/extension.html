@@ -32,7 +32,7 @@
     {% call ui::panel_open("What it adds") %}
       <ul class="ex-lines">
       {%- for a in adds %}
-        <li>{{ baseline_ui::icon_stroke("plus", 20, "2.2") }}<span>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}{% if a.href.is_empty() %}<strong>{{ n }}</strong>{% else %}<a class="ex-add-link" href="{{ a.href }}">{{ n }}</a>{% endif %}{% endfor %}
+        <li>{{ baseline_ui::icon_stroke("plus", 20, "2.2") }}<span>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}{% if n.href.is_empty() %}<strong>{{ n.name }}</strong>{% else %}<a class="ex-add-link" href="{{ n.href }}">{{ n.name }}</a>{% endif %}{% endfor %}
           {%- if !a.codes.is_empty() %}<span class="ex-codes">{% for c in a.codes %}<code>{{ c }}</code>{% endfor %}</span>{% endif %}</span></li>
       {%- endfor %}
       </ul>
@@ -46,6 +46,7 @@
     {% call ui::panel_close() %}
     {%- if !settings.is_empty() %}
     {% call ui::panel_open("Settings") %}
+      {%- if settings_saved %}<p class="rp-notice ex-saved" role="status">{% call ui::status("saved", label = "Saved your settings.") %}</p>{% endif %}
       <form class="ex-settings" method="post" action="/admin/extend/{{ v.name }}/settings" novalidate>
         {% call ui::error_summary(settings_errors) %}
         {%- for f in settings %}
@@ -57,7 +58,7 @@
           {% call ui::fld_inp(f.name.as_str(), f.label.as_str(), value = f.value.as_str(), help = f.help.as_str(), error = settings_errors.get(f.name), itype = f.itype.as_str()) %}
           {%- endif %}
         {%- endfor %}
-        <p>{% call ui::btn("Save settings", variant = "outline") %}</p>
+        <p>{% call ui::btn("Save settings") %}</p>
       </form>
     {% call ui::panel_close() %}
     {%- endif %}
@@ -92,10 +93,15 @@
 {% call ui::overlay_open() %}
 <form method="post" action="/admin/extend/{{ v.name }}/remove" id="rm-form" novalidate></form>
 {% call ui::dialog_open("rm", remove_title) %}
+  {%- if !remove_blocked %}
   <h3 class="ex-dlg-h">What happens to your content</h3>
+  {%- endif %}
   <ul class="ex-dlg-lines">
   {%- for l in remove_lines %}<li>{{ l }}</li>{% endfor %}
   </ul>
+  {%- for l in remove_links %}
+  <p class="ex-see"><a href="{{ l.href }}">{{ l.name }}</a></p>
+  {%- endfor %}
   {%- if v.enabled %}
   <form method="post" action="/admin/extend/{{ v.name }}/toggle" class="ex-instead">
     <input type="hidden" name="on" value="0">

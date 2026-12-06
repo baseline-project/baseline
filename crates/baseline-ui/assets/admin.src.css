@@ -3339,3 +3339,14 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .ex-lines li:has(.ex-codes) { align-items: flex-start; }
 .ex-settings { display: flex; flex-direction: column; gap: 20px; }
 .ex-settings p { margin: 0; }
+/* v11-ext-c: an extension's field type on the form (C09): one fieldset, numbers two to a row */
+.fld-group { margin: 0; padding: 0; border: 0; min-width: 0; }
+.fld-group > legend { padding: 0; margin-bottom: 12px; }
+.fld-group-parts { display: grid; gap: 20px; }
+@media (width >= 64rem) {
+  .fld-group-parts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .fld-group-parts > .fld-wide { grid-column: 1 / -1; }
+}
+.ex-saved { margin: 0; }
+.ex-see { margin: 0; }
+.ex-see a { display: inline-flex; align-items: center; min-height: var(--target); }

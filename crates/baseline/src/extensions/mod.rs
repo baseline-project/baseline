@@ -194,7 +194,7 @@ async fn type_labels(db: &PgPool, site: Uuid, names: &[String]) -> sqlx::Result<
 }
 
 /// "Event" → "Events", for "Reads Events".
-fn plural(label: &str) -> String {
+pub(crate) fn plural(label: &str) -> String {
     if label.ends_with('s') {
         label.to_owned()
     } else if let Some(stem) = label.strip_suffix('y')

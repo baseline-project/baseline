@@ -227,22 +227,35 @@ fn count_lead(n: usize, one: &str, many: &str) -> String {
     format!("{w} {}: ", if n == 1 { one } else { many })
 }
 
+/// A name in "What it adds", with the page that shows it (empty: none, or it is off).
+pub struct NameLink {
+    pub name: String,
+    pub href: String,
+}
+
 /// One line of "What it adds": the words, then the bold names joined by "and".
 pub struct AddsLine {
     pub lead: String,
-    pub names: Vec<String>,
-    /// A page it adds, linked while it is on.
-    pub href: String,
+    /// The bold names, each linked when it has a page ("Event" to its content type).
+    pub names: Vec<NameLink>,
     /// Tool names, one per line in mono under the words.
     pub codes: Vec<String>,
 }
 
 fn adds_lines(v: &View) -> Vec<AddsLine> {
-    let of = |kind: &str| -> Vec<String> {
+    let href = |kind: &str, name: &str| match kind {
+        "content_type" => format!("/admin/structure/content-types/{name}"),
+        "listing" => format!("/admin/structure/listings/{name}"),
+        _ => String::new(),
+    };
+    let of = |kind: &str| -> Vec<NameLink> {
         v.adds
             .iter()
             .filter(|a| a.kind == kind)
-            .map(|a| a.label.clone())
+            .map(|a| NameLink {
+                name: a.label.clone(),
+                href: href(kind, &a.name),
+            })
             .collect()
     };
     let mut out = Vec::new();
@@ -256,7 +269,6 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
             out.push(AddsLine {
                 lead: count_lead(names.len(), one, many),
                 names,
-                href: String::new(),
                 codes: Vec::new(),
             });
         }
@@ -270,12 +282,8 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
     if !tools.is_empty() {
         let lead = count_lead(tools.len(), "tool", "tools");
         out.push(AddsLine {
-            lead: format!(
-                "{}for AI agents (MCP):",
-                lead.trim_end_matches(": ").to_owned() + " "
-            ),
+            lead: format!("{} for AI agents (MCP):", lead.trim_end_matches(": ")),
             names: Vec::new(),
-            href: String::new(),
             codes: tools,
         });
     }
@@ -285,8 +293,10 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
             .filter(|a| a.kind == "feature")
             .map(|a| AddsLine {
                 lead: a.lead.clone(),
-                names: vec![a.label.clone()],
-                href: a.href.clone(),
+                names: vec![NameLink {
+                    name: a.label.clone(),
+                    href: a.href.clone(),
+                }],
                 codes: Vec::new(),
             }),
     );
@@ -312,6 +322,10 @@ struct OnePage {
     off: Option<OffDialog>,
     settings: Vec<SettingField>,
     settings_errors: baseline_ui::FormErrors,
+    /// "Saved your settings." at the top of the Settings panel.
+    settings_saved: bool,
+    /// Blocked Remove: links to the items in the way ("See the 1 Event").
+    remove_links: Vec<NameLink>,
 }
 
 /// One field of an extension's settings form (E02).
@@ -416,11 +430,11 @@ async fn page(
     let done = match done_of(q).as_str() {
         "on" => format!("{} is on.", v.title),
         "off" => format!("{} is off. Nothing was removed.", v.title),
-        "settings" => "Settings saved.".to_owned(),
         _ => String::new(),
     };
     let mut remove_lines = Vec::new();
     let mut remove_blocked = false;
+    let mut remove_links = Vec::new();
     if confirm_remove {
         let types: Vec<String> = v
             .adds
@@ -442,12 +456,44 @@ async fn page(
             };
             if items > 0 {
                 remove_blocked = true;
+                let per: Vec<(String, i64)> = match sqlx::query_as(
+                    "SELECT t.machine_name, count(i.id) FROM content_type t
+                       JOIN content_item i ON i.site_id = t.site_id AND i.type = t.machine_name
+                      WHERE t.site_id = $1 AND t.machine_name = ANY ($2)
+                      GROUP BY t.machine_name ORDER BY t.machine_name",
+                )
+                .bind(site)
+                .bind(&types)
+                .fetch_all(&state.db)
+                .await
+                {
+                    Ok(r) => r,
+                    Err(e) => return gate::internal(e),
+                };
+                let words = |name: &str, n: i64| {
+                    let label = v
+                        .adds
+                        .iter()
+                        .find(|a| a.name == name)
+                        .map_or(name.to_owned(), |a| a.label.clone());
+                    let label = if n == 1 { label } else { super::plural(&label) };
+                    format!("{} {label}", crate::admin::content::fmt::num(n))
+                };
+                let parts: Vec<String> = per.iter().map(|(t, n)| words(t, *n)).collect();
+                let one = items == 1;
                 remove_lines.push(format!(
-                    "{} of its content types {} still on the site (the trash counts). Delete {} for good before removing it.",
-                    crate::admin::content::fmt::count(items, "item", "items"),
-                    if items == 1 { "is" } else { "are" },
-                    if items == 1 { "it" } else { "them" },
+                    "{} {} still on the site or in the trash. Delete {} for good first.",
+                    super::and_list(&parts),
+                    if one { "is" } else { "are" },
+                    if one { "it" } else { "them" },
                 ));
+                remove_links = per
+                    .iter()
+                    .map(|(t, n)| NameLink {
+                        name: format!("See the {}", words(t, *n)),
+                        href: format!("/admin/content?type={t}"),
+                    })
+                    .collect();
             }
         }
     }
@@ -506,13 +552,19 @@ async fn page(
             done,
             confirm_remove,
             remove_lines,
-            remove_title: format!("Remove {title}?"),
+            remove_title: if remove_blocked {
+                format!("{title} can't be removed yet")
+            } else {
+                format!("Remove {title}?")
+            },
             remove_label: format!("Remove {title}"),
             remove_href: format!("/admin/extend/{}/remove", v.name),
             remove_blocked,
             off,
             settings,
             settings_errors,
+            settings_saved: done_of(q) == "settings",
+            remove_links,
             v,
         },
     )

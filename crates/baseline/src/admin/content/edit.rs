@@ -59,6 +59,12 @@ pub struct FieldView {
     pub media_alt: String,
     /// Term fields: every term that may be chosen, by name (`terms` widget). Set by `fill_terms`.
     pub terms: Vec<TermBox>,
+    /// The first part of an extension's field type opens its fieldset, with this legend
+    /// ("Place"); the last closes it (`crate::extensions`).
+    pub group_start: String,
+    pub group_end: bool,
+    /// Extra class on the field's wrapper: ` fld-wide` for a part that takes the whole row.
+    pub cell: &'static str,
 }
 
 /// One term as a checkbox (or radio, for a one-term field) on C09.
@@ -259,7 +265,22 @@ pub fn field_view(
         media_thumb: String::new(),
         media_alt: String::new(),
         terms: Vec::new(),
+        group_start: String::new(),
+        group_end: false,
+        cell: "",
     };
+    // A part of an extension's field type: labelled by its own name inside the group's
+    // fieldset; numbers sit two to a row on wide screens.
+    if let Some(g) = &f.group {
+        v.label = f
+            .label
+            .strip_prefix(&format!("{}: ", g.label))
+            .unwrap_or(&f.label)
+            .to_owned();
+        if !matches!(f.kind, FieldKind::Number { .. }) {
+            v.cell = " fld-wide";
+        }
+    }
     match &f.kind {
         FieldKind::Link => {
             v.widget = "links";
@@ -445,9 +466,19 @@ pub fn field_views(
     _sections: bool,
 ) -> (FieldView, Vec<FieldView>) {
     let mut title = None;
-    let mut rest = Vec::new();
-    for f in defs {
-        let v = field_view(f, values.get(&f.name), prefix, errors);
+    let mut rest: Vec<FieldView> = Vec::new();
+    for (i, f) in defs.iter().enumerate() {
+        let mut v = field_view(f, values.get(&f.name), prefix, errors);
+        if let Some(g) = &f.group {
+            let same = |o: Option<&FieldDef>| {
+                o.and_then(|o| o.group.as_ref())
+                    .is_some_and(|og| og.field == g.field)
+            };
+            if !same(i.checked_sub(1).and_then(|j| defs.get(j))) {
+                v.group_start = g.label.clone();
+            }
+            v.group_end = !same(defs.get(i + 1));
+        }
         if f.name == "title" && title.is_none() {
             title = Some(v);
         } else {
