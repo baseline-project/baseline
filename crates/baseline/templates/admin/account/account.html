@@ -48,18 +48,35 @@
         {%- match totp %}
         {%- when Some with (t) %}
         <li class="item">{{ baseline_ui::icon_stroke(t.icon, 24, "2") }}<span class="item-text"><span class="item-title">{{ t.title }}</span><span class="item-sub">{{ t.sub }}</span></span>
-          <div class="item-act"><form method="post" action="/admin/account/totp/remove"><button class="btn btn-s btn-outline" type="submit"><span class="btn-label">Remove</span><span class="sr-only"> the authenticator app</span></button></form></div>
+          {%- if required && has_password %}
+          <span class="item-sub">This site asks for it with a password.</span>
+          {%- else %}
+          <details class="item-act wide"{% if open_totp_off %} open{% endif %}>
+            <summary class="btn btn-s btn-outline"><span class="btn-label">Turn off</span><span class="sr-only"> the authenticator app</span></summary>
+            <form class="inline-form" method="post" action="/admin/account/totp/remove">
+              {%- if has_password %}
+              {% call ui::fld_inp("totp_off_password", "Current password", help = "To turn the app off, confirm it is you. Your recovery codes stop working too.", itype = "password", autocomplete = "current-password", required = true) %}
+              {%- else %}
+              <div class="fld">
+                <label class="lbl" for="totp_off_code"><span class="lbl-text">Code from the app</span><span class="help" id="totp_off_code-help">To turn the app off, confirm it is you. A recovery code works too.</span></label>
+                <input class="inp inp-code" id="totp_off_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" required aria-describedby="totp_off_code-help">
+              </div>
+              {%- endif %}
+              <div>{% call ui::sbtn("Turn off the app", variant = "fill") %}</div>
+            </form>
+          </details>
+          {%- endif %}
         </li>
         <li class="item">{{ baseline_ui::icon_stroke("list-checks", 24, "2") }}<span class="item-text"><span class="item-title">Recovery codes</span><span class="item-sub">{{ codes_left }} of 10 left. Each works once if you lose your phone.</span></span>
           <div class="item-act"><form method="post" action="/admin/account/recovery-codes"><button class="btn btn-s btn-outline" type="submit"><span class="btn-label">Make new codes</span></button></form></div>
         </li>
         {%- when None %}
-        <li class="item">{{ baseline_ui::icon_stroke("smartphone", 24, "2") }}<span class="item-text"><span class="item-title">Authenticator app</span><span class="item-sub">Not set up.{% if has_password %} Your password needs it.{% endif %}</span></span>
+        <li class="item">{{ baseline_ui::icon_stroke("smartphone", 24, "2") }}<span class="item-text"><span class="item-title">Authenticator app</span><span class="item-sub">Not set up.{% if has_password %}{% if required %} This site asks for it with a password.{% else %} Adds a code after your password, so a stolen password is not enough.{% endif %}{% endif %}</span></span>
           <div class="item-act">{% call ui::sbtn("Set up", href = "/admin/account/second-step") %}</div>
         </li>
         {%- endmatch %}
         {%- if sso_provider.is_empty() %}
-        <li class="item">{{ baseline_ui::icon_stroke("lock", 24, "2") }}<span class="item-text"><span class="item-title">Password</span><span class="item-sub">{% if has_password %}Set. Always followed by a code from your app.{% else %}Not set. You sign in with a passkey.{% endif %}</span></span>
+        <li class="item">{{ baseline_ui::icon_stroke("lock", 24, "2") }}<span class="item-text"><span class="item-title">Password</span><span class="item-sub">{% if has_password %}Set.{% if totp.is_some() %} Followed by a code from your app.{% endif %}{% else %}Not set. You sign in with a passkey.{% endif %}</span></span>
           <details class="item-act wide"{% if open_password %} open{% endif %}>
             <summary class="btn btn-s btn-outline"><span class="btn-label">{% if has_password %}Change password{% else %}Set a password{% endif %}</span></summary>
             <form class="inline-form" method="post" action="/admin/account/password">

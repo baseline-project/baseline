@@ -55,6 +55,8 @@ pub struct ListQuery {
     pub usage: Option<Usage>,
     /// Matches file names and alt text.
     pub q: String,
+    /// Only files in this collection (M05).
+    pub collection: Option<Uuid>,
     /// 1-based.
     pub page: u32,
     /// 1 to 100; default 18.
@@ -109,8 +111,11 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage>
         q.per_page.min(100)
     };
     let page = q.page.max(1);
+    // In a collection, the counts are the collection's.
+    const IN_COLLECTION: &str =
+        " AND id IN (SELECT media_id FROM media_collection_item WHERE collection_id = $2)";
     let counts: Counts = timing::db(
-        sqlx::query_as(
+        sqlx::query_as(&format!(
             "SELECT count(*) AS all,
                     count(*) FILTER (WHERE kind = 'image') AS image,
                     count(*) FILTER (WHERE kind = 'document') AS document,
@@ -118,9 +123,11 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage>
                     count(*) FILTER (WHERE kind = 'audio') AS audio,
                     count(*) FILTER (WHERE usage_count = 0) AS unused,
                     count(*) FILTER (WHERE kind = 'image' AND alt_text = '' AND NOT decorative) AS no_alt
-               FROM media WHERE site_id = $1",
-        )
+               FROM media WHERE site_id = $1{}",
+            if q.collection.is_some() { IN_COLLECTION } else { "" }
+        ))
         .bind(site)
+        .bind(q.collection)
         .fetch_one(&mut *conn),
     )
     .await?;
@@ -142,6 +149,11 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage>
     if !term.is_empty() {
         wh.push_str(" AND (filename || ' ' || alt_text) ILIKE $3");
     }
+    if q.collection.is_some() {
+        wh.push_str(
+            " AND id IN (SELECT media_id FROM media_collection_item WHERE collection_id = $4)",
+        );
+    }
     let like = format!(
         "%{}%",
         term.replace('\\', "\\\\")
@@ -161,19 +173,21 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage>
                     .bind(site)
                     .bind(kind)
                     .bind(&like)
+                    .bind(q.collection)
                     .fetch_one(&mut *conn),
             )
             .await?
         }
     };
     let sql = format!(
-        "SELECT {COLUMNS} FROM media WHERE {wh} ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5"
+        "SELECT {COLUMNS} FROM media WHERE {wh} ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6"
     );
     let items: Vec<Media> = timing::db(
         sqlx::query_as(&sql)
             .bind(site)
             .bind(kind)
             .bind(&like)
+            .bind(q.collection)
             .bind(i64::from(per_page))
             .bind(i64::from(page - 1) * i64::from(per_page))
             .fetch_all(&mut *conn),

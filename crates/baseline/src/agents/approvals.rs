@@ -384,6 +384,39 @@ pub async fn suggest_instead(
     })))
 }
 
+/// The same for a translation save (`translations.save`): one suggested translation per part
+/// it sends. `Ok(None)` when it sends no words (a message alone): that goes for approval.
+pub async fn suggest_translation_instead(
+    db: &PgPool,
+    principal: &CurrentPrincipal,
+    args: &Map<String, Value>,
+) -> Result<Option<Value>, Response> {
+    let actor = crate::content::Actor::from_principal(principal);
+    let (Some(id), Some(lang)) = (
+        args.get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<Uuid>().ok()),
+        args.get("lang").and_then(Value::as_str),
+    ) else {
+        return Ok(None);
+    };
+    let made = crate::content::translations::suggest_instead(db, &actor, id, lang, args)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let Some(made) = made else { return Ok(None) };
+    let n = made.len();
+    Ok(Some(json!({
+        "status": "suggested",
+        "suggestions": made,
+        "message": format!(
+            "Not saved: {} may only suggest, so this became {n} suggested translation{} for a \
+             person to accept or dismiss.",
+            principal.name,
+            if n == 1 { "" } else { "s" },
+        ),
+    })))
+}
+
 // --- Reading -------------------------------------------------------------------------------
 
 #[derive(Serialize, sqlx::FromRow)]

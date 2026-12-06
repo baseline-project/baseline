@@ -423,13 +423,14 @@ async fn bare_page(db: &sqlx::PgPool, f: &Form, section: &str) -> Result<String>
         "<header class=\"page-head\">\n<h1>{}</h1>\n</header>\n{section}",
         escape(&f.label)
     );
+    let lang = crate::content::languages::default_cached();
     crate::theme::render_page(
         &mut c,
         &crate::theme::PageParts {
             site_id: site.0,
             site_name: &site.1,
             origin: &site.2,
-            lang: "en",
+            lang: &lang,
             type_name: "page",
             title: &f.label,
             description: &f.label,
@@ -437,6 +438,7 @@ async fn bare_page(db: &sqlx::PgPool, f: &Form, section: &str) -> Result<String>
             body: &body,
             search_title: "",
             share_image: None,
+            i18n: None,
         },
         &mut deps,
     )

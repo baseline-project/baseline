@@ -9,7 +9,8 @@
 //! - `types`: storing content and section types
 //! - `fields`: one field at a time, and what deleting or re-kinding one would lose (S02–S04)
 //! - `items`: items, revisions, workflow transitions, addresses, trash, lists and counts
-//! - `workflow`: the fixed v1 workflow
+//! - `workflow`: the five status shapes and the v1 actions between them
+//! - `workflows`: custom workflows (S17, S18): named states, moves and who may make them
 //! - `suggestions`: agent suggestions on a section (C08)
 //! - `redirects`: redirects and conflicts (S14)
 //! - `render`: rendered pages, dependency-based invalidation, the `EdgePurger` hook, and the
@@ -17,6 +18,8 @@
 //! - `diff`: compare two revisions (C12)
 //! - `audit`: the append-only audit trail
 //! - `actor`: who is acting (placeholder until the auth work lands)
+//! - `languages`: the site's languages, fallbacks and what gets translated (T02)
+//! - `translations`: translations of items, part by part, through the workflow (C13)
 //! - `seed`: bulk seeding for tests and load checks
 
 pub mod actor;
@@ -26,6 +29,7 @@ pub mod error;
 pub mod fields;
 pub mod html;
 pub mod items;
+pub mod languages;
 pub mod page;
 pub mod path;
 pub mod plain;
@@ -34,10 +38,13 @@ pub mod render;
 pub mod schema;
 pub mod seed;
 pub mod suggestions;
+pub mod translate_api;
+pub mod translations;
 pub mod types;
 pub mod validate;
 pub mod views;
 pub mod workflow;
+pub mod workflows;
 
 #[cfg(test)]
 mod tests;

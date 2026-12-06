@@ -7,6 +7,12 @@
 <title>{{ head_title }}</title>
 <meta name="description" content="{{ description }}">
 <link rel="canonical" href="{{ canonical }}">
+{%- for a in alternates %}
+<link rel="alternate" hreflang="{{ a.code }}" href="{{ a.href }}">
+{%- endfor %}
+{%- if let Some(d) = alternates.first() %}
+<link rel="alternate" hreflang="x-default" href="{{ d.href }}">
+{%- endif %}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{{ site_name }}">
 <meta property="og:title" content="{% if home %}{{ site_name }}{% else %}{{ title }}{% endif %}">
@@ -26,14 +32,14 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%230f2350%27/%3E%3C/svg%3E">
 </head>
 <body>
-<a class="skip" href="#main">Skip to main content</a>
+<a class="skip" href="#main"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>Skip to main content</a>
 {%- if let Some(a) = alert %}
 {#- The alert bar (crate::theme::alert): plain text, first on the page. Static, so no role="alert". #}
 <section class="site-alert{% if a.urgent %} site-alert-urgent{% endif %}" aria-label="{% if a.urgent %}Urgent notice{% else %}Notice{% endif %}">
   <p>{% if a.urgent %}<strong>Urgent: {{ a.message }}</strong>{% else %}<strong>Notice:</strong> {{ a.message }}{% endif %}{% if !a.link_url.is_empty() %} <a href="{{ a.link_url }}">{{ a.link_text }}</a>{% endif %}</p>
 </section>
 {%- endif %}
-<header class="site-head">
+<header class="site-head"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
   <div class="wrap head-row">
     <a class="site-name" href="/"{% if home %} aria-current="page"{% endif %}>{{ site_name }}</a>
     {%- for b in frame.header %}
@@ -49,10 +55,20 @@
     <div class="head-block">{% if !b.heading.is_empty() %}<p class="block-title">{{ b.heading }}</p>{% endif %}{{ b.html|safe }}</div>
     {%- endif %}
     {%- endfor %}
+    {%- if !alternates.is_empty() %}
+    {#- The language switcher: each language this page is in, named in itself. #}
+    <nav class="lang-switch" aria-label="Language">
+      <ul>
+        {%- for a in alternates %}
+        <li><a href="{{ a.path }}" hreflang="{{ a.code }}" lang="{{ a.code }}"{% if a.current %} aria-current="page"{% endif %}>{{ a.name }}</a></li>
+        {%- endfor %}
+      </ul>
+    </nav>
+    {%- endif %}
   </div>
 </header>
 {%- if let Some(s) = section %}
-<nav class="section-nav" aria-label="{{ s.label }}">
+<nav class="section-nav" aria-label="{{ s.label }}"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
   <div class="wrap">
     <ul>
       <li><a href="{{ s.href }}"{% if s.current %} aria-current="page"{% endif %}>{{ s.label }}</a></li>
@@ -65,12 +81,15 @@
 {%- endif %}
 <div class="wrap page{% if !frame.side.is_empty() %} has-side{% endif %}">
 <main id="main" tabindex="-1">
+{%- if let Some((words, lang)) = notice %}
+<p class="lang-notice" lang="{{ lang }}">{{ words }}</p>
+{%- endif %}
 {%- if !crumbs.is_empty() %}
-<nav class="crumbs" aria-label="Breadcrumb">
+<nav class="crumbs" aria-label="Breadcrumb"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
   <ol>
     {%- for c in crumbs %}
     {%- if c.href.is_empty() %}
-    <li><span aria-current="page">{{ c.label }}</span></li>
+    <li><span aria-current="page"{% if !frame_lang.is_empty() %} lang="{{ lang }}"{% endif %}>{{ c.label }}</span></li>
     {%- else %}
     <li><a href="{{ c.href }}">{{ c.label }}</a></li>
     {%- endif %}
@@ -83,7 +102,7 @@
 </article>
 </main>
 {%- if !frame.side.is_empty() %}
-<aside class="side" aria-label="More on this site">
+<aside class="side" aria-label="More on this site"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
   {%- for b in frame.side %}
   {%- if let Some(nav) = b.nav %}
   <nav class="block" aria-labelledby="{{ b.heading_id }}">
@@ -114,7 +133,7 @@
 </aside>
 {%- endif %}
 </div>
-<footer class="site-foot">
+<footer class="site-foot"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
   <div class="wrap foot-grid">
     {%- for b in frame.footer %}
     {%- if let Some(nav) = b.nav %}

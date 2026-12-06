@@ -323,3 +323,346 @@ async fn permissions_and_forms_from_elsewhere() {
     let r = get(&app, me, &format!("/admin/media/{}", Uuid::now_v7())).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
+
+async fn json_call(
+    app: &Router,
+    who: Uuid,
+    method: &str,
+    uri: &str,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let r = send(
+        app,
+        who,
+        None,
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json"),
+        Body::from(body.to_string()),
+    )
+    .await;
+    (
+        r.status,
+        serde_json::from_str(&r.body).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// M05 without script: New collection, Rename and Delete in place; files in and out from M03
+/// and from M01's selection bar; the library and the picker filtered by collection. Then the
+/// same through the JSON API.
+#[tokio::test]
+async fn collections_screens_and_api() {
+    let db = test_db().await;
+    seed::ensure_site(&db).await.unwrap();
+    let app = router(&db);
+    let me = Uuid::now_v7();
+    let admin = crate::content::Actor::system(me);
+    let upload = |name: &'static str| {
+        let db = db.clone();
+        let admin = admin.clone();
+        async move {
+            crate::media::upload(
+                &db,
+                &admin,
+                crate::media::UploadInput {
+                    filename: name.into(),
+                    bytes: png().into(),
+                    alt_text: "The ferry dock at dawn".into(),
+                    ..crate::media::UploadInput::default()
+                },
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let dock = upload("harbor-ferry-dock.png").await;
+    let seal = upload("town-seal.png").await;
+
+    let r = get(&app, me, "/admin/media/collections").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.body
+            .contains("Collections group files by topic or department")
+    );
+    let r = get(&app, me, "/admin/media/collections?new=1").await;
+    assert!(r.body.contains("Create collection"));
+    let r = form(&app, me, "/admin/media/collections", "name=").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Give the collection a name."));
+    let r = form(&app, me, "/admin/media/collections", "name=Harbor").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(r.location, "/admin/media/collections?done=new&name=Harbor");
+    form(&app, me, "/admin/media/collections", "name=Town+Hall").await;
+    let r = form(&app, me, "/admin/media/collections", "name=harbor").await;
+    assert!(
+        r.body
+            .contains("There is already a collection called harbor.")
+    );
+    let r = get(&app, me, "/admin/media/collections?done=new&name=Harbor").await;
+    assert!(r.body.contains("Made Harbor."));
+    assert!(r.body.contains("Admins only"));
+    assert!(r.body.contains("Who can add"));
+    let harbor: Uuid = sqlx::query_scalar("SELECT id FROM media_collection WHERE name = 'Harbor'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+
+    // M03: add the dock to Harbor, then it lists it.
+    let r = get(&app, me, &format!("/admin/media/{}", dock.id)).await;
+    assert!(r.body.contains("Not in a collection."));
+    assert!(
+        r.body.contains(
+            "<option value=\"{harbor}\""
+                .replace("{harbor}", &harbor.to_string())
+                .as_str()
+        )
+    );
+    let r = form(
+        &app,
+        me,
+        &format!("/admin/media/{}/collections", dock.id),
+        &format!("add={harbor}"),
+    )
+    .await;
+    assert_eq!(
+        r.location,
+        format!(
+            "/admin/media/{}?done=added&name=Harbor#collections",
+            dock.id
+        )
+    );
+    let r = get(
+        &app,
+        me,
+        &format!("/admin/media/{}?done=added&name=Harbor", dock.id),
+    )
+    .await;
+    assert!(r.body.contains("Added to Harbor."));
+    assert!(
+        r.body
+            .contains("Remove<span class=\"sr-only\"> from Harbor</span>")
+    );
+
+    // M01 filtered by Harbor: the dock only. The picker too.
+    let r = get(&app, me, &format!("/admin/media?collection={harbor}")).await;
+    assert!(r.body.contains("harbor-ferry-dock.png"));
+    assert!(!r.body.contains("town-seal.png"));
+    assert!(r.body.contains("All collections"));
+    let r = get(
+        &app,
+        me,
+        &format!("/admin/media/picker?return_to=%2Fadmin&field=image&collection={harbor}"),
+    )
+    .await;
+    assert!(r.body.contains("harbor-ferry-dock.png"));
+    assert!(!r.body.contains("town-seal.png"));
+
+    // M01's selection bar: add the seal to Harbor, then take the dock out.
+    let r = get(
+        &app,
+        me,
+        &format!("/admin/media?view=list&confirm=add&ids={}", seal.id),
+    )
+    .await;
+    assert!(r.body.contains("Add 1 file to a collection"), "{}", r.body);
+    let r = form(
+        &app,
+        me,
+        "/admin/media/collections/items",
+        &format!(
+            "op=add&collection={harbor}&ids={}&back=%2Fadmin%2Fmedia%3Fview%3Dlist",
+            seal.id
+        ),
+    )
+    .await;
+    assert_eq!(
+        r.location,
+        "/admin/media?view=list&done=added&n=1&name=Harbor"
+    );
+    let r = get(
+        &app,
+        me,
+        &format!(
+            "/admin/media?collection={harbor}&view=list&confirm=remove&ids={}",
+            dock.id
+        ),
+    )
+    .await;
+    assert!(r.body.contains("Take 1 file out of Harbor?"));
+    let r = form(
+        &app,
+        me,
+        "/admin/media/collections/items",
+        &format!(
+            "op=remove&collection={harbor}&ids={}&back=%2Fadmin%2Fmedia",
+            dock.id
+        ),
+    )
+    .await;
+    assert_eq!(r.location, "/admin/media?done=removed&n=1&name=Harbor");
+    let r = form(
+        &app,
+        me,
+        "/admin/media/collections/items",
+        "op=add&back=%2Fadmin%2Fmedia",
+    )
+    .await;
+    assert!(
+        r.location.contains("error=Choose+a+collection")
+            || r.location.contains("error=Choose%20a%20collection"),
+        "{}",
+        r.location
+    );
+
+    // Rename and delete in place.
+    let r = get(
+        &app,
+        me,
+        &format!("/admin/media/collections?rename={harbor}"),
+    )
+    .await;
+    assert!(r.body.contains("Save name"));
+    assert!(r.body.contains("value=\"Harbor\""));
+    let r = form(
+        &app,
+        me,
+        &format!("/admin/media/collections/{harbor}"),
+        "name=Town+Hall",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = form(
+        &app,
+        me,
+        &format!("/admin/media/collections/{harbor}"),
+        "name=Harbor+and+ferries",
+    )
+    .await;
+    assert_eq!(
+        r.location,
+        "/admin/media/collections?done=rename&name=Harbor+and+ferries"
+    );
+    let r = get(
+        &app,
+        me,
+        &format!("/admin/media/collections?delete={harbor}"),
+    )
+    .await;
+    assert!(r.body.contains("Delete Harbor and ferries?"));
+    assert!(r.body.contains("1 item stay in the library") || r.body.contains("Its 1 item"));
+    let r = form(
+        &app,
+        me,
+        &format!("/admin/media/collections/{harbor}/delete"),
+        "",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM media")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, 2, "files stay");
+
+    // Someone who may not change it gets X03.
+    let town: Uuid = sqlx::query_scalar("SELECT id FROM media_collection WHERE name = 'Town Hall'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let r = send(
+        &app,
+        Uuid::now_v7(),
+        Some("media.view,media.edit"),
+        Request::post(format!("/admin/media/{}/collections", seal.id))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded"),
+        Body::from(format!("add={town}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    // The JSON API.
+    let (s, v) = json_call(
+        &app,
+        me,
+        "POST",
+        "/api/v1/media/collections",
+        serde_json::json!({"name": "Logos and seals"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let logos = v["id"].as_str().unwrap().to_string();
+    let (s, v) = json_call(
+        &app,
+        me,
+        "POST",
+        &format!("/api/v1/media/collections/{logos}/items"),
+        serde_json::json!({"media_ids": [seal.id]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["collection"]["item_count"], 1);
+    let (_, v) = json_call(
+        &app,
+        me,
+        "GET",
+        &format!("/api/v1/media?collection={logos}"),
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(v["total"], 1);
+    let (_, v) = json_call(
+        &app,
+        me,
+        "GET",
+        &format!("/api/v1/media/{}", seal.id),
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(v["collections"][0]["name"], "Logos and seals");
+    let (_, v) = json_call(
+        &app,
+        me,
+        "GET",
+        "/api/v1/media/collections",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(v["collections"].as_array().unwrap().len(), 2);
+    let (s, v) = json_call(
+        &app,
+        me,
+        "PATCH",
+        &format!("/api/v1/media/collections/{logos}"),
+        serde_json::json!({"name": "Seals"}),
+    )
+    .await;
+    assert_eq!((s, v["name"].as_str()), (StatusCode::OK, Some("Seals")));
+    let (s, _) = json_call(
+        &app,
+        me,
+        "POST",
+        &format!("/api/v1/media/collections/{logos}/items/remove"),
+        serde_json::json!({"media_ids": [seal.id]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = json_call(
+        &app,
+        me,
+        "DELETE",
+        &format!("/api/v1/media/collections/{logos}"),
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = json_call(
+        &app,
+        me,
+        "GET",
+        "/api/v1/media?collection=nope",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}

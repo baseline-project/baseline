@@ -1,5 +1,6 @@
 //! Settings: site basics (T01), text formats (T03), image sizes (T04), search (T05), speed and
-//! cache (T06), email (T07), MCP and API (T08), privacy and retention (T11). Single sign-on
+//! cache (T06), email (T07), MCP and API (T08), privacy and retention (T11), languages (T02,
+//! `languages`, over `content::languages`). Single sign-on
 //! (T12) is `admin::sso`.
 //!
 //! Every page needs `settings.change`. Each is a form that posts back and redirects with
@@ -21,6 +22,7 @@
 //! | T08 agents on, default policy, rate limit | the agent gate and agent creation |
 //! | T11 retention | `checks::retention`, nightly |
 pub mod api;
+mod languages;
 mod pages;
 pub mod runtime;
 pub mod store;
@@ -42,11 +44,123 @@ fn t(name: &'static str) -> &'static [&'static str] {
         "email" => &["crates/baseline/templates/admin/settings/email.html"],
         "email_template" => &["crates/baseline/templates/admin/settings/email_template.html"],
         "mcp" => &["crates/baseline/templates/admin/settings/mcp.html"],
+        "languages" => &[
+            "crates/baseline/templates/admin/settings/languages.html",
+            "crates/baseline/templates/admin/settings/frame.html",
+        ],
+        "language" => &["crates/baseline/templates/admin/settings/language.html"],
+        "language_fields" => &["crates/baseline/templates/admin/settings/language_fields.html"],
         _ => &["crates/baseline/templates/admin/settings/privacy.html"],
     }
 }
 
 const NO_SUCH: &[(&str, &str)] = &[("id", "01938a00-0000-7000-8000-0000000000ff")];
+
+/// T02 Settings › Languages.
+fn language_routes(r: Routes) -> Routes {
+    const GET: Route = Route {
+        auth: Auth::Admin,
+        ..Route::GET
+    };
+    const POST: Route = Route {
+        auth: Auth::Admin,
+        load_test: false, // changes settings
+        ..Route::POST
+    };
+    // The reference seed adds Spanish.
+    const ES: &[(&str, &str)] = &[("code", "es")];
+    r.add(
+        Route {
+            path: "/admin/settings/languages",
+            templates: t("languages"),
+            ..GET
+        },
+        get(languages::list),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/languages",
+            body: form("missing=bogus"),
+            kind: Kind::Html,
+            expect_status: 422,
+            templates: t("languages"),
+            ..POST
+        },
+        post(languages::save),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/languages/new",
+            templates: t("language"),
+            ..GET
+        },
+        get(languages::new_language),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/languages/new",
+            body: form("code="),
+            kind: Kind::Html,
+            expect_status: 422,
+            templates: t("language"),
+            ..POST
+        },
+        post(languages::add),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/languages/{code}",
+            params: ES,
+            templates: t("language"),
+            ..GET
+        },
+        get(languages::language),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/languages/{code}",
+            params: ES,
+            body: form("name=&native_name="),
+            kind: Kind::Html,
+            expect_status: 422,
+            templates: t("language"),
+            ..POST
+        },
+        post(languages::update),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/languages/{code}/remove",
+            params: &[("code", "zz")],
+            body: form(""),
+            kind: Kind::Html,
+            expect_status: 404,
+            ..POST
+        },
+        post(languages::remove),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/languages/types/{name}",
+            params: &[("name", "page")],
+            templates: t("language_fields"),
+            ..GET
+        },
+        get(languages::type_fields),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/languages/types/{name}",
+            params: &[("name", "no_such_type")],
+            body: form(""),
+            kind: Kind::Html,
+            expect_status: 404,
+            templates: t("language_fields"),
+            ..POST
+        },
+        post(languages::save_type_fields),
+    )
+}
 
 pub fn routes(r: Routes) -> Routes {
     const GET: Route = Route {
@@ -241,5 +355,6 @@ pub fn routes(r: Routes) -> Routes {
             ),
             post(pages::person_data),
         );
+    let r = language_routes(r);
     api::routes(r)
 }

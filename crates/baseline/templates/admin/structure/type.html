@@ -100,8 +100,8 @@
     <p class="help" id="url_pattern-help" style="margin:0">{% if !pattern_example.is_empty() %}Example: {{ pattern_example }}. {% endif %}Use {title} or {id}, with {year}, {month}, {day} and {type}.</p>
   {% call ui::panel_close() %}
   {% call ui::panel_open("Workflow") %}
-    <p style="margin:0">Review, then publish</p>
-    <p class="help" style="margin:0">Draft, In review, Published. Every type uses this workflow for now.</p>
+    {% call ui::sel("workflow", "workflow", workflows.as_slice(), described = "workflow-help", label = "Workflow") %}
+    <p class="help" id="workflow-help" style="margin:0">{{ workflow_states }}. <a href="/admin/structure/workflows">Workflows</a> sets who can move content between them.</p>
   {% call ui::panel_close() %}
   {% call ui::panel_open("Who can create") %}
     <p style="margin:0">Anyone whose role lets them edit content.</p>

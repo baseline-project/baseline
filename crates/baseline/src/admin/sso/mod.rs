@@ -1,7 +1,8 @@
 //! Single sign-on screens over the OIDC handlers in `crate::auth::oidc`:
 //!
 //! - T12 Settings › Single sign-on (this file): providers, add or edit one,
-//!   test the connection, turn off, remove; the rules; emergency access.
+//!   test the connection, turn off, remove; the rules; emergency access; and
+//!   "Require a second step for all password accounts" (`sign_in` settings).
 //! - P12 People › Role mapping (`mapping`).
 //!
 //! Every action is a form post that comes back to the page, so nothing needs
@@ -79,6 +80,14 @@ pub fn routes(r: Routes) -> Routes {
                 ..POST
             },
             post(test_unsaved),
+        )
+        .add(
+            Route {
+                path: "/admin/settings/single-sign-on/passwords",
+                body: form(""),
+                ..POST
+            },
+            post(save_passwords),
         )
         .add(
             Route {
@@ -196,6 +205,7 @@ struct SsoPage {
     emergency: Vec<String>,
     notice: String,
     error: String,
+    require_second_step: bool,
 }
 
 fn status(v: &oidc::ProviderView) -> (&'static str, &'static str) {
@@ -402,6 +412,7 @@ async fn render(
         emergency,
         notice: r.notice,
         error: r.error,
+        require_second_step: crate::auth::password::second_step_required(state).await,
     };
     gate::render_status(r.status, &page)
 }
@@ -445,6 +456,12 @@ async fn page(
     r.notice = match q.done.as_deref() {
         Some("saved") => "Provider saved.".into(),
         Some("removed") => "Provider removed. People who used it now sign in another way.".into(),
+        Some("passwords-on") => {
+            "Saved. Everyone who signs in with a password now adds an authenticator app.".into()
+        }
+        Some("passwords-off") => {
+            "Saved. People who sign in with a password may set up a second step later.".into()
+        }
         Some("on") => "Provider turned on.".into(),
         Some("off") => {
             "Provider turned off. Its people sign in another way until it is back.".into()
@@ -758,6 +775,51 @@ async fn turn(
         Ok(_) => gate::see_other(&format!("{BASE}?done={}", if on { "on" } else { "off" })),
         Err(e) => gate::api_problem(e),
     }
+}
+
+#[derive(Deserialize, Default)]
+pub struct PasswordsForm {
+    #[serde(default)]
+    require_second_step: Option<String>,
+}
+
+/// `POST …/passwords`: "Require a second step for all password accounts" (the `sign_in`
+/// settings page, as `settings.update` changes it).
+async fn save_passwords(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Form(f): Form<PasswordsForm>,
+) -> Response {
+    use crate::admin::settings::store::{self, SignIn};
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    let on = f.require_second_step.is_some();
+    let v = SignIn {
+        require_second_step: on,
+    };
+    if let Err(e) = store::put(&state.db, &v, me.id).await {
+        return gate::internal(e);
+    }
+    crate::checks::activity::log(
+        &state.db,
+        crate::checks::activity::Level::Info,
+        "Settings",
+        &format!(
+            "{} turned {} \"Require a second step for all password accounts\".",
+            me.name,
+            if on { "on" } else { "off" }
+        ),
+    )
+    .await;
+    gate::see_other(&format!(
+        "{BASE}?done={}",
+        if on { "passwords-on" } else { "passwords-off" }
+    ))
 }
 
 async fn remove(

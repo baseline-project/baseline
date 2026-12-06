@@ -1277,3 +1277,83 @@ async fn structure_tools() {
         .await;
     assert!(err(&r).contains("structure.change"));
 }
+
+/// Agents that translate: suggest-only agents get suggested translations, a draft agent saves,
+/// and publishing a translation waits for a person, as for any other agent edit.
+#[tokio::test]
+async fn translating_agents() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    app.admin_ok(
+        Method::POST,
+        "/api/v1/languages",
+        Some(json!({"code": "es", "live": true})),
+    )
+    .await;
+    let page = app.page("Transfer station").await;
+    let id = page["id"].as_str().unwrap();
+    let text = page["latest_revision"]["sections"][1]["id"]
+        .as_str()
+        .unwrap();
+
+    // Suggest only: a save becomes one suggestion per part.
+    let (agent, token) = app.agent("Translator", EDITOR, "suggest").await;
+    let r = app
+        .tool(&token, "translations.get", json!({"id": id, "lang": "es"}))
+        .await;
+    assert_eq!(ok(&r)["parts"][0]["key"], "field:title");
+    let r = app
+        .tool(
+            &token,
+            "translations.save",
+            json!({"id": id, "lang": "es", "values": {"title": "Estación de transferencia"},
+                   "sections": {text: {"body": "<p>Abierto de 8 a 4.</p>"}}, "message": "First pass"}),
+        )
+        .await;
+    let s = ok(&r);
+    assert_eq!(s["status"], "suggested", "{s:#}");
+    assert_eq!(s["suggestions"].as_array().unwrap().len(), 2);
+    assert_eq!(s["suggestions"][0]["suggested_by"], agent.as_str());
+    let t = app
+        .admin_ok(
+            Method::GET,
+            &format!("/api/v1/content/{id}/translations/es"),
+            None,
+        )
+        .await;
+    assert_eq!(t["exists"], false, "nothing saved");
+    assert_eq!(t["pending_suggestions"].as_array().unwrap().len(), 2);
+    // Suggesting directly is fine.
+    let r = app
+        .tool(
+            &token,
+            "translations.suggest",
+            json!({"id": id, "lang": "es", "part": "field:title", "values": {"title": "Estación"}}),
+        )
+        .await;
+    assert_eq!(ok(&r)["status"], "pending");
+
+    // Draft: saves; publishing waits for a person.
+    let (_, token) = app.agent("Draft translator", EDITOR, "draft").await;
+    let r = app
+        .tool(
+            &token,
+            "translations.save",
+            json!({"id": id, "lang": "es", "values": {"title": "Estación de transferencia"}}),
+        )
+        .await;
+    assert_eq!(ok(&r)["latest_revision"]["number"], 1);
+    let r = app
+        .tool(
+            &token,
+            "translations.transition",
+            json!({"id": id, "lang": "es", "action": "publish"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["status"], "waiting_for_approval");
+    // Settings are a person's (or an admin agent's) to change.
+    let r = app
+        .tool(&token, "languages.add", json!({"code": "pt"}))
+        .await;
+    assert!(err(&r).contains("settings.change"), "{r:#}");
+}

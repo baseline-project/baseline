@@ -95,6 +95,15 @@ fn sign_in(r: Routes) -> Routes {
     )
     .add(
         Route {
+            path: "/api/v1/auth/second-step/later",
+            body: body(r#"{"challenge":"none"}"#),
+            expect_status: 400,
+            ..PUB_POST
+        },
+        post(password::later),
+    )
+    .add(
+        Route {
             path: "/api/v1/auth/totp/setup",
             body: body("{}"),
             expect_status: 401,

@@ -42,7 +42,7 @@ fn problems(errors: &Errors, order: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-async fn frame(
+pub(super) async fn frame(
     s: &AppState,
     me: &CurrentPrincipal,
     page: &'static str,
@@ -60,7 +60,7 @@ async fn frame(
     })
 }
 
-fn notice(done: &str) -> String {
+pub(super) fn notice(done: &str) -> String {
     match done {
         "saved" => "Saved.",
         "size" => "Image size saved. New uploads get it; use Make copies again for older images.",
@@ -76,12 +76,15 @@ fn notice(done: &str) -> String {
         "cleared" => "Cache cleared. The next visitor to each page waits a little longer.",
         "revoked" => "Token revoked. The agent can no longer use it.",
         "deleted" => "Their data was deleted.",
+        "language-added" => "Language added. Turn on Live when its pages are ready for visitors.",
+        "language-removed" => "Language removed, with its translations.",
+        "language-default" => "Default language changed.",
         _ => "",
     }
     .to_string()
 }
 
-fn done_of(q: &Option<String>) -> String {
+pub(super) fn done_of(q: &Option<String>) -> String {
     q.as_deref()
         .unwrap_or("")
         .split('&')
@@ -90,18 +93,18 @@ fn done_of(q: &Option<String>) -> String {
         .to_string()
 }
 
-fn param(q: &Option<String>, key: &str) -> String {
+pub(super) fn param(q: &Option<String>, key: &str) -> String {
     url::form_urlencoded::parse(q.as_deref().unwrap_or("").as_bytes())
         .find(|(k, _)| k == key)
         .map(|(_, v)| v.into_owned())
         .unwrap_or_default()
 }
 
-fn check_origin(headers: &HeaderMap, s: &AppState) -> Result<(), Response> {
+pub(super) fn check_origin(headers: &HeaderMap, s: &AppState) -> Result<(), Response> {
     gate::same_origin(headers, s)
 }
 
-fn saved(path: &str, done: &str) -> Response {
+pub(super) fn saved(path: &str, done: &str) -> Response {
     gate::see_other(&format!("{path}?done={done}"))
 }
 
@@ -407,6 +410,11 @@ pub async fn save_basics(
         return gate::internal(e);
     }
     runtime::apply_basics(&b);
+    if before.language != b.language
+        && let Err(p) = super::languages::set_default(&s, &me, &b.language).await
+    {
+        return gate::internal(p.title);
+    }
     fmt::set_site_zone(&form.time_zone);
     if before.share_image != b.share_image {
         // Pages without their own sharing image show the site's.

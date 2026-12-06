@@ -159,10 +159,41 @@ struct LiveRow {
     share_image: Option<Uuid>,
 }
 
+/// What drawing a page in a language came to.
+#[derive(Debug)]
+pub enum Outcome {
+    Page(Rendered),
+    /// Nothing visitors can see (the original is not live, or no such language).
+    Gone,
+    /// Send the visitor here instead (the language's home page, or the only address of a page
+    /// whose type is not translated).
+    Redirect(String),
+}
+
+impl Outcome {
+    fn page(self) -> Option<Rendered> {
+        match self {
+            Outcome::Page(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
 /// Renders the published revision of an item and stores it. Returns `None` (and stores
 /// nothing) when the item has nothing visitors can see.
 pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Option<Rendered>> {
-    render_item_inner(conn, item_id, true).await
+    Ok(render_item_inner(conn, item_id, true, None).await?.page())
+}
+
+/// The item's page in another language (`/es/about`), stored at that address. Parts with no
+/// translation show the original's words; with no translation at all, the language's
+/// fallback chain, then Settings › Languages decides (`languages::Missing`).
+pub async fn render_translated(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    lang: &str,
+) -> Result<Outcome> {
+    render_item_inner(conn, item_id, true, Some(lang)).await
 }
 
 /// A later page of a page's listings (`?page=2`): drawn on request, never stored, so the store
@@ -171,20 +202,23 @@ pub async fn render_item_page(
     conn: &mut PgConnection,
     item_id: Uuid,
     page: u32,
+    lang: Option<&str>,
 ) -> Result<Option<Rendered>> {
-    crate::theme::LISTING_PAGE
-        .scope(page, render_item_inner(conn, item_id, false))
-        .await
+    Ok(crate::theme::LISTING_PAGE
+        .scope(page, render_item_inner(conn, item_id, false, lang))
+        .await?
+        .page())
 }
 
 async fn render_item_inner(
     conn: &mut PgConnection,
     item_id: Uuid,
     store: bool,
-) -> Result<Option<Rendered>> {
+    lang: Option<&str>,
+) -> Result<Outcome> {
     // Related-content listings on the page run against this item.
     crate::theme::CURRENT_ITEM
-        .scope(item_id, render_item_body(conn, item_id, store))
+        .scope(item_id, render_item_body(conn, item_id, store, lang))
         .await
 }
 
@@ -192,7 +226,8 @@ async fn render_item_body(
     conn: &mut PgConnection,
     item_id: Uuid,
     store: bool,
-) -> Result<Option<Rendered>> {
+    lang: Option<&str>,
+) -> Result<Outcome> {
     let row: Option<LiveRow> = timing::db(
         sqlx::query_as(
             "SELECT i.site_id, i.type AS type_name, i.path, r.id AS revision_id, r.title,
@@ -215,33 +250,139 @@ async fn render_item_body(
         )
         .await?;
         crate::admin::content::forget_checks(conn, item_id).await?;
-        return Ok(None);
+        return Ok(Outcome::Gone);
     };
     let ct = types::content_type(conn, &row.type_name)
         .await?
         .ok_or_else(|| Problem::not_found("Content type"))?;
     let section_types = types::section_types(conn).await?;
-    let values: Map<String, Value> = serde_json::from_value(row.field_values)?;
-    let sections: Vec<Section> = serde_json::from_value(row.sections)?;
+    let mut values: Map<String, Value> = serde_json::from_value(row.field_values)?;
+    let mut sections: Vec<Section> = serde_json::from_value(row.sections)?;
+    let mut title = row.title.clone();
 
     let mut deps = BTreeSet::new();
     deps.insert(format!("item:{item_id}"));
     deps.insert(format!("type:{}", row.type_name));
+    // Languages and what gets translated: a change there drops every page.
+    deps.insert(super::languages::KEY.to_owned());
+
+    // Which language the page is drawn in, and the words it shows.
+    let langs = super::languages::load(conn, row.site_id).await?;
+    let settings = super::languages::settings(conn).await;
+    let default = langs.default_language().clone();
+    let translated_type = settings.type_translated(&row.type_name);
+    // On a translated page, which parts are in the shown language (the rest are marked with
+    // the original's `lang`, WCAG 3.1.2).
+    let mut in_shown = Shown::default();
+    let (asked, shown) = match lang {
+        None => (default.clone(), default.clone()),
+        Some(code) => {
+            let Some(asked) = langs.get(code).filter(|l| l.live && !l.is_default).cloned() else {
+                return Ok(Outcome::Gone);
+            };
+            if !translated_type {
+                // Pages of this type are only in the default language.
+                return Ok(Outcome::Redirect(row.path.clone()));
+            }
+            let mut shown = default.clone();
+            for l in langs.chain(code) {
+                if l.is_default {
+                    break;
+                }
+                if let Some((_, tv, ts)) =
+                    super::translations::live_words(conn, item_id, &l.code).await?
+                {
+                    in_shown.title = tv.get("title").is_some_and(|v| !v.is_null());
+                    in_shown.summary = tv.get("summary").is_some_and(|v| !v.is_null());
+                    in_shown.sections = ts
+                        .iter()
+                        .filter(|(_, v)| v.as_object().is_some_and(|m| !m.is_empty()))
+                        .filter_map(|(k, _)| Uuid::parse_str(k).ok())
+                        .collect();
+                    super::translations::merge(
+                        &ct,
+                        &section_types,
+                        &settings,
+                        &mut values,
+                        &mut sections,
+                        &tv,
+                        &ts,
+                    );
+                    if let Some(t) = values.get("title").and_then(Value::as_str)
+                        && !t.trim().is_empty()
+                    {
+                        title = t.to_owned();
+                    }
+                    shown = l.clone();
+                    break;
+                }
+            }
+            if shown.is_default {
+                match settings.missing {
+                    super::languages::Missing::NotFound => return Ok(Outcome::Gone),
+                    super::languages::Missing::Home if row.path != "/" => {
+                        return Ok(Outcome::Redirect(super::languages::localized_path(
+                            &asked, "/",
+                        )));
+                    }
+                    _ => {}
+                }
+            }
+            (asked, shown)
+        }
+    };
+    let public_path = super::languages::localized_path(&asked, &row.path);
+    let notice =
+        (asked.code != shown.code).then(|| super::languages::missing_notice(&asked, &shown));
+    let origin = row.origin.trim_end_matches('/').to_owned();
+    let mut alternates: Vec<crate::theme::Alternate> = Vec::new();
+    if langs.multilingual() && translated_type {
+        let live = super::translations::live_languages(conn, item_id).await?;
+        for l in langs
+            .list
+            .iter()
+            .filter(|l| l.is_default || (l.live && live.contains(&l.code)))
+        {
+            let p = super::languages::localized_path(l, &row.path);
+            alternates.push(crate::theme::Alternate {
+                code: l.code.clone(),
+                name: l.native_name.clone(),
+                href: format!("{origin}{p}"),
+                path: p,
+                current: l.code == asked.code,
+            });
+        }
+    }
 
     let summary = values.get("summary").and_then(Value::as_str).unwrap_or("");
     let mut body = String::new();
     let head = {
         let mut h = format!(
             "<header class=\"page-head\">\n<h1>{}</h1>\n",
-            escape(&row.title)
+            escape(&title)
         );
         if !summary.is_empty() {
-            // Formatted text, validated on save.
-            h.push_str(&format!("<div class=\"summary\">{summary}</div>\n"));
+            // Formatted text, validated on save. In the original's language when only the
+            // title is translated.
+            let lang = if !shown.is_default && in_shown.title && !in_shown.summary {
+                format!(" lang=\"{}\"", default.code)
+            } else {
+                String::new()
+            };
+            h.push_str(&format!("<div class=\"summary\"{lang}>{summary}</div>\n"));
         }
         h.push_str("</header>\n");
         h
     };
+    // Words left in the original's language on a translated page say so.
+    let other_lang = |html: String, translated: bool| {
+        if shown.is_default || translated || html.trim().is_empty() {
+            html
+        } else {
+            format!("<div lang=\"{}\">\n{html}</div>\n", default.code)
+        }
+    };
+    let head = other_lang(head, in_shown.title);
     if !sections.iter().any(|s| s.section_type == "page_head") {
         body.push_str(&head);
     }
@@ -254,7 +395,8 @@ async fn render_item_body(
         let Some(st) = section_types.get(&s.section_type) else {
             continue;
         };
-        body.push_str(&render_section(conn, row.site_id, s, &st.fields, &mut deps).await?);
+        let html = render_section(conn, row.site_id, s, &st.fields, &mut deps).await?;
+        body.push_str(&other_lang(html, in_shown.sections.contains(&s.id)));
     }
     // Item fields with no place in a section: shown as a short list of details.
     let details: Vec<&FieldDef> = ct
@@ -286,25 +428,37 @@ async fn render_item_body(
         ));
     }
 
-    let body = crate::forms::public::fill_page(&body, &row.path);
+    let body = crate::forms::public::fill_page(&body, &public_path);
     let summary_text = super::html::check(summary)
         .map(|c| c.text)
         .unwrap_or_default();
-    let description = crate::theme::description(&summary_text, &body, &row.title);
+    let description = crate::theme::description(&summary_text, &body, &title);
+    // The title for search is the original's; a translation shows its own title instead.
+    let search_title = if shown.is_default {
+        row.search_title.as_str()
+    } else {
+        ""
+    };
     let html = crate::theme::render_page(
         conn,
         &crate::theme::PageParts {
             site_id: row.site_id,
             site_name: &row.site_name,
             origin: &row.origin,
-            lang: "en",
+            lang: &shown.code,
             type_name: &row.type_name,
-            title: &row.title,
+            title: &title,
             description: &description,
             path: &row.path,
             body: &body,
-            search_title: &row.search_title,
+            search_title,
             share_image: row.share_image,
+            i18n: Some(crate::theme::PageLang {
+                alternates: &alternates,
+                frame_lang: (!shown.is_default).then_some(default.code.as_str()),
+                notice: notice.as_ref().map(|(w, l)| (w.as_str(), *l)),
+                public_path: &public_path,
+            }),
         },
         &mut deps,
     )
@@ -312,46 +466,73 @@ async fn render_item_body(
     let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
     let deps: Vec<String> = deps.into_iter().collect();
     if !store {
-        return Ok(Some(Rendered {
-            path: row.path,
+        return Ok(Outcome::Page(Rendered {
+            path: public_path,
             html,
             etag,
             dependencies: deps,
         }));
     }
+    // The stored page's language: '' for the default address.
+    let page_lang = if asked.is_default {
+        String::new()
+    } else {
+        asked.code.clone()
+    };
     timing::db(
-        sqlx::query("DELETE FROM rendered_page WHERE item_id = $1 AND path <> $2")
+        sqlx::query("DELETE FROM rendered_page WHERE item_id = $1 AND lang = $3 AND path <> $2")
             .bind(item_id)
-            .bind(&row.path)
+            .bind(&public_path)
+            .bind(&page_lang)
             .execute(&mut *conn),
     )
     .await?;
     timing::db(
         sqlx::query(
-            "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+            "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              ON CONFLICT (site_id, path) DO UPDATE SET
                 item_id = excluded.item_id, revision_id = excluded.revision_id, html = excluded.html,
-                etag = excluded.etag, dependencies = excluded.dependencies, rendered_at = now()",
+                etag = excluded.etag, dependencies = excluded.dependencies, lang = excluded.lang,
+                rendered_at = now()",
         )
         .bind(row.site_id)
-        .bind(&row.path)
+        .bind(&public_path)
         .bind(item_id)
         .bind(row.revision_id)
         .bind(&html)
         .bind(&etag)
         .bind(&deps)
+        .bind(&page_lang)
         .execute(&mut *conn),
     )
     .await?;
-    crate::admin::content::record_checks(conn, row.site_id, item_id, row.revision_id, &html)
+    if asked.is_default {
+        // The accessibility report (R04) keeps one result per page: its original.
+        crate::admin::content::record_checks(
+            conn,
+            row.site_id,
+            item_id,
+            row.revision_id,
+            &html,
+            &default.code,
+        )
         .await?;
-    Ok(Some(Rendered {
-        path: row.path,
+    }
+    Ok(Outcome::Page(Rendered {
+        path: public_path,
         html,
         etag,
         dependencies: deps,
     }))
+}
+
+/// Which parts of a translated page are in its language.
+#[derive(Default)]
+struct Shown {
+    title: bool,
+    summary: bool,
+    sections: std::collections::HashSet<Uuid>,
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -792,18 +973,25 @@ async fn serve_listing_page(
     headers: &HeaderMap,
 ) -> Result<Response> {
     let mut conn = state.db.acquire().await?;
+    let site = super::items::current_site(&mut conn).await?;
+    let langs = super::languages::load(&mut conn, site).await?;
+    let (lang, req_path) = match langs.split_path(req_path) {
+        Some((l, rest)) => (Some(l.code.clone()), rest),
+        None => (None, req_path),
+    };
     let item: Option<Uuid> = timing::db(
         sqlx::query_scalar(
             "SELECT id FROM content_item
-              WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) AND path = $1
+              WHERE site_id = $2 AND path = $1
                 AND published_revision_id IS NOT NULL AND trashed_at IS NULL",
         )
         .bind(req_path)
+        .bind(site)
         .fetch_optional(&mut *conn),
     )
     .await?;
     match item {
-        Some(id) => match render_item_page(&mut conn, id, page).await? {
+        Some(id) => match render_item_page(&mut conn, id, page, lang.as_deref()).await? {
             Some(p) => Ok(page_response(p.html, &p.etag, headers)),
             None => Ok(not_found()),
         },
@@ -836,6 +1024,14 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
     let Some(site_id) = site else {
         return Ok(not_found());
     };
+    // Another language's address: /es/about.
+    let langs = super::languages::load(&mut tx, site_id).await?;
+    if let Some((lang, rest)) = langs.split_path(req_path) {
+        let code = lang.code.clone();
+        let rest = rest.to_owned();
+        tx.commit().await?;
+        return serve_translated(state, site_id, req_path, &code, &rest, headers).await;
+    }
     let item: Option<Uuid> = timing::db(
         sqlx::query_scalar(
             "SELECT id FROM content_item
@@ -874,6 +1070,70 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
         && canon != req_path
     {
         return Ok(redirect(&canon, 301));
+    }
+    Ok(not_found())
+}
+
+/// A miss on another language's address: draw it, or follow its original's redirects.
+async fn serve_translated(
+    state: &AppState,
+    site_id: Uuid,
+    req_path: &str,
+    code: &str,
+    rest: &str,
+    headers: &HeaderMap,
+) -> Result<Response> {
+    if req_path.len() > 1 && req_path.ends_with('/') {
+        return Ok(redirect(req_path.trim_end_matches('/'), 301));
+    }
+    let mut tx = state.db.begin().await?;
+    let item: Option<Uuid> = timing::db(
+        sqlx::query_scalar(
+            "SELECT id FROM content_item
+              WHERE site_id = $1 AND path = $2 AND published_revision_id IS NOT NULL
+                AND trashed_at IS NULL",
+        )
+        .bind(site_id)
+        .bind(rest)
+        .fetch_optional(&mut *tx),
+    )
+    .await?;
+    if let Some(id) = item {
+        let out = render_translated(&mut tx, id, code).await?;
+        tx.commit().await?;
+        return Ok(match out {
+            Outcome::Page(p) => page_response(p.html, &p.etag, headers),
+            Outcome::Redirect(to) => redirect(&to, 302),
+            Outcome::Gone => not_found(),
+        });
+    }
+    // An old address of the original: send visitors to the new one, in their language.
+    if let Ok(from) = path::normalise_legacy(rest) {
+        let hit: Option<(String, i16)> = timing::db(
+            sqlx::query_as(
+                "UPDATE redirect SET hits = hits + 1, last_hit_at = now()
+                  WHERE site_id = $1 AND from_path = $2 RETURNING to_path, status_code",
+            )
+            .bind(site_id)
+            .bind(from)
+            .fetch_optional(&mut *tx),
+        )
+        .await?;
+        if let Some((to, status)) = hit {
+            tx.commit().await?;
+            let to = if to.starts_with('/') {
+                format!("/{code}{}", if to == "/" { "" } else { to.as_str() })
+            } else {
+                to
+            };
+            return Ok(redirect(&to, status));
+        }
+    }
+    tx.commit().await?;
+    if let Ok(canon) = path::normalise(rest)
+        && canon != rest
+    {
+        return Ok(redirect(&format!("/{code}{canon}"), 301));
     }
     Ok(not_found())
 }

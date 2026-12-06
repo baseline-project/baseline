@@ -1413,18 +1413,9 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
                     "archive" => Action::Archive,
                     _ => Action::Submit,
                 };
-                items::transition(
-                    &s.db,
-                    &me.actor,
-                    id,
-                    TransitionInput {
-                        action,
-                        publish_at: None,
-                        message: String::new(),
-                    },
-                )
-                .await
-                .map(|(_, purge)| purge)
+                items::transition(&s.db, &me.actor, id, TransitionInput::action(action))
+                    .await
+                    .map(|(_, purge)| purge)
             }
         };
         match done {

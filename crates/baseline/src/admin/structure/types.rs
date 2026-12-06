@@ -15,6 +15,7 @@ use crate::content::Problem;
 use crate::content::path;
 use crate::content::schema::{ContentType, DefaultSection, FieldDef, FieldKind};
 use crate::content::types as svc;
+use crate::content::workflows;
 use crate::manifest::{Route, Routes};
 use askama::Template;
 use axum::extract::{Path, State};
@@ -23,6 +24,7 @@ use axum::routing::post as post_route;
 use baseline_ui::{Choice, Crumb, Shell};
 use sqlx::PgConnection;
 use std::collections::HashMap;
+use uuid::Uuid;
 
 const LIST: &[&str] = &[
     "crates/baseline/templates/admin/structure/types.html",
@@ -287,6 +289,10 @@ struct TypePage {
     saved: bool,
     delete_href: String,
     dialog: Option<Dialog>,
+    /// The workflows to choose from (S17), the type's selected.
+    workflows: Vec<Choice>,
+    /// The chosen workflow's states: "Draft, In review, Published".
+    workflow_states: String,
 }
 
 impl TypePage {
@@ -368,6 +374,7 @@ async fn render(
     saved: bool,
     dialog: Option<Dialog>,
     status: StatusCode,
+    workflow: Option<Uuid>,
 ) -> PageResult {
     let here = if is_new {
         "New content type".to_owned()
@@ -427,6 +434,31 @@ async fn render(
         })
         .collect();
     let pattern = ty.url_pattern.clone().unwrap_or_default();
+    // One query: every workflow, its states in order, and the one this type uses.
+    let rows: Vec<(Uuid, String, String, bool)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT w.id, w.name,
+                    coalesce((SELECT string_agg(s.name, ', ' ORDER BY s.position)
+                                FROM workflow_state s WHERE s.workflow_id = w.id), ''),
+                    w.id = coalesce($1, (SELECT workflow_id FROM content_type WHERE machine_name = $2),
+                                    $3)
+               FROM workflow w ORDER BY w.built_in DESC, lower(w.name), w.id",
+        )
+        .bind(workflow)
+        .bind(if is_new { "" } else { ty.machine_name.as_str() })
+        .bind(workflows::BUILT_IN)
+        .fetch_all(&mut *c),
+    )
+    .await?;
+    let workflow_states = rows
+        .iter()
+        .find(|r| r.3)
+        .map(|r| r.2.clone())
+        .unwrap_or_default();
+    let workflow_choices = rows
+        .iter()
+        .map(|(id, name, _, chosen)| Choice::new(&id.to_string(), name, "", *chosen))
+        .collect();
     let page = TypePage {
         shell,
         is_new,
@@ -458,6 +490,8 @@ async fn render(
         saved,
         delete_href: format!("{}/delete", href(&ty.machine_name)),
         dialog,
+        workflows: workflow_choices,
+        workflow_states,
     };
     html(status, crate::timing::render(&page))
 }
@@ -481,6 +515,7 @@ pub async fn page(
         false,
         dialog,
         StatusCode::OK,
+        None,
     )
     .await
 }
@@ -530,6 +565,7 @@ async fn new(State(s): State<AppState>, ed: Editor) -> PageResult {
         false,
         None,
         StatusCode::OK,
+        None,
     )
     .await
 }
@@ -554,6 +590,7 @@ async fn edit(
         saved,
         None,
         StatusCode::OK,
+        None,
     )
     .await
 }
@@ -622,6 +659,11 @@ fn apply(ty: &mut ContentType, form: &Form, everywhere: &[String]) {
     }
 }
 
+/// The workflow chosen on the form, if any.
+fn chosen_workflow(form: &Form) -> Option<Uuid> {
+    Uuid::parse_str(form.get("workflow")).ok()
+}
+
 async fn everywhere(c: &mut PgConnection) -> Result<Vec<String>, Problem> {
     Ok(crate::timing::db(
         sqlx::query_scalar("SELECT machine_name FROM section_type WHERE allowed_everywhere")
@@ -643,6 +685,21 @@ fn next(form: &Form, name: &str) -> String {
     }
 }
 
+/// Saves the type, then the workflow it uses (when the form chose one).
+async fn save_with_workflow(
+    tx: &mut PgConnection,
+    ed: &Editor,
+    ty: ContentType,
+    replace: bool,
+    workflow: Option<Uuid>,
+) -> Result<(ContentType, crate::content::render::Purge), Problem> {
+    let (t, purge) = svc::save_content_type(&mut *tx, ed.id, ty, replace).await?;
+    if let Some(w) = workflow {
+        workflows::set_type_workflow(&mut *tx, &ed.actor, &t.machine_name, w).await?;
+    }
+    Ok((t, purge))
+}
+
 async fn create(State(s): State<AppState>, ed: Editor, form: Form) -> PageResult {
     let mut tx = s.db.begin().await?;
     let all = everywhere(&mut tx).await?;
@@ -655,7 +712,7 @@ async fn create(State(s): State<AppState>, ed: Editor, form: Form) -> PageResult
     if ty.machine_name == "new" {
         ty.machine_name = "new_type".into();
     }
-    match svc::save_content_type(&mut tx, ed.id, ty.clone(), false).await {
+    match save_with_workflow(&mut tx, &ed, ty.clone(), false, chosen_workflow(&form)).await {
         Ok((t, purge)) => {
             tx.commit().await?;
             purge.send();
@@ -674,6 +731,7 @@ async fn create(State(s): State<AppState>, ed: Editor, form: Form) -> PageResult
                 false,
                 None,
                 StatusCode::UNPROCESSABLE_ENTITY,
+                chosen_workflow(&form),
             )
             .await
         }
@@ -693,7 +751,7 @@ async fn save(
         .ok_or_else(|| Problem::not_found("Content type"))?;
     let all = everywhere(&mut tx).await?;
     apply(&mut ty, &form, &all);
-    match svc::save_content_type(&mut tx, ed.id, ty.clone(), true).await {
+    match save_with_workflow(&mut tx, &ed, ty.clone(), true, chosen_workflow(&form)).await {
         Ok((_, purge)) => {
             tx.commit().await?;
             purge.send();
@@ -715,6 +773,7 @@ async fn save(
                 false,
                 None,
                 StatusCode::UNPROCESSABLE_ENTITY,
+                chosen_workflow(&form),
             )
             .await
         }
@@ -756,6 +815,7 @@ async fn icon_page(
         false,
         Some(Dialog::Icons(dialog)),
         StatusCode::OK,
+        None,
     )
     .await
 }
@@ -860,6 +920,7 @@ async fn confirm_delete(
         false,
         Some(Dialog::Confirm(dialog)),
         StatusCode::OK,
+        None,
     )
     .await
 }

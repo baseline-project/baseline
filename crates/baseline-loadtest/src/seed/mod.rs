@@ -3,7 +3,8 @@
 //!
 //! The reference profile is the site the performance budget is measured
 //! against: 10,000 content items, 5,000 media rows and 50 editors. It must
-//! seed in under 60s. Forms add 50,000 answers (`forms.rs`).
+//! seed in under 60s. Forms add 50,000 answers (`forms.rs`); a second language, Spanish, has a
+//! third of the published pages translated (`translations.rs`).
 //!
 //! # Adding a seeder
 //!
@@ -34,6 +35,7 @@ pub mod people;
 pub mod rng;
 pub mod site;
 pub mod sitebuild;
+pub mod translations;
 
 use crate::args::Args;
 pub use copy::CopyWriter;
@@ -94,6 +96,7 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
         Box::new(ops::Ops),
         Box::new(sitebuild::SiteBuild),
         Box::new(forms::Forms),
+        Box::new(translations::Translations),
     ]
 }
 

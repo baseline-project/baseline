@@ -5,6 +5,10 @@
 //!   yet (the step cookie holds the `second_step_setup` challenge). Finishing
 //!   it signs the person in.
 //! - `/admin/account/second-step`: from My account, signed in.
+//!
+//! "Set up later" goes back to My account, or (at sign-in) posts to `/sign-in/set-up/later`,
+//! which signs the person in without an app. It is not offered when the site requires a second
+//! step for password accounts (`sign_in.require_second_step`).
 use super::{carry_cookies, clear_step, form, json_body, read_step, totp_cookie_name, with_status};
 use crate::AppState;
 use crate::admin::gate::{self, SignedIn, Site};
@@ -58,6 +62,18 @@ pub fn routes(r: Routes) -> Routes {
             ..Route::GET
         },
         get(|st, h, q| choose(st, h, None, q, Ctx::SignIn)),
+    )
+    .add(
+        Route {
+            path: "/sign-in/set-up/later",
+            body: form(""),
+            // Without a sign-in in progress it goes back to sign in.
+            kind: Kind::Redirect,
+            expect_status: 303,
+            load_test: false, // signs in
+            ..Route::POST
+        },
+        post(later),
     )
     .add(
         Route {
@@ -147,6 +163,8 @@ struct ChoosePage {
     action: String,
     has_totp: bool,
     error: String,
+    /// At sign-in: where "Set up later" posts, or "" when the site requires the step.
+    later_action: String,
 }
 
 fn first_name(name: &str) -> String {
@@ -216,13 +234,55 @@ async fn choose(
         Some(me) if account => me.name.clone(),
         _ => person_name(&state, person).await,
     };
+    let later_action = if !account && !crate::auth::password::second_step_required(&state).await {
+        format!("{}/later{}", ctx.base(), suffix(&next))
+    } else {
+        String::new()
+    };
     gate::render(&ChoosePage {
         account,
         first_name: first_name(&name),
         action: format!("{}/app{}", ctx.base(), suffix(&next)),
         has_totp,
         error: String::new(),
+        later_action,
     })
+}
+
+/// `POST /sign-in/set-up/later`: "Set up later" (`password::later`); signed in, on to `next`.
+async fn later(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    client: ClientInfo,
+    Query(q): Query<NextQuery>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    let next = gate::next_or_default(q.next.as_deref());
+    let Some((token, _)) = sign_in_person(&state, &headers).await else {
+        return expired(&state);
+    };
+    match crate::auth::password::later(
+        State(state.clone()),
+        client,
+        ApiJson(crate::auth::password::LaterInput { challenge: token }),
+    )
+    .await
+    {
+        Ok(api) => {
+            let mut out = gate::see_other(&next);
+            carry_cookies(&api, &mut out);
+            out.headers_mut()
+                .append(header::SET_COOKIE, clear_step(&state));
+            out
+        }
+        // Required after all (the setting changed meanwhile): back to the choice.
+        Err(e) if e.code == "second_step_required" => {
+            gate::see_other(&format!("{}{}", Ctx::SignIn.base(), suffix(&next)))
+        }
+        Err(_) => expired(&state),
+    }
 }
 
 /// `POST …/app`: start an authenticator app setup (`totp::setup`).

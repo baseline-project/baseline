@@ -6,6 +6,9 @@
 //!
 //! Fixed rows the route manifest uses as samples:
 //! - `id media 0`: `harbor-ferry-dock.jpg`, 2400 × 1600, used on content 0, 1 and 2.
+//!
+//! And M05's collections (migration 0820): five, as the frame names them, each holding about a
+//! seventh of the library; `id media_collection 0` is Harbor.
 use super::{BoxFuture, Outcome, SeedCx, Seeder};
 use std::collections::BTreeSet;
 
@@ -34,7 +37,14 @@ impl Seeder for Media {
     }
 
     fn tables(&self) -> &'static [&'static str] {
-        &["media", "media_usage", "media_upload"]
+        &[
+            "media",
+            "media_usage",
+            "media_upload",
+            "media_collection",
+            "media_collection_item",
+            "media_collection_access",
+        ]
     }
 
     fn seed<'a>(&'a self, cx: &'a SeedCx) -> BoxFuture<'a, anyhow::Result<Outcome>> {
@@ -180,7 +190,82 @@ impl Seeder for Media {
                 u.end_row().await?;
             }
             rows += u.finish().await?;
+            if cx.table_exists("media_collection").await? {
+                rows += collections(cx, site, n_media, editors).await?;
+            }
             Ok(Outcome::Seeded(rows))
         })
     }
+}
+
+/// M05: name, and who can add besides administrators (`editor` role, an editor, or nobody).
+const COLLECTIONS: &[(&str, &str)] = &[
+    ("Harbor", "role"),
+    ("Town Hall", "person"),
+    ("Parks and recreation", "both"),
+    ("Meetings 2026", "role"),
+    ("Logos and seals", ""),
+];
+
+async fn collections(
+    cx: &SeedCx,
+    site: uuid::Uuid,
+    n_media: u64,
+    editors: u64,
+) -> anyhow::Result<u64> {
+    let mut rng = cx.rng("media_collection");
+    let mut rows = 0;
+    for (k, (name, who)) in COLLECTIONS.iter().enumerate() {
+        let id = cx.id("media_collection", k as u64);
+        let by = cx.id("editor", rng.below(editors));
+        let at = rng.time_before(cx.epoch, 60);
+        sqlx::query(
+            "INSERT INTO media_collection (id, site_id, name, created_by, created_at, updated_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $4, $5)",
+        )
+        .bind(id)
+        .bind(site)
+        .bind(name)
+        .bind(by)
+        .bind(at)
+        .execute(&cx.db)
+        .await?;
+        if *who == "role" || *who == "both" {
+            sqlx::query(
+                "INSERT INTO media_collection_access (collection_id, role_id)
+                 SELECT $1, id FROM role WHERE slug = 'editor'",
+            )
+            .bind(id)
+            .execute(&cx.db)
+            .await?;
+        }
+        if *who == "person" || *who == "both" {
+            sqlx::query(
+                "INSERT INTO media_collection_access (collection_id, principal_id)
+                 SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM principal WHERE id = $2)",
+            )
+            .bind(id)
+            .bind(by)
+            .execute(&cx.db)
+            .await?;
+        }
+        rows += 1;
+    }
+    let mut w = cx
+        .copy(
+            "media_collection_item",
+            &["collection_id", "media_id", "added_at"],
+        )
+        .await?;
+    for n in 0..n_media {
+        let k = n % 7;
+        if k < COLLECTIONS.len() as u64 {
+            w.uuid(cx.id("media_collection", k))
+                .uuid(cx.id("media", n))
+                .timestamp(cx.epoch);
+            w.end_row().await?;
+        }
+    }
+    rows += w.finish().await?;
+    Ok(rows)
 }

@@ -29,6 +29,7 @@
 //! | `media.delete` | delete a file |
 
 pub mod api;
+pub mod collections;
 pub mod derive;
 pub mod html;
 pub mod ops;

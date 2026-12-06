@@ -3,14 +3,14 @@
 //! | Route | Operation |
 //! |---|---|
 //! | `GET /api/v1/settings` | `settings.get`: every page's values |
-//! | `PATCH /api/v1/settings/{page}` | `settings.update`: change one page's values (`formats`, `search`, `cache`, `mcp`, `privacy`, `basics`) |
+//! | `PATCH /api/v1/settings/{page}` | `settings.update`: change one page's values (`formats`, `search`, `cache`, `mcp`, `privacy`, `basics`, `sign_in`) |
 //! | `POST /api/v1/settings/cache/clear` | `settings.clear_cache` |
 //! | `POST /api/v1/settings/search/rebuild` | `settings.rebuild_search` |
 //!
 //! Updates merge: send only the fields to change. Values are checked as the pages check them.
 use super::pages::{ACTIVITY_DAYS, AUDIT_DAYS, LANGUAGES, POLICIES, REVISIONS, TRASH_DAYS, TTLS};
 use super::runtime;
-use super::store::{self, Basics, Cache, Formats, Mcp, Privacy, SearchSettings, Setting};
+use super::store::{self, Basics, Cache, Formats, Mcp, Privacy, SearchSettings, Setting, SignIn};
 use crate::AppState;
 use crate::auth::{ApiError, CurrentPrincipal, permissions};
 use crate::jobs::{self, Job};
@@ -85,13 +85,15 @@ pub fn routes(r: Routes) -> Routes {
     )
 }
 
-const PAGES: &[&str] = &["basics", "formats", "search", "cache", "mcp", "privacy"];
+const PAGES: &[&str] = &[
+    "basics", "formats", "search", "cache", "mcp", "privacy", "sign_in",
+];
 
 pub const OPS: &[Op] = &[
     Op {
         name: "settings.get",
         title: "Read site settings",
-        description: "Every settings page's values: basics (language, who can see the site), text formats, search, cache rules, MCP and API, privacy and retention.",
+        description: "Every settings page's values: basics (language, who can see the site), text formats, search, cache rules, MCP and API, privacy and retention, sign-in rules.",
         path: "/api/v1/settings",
         permission: Some(permissions::SETTINGS_CHANGE),
         ..Op::GET
@@ -99,7 +101,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "settings.update",
         title: "Change site settings",
-        description: "Changes some values on one settings page; send only what changes. Pages: basics {language, visibility: open|signed_in, share_image: an image's media id or null (shown when a page with no picture of its own is shared)}, formats {headings, bold, links, lists, quotes}, search {types: [content types] or null for all}, cache {enabled, ttl_secs}, mcp {enabled, default_policy, rate_limit}, privacy {activity_days, audit_days (at least 365), submissions_days, revisions_keep, trash_days (at most 30)}.",
+        description: "Changes some values on one settings page; send only what changes. Pages: basics {language, visibility: open|signed_in, share_image: an image's media id or null (shown when a page with no picture of its own is shared)}, formats {headings, bold, links, lists, quotes}, search {types: [content types] or null for all}, cache {enabled, ttl_secs}, mcp {enabled, default_policy, rate_limit}, privacy {activity_days, audit_days (at least 365), submissions_days, revisions_keep, trash_days (at most 30)}, sign_in {require_second_step: every password account must add an authenticator app at sign-in; off by default, when people may set it up later}.",
         method: Method::Patch,
         path: "/api/v1/settings/{page}",
         permission: Some(permissions::SETTINGS_CHANGE),
@@ -147,6 +149,7 @@ async fn read(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<Va
         "cache": store::get::<Cache>(&s.db).await,
         "mcp": store::get::<Mcp>(&s.db).await,
         "privacy": store::get::<Privacy>(&s.db).await,
+        "sign_in": store::get::<SignIn>(&s.db).await,
     })))
 }
 
@@ -273,6 +276,11 @@ async fn update(
             one_of_list(AUDIT_DAYS, v.audit_days, "audit_days")?;
             one_of_list(REVISIONS, v.revisions_keep, "revisions_keep")?;
             one_of_list(TRASH_DAYS, v.trash_days, "trash_days")?;
+            store::put(db, &v, me.id).await?;
+            json!(v)
+        }
+        "sign_in" => {
+            let v: SignIn = merge(&store::get::<SignIn>(db).await, &change)?;
             store::put(db, &v, me.id).await?;
             json!(v)
         }

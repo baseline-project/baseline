@@ -21,6 +21,7 @@ use uuid::Uuid;
 #[serde(default)]
 pub struct Params {
     done: String,
+    name: String,
 }
 
 pub struct CropView {
@@ -36,6 +37,15 @@ pub struct CropView {
 pub struct UsedOn {
     pub title: String,
     pub href: String,
+}
+
+/// A collection the file is in (M03's Collections panel).
+pub struct InCollection {
+    pub id: String,
+    pub name: String,
+    /// The library, showing only this collection.
+    pub href: String,
+    pub can_remove: bool,
 }
 
 pub enum Dialog {
@@ -75,6 +85,9 @@ struct ItemPage {
     crops: Vec<CropView>,
     used: Vec<UsedOn>,
     used_more: String,
+    in_collections: Vec<InCollection>,
+    /// Collections this person can add the file to; empty hides the control.
+    add_to: Vec<baseline_ui::Choice>,
     derive_note: String,
     /// "replace", "delete" or "".
     dialog: &'static str,
@@ -115,13 +128,35 @@ async fn draw(
     dialog: Option<Dialog>,
 ) -> Result<ItemPage, Problem> {
     let title = m.title();
-    let (shell, used, who, crops, clock) = tokio::join!(
+    let (shell, used, who, crops, clock, all, mine) = tokio::join!(
         shell(s, me, vec![Crumb::here(title.clone())]),
         media::usage(&s.db, &me.actor, m.id),
         media::principal_name(&s.db, m.uploaded_by),
         async { crate::timing::db(derive::crop_styles(&s.db)).await },
-        crate::admin::people::fmt::Clock::load(&s.db)
+        crate::admin::people::fmt::Clock::load(&s.db),
+        media::collections::list(&s.db, &me.actor),
+        media::collections::of_media(&s.db, &me.actor, m.id)
     );
+    let (all, mine) = (all?, mine?);
+    let can_edit = me.can(media::MEDIA_EDIT);
+    let in_collections: Vec<InCollection> = mine
+        .iter()
+        .map(|c| InCollection {
+            id: c.id.to_string(),
+            name: c.name.clone(),
+            href: format!("/admin/media?collection={}&view=list", c.id),
+            can_remove: can_edit && c.you_can_add,
+        })
+        .collect();
+    let add_to: Vec<baseline_ui::Choice> = if can_edit {
+        all.iter()
+            .filter(|c| c.you_can_add && !mine.iter().any(|x| x.id == c.id))
+            .enumerate()
+            .map(|(i, c)| baseline_ui::Choice::new(&c.id.to_string(), &c.name, "", i == 0))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let clock = clock?;
     let used = used?;
     let mut seen = Vec::new();
@@ -252,6 +287,8 @@ async fn draw(
         crops,
         used: list,
         used_more,
+        in_collections,
+        add_to,
         derive_note,
         dialog: match &dialog {
             Some(Dialog::Replace { .. }) => "replace",
@@ -292,8 +329,10 @@ async fn draw(
     })
 }
 
-fn notice_for(done: &str) -> String {
+fn notice_for(done: &str, name: &str) -> String {
     match done {
+        "added" => format!("Added to {name}."),
+        "removed" => format!("Taken out of {name}. The file is still in the library."),
         "save" => "Saved.".into(),
         "replace" => "File replaced. Every page that uses it shows the new file.".into(),
         _ => String::new(),
@@ -307,7 +346,7 @@ pub async fn page(
     Query(p): Query<Params>,
 ) -> PageResult {
     let m = media::get(&s.db, &me.actor, id).await?;
-    let page = draw(&s, &me, &m, None, notice_for(&p.done), None).await?;
+    let page = draw(&s, &me, &m, None, notice_for(&p.done, &p.name), None).await?;
     html(StatusCode::OK, crate::timing::render(&page))
 }
 

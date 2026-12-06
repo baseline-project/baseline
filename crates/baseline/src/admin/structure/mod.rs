@@ -10,6 +10,8 @@
 //! | S05 Sections | `GET /admin/structure/sections` |
 //! | S06 New or edit section | `GET, POST /admin/structure/sections/{name}` (`new` to make one) |
 //! | S14 Addresses and redirects | `GET /admin/structure/addresses?show&page` |
+//! | S17 Workflows | `GET, POST /admin/structure/workflows` (`?new` opens the name dialog) |
+//! | S18 Workflow editor | `GET, POST /admin/structure/workflows/{id}`, `GET, POST …/{id}/delete` |
 //! | X04 confirms | `GET, POST …/delete`, `GET, POST …/fields/{field}/kind` |
 //!
 //! `…` is `/admin/structure/content-types/{name}` or `/admin/structure/sections/{name}`: the
@@ -27,6 +29,8 @@ mod icons;
 mod kinds;
 mod sections;
 mod types;
+pub mod workflow_api;
+mod workflows;
 
 use crate::AppState;
 use crate::admin::gate::{self, SignedIn};
@@ -84,6 +88,8 @@ pub fn routes(r: Routes) -> Routes {
     let r = fields::routes(r);
     let r = sections::routes(r);
     let r = addresses::routes(r);
+    let r = workflows::routes(r);
+    let r = workflow_api::routes(r);
     api::routes(r)
 }
 

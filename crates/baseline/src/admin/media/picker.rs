@@ -22,6 +22,7 @@ pub struct Params {
     field: String,
     q: String,
     kind: String,
+    collection: String,
     selected: String,
     page: u32,
 }
@@ -35,6 +36,7 @@ struct PickerPage {
     field: String,
     q: String,
     kinds: Vec<Choice>,
+    collections: Vec<Choice>,
     tiles: Vec<Tile>,
     upload_href: String,
     summary: String,
@@ -62,6 +64,7 @@ fn href(p: &Params, page: u32, selected: &str) -> String {
     for (k, v) in [
         ("q", p.q.trim()),
         ("kind", p.kind.as_str()),
+        ("collection", p.collection.as_str()),
         ("selected", selected),
     ] {
         if !v.is_empty() {
@@ -83,10 +86,16 @@ async fn draw(
 ) -> Result<PickerPage, crate::content::Problem> {
     p.return_to = safe_return(&p.return_to);
     let kind = Kind::parse(&p.kind);
+    let names = media::collections::names(&s.db, &me.actor).await?;
+    let collection = Uuid::parse_str(&p.collection)
+        .ok()
+        .filter(|id| names.iter().any(|(c, _)| c == id));
+    p.collection = collection.map_or(String::new(), |c| c.to_string());
     let lq = ListQuery {
         kind,
         usage: None,
         q: p.q.trim().to_string(),
+        collection,
         page: p.page.max(1),
         per_page: 12,
     };
@@ -157,6 +166,15 @@ async fn draw(
             .into_iter()
             .map(|k| Choice::new(k.as_str(), k.plural(), "", kind == Some(k))),
     );
+    let mut collections = Vec::new();
+    if !names.is_empty() {
+        collections.push(Choice::new("", "All collections", "", collection.is_none()));
+        collections.extend(
+            names
+                .iter()
+                .map(|(id, n)| Choice::new(&id.to_string(), n, "", collection == Some(*id))),
+        );
+    }
     let upload_href = format!("/admin/media/upload?return_to={}", enc(&href(&p, 1, "")));
     let selected_image = chosen.as_ref().is_some_and(|m| m.is_image());
     Ok(PickerPage {
@@ -170,6 +188,7 @@ async fn draw(
         field: p.field.clone(),
         q: p.q.trim().to_string(),
         kinds,
+        collections,
         tiles,
         upload_href,
         summary,
@@ -210,6 +229,7 @@ pub async fn choose(State(s): State<AppState>, me: Me, body: String) -> PageResu
         field: get("field"),
         q: get("q"),
         kind: get("kind"),
+        collection: get("collection"),
         selected: get("selected"),
         page: 1,
     };

@@ -725,6 +725,8 @@ struct EditPage {
     revisions: Vec<RevLine>,
     revisions_href: String,
     settings_href: String,
+    /// C13, for a site with more than one language.
+    translate_href: String,
     preview_href: String,
     notice: Option<Notice>,
     /// A refused save: the summary at the top, each problem linked to its field.
@@ -1092,6 +1094,7 @@ async fn draw(
         revisions,
         revisions_href: format!("/admin/content/{}/revisions", item.id),
         settings_href: format!("/admin/content/{}/settings", item.id),
+        translate_href: format!("/admin/content/{}/translate", item.id),
         preview_href: format!("/admin/content/{}/preview?from=form", item.id),
         notice,
         errors,
@@ -1251,11 +1254,7 @@ pub async fn save(
             &s.db,
             &me.actor,
             id,
-            TransitionInput {
-                action: Action::Unarchive,
-                publish_at: None,
-                message: String::new(),
-            },
+            TransitionInput::action(Action::Unarchive),
         )
         .await?;
         purge.send();
@@ -1326,18 +1325,7 @@ pub async fn save(
             } else {
                 Action::Publish
             };
-            match items::transition(
-                &s.db,
-                &me.actor,
-                id,
-                TransitionInput {
-                    action,
-                    publish_at: None,
-                    message: String::new(),
-                },
-            )
-            .await
-            {
+            match items::transition(&s.db, &me.actor, id, TransitionInput::action(action)).await {
                 Ok((_, purge)) => {
                     purge.send();
                     Ok(see_other(&format!("{here}?done={verb}")))
