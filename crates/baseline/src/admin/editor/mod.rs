@@ -1073,6 +1073,8 @@ pub struct PageQuery {
     session: Option<Uuid>,
     /// `form`: opened from Edit as a form (C09), which saves revisions, not a working copy.
     from: Option<String>,
+    /// Set when C09's Preview saved first.
+    saved: Option<String>,
 }
 
 pub async fn page(
@@ -1478,6 +1480,7 @@ struct PreviewPage {
     live_path: String,
     edit_href: String,
     back_label: &'static str,
+    saved_first: bool,
 }
 
 pub async fn preview(
@@ -1515,6 +1518,7 @@ pub async fn preview(
         } else {
             format!("/admin/content/{id}/edit")
         },
+        saved_first: from_form && q.saved.is_some(),
         back_label: if from_form {
             "Back to the form"
         } else {

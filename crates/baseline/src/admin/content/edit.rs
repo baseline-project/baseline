@@ -57,6 +57,17 @@ pub struct FieldView {
     pub media_name: String,
     pub media_thumb: String,
     pub media_alt: String,
+    /// Term fields: every term that may be chosen, by name (`terms` widget). Set by `fill_terms`.
+    pub terms: Vec<TermBox>,
+}
+
+/// One term as a checkbox (or radio, for a one-term field) on C09.
+pub struct TermBox {
+    pub id: String,
+    pub value: String,
+    pub name: String,
+    pub indent: usize,
+    pub checked: bool,
 }
 
 pub struct LinkRow {
@@ -246,6 +257,7 @@ pub fn field_view(
         media_name: String::new(),
         media_thumb: String::new(),
         media_alt: String::new(),
+        terms: Vec::new(),
     };
     match &f.kind {
         FieldKind::Link => {
@@ -449,6 +461,102 @@ pub fn field_views(
         field_view(&def, values.get("title"), prefix, errors)
     });
     (title, rest)
+}
+
+/// Term fields get the terms by name, as checkboxes (radios for a one-term field), never ids.
+/// One query for the site's terms; each field keeps to its own vocabularies.
+pub async fn fill_terms(
+    db: &sqlx::PgPool,
+    site: Uuid,
+    defs: &[FieldDef],
+    views: &mut [FieldView],
+    values: &Map<String, Value>,
+) -> Result<(), Problem> {
+    let wanted: Vec<&FieldDef> = defs
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.kind,
+                FieldKind::Reference {
+                    target: RefTarget::Term,
+                    ..
+                }
+            )
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<(Uuid, Option<Uuid>, String, String)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT t.id, t.parent_id, t.name, v.machine_name
+               FROM term t JOIN vocabulary v ON v.id = t.vocabulary_id
+              WHERE v.site_id = $1
+              ORDER BY v.label, t.weight, t.name",
+        )
+        .bind(site)
+        .fetch_all(db),
+    )
+    .await?;
+    for f in wanted {
+        let FieldKind::Reference { vocabularies, .. } = &f.kind else {
+            continue;
+        };
+        let suffix = format!(".{}", f.name);
+        let Some(view) = views.iter_mut().find(|v| v.name.ends_with(&suffix)) else {
+            continue;
+        };
+        let chosen: Vec<String> = match values.get(&f.name) {
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect(),
+            Some(Value::String(s)) => vec![s.clone()],
+            _ => Vec::new(),
+        };
+        let mine: Vec<&(Uuid, Option<Uuid>, String, String)> = rows
+            .iter()
+            .filter(|r| vocabularies.is_empty() || vocabularies.contains(&r.3))
+            .collect();
+        let many = f.cardinality != 1;
+        let mut boxes = Vec::new();
+        if !many {
+            boxes.push(TermBox {
+                id: format!("{}-none", view.id),
+                value: String::new(),
+                name: "None".into(),
+                indent: 0,
+                checked: chosen.is_empty(),
+            });
+        }
+        for (i, (r, depth)) in crate::taxonomy::order_tree(mine, |r| r.0, |r| r.1)
+            .into_iter()
+            .enumerate()
+        {
+            let value = r.0.to_string();
+            boxes.push(TermBox {
+                id: format!("{}-{i}", view.id),
+                checked: chosen.contains(&value),
+                value,
+                name: r.2.clone(),
+                indent: depth,
+            });
+        }
+        view.widget = "terms";
+        view.itype = if many { "checkbox" } else { "radio" };
+        view.mono = false;
+        view.terms = boxes;
+        view.help = f.help.clone();
+        let mut d = Vec::new();
+        if !view.help.is_empty() {
+            d.push(format!("{}-help", view.id));
+        }
+        if !view.error.is_empty() {
+            d.push(format!("{}-error", view.id));
+        }
+        view.described = d.join(" ");
+    }
+    Ok(())
 }
 
 /// Problem paths from validation (`values.title`, `sections[2].values.steps[0]`) as form names
@@ -778,6 +886,7 @@ async fn draw(
         None => (Draft::from_saved(item)?, HashMap::new(), String::new()),
     };
     let (mut title, mut fields) = field_views(&l.ct.fields, &d.values, "v.", &errors, true);
+    fill_terms(&s.db, item.site_id, &l.ct.fields, &mut fields, &d.values).await?;
     let title_rows = (title.value.chars().count() / 18 + 1).clamp(1, 8);
 
     let head_id = d
@@ -831,6 +940,12 @@ async fn draw(
             }
         })
         .collect();
+
+    for (sv, x) in sections.iter_mut().zip(&d.sections) {
+        if let Some(t) = l.sts.get(&x.section_type) {
+            fill_terms(&s.db, item.site_id, &t.fields, &mut sv.fields, &x.values).await?;
+        }
+    }
 
     // The strip under the band: every problem, linked to where it is.
     let mut strip = Vec::new();
@@ -1245,7 +1360,9 @@ pub async fn save(
             }
         }
         // C09 Preview: saved first, so the preview shows what was just typed.
-        "preview" => Ok(see_other(&format!("/admin/content/{id}/preview?from=form"))),
+        "preview" => Ok(see_other(&format!(
+            "/admin/content/{id}/preview?from=form&saved=1"
+        ))),
         _ => {
             let done = match (changed, verb.as_str()) {
                 (false, "save") => "same",

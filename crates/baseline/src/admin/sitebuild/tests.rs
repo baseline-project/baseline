@@ -1049,6 +1049,23 @@ async fn lists_offer_drag_and_the_api_keeps_a_drop() {
         "no drag while a link is open"
     );
 
+    // The keyboard path: Edit, Place to the top level, Save. The line under the list says it.
+    let r = a
+        .post(
+            &format!(
+                "/admin/structure/menus/main/links/{}",
+                two["id"].as_str().unwrap()
+            ),
+            "link-label=Permits&link-url=&link-parent=&link-position=1",
+        )
+        .await;
+    assert!(r.location.contains("&moved="), "{}", r.location);
+    let page = a.get(&r.location).await.body;
+    assert!(
+        page.contains(r#"id="links-msg" role="status">Permits moved to 2 of 2."#),
+        "{page}"
+    );
+
     let (permits, building) = topics(&a).await;
     let terms = a.get("/admin/structure/taxonomies/topics").await.body;
     assert!(

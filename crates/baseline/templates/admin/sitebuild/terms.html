@@ -9,7 +9,10 @@
 {% call ui::header_close() %}
 <div class="sb-meta">
   {% call ui::link("Taxonomies", back, icon = "arrow-left") %}
-  <p>{{ meta }}<span data-sort-hint="terms" hidden> · or drag a grip; to the right nests a term under the one above</span></p>
+  <div class="sb-meta-lines">
+    <p>{{ meta }}</p>
+    <p>Edit a term to rename or move it.<span data-sort-hint="terms" hidden> Or drag its grip; drag right to put it under the term above.</span></p>
+  </div>
 </div>
 {%- if saved %}<div class="sb-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
 {%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
@@ -56,6 +59,7 @@
   {%- endif %}
   {%- endfor %}
 </ul>
+<p class="sort-msg" id="terms-msg" role="status">{{ moved }}</p>
 {%- if rows.is_empty() && !adding %}
 <p class="sb-empty">No terms yet. Use Add term to make the first.</p>
 {%- endif %}

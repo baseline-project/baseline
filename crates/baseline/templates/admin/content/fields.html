@@ -19,6 +19,20 @@
   {%- endfor %}
   {% call error(f) %}
 </fieldset>
+{%- else if f.widget == "terms" %}
+<fieldset class="fld ed-terms"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}>
+  <legend class="lbl"><span class="lbl-text">{{ f.label }}</span>{% call help(f) %}</legend>
+  {%- if f.terms.is_empty() %}
+  <p class="help">No terms to choose yet. Add them under Structure, Taxonomies.</p>
+  {%- else %}
+  <div class="ed-terms-list">
+    {%- for t in f.terms.iter() %}
+    <label class="check" for="{{ t.id }}"{% if t.indent > 0 %} style="padding-left:{{ t.indent * 28 }}px"{% endif %}><input class="{% if f.itype == "radio" %}radio{% else %}checkbox{% endif %}" type="{{ f.itype }}" id="{{ t.id }}" name="{{ f.name }}" value="{{ t.value }}"{% if t.checked %} checked{% endif %}><span class="check-text"><span>{{ t.name }}</span></span></label>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+  {% call error(f) %}
+</fieldset>
 {%- else if f.widget == "media" %}
 <fieldset class="fld ed-media"{% if !f.described.is_empty() %} aria-describedby="{{ f.described }}"{% endif %}>
   <legend class="lbl"><span class="lbl-text">{{ f.label }}</span>{% call help(f) %}</legend>

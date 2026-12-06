@@ -479,7 +479,10 @@ async fn new_items_ask_only_the_title_and_the_form_previews() {
         )
         .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
-    assert_eq!(loc, format!("/admin/content/{id}/preview?from=form"));
+    assert_eq!(
+        loc,
+        format!("/admin/content/{id}/preview?from=form&saved=1")
+    );
     let pv = a.get(&loc).await;
     assert!(
         pv.contains("Dog and cat licences"),

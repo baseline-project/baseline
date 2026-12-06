@@ -5,7 +5,8 @@
 
 use super::taxonomies::{ConfirmPage, NamedForm};
 use super::{
-    BASE, Editor, PAGE, count, fixable, html, link, page_href, positions, post, see_other, shell,
+    BASE, Editor, PAGE, count, fixable, html, link, moved_words, page_href, positions, post,
+    see_other, shell,
 };
 use crate::AppState;
 use crate::admin::structure::{Errors, Form, PageResult, Query};
@@ -262,6 +263,7 @@ struct Found {
 #[template(path = "admin/sitebuild/menu.html")]
 struct EditorPage {
     shell: Shell,
+    moved: String,
     /// Drag to reorder (sort.js), off while a link is open for editing.
     sortable: bool,
     title: String,
@@ -296,6 +298,8 @@ struct View {
     description: Option<String>,
     errors: Errors,
     saved: bool,
+    /// A link whose place just changed: say where it is now.
+    moved: Option<Uuid>,
 }
 
 async fn editor(
@@ -307,6 +311,7 @@ async fn editor(
     let view = View {
         edit: Uuid::parse_str(q.get("edit")).ok(),
         saved: q.has("saved"),
+        moved: Uuid::parse_str(q.get("moved")).ok(),
         ..View::default()
     };
     let mut c = s.db.acquire().await?;
@@ -460,6 +465,13 @@ async fn editor_page(
         crate::timing::render(&EditorPage {
             shell,
             sortable: view.edit.is_none(),
+            moved: view.moved.map_or(String::new(), |id| {
+                let rows: Vec<(Uuid, Option<Uuid>, &str)> = links
+                    .iter()
+                    .map(|l| (l.link.id, l.link.parent_id, l.link.label.as_str()))
+                    .collect();
+                moved_words(&rows, id)
+            }),
             title: m.label.clone(),
             base,
             lead,
@@ -629,16 +641,25 @@ async fn save_link(
     let url = f.get("link-url").trim().to_owned();
     let parent = Uuid::parse_str(f.get("link-parent")).ok();
     let position: Option<usize> = f.get("link-position").parse().ok();
+    let mut moved = false;
     let mut tx = s.db.begin().await?;
     let site = crate::theme::site_id(&mut tx).await?;
     let result = async {
         let m = svc::get(&mut tx, site, &name).await?;
-        let l = svc::links(&mut tx, m.id)
-            .await?
-            .into_iter()
+        let all = svc::links(&mut tx, m.id).await?;
+        let l = all
+            .iter()
             .find(|l| l.link.id == id)
             .ok_or_else(|| Problem::not_found("Link"))?
-            .link;
+            .link
+            .clone();
+        let was = all
+            .iter()
+            .filter(|x| x.link.parent_id == l.parent_id)
+            .position(|x| x.link.id == id)
+            .map(|p| p + 1);
+        moved = (f.has("link-parent") && parent != l.parent_id)
+            || (position.is_some() && parent == l.parent_id && position != was);
         // An address typed in replaces the page; otherwise the link keeps its target.
         let (item_id, url) = if url.is_empty() || (l.item_id.is_some() && url == l.href) {
             (l.item_id, l.url.clone())
@@ -696,7 +717,12 @@ async fn save_link(
         Ok(purge) => {
             tx.commit().await?;
             purge.send();
-            Ok(see_other(&format!("{}?saved=1#l-{id}", href(&name))))
+            let and = if moved {
+                format!("&moved={id}")
+            } else {
+                String::new()
+            };
+            Ok(see_other(&format!("{}?saved=1{and}#l-{id}", href(&name))))
         }
         Err(p) => {
             drop(tx);

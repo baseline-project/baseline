@@ -42,7 +42,7 @@
   <p class="ie-strip-hint" id="ie-strip-hint">{% if problems == 1 %}Fix it to send for review.{% else %}Fix {% if problems == 2 %}both{% else %}them all{% endif %} to send for review.{% endif %}</p>
 </section>
 
-<div class="ie-presence" id="ie-presence" hidden></div>
+<section class="ie-presence" id="ie-presence" aria-label="Others on this page" hidden></section>
 <div class="ie-notice" id="ie-notice" hidden></div>
 
 <div class="ie-work">
@@ -66,6 +66,7 @@
         </li>
         {%- endfor %}
       </ol>
+      <p class="sort-msg" id="ie-moved" aria-hidden="true"></p>
       <p class="help ie-help">Drag to reorder, or use the arrows on a section. Click a section on the page to edit it.</p>
     </section>
 

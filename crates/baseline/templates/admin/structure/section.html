@@ -9,7 +9,7 @@
 <input type="hidden" name="draft" value="1">
 {% call ui::header_open(title, "network") %}
   {% call ui::btn("Cancel", href = "/admin/structure/sections", variant = "outline") %}
-  {% call ui::btn("Save section", btype = "submit", name = "then", value = "save") %}
+  {% call ui::btn("Save section", icon = "check", btype = "submit", name = "then", value = "save") %}
 {% call ui::header_close() %}
 <hr class="st-rule">
 {%- if saved %}<div class="st-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}

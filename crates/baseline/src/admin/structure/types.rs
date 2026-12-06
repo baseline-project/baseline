@@ -214,7 +214,7 @@ pub fn field_rows(
 
 pub fn positions(n: usize, at: usize) -> Vec<Choice> {
     (1..=n)
-        .map(|p| Choice::new(&p.to_string(), &p.to_string(), "", p == at + 1))
+        .map(|p| Choice::new(&p.to_string(), &format!("{p} of {n}"), "", p == at + 1))
         .collect()
 }
 

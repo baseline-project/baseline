@@ -1,21 +1,29 @@
 /* Baseline admin: drag to reorder (S02, S06, S08, S10, S12, S13, S16). Optional: every list keeps
    its Position (and Place or Under) selects as the keyboard and no-JS path, so the grips are for
-   pointers only and hidden from assistive technology. Each move is announced in a live region.
+   pointers only and hidden from assistive technology. A 4px line marks where the row will land
+   (indented when it would nest), and each move is said in a status line under the list.
    A list opts in with data-sort; its rows carry data-sort-id, data-sort-name and a .grip.
    - data-sort="form": a drop moves the row and renumbers the rows' [data-sort-pos] inputs. The
      page's own Save keeps the order, as with the selects.
    - data-sort="<api url>": a drop PUTs {placements: [{id, parent_id, position}]} to the JSON API,
      then redraws the list (and any [data-sort-also]) from the page. Nested lists give rows
      data-depth and the list data-sort-depth (the deepest level); drag sideways to nest.
+   With the script, a Position select in a form list moves its row at once, with the same line.
    Rows glide into place unless reduced motion is asked for. */
 (() => {
   if (!document.querySelector("[data-sort]")) return;
   const STEP = 32;
-  const live = document.createElement("div");
-  live.className = "sr-only";
-  live.setAttribute("aria-live", "polite");
-  document.body.append(live);
-  const say = (t) => { live.textContent = ""; setTimeout(() => { live.textContent = t; }, 60); };
+  // The status line under a list (server-drawn as <list id>-msg, or made here).
+  const msgOf = (list) => {
+    let m = document.getElementById(`${list.id}-msg`);
+    if (!m) {
+      m = Object.assign(document.createElement("p"), { id: `${list.id}-msg`, className: "sort-msg" });
+      m.setAttribute("role", "status");
+      list.after(m);
+    }
+    return m;
+  };
+  const say = (list, t) => { const m = msgOf(list); m.textContent = ""; setTimeout(() => { m.textContent = t; }, 60); };
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const rowsOf = (list) => [...list.children].filter((r) => r.matches("[data-sort-id]"));
   const depth = (r) => +(r.dataset.depth || 0);
@@ -49,14 +57,25 @@
   const enable = (list) => {
     list.classList.add("sortable");
     for (const h of document.querySelectorAll(`[data-sort-hint="${list.id}"]`)) h.hidden = false;
+    msgOf(list);
     for (const r of rowsOf(list)) r.querySelector(".grip")?.addEventListener("pointerdown", (e) => drag(e, list, r));
+    if (list.dataset.sort === "form") {
+      list.addEventListener("change", (e) => {
+        const sel = e.target.closest("select[data-sort-pos]");
+        const row = sel && sel.closest("[data-sort-id]");
+        if (!row) return;
+        const rows = rowsOf(list), to = Math.min(+sel.value, rows.length) - 1;
+        if (to < 0 || rows[to] === row) return;
+        glide(list, () => list.insertBefore(row, to > rows.indexOf(row) ? rows[to].nextSibling : rows[to]), []);
+        save(list, row);
+        sel.focus();
+      });
+    }
   };
 
   function drag(e, list, row) {
     if (e.button !== 0 || list.classList.contains("sort-busy")) return;
     e.preventDefault();
-    const grip = e.currentTarget;
-    grip.setPointerCapture(e.pointerId);
     const all = rowsOf(list), i0 = all.indexOf(row), d0 = depth(row);
     let end = i0 + 1;
     while (end < all.length && depth(all[end]) > d0) end++;
@@ -69,6 +88,9 @@
     let d = d0, x = x0, y = e.clientY, raf = 0;
     block.forEach((r) => r.classList.add("sort-lift"));
     document.documentElement.classList.add("sort-on");
+    const line = Object.assign(document.createElement("div"), { className: "sort-line" });
+    line.setAttribute("aria-hidden", "true");
+    document.body.append(line);
 
     // Positions come from layout (offsetTop), so rows still gliding don't make the target jump.
     const move = () => {
@@ -90,7 +112,11 @@
           d = nd;
         }, block);
       }
-      const dy = y - grab - row.getBoundingClientRect().top;
+      // The landing place: a line along the top of the row's slot, one level in when nested.
+      const slot = row.getBoundingClientRect(), box = list.getBoundingClientRect();
+      const left = box.left + (d ? 44 + d * STEP : 0);
+      Object.assign(line.style, { top: `${slot.top - 2}px`, left: `${left}px`, width: `${box.right - left}px` });
+      const dy = y - grab - slot.top;
       for (const r of block) r.style.translate = `${(d - d0) * STEP}px ${dy}px`;
     };
     const edge = () => {
@@ -101,18 +127,23 @@
       move();
       raf = requestAnimationFrame(edge);
     };
+    // On the window, not the grip: moving the row in the page drops the grip's pointer capture.
+    const mine = (ev) => ev.pointerId === e.pointerId;
     const onMove = (ev) => {
+      if (!mine(ev)) return;
       x = ev.clientX;
       y = ev.clientY;
       move();
       if (!raf) raf = requestAnimationFrame(edge);
     };
     const stop = (keep) => {
-      grip.removeEventListener("pointermove", onMove);
-      grip.removeEventListener("pointerup", up);
-      grip.removeEventListener("pointercancel", cancel);
+      removeEventListener("pointermove", onMove);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", cancel);
       removeEventListener("keydown", key, true);
+      removeEventListener("scroll", move, true);
       cancelAnimationFrame(raf);
+      line.remove();
       document.documentElement.classList.remove("sort-on");
       for (const r of block) {
         r.classList.remove("sort-lift");
@@ -127,29 +158,31 @@
       }
       if (rowsOf(list).indexOf(row) !== i0 || d !== d0) save(list, row);
     };
-    const up = () => stop(true);
-    const cancel = () => stop(false);
+    const up = (ev) => mine(ev) && stop(true);
+    const cancel = (ev) => mine(ev) && stop(false);
     const key = (ev) => {
       if (ev.key !== "Escape") return;
       ev.preventDefault();
       stop(false);
-      say(`${row.dataset.sortName}: not moved.`);
+      say(list, `${row.dataset.sortName} not moved.`);
     };
-    grip.addEventListener("pointermove", onMove);
-    grip.addEventListener("pointerup", up);
-    grip.addEventListener("pointercancel", cancel);
+    addEventListener("pointermove", onMove);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", cancel);
     addEventListener("keydown", key, true);
+    addEventListener("scroll", move, true);
+    move();
   }
 
   async function save(list, row) {
     const name = row.dataset.sortName;
     const { parent, pos, n } = where(list, row);
-    const words = `${name}: now ${pos} of ${n}${parent ? ` under ${parent.dataset.sortName}` : ""}`;
+    const words = `${name} moved to ${pos} of ${n}${parent ? ` under ${parent.dataset.sortName}` : ""}`;
     if (list.dataset.sort === "form") {
       rowsOf(list).forEach((r, i) => {
         for (const el of r.querySelectorAll("[data-sort-pos]")) el.value = String(i + 1);
       });
-      say(`${words}. Save to keep the new order.`);
+      say(list, `${words}. Save to keep the new order.`);
       return;
     }
     list.classList.add("sort-busy");
@@ -182,7 +215,7 @@
       list.classList.remove("sort-busy");
       list.removeAttribute("aria-busy");
     }
-    say(said);
+    say(list, said);
   }
 
   for (const l of document.querySelectorAll("[data-sort]")) enable(l);
