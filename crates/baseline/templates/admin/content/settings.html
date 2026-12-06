@@ -100,6 +100,39 @@
       {%- if !share_error.is_empty() %}<p class="fld-error" id="st-share-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ share_error }}</p>{% endif %}
     </div>
   </section>
+  {%- if has_menus %}
+  <section class="panel st-menu" aria-labelledby="st-menu">
+    <h2 class="panel-title" id="st-menu">Menu</h2>
+    {%- if menu_can %}
+    <input type="hidden" name="menu_shown" value="1">
+    {% call ui::switch("st-menu-on", "Show in menu", "in_menu", checked = menu_on, help = menu_help) %}
+    {%- if !menu_error.is_empty() %}<p class="fld-error" id="st-menu-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ menu_error }}</p>{% endif %}
+    <div class="st-menu-fields">
+      {%- if menu_single.is_empty() %}
+      {% call ui::fld_sel("menu", "Menu", menu_choices) %}
+      {%- else %}
+      <input type="hidden" name="menu" value="{{ menu_single }}">
+      {%- endif %}
+      <div class="fld">
+        <label class="lbl" for="st-parent"><span class="lbl-text">Parent</span>{% if menu_single.is_empty() %}<span class="help" id="st-parent-help">A link in the menu you chose, or the top of it.</span>{% endif %}</label>
+        <select class="sel" id="st-parent" name="menu_parent"{% if menu_single.is_empty() %} aria-describedby="st-parent-help"{% endif %}>
+          {%- for g in parents %}
+          {%- if g.label.is_empty() %}
+          {%- for o in g.choices %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+          {%- else %}
+          <optgroup label="{{ g.label }}">{% for o in g.choices %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</optgroup>
+          {%- endif %}
+          {%- endfor -%}
+        </select>
+      </div>
+      {% call ui::fld_inp("menu_label", "Title in the menu", value = menu_label, help = "The words visitors read. Usually the page's title, shorter if it is long.") %}
+    </div>
+    {%- if !menu_other.is_empty() %}<p class="help">{{ menu_other }}</p>{% endif %}
+    {%- else %}
+    <p class="lbl"><span class="lbl-text">Show in menu</span><span class="help">{{ menu_words }}</span></p>
+    {%- endif %}
+  </section>
+  {%- endif %}
   <div class="ed-actions">{% call ui::btn("Save settings") %}</div>
 </form>
 </div>

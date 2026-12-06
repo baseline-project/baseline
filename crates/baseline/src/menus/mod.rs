@@ -252,6 +252,18 @@ fn key(name: &str) -> String {
 }
 
 async fn touch(conn: &mut PgConnection, menu: &Menu, actor: &Actor) -> Result<Purge> {
+    touch_if(conn, menu, actor, true).await
+}
+
+/// Stamps the menu as changed; rebuilds the pages showing it only when visitors can see the
+/// change (`visible`). A link to a draft page is not shown, so adding, changing or removing
+/// one leaves every page alone; publishing the page later rebuilds them ([`item_changed`]).
+async fn touch_if(
+    conn: &mut PgConnection,
+    menu: &Menu,
+    actor: &Actor,
+    visible: bool,
+) -> Result<Purge> {
     timing::db(
         sqlx::query("UPDATE menu SET updated_at = now(), updated_by = $2 WHERE id = $1")
             .bind(menu.id)
@@ -259,8 +271,27 @@ async fn touch(conn: &mut PgConnection, menu: &Menu, actor: &Actor) -> Result<Pu
             .execute(&mut *conn),
     )
     .await?;
+    if !visible {
+        return Ok(Purge::default());
+    }
     let site = site_of(conn, menu.id).await?;
     render::invalidate(conn, Some(site), &[key(&menu.machine_name)]).await
+}
+
+/// Visitors can see the link: an address, or a page that is live. (A link under a hidden
+/// parent is hidden too, but counting it as seen only rebuilds pages that did not need it.)
+async fn link_live(conn: &mut PgConnection, id: Uuid) -> Result<bool> {
+    Ok(timing::db(
+        sqlx::query_scalar(
+            "SELECT l.url IS NOT NULL
+                    OR coalesce(i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL, false)
+               FROM menu_link l LEFT JOIN content_item i ON i.id = l.item_id WHERE l.id = $1",
+        )
+        .bind(id)
+        .fetch_optional(conn),
+    )
+    .await?
+    .unwrap_or(false))
 }
 
 async fn site_of(conn: &mut PgConnection, menu: Uuid) -> Result<Uuid> {
@@ -524,7 +555,8 @@ pub async fn add_link(
         ),
     )
     .await?;
-    let purge = touch(conn, &m, actor).await?;
+    let visible = link_live(conn, id).await?;
+    let purge = touch_if(conn, &m, actor, visible).await?;
     let link = links(conn, m.id)
         .await?
         .into_iter()
@@ -561,6 +593,7 @@ pub async fn update_link(
     check_link(&input)?;
     check_item(conn, site, input.item_id).await?;
     check_link_parent(conn, m.id, input.parent_id, Some(id)).await?;
+    let was_visible = link_live(conn, id).await?;
     let url = input
         .url
         .as_deref()
@@ -596,7 +629,8 @@ pub async fn update_link(
         Some(serde_json::json!({"link": id, "label": input.label.trim()})),
     )
     .await?;
-    touch(conn, &m, actor).await
+    let visible = was_visible || link_live(conn, id).await?;
+    touch_if(conn, &m, actor, visible).await
 }
 
 /// Removes a link and the links under it.
@@ -608,6 +642,7 @@ pub async fn delete_link(
 ) -> Result<Purge> {
     actor.require(PERMISSION)?;
     let m = link_menu(conn, site, id).await?;
+    let visible = link_live(conn, id).await?;
     let label: String = timing::db(
         sqlx::query_scalar("DELETE FROM menu_link WHERE id = $1 RETURNING label")
             .bind(id)
@@ -624,7 +659,7 @@ pub async fn delete_link(
         None,
     )
     .await?;
-    touch(conn, &m, actor).await
+    touch_if(conn, &m, actor, visible).await
 }
 
 /// Sets every link's parent and order at once (S10's Save, or the API), and relabels any in
@@ -722,6 +757,203 @@ pub async fn item_changed(conn: &mut PgConnection, site: Uuid, item: Uuid) -> Re
     }
     let keys: Vec<String> = menus.iter().map(|m| key(m)).collect();
     render::invalidate(conn, Some(site), &keys).await
+}
+
+/// link id, menu machine name and label, parent id and label, link label.
+type PlaceRow = (Uuid, String, String, Option<Uuid>, Option<String>, String);
+/// menu machine name and label, then a top link's id, label and page (none for a bare menu).
+type TopRow = (String, String, Option<Uuid>, Option<String>, Option<Uuid>);
+/// A top-level link for C10's parent picker: (id, label, the page it links to).
+pub type TopLink = (Uuid, String, Option<Uuid>);
+/// A menu for C10: (machine name, label, its top links).
+pub type MenuTops = (String, String, Vec<TopLink>);
+
+/// Where a page sits in a menu (C10 "Show in menu").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PagePlace {
+    pub link_id: Uuid,
+    /// The menu's machine name.
+    pub menu: String,
+    pub menu_label: String,
+    /// The top-level link it sits under; `None` at the top of the menu.
+    pub parent_id: Option<Uuid>,
+    pub parent_label: Option<String>,
+    /// The words visitors read.
+    pub label: String,
+}
+
+/// Puts a page in a menu, or moves it, or renames its link.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct PlaceInput {
+    /// The menu's machine name.
+    pub menu: String,
+    /// A top-level link in that menu to put it under; left out for the top of the menu.
+    #[serde(default)]
+    pub parent_id: Option<Uuid>,
+    /// The words visitors read; empty for the page's title.
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Every menu link to the page, by menu then order. C10 manages the first.
+pub async fn page_places(
+    conn: &mut PgConnection,
+    site: Uuid,
+    item: Uuid,
+) -> Result<Vec<PagePlace>> {
+    let rows: Vec<PlaceRow> = timing::db(
+        sqlx::query_as(
+            "SELECT l.id, m.machine_name, m.label, l.parent_id, p.label, l.label
+               FROM menu_link l JOIN menu m ON m.id = l.menu_id
+               LEFT JOIN menu_link p ON p.id = l.parent_id
+              WHERE l.item_id = $1 AND m.site_id = $2
+              ORDER BY m.label, l.weight, l.id",
+        )
+        .bind(item)
+        .bind(site)
+        .fetch_all(conn),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(link_id, menu, menu_label, parent_id, parent_label, label)| PagePlace {
+                link_id,
+                menu,
+                menu_label,
+                parent_id,
+                parent_label,
+                label,
+            },
+        )
+        .collect())
+}
+
+/// C10 "Show in menu": puts the page's link where `place` says (adding it, or moving and
+/// relabelling the one it has), or with `None` removes it. Only the page's first link is
+/// managed; links in other menus stay. Pages showing the menu are rebuilt only when visitors
+/// can see the change: a draft page's link waits for the page to go live.
+pub async fn place_page(
+    conn: &mut PgConnection,
+    site: Uuid,
+    actor: &Actor,
+    item: Uuid,
+    place: Option<PlaceInput>,
+) -> Result<(Option<PagePlace>, Purge)> {
+    actor.require(PERMISSION)?;
+    let title: Option<String> = timing::db(
+        sqlx::query_scalar(
+            "SELECT title FROM content_item WHERE id = $1 AND site_id = $2 AND trashed_at IS NULL",
+        )
+        .bind(item)
+        .bind(site)
+        .fetch_optional(&mut *conn),
+    )
+    .await?;
+    let Some(title) = title else {
+        return Err(Problem::not_found("Content item"));
+    };
+    let current = page_places(conn, site, item).await?.into_iter().next();
+    // Taking the link out of its menu would take the links under it too.
+    if let Some(c) = &current
+        && place.as_ref().is_none_or(|p| p.menu != c.menu)
+    {
+        let under: i64 = timing::db(
+            sqlx::query_scalar("SELECT count(*) FROM menu_link WHERE parent_id = $1")
+                .bind(c.link_id)
+                .fetch_one(&mut *conn),
+        )
+        .await?;
+        if under > 0 {
+            return Err(Problem::validation(vec![FieldError::new(
+                "menu",
+                "has_children",
+                format!(
+                    "{} under this page in the {} menu. Move them on Structure \u{203a} Menus first.",
+                    if under == 1 {
+                        "A link sits".to_string()
+                    } else {
+                        format!("{under} links sit")
+                    },
+                    c.menu_label
+                ),
+            )]));
+        }
+    }
+    let mut purge = Purge::default();
+    let Some(place) = place else {
+        if let Some(c) = current {
+            purge = delete_link(conn, site, actor, c.link_id).await?;
+        }
+        return Ok((None, purge));
+    };
+    let label = match place.label.trim() {
+        "" => title.trim().chars().take(80).collect::<String>(),
+        l => l.to_string(),
+    };
+    let input = LinkInput {
+        label: if label.is_empty() {
+            "Untitled".into()
+        } else {
+            label
+        },
+        item_id: Some(item),
+        url: None,
+        parent_id: place.parent_id,
+    };
+    match current {
+        Some(c) if c.menu == place.menu => {
+            if c.label != input.label || c.parent_id != input.parent_id {
+                purge = update_link(conn, site, actor, c.link_id, input).await?;
+            }
+        }
+        other => {
+            // A new menu: check it before taking the link out of the old one.
+            get(conn, site, &place.menu).await.map_err(|_| {
+                Problem::validation(vec![FieldError::new(
+                    "menu",
+                    "unknown",
+                    "That menu is not there any more. Choose another.",
+                )])
+            })?;
+            if let Some(c) = other {
+                purge.extend(delete_link(conn, site, actor, c.link_id).await?);
+            }
+            let (_, p) = add_link(conn, site, actor, &place.menu, input).await?;
+            purge.extend(p);
+        }
+    }
+    let now = page_places(conn, site, item)
+        .await?
+        .into_iter()
+        .find(|p| p.menu == place.menu);
+    Ok((now, purge))
+}
+
+/// Every menu with its top-level links, for C10's menu and parent pickers: (machine name,
+/// label, top links as (id, label, item)), by menu label then order. One query.
+pub async fn tops(conn: &mut PgConnection, site: Uuid) -> Result<Vec<MenuTops>> {
+    let rows: Vec<TopRow> = timing::db(
+        sqlx::query_as(
+            "SELECT m.machine_name, m.label, l.id, l.label, l.item_id
+               FROM menu m LEFT JOIN menu_link l ON l.menu_id = m.id AND l.parent_id IS NULL
+              WHERE m.site_id = $1
+              ORDER BY m.label, m.id, l.weight, l.label",
+        )
+        .bind(site)
+        .fetch_all(conn),
+    )
+    .await?;
+    let mut out: Vec<MenuTops> = Vec::new();
+    for (name, label, id, link, item) in rows {
+        if out.last().is_none_or(|m| m.0 != name) {
+            out.push((name, label, Vec::new()));
+        }
+        if let (Some(id), Some(link), Some(m)) = (id, link, out.last_mut()) {
+            m.2.push((id, link, item));
+        }
+    }
+    Ok(out)
 }
 
 /// Pages to link to (S10's page search): live or not, by title, at most 20.

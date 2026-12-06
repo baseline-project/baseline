@@ -2,7 +2,8 @@
 //!
 //! | Screen | Route |
 //! |---|---|
-//! | C01 content list, C02 phone filter sheet, C03 bulk actions, X04 confirm | `GET /admin/content`, `POST /admin/content/bulk` |
+//! | C01 content list, C03 bulk actions, X04 confirm | `GET /admin/content`, `POST /admin/content/bulk` |
+//! | C02 saved views and the phone filter sheet | `POST /admin/content/views`, `.../views/{id}`, `.../views/{id}/delete`, `POST /admin/content/filters` |
 //! | C04 new content: choose a type | `GET /admin/content/new`, `GET, POST /admin/content/new/{type}` |
 //! | C09 edit as a form, with C16 accessibility problems inline | `GET, POST /admin/content/{id}` |
 //! | C07 section settings | `GET, POST /admin/content/{id}/sections/{section}` |
@@ -359,6 +360,8 @@ pub fn icon_or(name: &str, fallback: &str) -> String {
 const ITEM: (&str, &str) = ("id", "1d9dc733-42e5-82ce-b02b-28714b1d0889");
 /// The text section of `id content 0` (`content_section` 1 in the seed).
 const SECTION: (&str, &str) = ("section", "7e7be4bb-09eb-8d6d-b352-6dcd204e8e82");
+/// No saved view is in the reference seed: the route check gets the 404 page.
+const VIEW: (&str, &str) = ("id", "01938a00-0000-7000-8000-0000000000c2");
 /// `baseline-loadtest id redirect 0`: `/about-us` → `/about`.
 const REDIRECT: (&str, &str) = ("redirect", "f1e1d608-fcf3-8d08-90cc-ae4f69518730");
 
@@ -414,6 +417,19 @@ pub fn routes(r: Routes) -> Routes {
         get(list::page),
     )
     .add(write("/admin/content/bulk", &[]), post(list::bulk))
+    .add(
+        write("/admin/content/filters", &[]),
+        post(list::apply_sheet),
+    )
+    .add(write("/admin/content/views", &[]), post(list::save_view))
+    .add(
+        write("/admin/content/views/{id}", &[VIEW]),
+        post(list::change_view),
+    )
+    .add(
+        write("/admin/content/views/{id}/delete", &[VIEW]),
+        post(list::delete_view),
+    )
     .add(
         Route {
             path: "/admin/content/new",

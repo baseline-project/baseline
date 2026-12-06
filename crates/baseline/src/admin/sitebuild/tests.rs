@@ -1835,3 +1835,509 @@ async fn a_page_never_lists_itself_as_related() {
     .await;
     assert!(!a.page("/solo").await.body.contains("related-links"));
 }
+
+impl App {
+    /// A call as another principal, with only `permissions` (comma separated).
+    async fn as_other(
+        &self,
+        who: Uuid,
+        permissions: &str,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> Res {
+        let mut r = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(crate::content::actor::PRINCIPAL_HEADER, who.to_string())
+            .header(crate::content::actor::PERMISSIONS_HEADER, permissions);
+        let body = match body {
+            Some(b) => {
+                r = r.header("content-type", "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        self.send(r.body(body).unwrap()).await
+    }
+
+    async fn deps(&self, path: &str) -> Vec<String> {
+        sqlx::query_scalar("SELECT unnest(dependencies) FROM rendered_page WHERE path = $1")
+            .bind(path)
+            .fetch_all(&self.db)
+            .await
+            .unwrap()
+    }
+}
+
+/// A role and a person who holds it.
+async fn person_in_role(db: &PgPool, slug: &str, name: &str) -> (Uuid, Uuid) {
+    let role = Uuid::now_v7();
+    let who = Uuid::now_v7();
+    sqlx::query("INSERT INTO role (id, slug, name) VALUES ($1, $2, $3)")
+        .bind(role)
+        .bind(slug)
+        .bind(name)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'person')")
+        .bind(who)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO principal_role (principal_id, role_id) VALUES ($1, $2)")
+        .bind(who)
+        .bind(role)
+        .execute(db)
+        .await
+        .unwrap();
+    (role, who)
+}
+
+fn view_id(location: &str) -> String {
+    location
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("view="))
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn saved_views_through_the_api() {
+    let db = crate::db::test_database().await;
+    let a = app(db.clone()).await;
+    let (role, other) = person_in_role(&db, "editors", "Editors").await;
+
+    let r = a
+        .api(
+            "POST",
+            "/api/v1/content/views",
+            Some(json!({"name": " ", "filters": {"status": "nope", "author": "you"}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = r.json();
+    let paths: Vec<&str> = problem["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["name", "filters.status", "filters.author"]);
+
+    let mine = a
+        .ok(
+            "POST",
+            "/api/v1/content/views",
+            Some(json!({"name": "My drafts", "filters": {"status": "draft", "author": "me"}})),
+        )
+        .await;
+    assert_eq!(mine["filters"], json!({"status": "draft", "author": "me"}));
+    assert_eq!(mine["mine"], true);
+    let shared = a
+        .ok(
+            "POST",
+            "/api/v1/content/views",
+            Some(json!({"name": "Services, last 30 days", "role_id": role,
+                        "filters": {"type": "page", "updated": "month"}})),
+        )
+        .await;
+    assert_eq!(shared["role_name"], "Editors");
+    let sid = shared["id"].as_str().unwrap();
+
+    // Someone in the role sees the shared view only, and can't change it.
+    let r = a
+        .as_other(other, "content.view", "GET", "/api/v1/content/views", None)
+        .await;
+    let seen = r.json();
+    let names: Vec<&str> = seen["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Services, last 30 days"]);
+    assert_eq!(r.json()["items"][0]["mine"], false);
+    let r = a
+        .as_other(
+            other,
+            "content.view",
+            "PUT",
+            &format!("/api/v1/content/views/{sid}"),
+            Some(json!({"name": "Mine now"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = a
+        .as_other(
+            other,
+            "content.view",
+            "DELETE",
+            &format!("/api/v1/content/views/{sid}"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    // The owner renames it and stops sharing it: gone for the role.
+    let v = a
+        .ok(
+            "PUT",
+            &format!("/api/v1/content/views/{sid}"),
+            Some(json!({"name": "Recent pages", "role_id": null})),
+        )
+        .await;
+    assert_eq!(v["name"], "Recent pages");
+    assert_eq!(v["role_id"], Value::Null);
+    assert_eq!(v["filters"], json!({"type": "page", "updated": "month"}));
+    let r = a
+        .as_other(other, "content.view", "GET", "/api/v1/content/views", None)
+        .await;
+    assert_eq!(r.json()["items"], json!([]));
+    let r = a
+        .as_other(
+            other,
+            "content.view",
+            "GET",
+            &format!("/api/v1/content/views/{sid}"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    // Delete.
+    let r = a
+        .api("DELETE", &format!("/api/v1/content/views/{sid}"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let all = a.ok("GET", "/api/v1/content/views", None).await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 1);
+
+    // The tools are the routes.
+    let reg = crate::mcp::registry::registry();
+    for name in [
+        "content.views.list",
+        "content.views.create",
+        "content.views.get",
+        "content.views.update",
+        "content.views.delete",
+        "menus.page.get",
+        "menus.page.set",
+        "menus.page.remove",
+    ] {
+        assert!(reg.get(name).is_some(), "{name} is a tool");
+    }
+}
+
+#[tokio::test]
+async fn saved_views_on_the_content_list() {
+    let db = crate::db::test_database().await;
+    let a = app(db.clone()).await;
+    let (role, _) = person_in_role(&db, "editors", "Editors").await;
+
+    // C02 at 1440: Save view posts the filters in use.
+    let list = a.get("/admin/content?status=draft&type=page").await;
+    assert!(list.body.contains("Status: <b>Draft</b>"), "{}", list.body);
+    assert!(list.body.contains("Save this view"));
+    let r = a.post("/admin/content/views", "status=draft&name=").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Name the view"));
+    assert!(
+        r.body.contains("class=\"dd cl-save\" open"),
+        "the panel stays open"
+    );
+    let r = a
+        .post(
+            "/admin/content/views",
+            &format!("status=draft&type=page&name=Draft+pages&role={role}"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let id = view_id(&r.location);
+    assert_eq!(
+        r.location,
+        format!("/admin/content?status=draft&type=page&view={id}&vdone=saved&vname=Draft%20pages")
+    );
+    let list = a.get(&r.location).await;
+    assert!(
+        list.body
+            .contains("Saved the view \u{201c}Draft pages\u{201d}.")
+    );
+    assert!(
+        list.body.contains(&format!(
+            "href=\"/admin/content?status=draft&#38;type=page&#38;view={id}\" aria-current=\"true\""
+        )),
+        "the view's chip is current: {}",
+        list.body
+    );
+    assert!(list.body.contains("Change this view"));
+    assert!(list.body.contains("Everyone in Editors sees this view"));
+    assert!(list.body.contains("<title>Draft pages: Content"));
+    // Other filters: the view is no longer current.
+    let list = a
+        .get(&format!(
+            "/admin/content?status=archived&type=page&view={id}"
+        ))
+        .await;
+    assert!(!list.body.contains("aria-current=\"true\"><svg"));
+    assert!(list.body.contains("Save this view"));
+
+    // C02 at 375: the sheet opens a view picked in it, over the fields it still shows.
+    let r = a
+        .post(
+            "/admin/content/filters",
+            &format!("was_view=&view={id}&status=archived"),
+        )
+        .await;
+    assert_eq!(
+        r.location,
+        format!("/admin/content?status=draft&type=page&view={id}")
+    );
+    // The fields changed with the view kept: the filters win, without the view.
+    let r = a
+        .post(
+            "/admin/content/filters",
+            &format!("was_view={id}&view={id}&status=in_review&type=page"),
+        )
+        .await;
+    assert_eq!(r.location, "/admin/content?status=in_review&type=page");
+    let r = a
+        .post(
+            "/admin/content/filters",
+            &format!("was_view={id}&view={id}&status=draft&type=page"),
+        )
+        .await;
+    assert_eq!(
+        r.location,
+        format!("/admin/content?status=draft&type=page&view={id}")
+    );
+    // Save as a view from the sheet; without a name the sheet stays open with the problem.
+    let r = a
+        .post(
+            "/admin/content/filters",
+            "was_view=&view=&status=in_review&save=on&name=&role=",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("sheet-open") && r.body.contains("c02-name-error"));
+    let r = a
+        .post(
+            "/admin/content/filters",
+            "was_view=&view=&status=in_review&save=on&name=Waiting&role=",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(r.location.contains("vdone=saved&vname=Waiting"));
+    let list = a.get("/admin/content").await;
+    assert!(
+        list.body
+            .contains("<option value=\"\" selected>None</option>")
+    );
+    assert!(list.body.contains(">Waiting</option>"));
+
+    // Rename and stop sharing; then delete after the X04.
+    let r = a
+        .post(&format!("/admin/content/views/{id}"), "name=Drafts&role=")
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(r.location.ends_with("vdone=changed&vname=Drafts"));
+    let r = a
+        .post(&format!("/admin/content/views/{id}"), "name=&role=")
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Change this view") && r.body.contains("Name the view"));
+    let d = a
+        .get(&format!(
+            "/admin/content?status=draft&type=page&view={id}&confirm_view=delete"
+        ))
+        .await;
+    assert!(d.body.contains("Delete the view \u{201c}Drafts\u{201d}?"));
+    assert!(
+        d.body
+            .contains(&format!("action=\"/admin/content/views/{id}/delete\""))
+    );
+    let r = a
+        .post(
+            &format!("/admin/content/views/{id}/delete"),
+            "back=status%3Ddraft%26type%3Dpage",
+        )
+        .await;
+    assert_eq!(
+        r.location,
+        "/admin/content?status=draft&type=page&vdone=deleted&vname=Drafts"
+    );
+    let all = a.ok("GET", "/api/v1/content/views", None).await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn show_in_menu_from_page_settings() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let services = a
+        .publish("page", "Services", "/services", json!({}), json!([]))
+        .await;
+    a.publish("page", "Elsewhere", "/elsewhere", json!({}), json!([]))
+        .await;
+    let top = a
+        .ok(
+            "POST",
+            "/api/v1/menus/main/links",
+            Some(json!({"label": "Services", "item_id": services})),
+        )
+        .await;
+    let top = top["id"].as_str().unwrap().to_owned();
+    let draft = a
+        .ok(
+            "POST",
+            "/api/v1/content",
+            Some(json!({"type": "page", "path": "/services/building-permit",
+                        "values": {"title": "Apply for a building permit"}, "sections": []})),
+        )
+        .await;
+    let draft = draft["id"].as_str().unwrap().to_owned();
+
+    // C10's Menu panel: the menus and their top links to put it under.
+    let s = a.get(&format!("/admin/content/{draft}/settings")).await;
+    assert_eq!(s.status, StatusCode::OK);
+    assert!(s.body.contains("Show in menu") && s.body.contains("Top of the menu"));
+    assert!(
+        s.body
+            .contains(&format!("<option value=\"{top}\">Services</option>"))
+    );
+    assert!(s.body.contains("value=\"Apply for a building permit\""));
+
+    // Ticked on a draft: the link is kept, but no page is rebuilt for a link nobody sees.
+    a.page("/elsewhere").await;
+    assert!(a.deps("/elsewhere").await.contains(&"menu:main".to_owned()));
+    let form =
+        format!("menu_shown=1&in_menu=on&menu=main&menu_parent={top}&menu_label=Building+permits");
+    let r = a
+        .post(&format!("/admin/content/{draft}/settings"), &form)
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(
+        a.stored("/elsewhere").await,
+        "a draft's link changes nothing"
+    );
+    let place = a
+        .ok("GET", &format!("/api/v1/content/{draft}/menu-link"), None)
+        .await;
+    assert_eq!(place["place"]["label"], "Building permits");
+    assert_eq!(place["place"]["parent_id"], top.as_str());
+    let s = a.get(&format!("/admin/content/{draft}/settings")).await;
+    assert!(s.body.contains("Adds a link to the Main menu."));
+    assert!(s.body.contains("name=\"in_menu\" checked"));
+
+    // Publishing rebuilds the pages showing the menu, and they show the link.
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{draft}/transitions"),
+        Some(json!({"action": "publish"})),
+    )
+    .await;
+    assert!(!a.stored("/elsewhere").await);
+    a.page("/elsewhere").await;
+    // The header shows the top links; Services' pages show the links under it.
+    let p = a.page("/services").await;
+    assert!(p.body.contains(">Building permits</a>"), "{}", p.body);
+    assert!(a.deps("/elsewhere").await.contains(&"menu:main".to_owned()));
+
+    // Unpublishing (here from C10's status) takes it out everywhere.
+    let r = a
+        .post(
+            &format!("/admin/content/{draft}/settings"),
+            &format!("status=unpublish&{form}"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(!a.stored("/elsewhere").await);
+    assert!(!a.page("/services").await.body.contains("Building permits"));
+
+    // Live again, then unticked: the link goes and the pages are rebuilt.
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{draft}/transitions"),
+        Some(json!({"action": "publish"})),
+    )
+    .await;
+    assert!(a.page("/services").await.body.contains("Building permits"));
+    a.page("/elsewhere").await;
+    let r = a
+        .post(
+            &format!("/admin/content/{draft}/settings"),
+            &format!("menu_shown=1&menu=main&menu_parent={top}&menu_label=Building+permits"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(!a.stored("/elsewhere").await);
+    assert!(!a.page("/services").await.body.contains("Building permits"));
+    let place = a
+        .ok("GET", &format!("/api/v1/content/{draft}/menu-link"), None)
+        .await;
+    assert_eq!(place["place"], Value::Null);
+
+    // The API: an empty label takes the title; a page with links under it keeps its menu.
+    let v = a
+        .ok(
+            "PUT",
+            &format!("/api/v1/content/{draft}/menu-link"),
+            Some(json!({"menu": "main", "parent_id": top})),
+        )
+        .await;
+    assert_eq!(v["place"]["label"], "Apply for a building permit");
+    let r = a
+        .api(
+            "PUT",
+            &format!("/api/v1/content/{services}/menu-link"),
+            Some(json!({"menu": "footer"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("A link sits under this page"), "{}", r.body);
+    let r = a
+        .post(
+            &format!("/admin/content/{services}/settings"),
+            "menu_shown=1&menu=main&menu_parent=&menu_label=Services",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Show in menu: A link sits under this page"));
+    // A parent from another menu is refused.
+    let r = a
+        .api(
+            "PUT",
+            &format!("/api/v1/content/{draft}/menu-link"),
+            Some(json!({"menu": "footer", "parent_id": top})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = a
+        .api(
+            "DELETE",
+            &format!("/api/v1/content/{draft}/menu-link"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+
+    // Without structure.change the panel says where the page is, and changes nothing.
+    let r = a
+        .as_other(
+            Uuid::now_v7(),
+            "content.view,content.edit",
+            "GET",
+            &format!("/admin/content/{services}/settings"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.body
+            .contains("Shown in the Main menu, as \u{201c}Services\u{201d}."),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("name=\"in_menu\""));
+}

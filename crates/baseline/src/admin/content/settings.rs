@@ -3,7 +3,11 @@
 //! description and the sharing image (chosen with the media picker, M06). The page's own
 //! settings go through `content::page`, as the API's do.
 //!
-//! Not built yet: "Show in menu" (C10's Menu panel); links are added on S10.
+//! The Menu panel ("Show in menu") puts a link to the page in a menu (S10's menus), under a
+//! top-level link or at the top, with the words visitors read; unticking takes it out. It goes
+//! through `menus::place_page`, as `PUT /api/v1/content/{id}/menu-link` does, and needs
+//! `structure.change`; without it the panel only says where the page is. A draft page's link
+//! waits: pages showing the menu are rebuilt when the page goes live (`menus::item_changed`).
 
 use super::form::Posted;
 use super::{AdminResult, Editor, fmt, page_with, see_other, site};
@@ -19,6 +23,12 @@ use baseline_ui::Choice;
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde_json::{Map, Value};
 use uuid::Uuid;
+
+/// A parent choice, grouped by menu.
+pub struct ParentGroup {
+    pub label: String,
+    pub choices: Vec<Choice>,
+}
 
 pub struct OldAddress {
     pub path: String,
@@ -64,6 +74,21 @@ struct SettingsPage {
     summary_error: String,
     notice: String,
     errors: baseline_ui::FormErrors,
+    /// The Menu panel: there are menus, and whether this person may change them.
+    has_menus: bool,
+    menu_can: bool,
+    menu_on: bool,
+    menu_help: String,
+    menu_choices: Vec<Choice>,
+    /// Only one menu: no menu picker, its name goes in a hidden field.
+    menu_single: String,
+    parents: Vec<ParentGroup>,
+    menu_label: String,
+    menu_error: String,
+    /// Without `structure.change`: where the page is, in words.
+    menu_words: String,
+    /// "Also in the Footer menu: change it on Structure › Menus."
+    menu_other: String,
 }
 
 /// Half-hours on the site's clock ("8:00 am"), after "No time", which stands until a day is
@@ -110,8 +135,17 @@ struct Posting {
     /// The sharing image as posted (an id, or "" for the site's default); `None`: not posted.
     share_image: Option<String>,
     summary: Option<String>,
+    /// "Show in menu" as posted: ticked, the menu, the parent link and the words.
+    menu: Option<(bool, String, String, String)>,
     errors: Vec<(&'static str, String)>,
     form_error: String,
+}
+
+/// "Main menu" → "the Main menu menu" reads badly: "Adds a link to the Main menu."
+fn menu_words(label: &str) -> String {
+    let l = label.trim();
+    let l = l.strip_suffix(" menu").unwrap_or(l);
+    format!("the {l} menu")
 }
 
 async fn draw(
@@ -243,7 +277,111 @@ async fn draw(
         Err(_) => (String::new(), String::new()),
     };
     let here = format!("/admin/content/{}/settings", item.id);
+
+    // The Menu panel.
+    let (tops, places) = {
+        let mut c = s.db.acquire().await?;
+        let site_id = crate::theme::site_id(&mut c).await?;
+        let tops = crate::menus::tops(&mut c, site_id).await?;
+        let places = crate::menus::page_places(&mut c, site_id, item.id).await?;
+        (tops, places)
+    };
+    let place = places.first();
+    let (menu_on, menu_pick, parent_pick, menu_label) = match &p.menu {
+        Some((on, m, parent, label)) => (*on, m.clone(), parent.clone(), label.clone()),
+        None => match place {
+            Some(pl) => (
+                true,
+                pl.menu.clone(),
+                pl.parent_id.map(|x| x.to_string()).unwrap_or_default(),
+                pl.label.clone(),
+            ),
+            None => (
+                false,
+                tops.iter()
+                    .find(|m| m.0 == "main")
+                    .or(tops.first())
+                    .map(|m| m.0.clone())
+                    .unwrap_or_default(),
+                String::new(),
+                item.title.clone(),
+            ),
+        },
+    };
+    let picked_label = tops.iter().find(|m| m.0 == menu_pick).map(|m| m.1.clone());
+    let menu_help = match (&picked_label, menu_on) {
+        (Some(l), true) => format!("Adds a link to {}.", menu_words(l)),
+        _ => "Adds a link to this page in a menu.".into(),
+    };
+    let own_link = place.map(|pl| pl.link_id);
+    let mut parents = vec![ParentGroup {
+        label: String::new(),
+        choices: vec![Choice::new(
+            "",
+            "Top of the menu",
+            "",
+            parent_pick.is_empty(),
+        )],
+    }];
+    parents.extend(tops.iter().map(|(_, label, links)| {
+        ParentGroup {
+            label: label.clone(),
+            choices: links
+                .iter()
+                .filter(|(id, _, it)| Some(*id) != own_link && *it != Some(item.id))
+                .map(|(id, l, _)| {
+                    let v = id.to_string();
+                    Choice::new(&v, l, "", v == parent_pick)
+                })
+                .collect(),
+        }
+    }));
+    parents.retain(|g| !g.choices.is_empty());
+    let menu_words_now = match place {
+        Some(pl) => match &pl.parent_label {
+            Some(parent) => format!(
+                "Shown in {} under \u{201c}{parent}\u{201d}, as \u{201c}{}\u{201d}. Someone who can change menus can change this.",
+                menu_words(&pl.menu_label),
+                pl.label
+            ),
+            None => format!(
+                "Shown in {}, as \u{201c}{}\u{201d}. Someone who can change menus can change this.",
+                menu_words(&pl.menu_label),
+                pl.label
+            ),
+        },
+        None => "Not in a menu. Someone who can change menus can add it.".into(),
+    };
+    let menu_other = match places.len() {
+        0 | 1 => String::new(),
+        _ => format!(
+            "Also in {}: change those on Structure \u{203a} Menus.",
+            places[1..]
+                .iter()
+                .map(|pl| menu_words(&pl.menu_label))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        ),
+    };
     let page = SettingsPage {
+        has_menus: !tops.is_empty(),
+        menu_can: me.can(crate::auth::permissions::STRUCTURE_CHANGE),
+        menu_on,
+        menu_help,
+        menu_single: if tops.len() == 1 {
+            tops[0].0.clone()
+        } else {
+            String::new()
+        },
+        menu_choices: tops
+            .iter()
+            .map(|(name, label, _)| Choice::new(name, label, "", *name == menu_pick))
+            .collect(),
+        parents,
+        menu_label,
+        menu_error: err("menu"),
+        menu_words: menu_words_now,
+        menu_other,
         unpublish_on: un_date,
         unpublish_times,
         unpublish_error: err("unpublish_at"),
@@ -326,6 +464,7 @@ async fn draw(
                     ("search_title", "Title for search", "st-search-title"),
                     ("summary", "Summary", "st-summary"),
                     ("share_image", "Sharing image", "st-share"),
+                    ("menu", "Show in menu", "st-menu-on"),
                 ] {
                     let m = err(key);
                     if !m.is_empty() {
@@ -412,6 +551,14 @@ pub async fn save(
         unpublish_time: f.str("unpublish_time").to_string(),
         search_title: f.get("search_title").map(str::to_string),
         share_image: f.get("share_image").map(str::to_string),
+        menu: f.has("menu_shown").then(|| {
+            (
+                f.str("in_menu") == "on",
+                f.str("menu").to_string(),
+                f.str("menu_parent").to_string(),
+                f.str("menu_label").trim().to_string(),
+            )
+        }),
         ..Default::default()
     };
 
@@ -597,6 +744,27 @@ pub async fn save(
                 };
                 p.errors.push((key, first_error(&e)));
             }
+        }
+    }
+
+    // 5. Show in menu: after publishing, so a page going live with its new link rebuilds the
+    //    pages showing the menu once.
+    if let Some((on, menu, parent, label)) = p.menu.clone()
+        && me.can(crate::auth::permissions::STRUCTURE_CHANGE)
+    {
+        let place = on.then(|| crate::menus::PlaceInput {
+            menu,
+            parent_id: Uuid::parse_str(&parent).ok(),
+            label,
+        });
+        let mut tx = s.db.begin().await?;
+        let site_id = crate::theme::site_id(&mut tx).await?;
+        match crate::menus::place_page(&mut tx, site_id, &me.actor, id, place).await {
+            Ok((_, purge)) => {
+                tx.commit().await?;
+                purge.send();
+            }
+            Err(e) => p.errors.push(("menu", first_error(&e))),
         }
     }
 

@@ -1,4 +1,11 @@
-//! C01 content list, C02 phone filter sheet, C03 bulk actions and their X04 confirm.
+//! C01 content list, C02 saved views and the phone filter sheet, C03 bulk actions and their X04
+//! confirm.
+//!
+//! Saved views (C02, `content::views`) show as chips after the status chips; one is current
+//! while the list shows exactly its filters (`view=<id>` plus those filters). "Save view" opens
+//! a panel (a `<details>`, so no script) posting to `/admin/content/views`; on a phone the
+//! filter sheet posts to `/admin/content/filters`, which applies the filters, opens a view
+//! chosen in its picker, or saves the filters as a view.
 //!
 //! The list is one GET form: ticking rows shows the bulk bar (CSS `:has`), and a bar button
 //! submits the form back here with `confirm=<op>`, which draws the X04 dialog over the list.
@@ -6,13 +13,14 @@
 //! transitions API and redirects back with what happened.
 
 use super::form::{Posted, pairs};
-use super::{AdminResult, Editor, Site, fmt, render_page, see_other, shell, site};
+use super::{AdminResult, Editor, Site, fmt, page_with, see_other, shell, site};
 use crate::AppState;
 use crate::content::items::{self, ListQuery, TransitionInput};
 use crate::content::workflow::Action;
-use crate::content::{Problem, types};
+use crate::content::{Problem, types, views};
 use askama::Template;
-use axum::extract::{RawQuery, State};
+use axum::extract::{Path, RawQuery, State};
+use axum::http::StatusCode;
 use axum::response::Response;
 use baseline_ui::{Chip, Choice, PageLink, Section, Shell};
 use chrono::{Duration, Utc};
@@ -47,6 +55,13 @@ struct Params {
     done: String,
     ok: u32,
     failed: u32,
+    /// The saved view opened (C02); it is current while the filters are still its own.
+    view: Option<Uuid>,
+    /// `confirm_view=delete`: the X04 to delete the current view.
+    confirm_view: bool,
+    /// After a view change: `saved`, `changed` or `deleted`, and the view's name.
+    vdone: String,
+    vname: String,
 }
 
 impl Params {
@@ -75,6 +90,10 @@ impl Params {
                 "done" if OPS.contains(&v.as_str()) => p.done = v,
                 "ok" => p.ok = v.parse().unwrap_or(0),
                 "failed" => p.failed = v.parse().unwrap_or(0),
+                "view" => p.view = Uuid::parse_str(&v).ok(),
+                "confirm_view" if v == "delete" => p.confirm_view = true,
+                "vdone" if ["saved", "changed", "deleted"].contains(&v.as_str()) => p.vdone = v,
+                "vname" => p.vname = v.chars().take(views::NAME_MAX).collect(),
                 _ => {}
             }
         }
@@ -107,6 +126,33 @@ impl Params {
 
     fn filters(&self) -> String {
         self.filters_with("", "")
+    }
+
+    /// The filters a view keeps (all but the import filter).
+    fn view_filters(&self) -> views::Filters {
+        views::Filters {
+            status: self.status.clone(),
+            type_name: self.type_name.clone(),
+            author: self.author.clone(),
+            updated: self.updated.clone(),
+        }
+    }
+
+    /// The list a view opens: its filters and `view=<id>`.
+    fn view_href(v: &views::View) -> String {
+        let p = Params {
+            status: v.filters.status.clone(),
+            type_name: v.filters.type_name.clone(),
+            author: v.filters.author.clone(),
+            updated: v.filters.updated.clone(),
+            ..Default::default()
+        };
+        let f = p.filters();
+        href(&format!(
+            "{f}{}view={}",
+            if f.is_empty() { "" } else { "&" },
+            v.id
+        ))
     }
 
     /// Filters plus position: where "back" goes after a confirm.
@@ -237,6 +283,52 @@ pub struct Notice {
     pub link_label: &'static str,
 }
 
+/// A saved view's chip.
+pub struct ViewChip {
+    pub label: String,
+    pub href: String,
+    pub current: bool,
+}
+
+/// A filter in use, as a chip that removes it ("Status: Draft ×").
+pub struct ActiveChip {
+    pub label: &'static str,
+    pub value: String,
+    pub href: String,
+}
+
+/// The current saved view.
+pub struct CurrentView {
+    pub name: String,
+    /// The one looking saved it (or may tidy it up): rename, share and delete are theirs.
+    pub mine: bool,
+    /// "Shared with Editors" or "Only you see this view".
+    pub shared: String,
+    pub delete_href: String,
+}
+
+/// C02's panel: "Save this view", or "Change this view" for the current one.
+#[derive(Default)]
+pub struct ViewForm {
+    pub open: bool,
+    pub name: String,
+    /// The role's id, or empty for "Only me".
+    pub role: String,
+    pub name_error: String,
+    pub role_error: String,
+    /// The sheet's "Save as a view" box.
+    pub save_ticked: bool,
+}
+
+/// The X04 to delete the current view.
+pub struct ViewConfirm {
+    pub title: String,
+    pub lead: String,
+    pub action: String,
+    pub back: String,
+    pub cancel: String,
+}
+
 #[derive(Template)]
 #[template(path = "admin/content/list.html")]
 struct ListPage {
@@ -265,6 +357,23 @@ struct ListPage {
     clear_href: String,
     can_edit: bool,
     can_publish: bool,
+    views: Vec<ViewChip>,
+    active: Vec<ActiveChip>,
+    view_cur: Option<CurrentView>,
+    /// The save (or change) panel: where it posts, its hidden filters and its fields.
+    form: ViewForm,
+    form_action: String,
+    form_hidden: Vec<(&'static str, String)>,
+    role_choices: Vec<Choice>,
+    /// The sheet's saved-view picker, and the view the page was drawn with.
+    view_choices: Vec<Choice>,
+    was_view: String,
+    /// Drawn open in place after a problem in the sheet (no script can reopen the popover).
+    sheet_open: bool,
+    /// "Save view", or "Change view" when the current view is the viewer's.
+    show_save: bool,
+    here_href: String,
+    view_confirm: Option<ViewConfirm>,
 }
 
 pub async fn page(
@@ -275,10 +384,17 @@ pub async fn page(
     me.need(crate::auth::permissions::CONTENT_VIEW)?;
     let p = Params::parse(q.as_deref().unwrap_or(""));
     let site = site(&s.db).await?;
-    render(&s, &site, me, &p).await
+    render(&s, &site, me, &p, ViewForm::default(), StatusCode::OK).await
 }
 
-async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResult<Response> {
+async fn render(
+    s: &AppState,
+    site: &Site,
+    me: Editor,
+    p: &Params,
+    mut form: ViewForm,
+    status: StatusCode,
+) -> AdminResult<Response> {
     let now = Utc::now();
     let query = ListQuery {
         status: (!p.status.is_empty()).then(|| p.status.clone()),
@@ -293,14 +409,25 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         before: (!p.before.is_empty()).then(|| p.before.clone()),
         limit: Some(PAGE_SIZE),
     };
-    let (list, counts, ctypes) = tokio::try_join!(
+    let (list, counts, ctypes, (saved, roles)) = tokio::try_join!(
         items::list(&s.db, &me.actor, &query),
         items::counts(&s.db, &me.actor),
         async {
             let mut c = s.db.acquire().await.map_err(Problem::from)?;
             types::content_types(&mut c).await
+        },
+        async {
+            let mut c = s.db.acquire().await.map_err(Problem::from)?;
+            let saved = views::list(&mut c, &me.actor).await?;
+            let roles = views::roles(&mut c).await?;
+            Ok::<_, Problem>((saved, roles))
         }
     )?;
+    // The current view: the one opened, while the filters are still its own.
+    let current = p
+        .view
+        .and_then(|id| saved.iter().find(|v| v.id == id))
+        .filter(|v| v.filters == p.view_filters());
     let mut ids: Vec<Uuid> = list.items.iter().map(|r| r.created_by).collect();
     ids.sort();
     ids.dedup();
@@ -349,7 +476,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         "All",
         &chip_n("all"),
         &href(&p.filters_with("status", "")),
-        p.status.is_empty(),
+        p.status.is_empty() && current.is_none(),
     )];
     for st in CHIP_STATUSES.iter().chain(
         // Published only shows as a chip while it is the filter in use.
@@ -360,7 +487,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
             label,
             &chip_n(st),
             &href(&p.filters_with("status", st)),
-            p.status == *st,
+            p.status == *st && current.is_none(),
         ));
     }
 
@@ -401,7 +528,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         href: href(&p.filters_with("updated", k)),
         current: p.updated == *k,
     }));
-    let current = |opts: &[FilterOption]| {
+    let picked = |opts: &[FilterOption]| {
         opts.iter()
             .skip(1)
             .find(|o| o.current)
@@ -410,17 +537,17 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
     let filters = vec![
         Filter {
             label: "Type",
-            current: current(&type_opts),
+            current: picked(&type_opts),
             options: type_opts,
         },
         Filter {
             label: "Author",
-            current: current(&author_opts),
+            current: picked(&author_opts),
             options: author_opts,
         },
         Filter {
             label: "Updated",
-            current: current(&updated_opts),
+            current: picked(&updated_opts),
             options: updated_opts,
         },
     ];
@@ -493,6 +620,7 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
             .find(|(k, _)| *k == p.status)
             .map_or("All content".into(), |(_, l)| (*l).to_string())
     };
+    let what = current.map_or(what, |v| v.name.clone());
     let summary_m = match total {
         Some(t) => format!("{what}, {}", fmt::count(t, "item", "items")),
         None => format!(
@@ -558,31 +686,400 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
     }
     let notice = notice(p);
 
-    render_page(&ListPage {
-        shell: shell(site, &me, Section::Content, "All content"),
-        chips,
-        imported_label,
-        imported_clear,
-        filters,
-        rows,
-        keep,
-        summary,
-        pages,
-        next_href,
-        prev_href,
-        in_use: p.in_use(),
-        summary_m,
-        status_choices,
-        type_choices,
-        author_choices,
-        updated_choices,
-        notice,
-        confirm,
-        filtered: p.in_use() > 0,
-        clear_href: "/admin/content".into(),
-        can_edit: me.can(crate::auth::permissions::CONTENT_EDIT),
-        can_publish: me.can(crate::auth::permissions::CONTENT_PUBLISH),
+    // C02: the views' chips, the filters in use, and the save or change panel.
+    let view_chips: Vec<ViewChip> = saved
+        .iter()
+        .map(|v| ViewChip {
+            label: v.name.clone(),
+            href: Params::view_href(v),
+            current: current.is_some_and(|c| c.id == v.id),
+        })
+        .collect();
+    let label_of = |opts: &[Choice], v: &str| {
+        opts.iter()
+            .find(|c| c.value == v)
+            .map_or(v.to_string(), |c| c.label.clone())
+    };
+    let mut active = Vec::new();
+    for (key, label, value, shown) in [
+        (
+            "status",
+            "Status",
+            &p.status,
+            label_of(&status_choices, &p.status),
+        ),
+        (
+            "type",
+            "Type",
+            &p.type_name,
+            label_of(&type_choices, &p.type_name),
+        ),
+        ("author", "Author", &p.author, "me".to_string()),
+        (
+            "updated",
+            "Updated",
+            &p.updated,
+            label_of(&updated_choices, &p.updated).to_lowercase(),
+        ),
+    ] {
+        if !value.is_empty() {
+            active.push(ActiveChip {
+                label,
+                value: shown,
+                href: href(&p.filters_with(key, "")),
+            });
+        }
+    }
+    let here_href = match current {
+        Some(v) => Params::view_href(v),
+        None => href(&p.filters()),
+    };
+    let view_cur = current.map(|v| CurrentView {
+        name: v.name.clone(),
+        mine: v.mine || me.can(crate::auth::permissions::PEOPLE_MANAGE),
+        shared: v.role_name.as_ref().map_or_else(
+            || "Only you see this view.".to_string(),
+            |r| format!("Everyone in {r} sees this view in their list."),
+        ),
+        delete_href: format!("{here_href}&confirm_view=delete"),
+    });
+    let (form_action, form_hidden) = match current {
+        Some(v) => (format!("/admin/content/views/{}", v.id), Vec::new()),
+        None => {
+            let mut h: Vec<(&'static str, String)> = Vec::new();
+            for (k, v) in [
+                ("status", &p.status),
+                ("type", &p.type_name),
+                ("author", &p.author),
+                ("updated", &p.updated),
+            ] {
+                if !v.is_empty() {
+                    h.push((k, v.clone()));
+                }
+            }
+            ("/admin/content/views".to_string(), h)
+        }
+    };
+    if !form.open
+        && let Some(v) = current
+    {
+        form.name = v.name.clone();
+        form.role = v.role_id.map(|r| r.to_string()).unwrap_or_default();
+    }
+    let mut role_choices = vec![Choice::new("", "Only me", "", form.role.is_empty())];
+    role_choices.extend(roles.iter().map(|(id, name)| {
+        let id = id.to_string();
+        Choice::new(&id, name, "", form.role == id)
+    }));
+    let mut view_choices = vec![Choice::new("", "None", "", current.is_none())];
+    view_choices.extend(saved.iter().map(|v| {
+        Choice::new(
+            &v.id.to_string(),
+            &v.name,
+            "",
+            current.is_some_and(|c| c.id == v.id),
+        )
+    }));
+    let view_confirm = current.filter(|_| p.confirm_view).map(|v| ViewConfirm {
+        title: format!("Delete the view \u{201c}{}\u{201d}?", v.name),
+        lead: match &v.role_name {
+            Some(r) => format!(
+                "Everyone in {r} loses it too. The content stays as it is; only the view goes."
+            ),
+            None => "The content stays as it is; only the view goes.".into(),
+        },
+        action: format!("/admin/content/views/{}/delete", v.id),
+        back: p.filters(),
+        cancel: here_href.clone(),
+    });
+    let notice = notice.or_else(|| view_notice(p));
+    // "Save view" once there is something to keep; "Change view" on the viewer's own view.
+    let show_save = match &view_cur {
+        Some(v) => v.mine,
+        None => p.in_use() > 0 || form.open,
+    };
+    if form.name.is_empty() && current.is_none() {
+        form.name = suggest_name(p, &labels);
+    }
+    let sheet_open = form.open && form.save_ticked;
+
+    page_with(
+        status,
+        &ListPage {
+            shell: shell(site, &me, Section::Content, "All content"),
+            chips,
+            imported_label,
+            imported_clear,
+            filters,
+            rows,
+            keep,
+            summary,
+            pages,
+            next_href,
+            prev_href,
+            in_use: p.in_use(),
+            summary_m,
+            status_choices,
+            type_choices,
+            author_choices,
+            updated_choices,
+            notice,
+            confirm,
+            filtered: p.in_use() > 0,
+            clear_href: "/admin/content".into(),
+            can_edit: me.can(crate::auth::permissions::CONTENT_EDIT),
+            can_publish: me.can(crate::auth::permissions::CONTENT_PUBLISH),
+            views: view_chips,
+            active,
+            view_cur,
+            form,
+            form_action,
+            form_hidden,
+            role_choices,
+            view_choices,
+            was_view: current.map(|v| v.id.to_string()).unwrap_or_default(),
+            sheet_open,
+            show_save,
+            here_href,
+            view_confirm,
+        },
+    )
+}
+
+/// A name for the filters in use, to start from: "My draft news, last 30 days".
+fn suggest_name(p: &Params, types: &HashMap<&str, &str>) -> String {
+    let plural = |l: &str| {
+        let l = l.trim();
+        if l.ends_with('s') {
+            l.to_string()
+        } else {
+            format!("{l}s")
+        }
+    };
+    let status = match p.status.as_str() {
+        "draft" => "Draft",
+        "in_review" => "In review",
+        "scheduled" => "Scheduled",
+        "published" => "Published",
+        "archived" => "Archived",
+        _ => "",
+    };
+    let kind = types.get(p.type_name.as_str()).map(|l| plural(l));
+    let mut name = match (status, kind) {
+        ("", None) if p.author.is_empty() && p.updated.is_empty() => return String::new(),
+        ("", None) => "Content".to_string(),
+        ("", Some(k)) => k,
+        (s, None) => format!("{s} content"),
+        (s, Some(k)) => format!("{s} {}", k.to_lowercase()),
+    };
+    if p.author == "me" {
+        let mut c = name.chars();
+        let first = c
+            .next()
+            .map(|f| f.to_lowercase().to_string())
+            .unwrap_or_default();
+        name = format!("My {first}{}", c.as_str());
+    }
+    if let Some((_, l, _)) = UPDATED.iter().find(|(k, _, _)| *k == p.updated) {
+        name = format!("{name}, {}", l.to_lowercase());
+    }
+    name.chars().take(views::NAME_MAX).collect()
+}
+
+fn view_notice(p: &Params) -> Option<Notice> {
+    let name = &p.vname;
+    let text = match p.vdone.as_str() {
+        "saved" => format!("Saved the view \u{201c}{name}\u{201d}."),
+        "changed" => format!("Changed the view \u{201c}{name}\u{201d}."),
+        "deleted" => format!("Deleted the view \u{201c}{name}\u{201d}."),
+        _ => return None,
+    };
+    Some(Notice {
+        kind: "saved",
+        text,
+        link: String::new(),
+        link_label: "",
     })
+}
+
+/// The view's problem, by field.
+fn view_errors(e: &Problem, form: &mut ViewForm) {
+    for fe in &e.errors {
+        if fe.path == "role_id" {
+            form.role_error = fe.message.clone();
+        } else if form.name_error.is_empty() {
+            form.name_error = fe.message.clone();
+        }
+    }
+    if e.errors.is_empty() {
+        form.name_error = e.detail.clone().unwrap_or_else(|| e.title.clone());
+    }
+}
+
+fn with_done(base: &str, done: &str, name: &str) -> String {
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!("{base}{sep}vdone={done}&vname={}", fmt::q(name))
+}
+
+/// C02 at 1440: "Save view" posts the filters in use and a name.
+pub async fn save_view(
+    State(s): State<AppState>,
+    me: Editor,
+    body: String,
+) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    let f = Posted::parse(&body);
+    let p = Params::parse(&body);
+    create_view(&s, me, &p, &f, false).await
+}
+
+async fn create_view(
+    s: &AppState,
+    me: Editor,
+    p: &Params,
+    f: &Posted,
+    from_sheet: bool,
+) -> AdminResult<Response> {
+    let mut form = ViewForm {
+        open: true,
+        name: f.str("name").trim().to_string(),
+        role: f.str("role").to_string(),
+        save_ticked: from_sheet,
+        ..Default::default()
+    };
+    let input = views::ViewInput {
+        name: form.name.clone(),
+        filters: p.view_filters(),
+        role_id: Uuid::parse_str(&form.role).ok(),
+    };
+    let mut tx = s.db.begin().await?;
+    match views::create(&mut tx, &me.actor, input).await {
+        Ok(v) => {
+            tx.commit().await?;
+            Ok(see_other(&with_done(
+                &Params::view_href(&v),
+                "saved",
+                &v.name,
+            )))
+        }
+        Err(e) if e.status == StatusCode::UNPROCESSABLE_ENTITY => {
+            drop(tx);
+            view_errors(&e, &mut form);
+            let site = site(&s.db).await?;
+            let mut p = p.clone();
+            p.view = None;
+            render(s, &site, me, &p, form, StatusCode::UNPROCESSABLE_ENTITY).await
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// C02 at 375: the sheet. Opens a view chosen in its picker, saves the filters as a view when
+/// "Save as a view" is ticked, or shows the list with the filters chosen.
+pub async fn apply_sheet(
+    State(s): State<AppState>,
+    me: Editor,
+    body: String,
+) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    let f = Posted::parse(&body);
+    let mut p = Params::parse(&body);
+    // A view picked in the sheet wins over the filter fields, which still show the old view's.
+    let picked = f.str("view");
+    if picked != f.str("was_view") {
+        match Uuid::parse_str(picked) {
+            Ok(id) => {
+                let mut c = s.db.acquire().await?;
+                let v = views::get(&mut c, &me.actor, id).await?;
+                return Ok(see_other(&Params::view_href(&v)));
+            }
+            // "None": the filters as they are, without the view.
+            Err(_) => p.view = None,
+        }
+    }
+    if f.str("save") == "on" {
+        return create_view(&s, me, &p, &f, true).await;
+    }
+    // Still the view's filters: keep it current.
+    let mut c = s.db.acquire().await?;
+    if let Ok(id) = Uuid::parse_str(picked)
+        && let Ok(v) = views::get(&mut c, &me.actor, id).await
+        && v.filters == p.view_filters()
+    {
+        return Ok(see_other(&Params::view_href(&v)));
+    }
+    Ok(see_other(&href(&p.filters())))
+}
+
+/// Renames the current view or changes who it is shared with.
+pub async fn change_view(
+    State(s): State<AppState>,
+    me: Editor,
+    Path(id): Path<Uuid>,
+    body: String,
+) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    let f = Posted::parse(&body);
+    let mut form = ViewForm {
+        open: true,
+        name: f.str("name").trim().to_string(),
+        role: f.str("role").to_string(),
+        ..Default::default()
+    };
+    let change = views::ViewChange {
+        name: Some(form.name.clone()),
+        filters: None,
+        role_id: Some(Uuid::parse_str(&form.role).ok()),
+    };
+    let mut tx = s.db.begin().await?;
+    match views::update(&mut tx, &me.actor, id, change).await {
+        Ok(v) => {
+            tx.commit().await?;
+            Ok(see_other(&with_done(
+                &Params::view_href(&v),
+                "changed",
+                &v.name,
+            )))
+        }
+        Err(e) if e.status == StatusCode::UNPROCESSABLE_ENTITY => {
+            let v = views::get(&mut tx, &me.actor, id).await?;
+            drop(tx);
+            view_errors(&e, &mut form);
+            let site = site(&s.db).await?;
+            let p = Params {
+                status: v.filters.status.clone(),
+                type_name: v.filters.type_name.clone(),
+                author: v.filters.author.clone(),
+                updated: v.filters.updated.clone(),
+                view: Some(v.id),
+                page: 1,
+                ..Default::default()
+            };
+            render(&s, &site, me, &p, form, StatusCode::UNPROCESSABLE_ENTITY).await
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Deletes the current view (after its X04) and shows the same filters without it.
+pub async fn delete_view(
+    State(s): State<AppState>,
+    me: Editor,
+    Path(id): Path<Uuid>,
+    body: String,
+) -> AdminResult<Response> {
+    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    let f = Posted::parse(&body);
+    let mut tx = s.db.begin().await?;
+    let v = views::get(&mut tx, &me.actor, id).await?;
+    views::delete(&mut tx, &me.actor, id).await?;
+    tx.commit().await?;
+    let back = Params::parse(f.str("back"));
+    Ok(see_other(&with_done(
+        &href(&back.filters()),
+        "deleted",
+        &v.name,
+    )))
 }
 
 fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {

@@ -36,6 +36,7 @@ pub mod seed;
 pub mod suggestions;
 pub mod types;
 pub mod validate;
+pub mod views;
 pub mod workflow;
 
 #[cfg(test)]

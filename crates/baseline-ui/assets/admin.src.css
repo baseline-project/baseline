@@ -2858,3 +2858,38 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .ts-row > a.btn { min-width: 0; }
 /* S13 at 320: the 8px grip gap leaves the position select 96px so Actions still fits. */
 @media (width < 48rem) { .sortable > .sb-block-row { grid-template-columns: 96px minmax(0,1fr); } }
+
+/* ---------- C02 saved views ---------- */
+.cl-chiprow { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 8px; min-width: 0; }
+.cl-views { position: relative; padding-left: 18px; margin-left: 2px; }
+.cl-views::before { content: ""; position: absolute; left: 0; top: 8px; width: 2px; height: 28px; background: var(--color-black); }
+.cl-view .icon { flex: none; }
+.cl-inuse { display: none; }
+.cl-active-d { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.cl-active-d b { font-weight: 700; }
+.cl-save { position: relative; margin-left: auto; }
+.cl-save > summary.btn-outline { background: var(--color-white); color: var(--color-black); }
+.cl-save > summary.btn-outline:hover { background: var(--color-black); color: var(--color-white); }
+.cl-inuse-end { display: flex; align-items: flex-start; gap: 16px; margin-left: auto; }
+.cl-save-box {
+  position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; width: 25rem; max-width: calc(100vw - 2 * var(--gutter));
+  display: flex; flex-direction: column; gap: 16px; padding: 20px;
+  background: var(--color-white); border: var(--border); box-shadow: var(--shadow-menu);
+}
+.cl-save-title { margin: 0; font-size: var(--text-sm); font-weight: 800; }
+.cl-save-box .help { margin: 0; }
+.cl-save-foot { display: flex; justify-content: flex-end; gap: 10px; }
+.cl-save-delete { margin-right: auto; }
+.sheet-open { display: flex; flex-direction: column; z-index: 60; }
+html:has(.sheet-open) { overflow: hidden; }
+@media (width >= 48rem) {
+  .cl-inuse { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 24px; }
+  .sheet-open { display: none; }
+  html:has(.sheet-open) { overflow: visible; }
+}
+
+/* ---------- C10 Show in menu ---------- */
+.st-menu .switch-row { border-bottom: 0; padding: 0; min-height: var(--target); }
+.st-menu-fields { display: flex; flex-direction: column; gap: 16px; }
+/* Unticked: the menu, parent and title wait (they are still posted, and ignored). */
+.st-menu:has(.switch:not(:checked)) .st-menu-fields { display: none; }

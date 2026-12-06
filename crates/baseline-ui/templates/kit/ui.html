@@ -232,10 +232,12 @@
 
 {#- Full-screen filter sheet (C02 at 375): a popover holding a GET form. Put sheet_group blocks
     between open and close. demo = true draws it in place (gallery). -#}
-{% macro filter_sheet_open(id, action, title = "Filters", demo = false) %}
-<div class="sheet{% if demo %} sheet-demo{% endif %}" id="{{ id }}"{% if !demo %} popover{% endif %} role="dialog" aria-labelledby="{{ id }}-title">
-  <form method="get" action="{{ action }}">
-    <div class="sheet-head on-black"><h2 id="{{ id }}-title">{{ title }}</h2>{% if demo %}<button class="iconbtn" type="button" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>{% else %}<button class="iconbtn" type="button" popovertarget="{{ id }}" popovertargetaction="hide" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>{% endif %}</div>
+{#- `method = "post"` for a sheet that can save as well as filter (C02). `open` draws it in
+    place on a phone (after a problem: no script reopens a popover), closed by `close_href`. -#}
+{% macro filter_sheet_open(id, action, title = "Filters", demo = false, method = "get", open = false, close_href = "") %}
+<div class="sheet{% if demo %} sheet-demo{% endif %}{% if open %} sheet-open{% endif %}" id="{{ id }}"{% if !demo && !open %} popover{% endif %} role="dialog" aria-labelledby="{{ id }}-title">
+  <form method="{{ method }}" action="{{ action }}">
+    <div class="sheet-head on-black"><h2 id="{{ id }}-title">{{ title }}</h2>{% if demo %}<button class="iconbtn" type="button" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>{% else if open %}<a class="iconbtn" href="{{ close_href }}" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</a>{% else %}<button class="iconbtn" type="button" popovertarget="{{ id }}" popovertargetaction="hide" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>{% endif %}</div>
     <div class="sheet-body">
 {% endmacro %}
 {% macro filter_sheet_close(result, clear_href) %}

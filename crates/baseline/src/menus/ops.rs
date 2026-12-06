@@ -141,4 +141,43 @@ pub const OPS: &[Op] = &[
         input: || obj(json!({"id": uuid("The link")}), &["id"]),
         ..Op::write(Effect::Delete, "delete")
     },
+    Op {
+        name: "menus.page.get",
+        title: "Where a page is in the menus",
+        description: "A page's link in the menus (C10 \"Show in menu\"): place is the one page settings manages (menu, parent, label), all every link to the page. place is null when the page is in no menu.",
+        path: "/api/v1/content/{id}/menu-link",
+        permission: Some(STRUCTURE),
+        input: || obj(json!({"id": uuid("The content item")}), &["id"]),
+        ..Op::GET
+    },
+    Op {
+        name: "menus.page.set",
+        title: "Show a page in a menu",
+        description: "Puts a page in a menu, at the top or under a top-level link (parent_id), with the words visitors read (label, the page title when empty). Moves and relabels the page's link if it has one. A draft page's link shows once the page is published.",
+        method: Method::Put,
+        path: "/api/v1/content/{id}/menu-link",
+        permission: Some(STRUCTURE),
+        input: || {
+            obj(
+                json!({
+                    "id": uuid("The content item"),
+                    "menu": string("The menu's machine name, e.g. main"),
+                    "parent_id": uuid("A top-level link in that menu to put it under; leave out for the top"),
+                    "label": string("The words visitors read; empty for the page's title"),
+                }),
+                &["id", "menu"],
+            )
+        },
+        ..Op::write(Effect::Publish, "change")
+    },
+    Op {
+        name: "menus.page.remove",
+        title: "Take a page out of its menu",
+        description: "Removes the page's menu link (the one menus.page.get calls place). Refused while other links sit under it.",
+        method: Method::Delete,
+        path: "/api/v1/content/{id}/menu-link",
+        permission: Some(STRUCTURE),
+        input: || obj(json!({"id": uuid("The content item")}), &["id"]),
+        ..Op::write(Effect::Delete, "delete")
+    },
 ];

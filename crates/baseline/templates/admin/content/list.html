@@ -1,16 +1,6 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
-{% block title %}{% if let Some(c) = confirm %}{{ c.title }}{% else %}Content{% endif %}{% endblock %}
-{% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
-{% block main %}
-{% call ui::header_open("Content", "file-text") %}
-  {%- if can_edit %}{% call ui::btn("New content", href = "/admin/content/new", extra = "cl-new") %}{% endif %}
-{% call ui::header_close() %}
-{%- if let Some(n) = notice %}
-<div class="cl-notice">{% call ui::alert(n.text, kind = n.kind, action = n.link_label, href = n.link, live = true) %}</div>
-{%- endif %}
-<div class="cl-filters">
-  {% call ui::chips(chips, label = "Filter by status", phone = false) %}
+{% macro dds(filters) %}
   <ul class="cl-dds" aria-label="More filters">
     {%- for f in filters %}
     <li><details class="dd cl-dd" data-dd>
@@ -23,7 +13,64 @@
     </details></li>
     {%- endfor %}
   </ul>
+{% endmacro %}
+{% block title %}{% if let Some(c) = confirm %}{{ c.title }}{% else if let Some(c) = view_confirm %}{{ c.title }}{% else if let Some(v) = view_cur %}{{ v.name }}: Content{% else %}Content{% endif %}{% endblock %}
+{% block inert %}{% if confirm.is_some() || view_confirm.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+{% call ui::header_open("Content", "file-text") %}
+  {%- if can_edit %}{% call ui::btn("New content", href = "/admin/content/new", extra = "cl-new") %}{% endif %}
+{% call ui::header_close() %}
+{%- if let Some(n) = notice %}
+<div class="cl-notice">{% call ui::alert(n.text, kind = n.kind, action = n.link_label, href = n.link, live = true) %}</div>
+{%- endif %}
+<div class="cl-filters">
+  <div class="cl-chiprow">
+  {% call ui::chips(chips, label = "Filter by status", phone = false) %}
+  {%- if !views.is_empty() %}
+  <ul class="chips cl-views" aria-label="Saved views">
+    {%- for v in views %}
+    <li><a class="chip cl-view" href="{{ v.href }}"{% if v.current %} aria-current="true"{% endif %}>{{ baseline_ui::icon_stroke("bookmark", 18, "2.4") }}<span class="chip-label">{{ v.label }}</span></a></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  </div>
+  {%- if views.is_empty() %}{% call dds(filters) %}{% endif %}
 </div>
+{%- if !views.is_empty() || !active.is_empty() || view_cur.is_some() || form.open %}
+<div class="cl-inuse">
+  <ul class="cl-active-d" aria-label="Filters in use">
+    {%- for a in active %}
+    <li><a class="chip chip-remove" href="{{ a.href }}"><span class="chip-label">{{ a.label }}: <b>{{ a.value }}</b></span>{{ baseline_ui::icon_stroke("x", 16, "2.6") }}<span class="sr-only">: remove this filter</span></a></li>
+    {%- endfor %}
+  </ul>
+  <div class="cl-inuse-end">
+  {%- if !views.is_empty() %}{% call dds(filters) %}{% endif %}
+  {%- if show_save %}
+  <details class="dd cl-save"{% if form.open %} open{% endif %}>
+    <summary class="btn btn-s btn-outline">{% if view_cur.is_some() %}{{ baseline_ui::icon_stroke("pencil", 18, "2.4") }}<span class="btn-label">Change view</span>{% else %}{{ baseline_ui::icon_stroke("bookmark", 18, "2.4") }}<span class="btn-label">Save view</span>{% endif %}</summary>
+    <form class="cl-save-box" method="post" action="{{ form_action }}" novalidate>
+      {%- for (k, v) in form_hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <h2 class="cl-save-title">{% if view_cur.is_some() %}Change this view{% else %}Save this view{% endif %}</h2>
+      {%- if let Some(v) = view_cur %}<p class="help">{{ v.shared }}</p>{% endif %}
+      {% call ui::fld_inp("name", "Name", value = form.name, error = form.name_error, autocomplete = "off") %}
+      <div class="fld">
+        <label class="lbl" for="role"><span class="lbl-text">Share with role</span><span class="help" id="role-help">Everyone in this role sees the view in their list.</span></label>
+        <select class="sel" id="role" name="role" aria-describedby="role-help{% if !form.role_error.is_empty() %} role-error{% endif %}"{% if !form.role_error.is_empty() %} aria-invalid="true"{% endif %}>
+          {%- for o in role_choices %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+        </select>
+        {%- if !form.role_error.is_empty() %}<p class="fld-error" id="role-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ form.role_error }}</p>{% endif %}
+      </div>
+      <div class="cl-save-foot">
+        {%- if let Some(v) = view_cur %}<a class="btn btn-outline btn-danger cl-save-delete" href="{{ v.delete_href }}"><span class="btn-label">Delete<span class="sr-only"> the view {{ v.name }}</span></span></a>{% endif %}
+        <a class="btn btn-outline" href="{{ here_href }}"><span class="btn-label">Cancel</span></a>
+        {% call ui::btn("Save") %}
+      </div>
+    </form>
+  </details>
+  {%- endif %}
+  </div>
+</div>
+{%- endif %}
 {% call ui::filters_m("c02-sheet", active = in_use, summary = summary_m) %}
 {%- if !imported_label.is_empty() %}
 <p class="cl-active"><a class="chip chip-remove" href="{{ imported_clear }}"><span class="chip-label">{{ imported_label }}</span>{{ baseline_ui::icon_stroke("x", 16, "2.6") }}<span class="sr-only">: show all content instead</span></a></p>
@@ -79,14 +126,48 @@
 </form>
 {% call ui::pager(summary, pages, next_href = next_href, label = "Content pages", prev_href = prev_href) %}
 {%- endif %}
-{% call ui::filter_sheet_open("c02-sheet", "/admin/content") %}
+{% call ui::filter_sheet_open("c02-sheet", "/admin/content/filters", method = "post", open = sheet_open, close_href = here_href) %}
+  <input type="hidden" name="was_view" value="{{ was_view }}">
+  {%- if sheet_open && !form.name_error.is_empty() %}
+  {% call ui::alert("The view was not saved. Name it under Keep these filters.", kind = "error", action = "Go to the name", href = "#c02-name", live = true) %}
+  {%- endif %}
+  {%- if view_choices.len() > 1 %}
+  {% call ui::group_open("Saved view") %}{% call ui::sel("c02-view", "view", view_choices, label = "Saved view") %}{% call ui::group_close() %}
+  {%- endif %}
   {% call ui::group_open("Status") %}{% call ui::radio_rows("status", status_choices) %}{% call ui::group_close() %}
   {% call ui::group_open("Type") %}{% call ui::sel("c02-type", "type", type_choices, label = "Type") %}{% call ui::group_close() %}
   {% call ui::group_open("Author") %}{% call ui::sel("c02-author", "author", author_choices, label = "Author") %}{% call ui::group_close() %}
   {% call ui::group_open("Updated") %}{% call ui::sel("c02-updated", "updated", updated_choices, label = "Updated") %}{% call ui::group_close() %}
+  {% call ui::group_open("Keep these filters") %}
+    {% call ui::check("c02-save", "Save as a view", "save", checked = form.save_ticked) %}
+    <div class="fld">
+      <label class="lbl" for="c02-name"><span class="lbl-text">Name</span></label>
+      <input class="inp" id="c02-name" name="name" type="text" value="{% if view_cur.is_none() || form.save_ticked %}{{ form.name }}{% endif %}" autocomplete="off"{% if form.save_ticked && !form.name_error.is_empty() %} aria-invalid="true" aria-describedby="c02-name-error"{% endif %}>
+      {%- if form.save_ticked && !form.name_error.is_empty() %}<p class="fld-error" id="c02-name-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ form.name_error }}</p>{% endif %}
+    </div>
+    <div class="fld">
+      <label class="lbl" for="c02-role"><span class="lbl-text">Share with role</span><span class="help" id="c02-role-help">Everyone in this role sees the view in their list.</span></label>
+      <select class="sel" id="c02-role" name="role" aria-describedby="c02-role-help">
+        {%- for o in role_choices %}<option value="{{ o.value }}"{% if form.save_ticked && o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+      </select>
+    </div>
+  {% call ui::group_close() %}
 {% call ui::filter_sheet_close("Show items", clear_href) %}
 {% endblock %}
 {% block after %}
+{%- if let Some(c) = view_confirm %}
+{% call ui::overlay_open() %}
+<form method="post" action="{{ c.action }}">
+  <input type="hidden" name="back" value="{{ c.back }}">
+{% call ui::dialog_open("x04", c.title) %}
+  <p class="x04-p">{{ c.lead }}</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn("Delete view", danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
 {%- if let Some(c) = confirm %}
 {% call ui::overlay_open() %}
 {%- if let Some(mv) = c.mv %}
