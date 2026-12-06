@@ -53,4 +53,5 @@ impl Section for Lab {
     }
 }
 
+baseline_ext_sdk::only_sections!(Lab);
 baseline_ext_sdk::export!(Lab);

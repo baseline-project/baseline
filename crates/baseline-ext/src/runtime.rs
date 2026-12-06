@@ -32,8 +32,8 @@ mod bindings {
     });
 }
 
-use bindings::baseline::ext::{content_read, types};
-use bindings::exports::baseline::ext::section;
+use bindings::baseline::ext::{content_read, content_write, settings, types};
+use bindings::exports::baseline::ext::{fields, hooks, section, tools};
 
 /// What one call may use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +57,30 @@ impl Limits {
         output: 256 << 10,
         host_calls: 200,
     };
+
+    /// Checking a save (hooks and field types): a few milliseconds, no I/O.
+    pub const CHECK: Limits = Limits {
+        fuel: 5_000_000,
+        memory: 16 << 20,
+        output: 64 << 10,
+        host_calls: 0,
+    };
+
+    /// A tool: up to about two seconds.
+    pub const TOOL: Limits = Limits {
+        fuel: 4_000_000_000,
+        memory: 64 << 20,
+        output: 1 << 20,
+        host_calls: 500,
+    };
+
+    /// A background job (after publish): up to about thirty seconds.
+    pub const JOB: Limits = Limits {
+        fuel: 60_000_000_000,
+        memory: 64 << 20,
+        output: 1 << 20,
+        host_calls: 2_000,
+    };
 }
 
 /// A content item as the host hands it to the guest (`baseline:ext/types.item`).
@@ -73,11 +97,24 @@ pub struct Item {
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The host's side of `content-read`: the server answers from the site's published content
-/// and records what was read.
+/// The host's side of the imports: the server answers from the site's published content,
+/// makes drafts where a call may write, and records what was read.
 pub trait ContentRead: Send {
     fn get(&mut self, id: String) -> BoxFuture<'_, Option<Item>>;
     fn list(&mut self, type_name: String, limit: u32) -> BoxFuture<'_, Vec<Item>>;
+    /// `content-write.create-draft`. Refused unless the call may write.
+    fn create_draft(
+        &mut self,
+        _type_name: String,
+        _title: String,
+        _values: String,
+    ) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async { Err("Nothing can be written here.".to_owned()) })
+    }
+    /// `settings.get`: the extension's settings on this site, a JSON object.
+    fn settings(&mut self) -> BoxFuture<'_, String> {
+        Box::pin(async { "{}".to_owned() })
+    }
 }
 
 /// Reads nothing: for calls with no content (install-time sample checks).
@@ -96,6 +133,7 @@ impl ContentRead for NoContent {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Grants {
     pub content_read: bool,
+    pub content_write: bool,
 }
 
 /// What a section asks to draw.
@@ -120,8 +158,11 @@ pub enum ExtError {
     #[error("{0}")]
     Trap(String),
     /// It returned an error of its own.
-    #[error("The extension could not draw this section: {0}")]
+    #[error("The extension refused: {0}")]
     Guest(String),
+    /// It doesn't export what was asked for (a 1.0 extension has no tools, hooks or fields).
+    #[error("This extension has no {0}.")]
+    Missing(&'static str),
     /// Its output was larger than allowed.
     #[error("The extension drew more than {0} KB.")]
     TooLarge(usize),
@@ -169,6 +210,24 @@ impl From<Item> for types::Item {
 
 impl types::Host for Ctx {}
 
+impl content_write::Host for Ctx {
+    async fn create_draft(
+        &mut self,
+        type_name: String,
+        title: String,
+        values: String,
+    ) -> wasmtime::Result<Result<String, String>> {
+        self.count()?;
+        Ok(self.reader.create_draft(type_name, title, values).await)
+    }
+}
+
+impl settings::Host for Ctx {
+    async fn get(&mut self) -> wasmtime::Result<String> {
+        Ok(self.reader.settings().await)
+    }
+}
+
 impl content_read::Host for Ctx {
     async fn get(&mut self, id: String) -> wasmtime::Result<Option<types::Item>> {
         self.count()?;
@@ -186,7 +245,31 @@ impl content_read::Host for Ctx {
 pub struct Loaded {
     pub sha256: String,
     pub grants: Grants,
-    pre: bindings::ExtensionPre<Ctx>,
+    pre: wasmtime::component::InstancePre<Ctx>,
+    section: Option<section::GuestIndices>,
+    tools: Option<tools::GuestIndices>,
+    hooks: Option<hooks::GuestIndices>,
+    fields: Option<fields::GuestIndices>,
+}
+
+impl Loaded {
+    /// What the component exports, of `section`, `tools`, `hooks` and `fields`.
+    pub fn exports(&self) -> Vec<&'static str> {
+        let mut v = Vec::new();
+        if self.section.is_some() {
+            v.push("section");
+        }
+        if self.tools.is_some() {
+            v.push("tools");
+        }
+        if self.hooks.is_some() {
+            v.push("hooks");
+        }
+        if self.fields.is_some() {
+            v.push("fields");
+        }
+        v
+    }
 }
 
 /// The engine and its caches. One per process ([`Runtime::global`]).
@@ -247,6 +330,15 @@ impl Runtime {
         }
         let component = self.compile(sha256, wasm)?;
         let mut linker: Linker<Ctx> = Linker::new(&self.engine);
+        settings::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(&mut linker, |c| c)
+            .map_err(|e| ExtError::Invalid(e.to_string()))?;
+        if grants.content_write {
+            content_write::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(
+                &mut linker,
+                |c| c,
+            )
+            .map_err(|e| ExtError::Invalid(e.to_string()))?;
+        }
         if grants.content_read {
             types::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(&mut linker, |c| c)
                 .map_err(|e| ExtError::Invalid(e.to_string()))?;
@@ -262,6 +354,10 @@ impl Runtime {
                 ExtError::Link(
                     "It reads content, but its manifest does not ask to: add read = [...] under [access].".into(),
                 )
+            } else if msg.contains("content-write") {
+                ExtError::Link(
+                    "It makes content, but its manifest does not ask to: add write = [...] under [access].".into(),
+                )
             } else {
                 ExtError::Link(format!(
                     "It asks for something this Baseline does not offer ({}).",
@@ -269,16 +365,24 @@ impl Runtime {
                 ))
             }
         })?;
-        let pre = bindings::ExtensionPre::new(pre).map_err(|e| {
-            ExtError::Invalid(format!(
-                "It is not a Baseline extension (baseline:ext@1): {}",
-                first_line(&format!("{e:#}"))
-            ))
-        })?;
+        let section = section::GuestIndices::new(&pre).ok();
+        let tools = tools::GuestIndices::new(&pre).ok();
+        let hooks = hooks::GuestIndices::new(&pre).ok();
+        let fields = fields::GuestIndices::new(&pre).ok();
+        if section.is_none() && tools.is_none() && hooks.is_none() && fields.is_none() {
+            return Err(ExtError::Invalid(
+                "It is not a Baseline extension: it exports none of baseline:ext@1's interfaces."
+                    .into(),
+            ));
+        }
         let loaded = Arc::new(Loaded {
             sha256: sha256.to_owned(),
             grants,
             pre,
+            section,
+            tools,
+            hooks,
+            fields,
         });
         if let Ok(mut m) = self.loaded.lock() {
             m.insert((sha256.to_owned(), grants), loaded.clone());
@@ -338,14 +442,13 @@ impl Runtime {
         Ok(component)
     }
 
-    /// Draws one section in a fresh sandbox.
-    pub async fn render(
+    /// A fresh sandbox with `limits`, instantiated.
+    async fn start(
         &self,
         loaded: &Loaded,
-        input: RenderInput,
         reader: Box<dyn ContentRead>,
-        limits: Limits,
-    ) -> Result<String, ExtError> {
+        limits: &Limits,
+    ) -> Result<(Store<Ctx>, wasmtime::component::Instance), ExtError> {
         let mut store = Store::new(
             &self.engine,
             Ctx {
@@ -369,23 +472,151 @@ impl Runtime {
             .pre
             .instantiate_async(&mut store)
             .await
-            .map_err(|e| trap(&e, &limits))?;
+            .map_err(|e| trap(&e, limits))?;
+        Ok((store, inst))
+    }
+
+    /// Draws one section in a fresh sandbox.
+    pub async fn render(
+        &self,
+        loaded: &Loaded,
+        input: RenderInput,
+        reader: Box<dyn ContentRead>,
+        limits: Limits,
+    ) -> Result<String, ExtError> {
+        let idx = loaded
+            .section
+            .as_ref()
+            .ok_or(ExtError::Missing("sections"))?;
+        let (mut store, inst) = self.start(loaded, reader, &limits).await?;
+        let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
         let input = section::RenderInput {
             section_type: input.section_type,
             section_id: input.section_id,
             values: input.values,
             lang: input.lang,
         };
-        let out = inst
-            .baseline_ext_section()
+        let out = g
             .call_render(&mut store, &input)
             .await
             .map_err(|e| trap(&e, &limits))?;
-        match out {
-            Ok(html) if html.len() > limits.output => Err(ExtError::TooLarge(limits.output >> 10)),
-            Ok(html) => Ok(html),
-            Err(why) => Err(ExtError::Guest(why.chars().take(300).collect())),
-        }
+        sized(out, &limits)
+    }
+
+    /// Runs a tool: `args` and the result are JSON.
+    pub async fn call_tool(
+        &self,
+        loaded: &Loaded,
+        name: &str,
+        args: String,
+        host: Box<dyn ContentRead>,
+        limits: Limits,
+    ) -> Result<String, ExtError> {
+        let idx = loaded.tools.as_ref().ok_or(ExtError::Missing("tools"))?;
+        let (mut store, inst) = self.start(loaded, host, &limits).await?;
+        let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
+        let out = g
+            .call_call(&mut store, name, &args)
+            .await
+            .map_err(|e| trap(&e, &limits))?;
+        sized(out, &limits)
+    }
+
+    /// Checks a save of one of its content types: (field, message) per problem.
+    pub async fn check(
+        &self,
+        loaded: &Loaded,
+        type_name: &str,
+        title: &str,
+        values: String,
+        limits: Limits,
+    ) -> Result<Vec<(String, String)>, ExtError> {
+        let idx = loaded.hooks.as_ref().ok_or(ExtError::Missing("hooks"))?;
+        let (mut store, inst) = self.start(loaded, Box::new(NoContent), &limits).await?;
+        let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
+        let input = hooks::SaveInput {
+            type_name: type_name.to_owned(),
+            title: title.to_owned(),
+            values,
+        };
+        let out = g
+            .call_check(&mut store, &input)
+            .await
+            .map_err(|e| trap(&e, &limits))?;
+        Ok(out
+            .into_iter()
+            .take(20)
+            .map(|p| (p.field, p.message.chars().take(300).collect()))
+            .collect())
+    }
+
+    /// The after-publish hook for a published item.
+    pub async fn after_publish(
+        &self,
+        loaded: &Loaded,
+        item: Item,
+        host: Box<dyn ContentRead>,
+        limits: Limits,
+    ) -> Result<(), ExtError> {
+        let idx = loaded.hooks.as_ref().ok_or(ExtError::Missing("hooks"))?;
+        let (mut store, inst) = self.start(loaded, host, &limits).await?;
+        let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
+        g.call_after_publish(&mut store, &item.into())
+            .await
+            .map_err(|e| trap(&e, &limits))?
+            .map_err(|why| ExtError::Guest(why.chars().take(300).collect()))
+    }
+
+    /// A field type's own checks on a value (a JSON object of its parts).
+    pub async fn validate_field(
+        &self,
+        loaded: &Loaded,
+        field_type: &str,
+        value: String,
+        limits: Limits,
+    ) -> Result<Vec<String>, ExtError> {
+        let idx = loaded
+            .fields
+            .as_ref()
+            .ok_or(ExtError::Missing("field types"))?;
+        let (mut store, inst) = self.start(loaded, Box::new(NoContent), &limits).await?;
+        let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
+        let out = g
+            .call_validate(&mut store, field_type, &value)
+            .await
+            .map_err(|e| trap(&e, &limits))?;
+        Ok(out.into_iter().take(10).collect())
+    }
+
+    /// A field type's value as visitors see it (HTML, to be sanitised).
+    pub async fn display_field(
+        &self,
+        loaded: &Loaded,
+        field_type: &str,
+        value: String,
+        lang: String,
+        host: Box<dyn ContentRead>,
+        limits: Limits,
+    ) -> Result<String, ExtError> {
+        let idx = loaded
+            .fields
+            .as_ref()
+            .ok_or(ExtError::Missing("field types"))?;
+        let (mut store, inst) = self.start(loaded, host, &limits).await?;
+        let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
+        let out = g
+            .call_display(&mut store, field_type, &value, &lang)
+            .await
+            .map_err(|e| trap(&e, &limits))?;
+        sized(out, &limits)
+    }
+}
+
+fn sized(out: Result<String, String>, limits: &Limits) -> Result<String, ExtError> {
+    match out {
+        Ok(s) if s.len() > limits.output => Err(ExtError::TooLarge(limits.output >> 10)),
+        Ok(s) => Ok(s),
+        Err(why) => Err(ExtError::Guest(why.chars().take(300).collect())),
     }
 }
 
@@ -396,13 +627,13 @@ fn first_line(s: &str) -> &str {
 fn trap(e: &wasmtime::Error, limits: &Limits) -> ExtError {
     let all = format!("{e:#}");
     let words = match e.downcast_ref::<Trap>() {
-        Some(Trap::OutOfFuel) => "It took too long to draw the section and was stopped.".to_owned(),
+        Some(Trap::OutOfFuel) => "It took too long and was stopped.".to_owned(),
         _ if all.contains("growing memory") || all.contains("memory minimum size") => format!(
             "It used more than {} MB of memory and was stopped.",
             limits.memory >> 20
         ),
         _ if all.contains("content reads") => format!(
-            "It made more than {} content reads and was stopped.",
+            "It made more than {} content reads or writes and was stopped.",
             limits.host_calls
         ),
         Some(t) => format!("It stopped with an error ({t})."),

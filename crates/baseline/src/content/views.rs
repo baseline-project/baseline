@@ -68,7 +68,7 @@ impl Filters {
         if !self.status.is_empty() && !STATUSES.contains(&self.status.as_str()) {
             errors.push(bad("status", &STATUSES.join(", ")));
         }
-        if !self.type_name.is_empty() && !super::schema::valid_machine_name(&self.type_name) {
+        if !self.type_name.is_empty() && !super::schema::valid_type_name(&self.type_name) {
             errors.push(bad("type", "a content type's machine name"));
         }
         if !self.author.is_empty() && self.author != "me" {

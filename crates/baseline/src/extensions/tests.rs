@@ -98,8 +98,8 @@ async fn an_installed_section_is_drawn_at_publish_and_served_from_the_store() {
     assert_eq!(ext["name"], "hello");
     assert_eq!(ext["unsigned"], true);
     assert_eq!(ext["enabled"], true);
-    assert_eq!(ext["adds"][0]["name"], "hello.greeting");
-    assert_eq!(ext["access"][0]["words"], "Reads Pages");
+    assert_eq!(ext["adds"][1]["name"], "hello.greeting");
+    assert_eq!(ext["access"][0]["words"], "Reads Pages and Events");
 
     // Its section types are on the site, with their fields.
     let (_, types) = t.get(A, "/api/v1/section-types").await;
@@ -689,4 +689,63 @@ async fn the_screens_work_without_javascript() {
     // A built-in one has no Remove.
     let (_, forms) = t.get(A, "/admin/extend/forms").await;
     assert!(forms.contains("With Baseline") && !forms.contains("/admin/extend/forms/remove"));
+}
+
+#[tokio::test]
+async fn turning_off_what_is_in_use_asks_first() {
+    let t = two().await;
+    install(&t, A, &fixture("hello.bext")).await;
+    page(
+        &t,
+        A,
+        "/welcome",
+        json!([{"type": "hello.greeting", "values": {"heading": "Hi"}}]),
+    )
+    .await;
+    // From E01: the switch asks first, because a page uses its section.
+    let res = t
+        .send_form(A, "/admin/extend/hello/toggle", "on=0&back=list")
+        .await;
+    assert_eq!(res.0, StatusCode::SEE_OTHER);
+    let (_, ext) = t.get(A, "/api/v1/extensions/hello").await;
+    assert_eq!(v(&ext)["enabled"], true, "nothing changed yet");
+    let (s, dlg) = t.get(A, "/admin/extend/hello/off?back=list").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(dlg.contains("Turn Hello off?"), "{dlg}");
+    assert!(
+        dlg.contains("Hello: the Greeting section stops showing on 1 page."),
+        "{dlg}"
+    );
+    assert!(dlg.contains("name=\"confirm\" value=\"1\""));
+    let (s, _) = t
+        .send_form(A, "/admin/extend/hello/toggle", "on=0&back=list&confirm=1")
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let (_, ext) = t.get(A, "/api/v1/extensions/hello").await;
+    assert_eq!(v(&ext)["enabled"], false);
+    // Turning on never asks.
+    let (s, _) = t
+        .send_form(A, "/admin/extend/hello/toggle", "on=1&back=list")
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let (_, ext) = t.get(A, "/api/v1/extensions/hello").await;
+    assert_eq!(v(&ext)["enabled"], true);
+    // A built-in page says why it has no Remove, and links what it adds while on.
+    let (_, forms) = t.get(A, "/admin/extend/forms").await;
+    assert!(forms.contains("Comes with Baseline. It can be turned off, not removed."));
+    assert!(forms.contains("ex-add-link\" href=\"/admin/structure/forms\""));
+    t.send(
+        "POST",
+        A,
+        "/api/v1/extensions/import/disable",
+        Some(json!({})),
+    )
+    .await;
+    let (_, import) = t.get(A, "/admin/extend/import").await;
+    assert!(!import.contains("ex-add-link\" href=\"/admin/content/import\""));
+    // E01: the count beside the heading, the names link to E02, no lone tab.
+    let (_, e01) = t.get(A, "/admin/extend").await;
+    assert!(e01.contains("6 installed"), "{e01}");
+    assert!(e01.contains("href=\"/admin/extend/hello\""));
+    assert!(!e01.contains("class=\"chips\""));
 }

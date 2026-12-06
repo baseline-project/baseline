@@ -323,6 +323,8 @@ pub const SOURCES: &[&[Op]] = &[
     crate::import::api::OPS,
     crate::scim::admin::OPS,
     crate::extensions::api::OPS,
+    crate::extensions::tools::OPS,
+    crate::extensions::settings::OPS,
 ];
 
 /// Protocol endpoints: other software's protocols with their own credentials, not the API, so

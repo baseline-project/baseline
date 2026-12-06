@@ -487,6 +487,7 @@ pub fn from_form(form: &Form, code: &str, name: &str) -> Result<FieldDef, Vec<Fi
         help: form.get("help").trim().to_owned(),
         default,
         cardinality,
+        group: None,
     };
     if errors.is_empty() {
         Ok(field)

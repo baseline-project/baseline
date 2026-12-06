@@ -31,6 +31,8 @@ pub fn register(r: Routes) -> Routes {
     let r = crate::scim::routes(r);
     let r = crate::scim::admin::routes(r);
     let r = crate::extensions::api::routes(r);
+    let r = crate::extensions::tools::routes(r);
+    let r = crate::extensions::settings::routes(r);
     let r = crate::extensions::admin::routes(r);
     crate::mcp::routes(r)
 }

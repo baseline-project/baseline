@@ -352,6 +352,8 @@ pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<It
             .collect()
     });
     let checked = validate::check_revision(&ct, &sts, values, sections, validate::Mode::Draft)?;
+    // An extension's content type: its save check (`crate::extensions::hooks`).
+    crate::extensions::hooks::check_save(&mut tx, site_id, &ct, &checked).await?;
     let id = Uuid::now_v7();
     let item_path = match input.path {
         Some(p) => {
@@ -452,6 +454,7 @@ async fn save_revision(
         &base.sections,
     );
     let checked = validate::check_revision(&ct, &sts, values, sections, validate::Mode::Draft)?;
+    crate::extensions::hooks::check_save(conn, item.site_id, &ct, &checked).await?;
     let number = item.revision_count + 1;
     let rev_id = Uuid::now_v7();
     crate::timing::db(sqlx::query("INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id,
@@ -782,6 +785,9 @@ async fn apply_transition(
     .await?;
     if action == Action::Publish {
         crate::timing::db(sqlx::query("INSERT INTO content_publication (revision_id, item_id, published_by) VALUES ($1, $2, $3)").bind(item.latest_revision_id).bind(item.id).bind(actor).execute(&mut *conn)).await?;
+        // An extension's after-publish hook, queued (`crate::extensions::hooks`).
+        crate::extensions::hooks::published(conn, item.site_id, item.id, &item.type_name, actor)
+            .await?;
     }
     let mut after = json!({"status": to.as_str(), "published_revision_id": published});
     if let Some(state) = m.to {

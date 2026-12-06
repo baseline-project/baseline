@@ -873,6 +873,7 @@ fn map_fields(
                     n if n > 1 => n as u32,
                     _ => 0,
                 },
+                group: None,
             });
         }
         tm.fields.push(FieldMap {
@@ -1058,6 +1059,7 @@ pub fn content_type(tm: &TypeMap, existing: Option<&ContentType>) -> ContentType
             help: String::new(),
             default: None,
             cardinality: 1,
+            group: None,
         }],
         default_sections: Vec::new(),
         allowed_section_types: Vec::new(),
@@ -1202,6 +1204,7 @@ mod tests {
             help: String::new(),
             default: None,
             cardinality: 1,
+            group: None,
         }];
         let text = FieldKind::Text {
             min_length: None,

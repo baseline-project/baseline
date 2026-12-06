@@ -29,8 +29,13 @@
 pub mod admin;
 pub mod api;
 pub mod builtin;
+pub mod hooks;
 #[cfg(test)]
-mod tests;
+mod phase2_tests;
+pub mod settings;
+#[cfg(test)]
+pub(crate) mod tests;
+pub mod tools;
 
 use crate::auth::ApiError;
 use crate::content::error::Result as CResult;
@@ -89,6 +94,8 @@ pub struct Adds {
     pub label: String,
     /// For a feature, the words before it ("A page: ").
     pub lead: String,
+    /// Where it is, while the extension is on (E02 links it); empty otherwise.
+    pub href: String,
 }
 
 /// One line of "What it can access".
@@ -210,20 +217,54 @@ pub fn and_list(items: &[String]) -> String {
 
 async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
     let m: Option<Manifest> = serde_json::from_value(r.manifest).ok();
-    let (adds, reads) = match &m {
-        Some(m) => (
-            m.sections
+    let (adds, reads, writes) = match &m {
+        Some(m) => {
+            let mut adds: Vec<Adds> = m
+                .content_types
                 .iter()
-                .map(|s| Adds {
-                    kind: "section",
-                    name: m.section_type(&s.name),
-                    label: s.label.clone(),
+                .map(|t| Adds {
+                    kind: "content_type",
+                    name: m.content_type(&t.name),
+                    label: t.label.clone(),
                     lead: String::new(),
+                    href: String::new(),
                 })
-                .collect(),
-            m.access.read.clone(),
-        ),
-        None => (Vec::new(), Vec::new()),
+                .collect();
+            adds.extend(m.sections.iter().map(|s| Adds {
+                kind: "section",
+                name: m.section_type(&s.name),
+                label: s.label.clone(),
+                lead: String::new(),
+                href: String::new(),
+            }));
+            adds.extend(m.listings.iter().map(|l| Adds {
+                kind: "listing",
+                name: format!("{}.{}", m.extension.name, l.name),
+                label: l.label.clone(),
+                lead: String::new(),
+                href: String::new(),
+            }));
+            adds.extend(m.tools.iter().map(|t| Adds {
+                kind: "tool",
+                name: format!("{}.{}", m.extension.name, t.name),
+                label: t.title.clone(),
+                lead: String::new(),
+                href: String::new(),
+            }));
+            let full = |list: &[String]| -> Vec<String> {
+                list.iter()
+                    .map(|t| {
+                        if t != "*" && m.content_types.iter().any(|c| &c.name == t) {
+                            m.content_type(t)
+                        } else {
+                            t.clone()
+                        }
+                    })
+                    .collect()
+            };
+            (adds, full(&m.access.read), full(&m.access.write))
+        }
+        None => (Vec::new(), Vec::new(), Vec::new()),
     };
     let mut access = Vec::new();
     if reads.iter().any(|r| r == "*") {
@@ -243,10 +284,18 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
             words: "Reads no content".into(),
         });
     }
-    access.push(AccessLine {
-        icon: "pencil",
-        words: "Changes no content".into(),
-    });
+    if writes.is_empty() {
+        access.push(AccessLine {
+            icon: "pencil",
+            words: "Changes no content".into(),
+        });
+    } else {
+        let labels = type_labels(db, site, &writes).await?;
+        access.push(AccessLine {
+            icon: "pencil",
+            words: format!("Makes drafts of {}", and_list(&labels)),
+        });
+    }
     access.push(AccessLine {
         icon: "shield-check",
         words: "Sends no data off the site".into(),
@@ -273,13 +322,14 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
 }
 
 fn builtin_view(b: &builtin::Builtin, off: &builtin::Off) -> View {
+    let enabled = !off.off.iter().any(|n| n == b.name);
     View {
         name: b.name.into(),
         title: b.title.into(),
         description: b.description.into(),
         version: env!("CARGO_PKG_VERSION").into(),
         icon: b.icon.into(),
-        enabled: !off.off.iter().any(|n| n == b.name),
+        enabled,
         off_reason: String::new(),
         built_in: true,
         unsigned: false,
@@ -291,11 +341,16 @@ fn builtin_view(b: &builtin::Builtin, off: &builtin::Off) -> View {
         adds: b
             .adds
             .iter()
-            .map(|(lead, label)| Adds {
+            .map(|(lead, label, href)| Adds {
                 kind: "feature",
                 name: String::new(),
                 label: (*label).into(),
                 lead: (*lead).into(),
+                href: if enabled {
+                    (*href).into()
+                } else {
+                    String::new()
+                },
             })
             .collect(),
         access: b
@@ -364,6 +419,86 @@ pub async fn usage(db: &PgPool, site: Uuid, name: &str) -> sqlx::Result<i64> {
     .await
 }
 
+/// Pages on `site` whose current revision has a section of one of `types`.
+async fn pages_using(db: &PgPool, site: Uuid, types: &[String]) -> sqlx::Result<i64> {
+    timing::db(
+        sqlx::query_scalar(
+            "SELECT count(DISTINCT i.id) FROM content_item i
+               JOIN content_revision r ON r.id = COALESCE(i.published_revision_id, i.latest_revision_id)
+              WHERE i.site_id = $1 AND i.trashed_at IS NULL
+                AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.sections) s
+                             WHERE s ->> 'type' = ANY ($2))",
+        )
+        .bind(site)
+        .bind(types)
+        .fetch_one(db),
+    )
+    .await
+}
+
+/// What stops when `v` is turned off, in words for the confirm dialog (E01): empty when
+/// nothing in use stops, so the switch acts at once.
+pub async fn stops(db: &PgPool, site: Uuid, v: &View) -> sqlx::Result<Vec<String>> {
+    let pages = |n: i64| crate::admin::content::fmt::count(n, "page", "pages");
+    let mut out = Vec::new();
+    let sections: Vec<&Adds> = v.adds.iter().filter(|a| a.kind == "section").collect();
+    let mut used = Vec::new();
+    for a in &sections {
+        if pages_using(db, site, std::slice::from_ref(&a.name)).await? > 0 {
+            used.push(*a);
+        }
+    }
+    if !used.is_empty() {
+        let types: Vec<String> = used.iter().map(|a| a.name.clone()).collect();
+        let n = pages_using(db, site, &types).await?;
+        if n > 0 {
+            let labels: Vec<String> = used.iter().map(|a| a.label.clone()).collect();
+            let (what, verb) = if labels.len() == 1 {
+                (format!("the {} section", labels[0]), "stops")
+            } else {
+                (format!("the {} sections", and_list(&labels)), "stop")
+            };
+            out.push(format!(
+                "{}: {what} {verb} showing on {}.",
+                v.title,
+                pages(n)
+            ));
+        }
+    }
+    match v.name.as_str() {
+        builtin::FORMS => {
+            let n = pages_using(db, site, &["form".to_owned()]).await?;
+            if n > 0 {
+                out.push(format!(
+                    "Forms: the Form section stops showing on {}, and visitors can't send forms.",
+                    pages(n)
+                ));
+            }
+        }
+        builtin::SEARCH => {
+            out.push("Search: the search page for visitors (/search) stops answering.".into())
+        }
+        builtin::REDIRECTS => {
+            let n: i64 = timing::db(
+                sqlx::query_scalar("SELECT count(*) FROM redirect WHERE site_id = $1")
+                    .bind(site)
+                    .fetch_one(db),
+            )
+            .await?;
+            if n > 0 {
+                out.push(format!(
+                    "Redirects: {} {} sending visitors on to the new page.",
+                    crate::admin::content::fmt::count(n, "old address", "old addresses"),
+                    if n == 1 { "stops" } else { "stop" }
+                ));
+            }
+        }
+        builtin::IMPORT => out.push("Drupal importer: Content › Import stops answering.".into()),
+        _ => {}
+    }
+    Ok(out)
+}
+
 // ---- Install, turn on or off, remove --------------------------------------------------------
 
 fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
@@ -373,20 +508,68 @@ fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
 /// A section type to install: its machine name (`hello.greeting`), definition and fields.
 type SectionToAdd<'a> = (String, &'a baseline_ext::SectionDef, Vec<FieldDef>);
 
+/// A content error as an API error.
+pub(crate) fn api(p: crate::content::error::Problem) -> ApiError {
+    ApiError::new(p.status, p.kind, p.detail.unwrap_or(p.title))
+}
+
+/// Fields from the manifest, with each of its own field types (`kind = "location"`) spread into
+/// its parts (`place__address`, …), marked with their group.
+pub(crate) fn expand_fields(
+    m: &Manifest,
+    raw: &[Value],
+    whose: &str,
+) -> Result<Vec<FieldDef>, ApiError> {
+    let mut out = Vec::new();
+    for f in raw {
+        let kind = f.get("kind").and_then(Value::as_str).unwrap_or("");
+        if let Some(ft) = m.field_types.iter().find(|t| t.name == kind) {
+            let name = f.get("name").and_then(Value::as_str).unwrap_or("");
+            let label = f.get("label").and_then(Value::as_str).unwrap_or(name);
+            let required = f.get("required").and_then(Value::as_bool).unwrap_or(false);
+            for part in &ft.parts {
+                let mut p = part.clone();
+                let pname = part.get("name").and_then(Value::as_str).unwrap_or("");
+                let plabel = part.get("label").and_then(Value::as_str).unwrap_or(pname);
+                p["name"] = json!(format!("{name}__{pname}"));
+                p["label"] = json!(format!("{label}: {plabel}"));
+                p["required"] = json!(
+                    required
+                        && part
+                            .get("required")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                );
+                p["group"] = json!({"field": name, "label": label,
+                                    "field_type": format!("{}.{}", m.extension.name, ft.name)});
+                out.push(p);
+            }
+        } else {
+            out.push(f.clone());
+        }
+    }
+    let fields: Vec<FieldDef> = serde_json::from_value(Value::Array(out)).map_err(|e| {
+        bad(
+            "invalid_manifest",
+            format!("The fields of {whose} are not Baseline fields: {e}."),
+        )
+    })?;
+    let mut errors = Vec::new();
+    crate::content::schema::check_fields("fields", &fields, &mut errors);
+    if let Some(e) = errors.first() {
+        return Err(bad(
+            "invalid_manifest",
+            format!("{whose} has a field problem: {}", e.message),
+        ));
+    }
+    Ok(fields)
+}
+
 /// Section types checked against the content schema, with the extension's prefix.
 fn section_defs(m: &Manifest) -> Result<Vec<SectionToAdd<'_>>, ApiError> {
     let mut out = Vec::new();
     for s in &m.sections {
-        let fields: Vec<FieldDef> = serde_json::from_value(Value::Array(s.fields.clone()))
-            .map_err(|e| {
-                bad(
-                    "invalid_manifest",
-                    format!(
-                        "The fields of the section {} are not Baseline fields: {e}.",
-                        s.name
-                    ),
-                )
-            })?;
+        let fields = expand_fields(m, &s.fields, &format!("the section {}", s.name))?;
         let mut errors = Vec::new();
         crate::content::schema::check_fields("fields", &fields, &mut errors);
         if let Some(e) = errors.first() {
@@ -472,8 +655,39 @@ pub async fn install(
         ));
     }
     let sections = section_defs(m)?;
+    let mut types = Vec::new();
+    for t in &m.content_types {
+        // Every content type has a title, first; the manifest lists the rest.
+        let mut raw = vec![json!({"name": "title", "label": "Title", "kind": "text",
+                                  "required": true, "max_length": 80})];
+        raw.extend(
+            t.fields
+                .iter()
+                .filter(|f| f.get("name").and_then(Value::as_str) != Some("title"))
+                .cloned(),
+        );
+        types.push((
+            t,
+            expand_fields(m, &raw, &format!("the content type {}", t.name))?,
+        ));
+    }
+    settings::fields_of(m)?;
+    for t in &m.tools {
+        if let Some(p) = &t.permission
+            && tools::permission(p).is_none()
+        {
+            return Err(bad(
+                "invalid_manifest",
+                format!(
+                    "The tool {} needs the permission {p:?}, which Baseline doesn't have.",
+                    t.name
+                ),
+            ));
+        }
+    }
     let grants = Grants {
         content_read: !m.access.read.is_empty(),
+        content_write: !m.access.write.is_empty(),
     };
     let loaded = Runtime::global()
         .load(&pkg.sha256, &pkg.wasm, grants)
@@ -522,6 +736,87 @@ pub async fn install(
         .execute(&mut *tx),
     )
     .await?;
+    for (t, fields) in &types {
+        let machine = m.content_type(&t.name);
+        let taken: bool = timing::db(
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM content_type WHERE site_id = $1 AND machine_name = $2)",
+            )
+            .bind(site)
+            .bind(&machine)
+            .fetch_one(&mut *tx),
+        )
+        .await?;
+        if taken {
+            return Err(ApiError::conflict(
+                "type_taken",
+                format!("This site already has a content type called {machine}."),
+            ));
+        }
+        timing::db(
+            sqlx::query(
+                "INSERT INTO content_type (site_id, machine_name, label, description, icon, fields,
+                                           url_pattern, extension)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(site)
+            .bind(&machine)
+            .bind(t.label.trim())
+            .bind(t.description.trim())
+            .bind(icon_or_puzzle(&t.icon))
+            .bind(serde_json::to_value(fields).map_err(|e| ApiError::internal(e.to_string()))?)
+            .bind(t.url_pattern.as_deref())
+            .bind(&name)
+            .execute(&mut *tx),
+        )
+        .await?;
+    }
+    for l in &m.listings {
+        timing::db(
+            sqlx::query(
+                "INSERT INTO listing (id, site_id, machine_name, label, content_type, sort, per_page,
+                                      extension)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(site)
+            .bind(format!("{name}.{}", l.name))
+            .bind(l.label.trim())
+            .bind(m.content_type(&l.content_type))
+            .bind(&l.sort)
+            .bind(l.per_page)
+            .bind(&name)
+            .execute(&mut *tx),
+        )
+        .await?;
+    }
+    for t in &m.tools {
+        let props: serde_json::Map<String, Value> = t
+            .input
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        timing::db(
+            sqlx::query(
+                "INSERT INTO extension_tool (site_id, extension, name, title, description, effect,
+                                             permission, input)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(site)
+            .bind(&name)
+            .bind(&t.name)
+            .bind(t.title.trim())
+            .bind(t.description.trim())
+            .bind(&t.effect)
+            .bind(t.permission.as_deref())
+            .bind(
+                json!({"type": "object", "properties": props, "required": t.required,
+                         "additionalProperties": false}),
+            )
+            .execute(&mut *tx),
+        )
+        .await?;
+    }
     for (i, (machine, s, fields)) in sections.iter().enumerate() {
         timing::db(
             sqlx::query(
@@ -553,6 +848,7 @@ pub async fn install(
     let purge = changed(&mut tx, site, &name, &section_names(m)).await?;
     tx.commit().await?;
     purge.send();
+    tools::refresh_site(db).await;
     get(db, site, &name)
         .await?
         .ok_or_else(|| ApiError::internal("installed extension vanished"))
@@ -653,6 +949,7 @@ pub async fn set_enabled(db: &PgPool, actor: Uuid, name: &str, on: bool) -> Resu
     let purge = changed(&mut tx, site, name, &section_names(&m)).await?;
     tx.commit().await?;
     purge.send();
+    tools::refresh_site(db).await;
     get(db, site, name)
         .await?
         .ok_or_else(|| ApiError::not_found("Extension"))
@@ -672,6 +969,45 @@ pub async fn remove(db: &PgPool, actor: Uuid, name: &str) -> Result<(), ApiError
     let Some(m) = manifest_of(&mut tx, site, name).await? else {
         return Err(ApiError::not_found("Extension"));
     };
+    let types: Vec<String> = m
+        .content_types
+        .iter()
+        .map(|t| m.content_type(&t.name))
+        .collect();
+    if !types.is_empty() {
+        let items: i64 = timing::db(
+            sqlx::query_scalar(
+                "SELECT count(*) FROM content_item WHERE site_id = $1 AND type = ANY ($2)",
+            )
+            .bind(site)
+            .bind(&types)
+            .fetch_one(&mut *tx),
+        )
+        .await?;
+        if items > 0 {
+            return Err(ApiError::conflict(
+                "in_use",
+                format!(
+                    "{} of its content types are still on the site (the trash counts). Delete them for good first, or turn it off instead.",
+                    crate::admin::content::fmt::count(items, "item", "items")
+                ),
+            ));
+        }
+        timing::db(
+            sqlx::query("DELETE FROM listing WHERE site_id = $1 AND extension = $2")
+                .bind(site)
+                .bind(name)
+                .execute(&mut *tx),
+        )
+        .await?;
+        timing::db(
+            sqlx::query("DELETE FROM content_type WHERE site_id = $1 AND extension = $2")
+                .bind(site)
+                .bind(name)
+                .execute(&mut *tx),
+        )
+        .await?;
+    }
     let sha: Option<String> = timing::db(
         sqlx::query_scalar(
             "DELETE FROM extension WHERE site_id = $1 AND name = $2 RETURNING package_sha256",
@@ -700,6 +1036,7 @@ pub async fn remove(db: &PgPool, actor: Uuid, name: &str) -> Result<(), ApiError
     let purge = changed(&mut tx, site, name, &section_names(&m)).await?;
     tx.commit().await?;
     purge.send();
+    tools::refresh_site(db).await;
     if let Some(sha) = sha {
         let still: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM extension WHERE package_sha256 = $1)")
@@ -757,7 +1094,7 @@ async fn rerender(conn: &mut PgConnection, site: Uuid, keys: &[String]) -> sqlx:
 // ---- The re-render job --------------------------------------------------------------------
 
 pub fn handlers(h: Handlers) -> Handlers {
-    h.on(RENDER_JOB, |db, payload| {
+    hooks::handlers(h).on(RENDER_JOB, |db, payload| {
         Box::pin(async move {
             let pages: Vec<(Uuid, String)> =
                 serde_json::from_value(payload["pages"].clone()).unwrap_or_default();
@@ -836,11 +1173,122 @@ pub fn id_prefix(id: Uuid) -> String {
 }
 
 #[derive(sqlx::FromRow)]
-struct LiveExt {
+struct LiveRow {
     version: String,
     manifest: Value,
     package_sha256: String,
     traps: i32,
+    settings: Value,
+}
+
+/// An extension that is on, ready to run.
+pub(crate) struct Live {
+    pub name: String,
+    pub version: String,
+    pub manifest: Manifest,
+    pub sha256: String,
+    pub traps: i32,
+    pub settings: Value,
+}
+
+impl Live {
+    pub fn grants(&self) -> Grants {
+        Grants {
+            content_read: !self.manifest.access.read.is_empty(),
+            content_write: !self.manifest.access.write.is_empty(),
+        }
+    }
+
+    /// What it may read and write, with its own content types' full names.
+    pub fn scope(&self) -> Scope {
+        Scope {
+            ext: self.name.clone(),
+            read: self.manifest.access.read.clone(),
+            write: self.manifest.access.write.clone(),
+            own: self
+                .manifest
+                .content_types
+                .iter()
+                .map(|t| t.name.clone())
+                .collect(),
+        }
+    }
+
+    /// The compiled component: from memory, else from its package.
+    pub async fn loaded(
+        &self,
+        conn: &mut PgConnection,
+        site: Uuid,
+    ) -> CResult<Result<Arc<baseline_ext::Loaded>, ExtError>> {
+        if let Some(l) = Runtime::global().cached(&self.sha256, self.grants()) {
+            return Ok(Ok(l));
+        }
+        let bytes: Vec<u8> = timing::db(
+            sqlx::query_scalar("SELECT package FROM extension WHERE site_id = $1 AND name = $2")
+                .bind(site)
+                .bind(&self.name)
+                .fetch_one(&mut *conn),
+        )
+        .await?;
+        Ok(Package::read(&bytes)
+            .map_err(|e| ExtError::Invalid(e.to_string()))
+            .and_then(|p| Runtime::global().load(&self.sha256, &p.wasm, self.grants())))
+    }
+}
+
+/// The extension `name` on `site`, when it is on.
+pub(crate) async fn live(conn: &mut PgConnection, site: Uuid, name: &str) -> CResult<Option<Live>> {
+    let row: Option<LiveRow> = timing::db(
+        sqlx::query_as(
+            "SELECT version, manifest, package_sha256, traps, settings FROM extension
+              WHERE site_id = $1 AND name = $2 AND enabled",
+        )
+        .bind(site)
+        .bind(name)
+        .fetch_optional(&mut *conn),
+    )
+    .await?;
+    Ok(row.and_then(|r| {
+        Some(Live {
+            name: name.to_owned(),
+            version: r.version,
+            manifest: serde_json::from_value(r.manifest).ok()?,
+            sha256: r.package_sha256,
+            traps: r.traps,
+            settings: r.settings,
+        })
+    }))
+}
+
+/// What an extension's code may read and write (`[access]`), its own types by full name too.
+#[derive(Clone, Debug)]
+pub struct Scope {
+    pub ext: String,
+    pub read: Vec<String>,
+    pub write: Vec<String>,
+    /// Its own content types' short names (`event`).
+    pub own: Vec<String>,
+}
+
+impl Scope {
+    /// `event` (one of its own) → `hello.event`; anything else as it is.
+    pub fn full(&self, t: &str) -> String {
+        if !t.contains('.') && self.own.iter().any(|o| o == t) {
+            format!("{}.{t}", self.ext)
+        } else {
+            t.to_owned()
+        }
+    }
+    fn allows(&self, list: &[String], type_name: &str) -> bool {
+        list.iter()
+            .any(|t| t == "*" || t == type_name || self.full(t) == type_name)
+    }
+    pub fn may_read(&self, type_name: &str) -> bool {
+        self.allows(&self.read, type_name)
+    }
+    pub fn may_write(&self, type_name: &str) -> bool {
+        self.allows(&self.write, type_name)
+    }
 }
 
 /// Draws an extension's section (`<ext>.<section>`): from its stored fragment, or (not on a
@@ -855,17 +1303,7 @@ pub async fn render_section(
         return Ok(String::new());
     };
     deps.insert(format!("ext:{ext}"));
-    let live: Option<LiveExt> = timing::db(
-        sqlx::query_as(
-            "SELECT version, manifest, package_sha256, traps FROM extension
-              WHERE site_id = $1 AND name = $2 AND enabled",
-        )
-        .bind(site_id)
-        .bind(ext)
-        .fetch_optional(&mut *conn),
-    )
-    .await?;
-    let Some(live) = live else {
+    let Some(live) = live(conn, site_id, ext).await? else {
         return Ok(String::new());
     };
     let lang = crate::theme::page_lang()
@@ -873,22 +1311,7 @@ pub async fn render_section(
         .unwrap_or_else(crate::content::languages::default_cached);
     let values = serde_json::to_string(&s.values)?;
     let hash = baseline_ext::sha256_hex(format!("{local}\n{lang}\n{values}").as_bytes());
-    let hit: Option<(String, Vec<String>)> = timing::db(
-        sqlx::query_as(
-            "SELECT html, dependencies FROM extension_fragment
-              WHERE site_id = $1 AND section_id = $2 AND extension = $3 AND version = $4
-                AND values_hash = $5",
-        )
-        .bind(site_id)
-        .bind(s.id)
-        .bind(ext)
-        .bind(&live.version)
-        .bind(&hash)
-        .fetch_optional(&mut *conn),
-    )
-    .await?;
-    if let Some((html, fdeps)) = hit {
-        deps.extend(fdeps);
+    if let Some(html) = fragment(conn, site_id, s.id, &live, &hash, deps).await? {
         return Ok(html);
     }
     if request_path() {
@@ -896,29 +1319,6 @@ pub async fn render_section(
         mark_missed();
         return Ok(String::new());
     }
-    let Ok(manifest) = serde_json::from_value::<Manifest>(live.manifest) else {
-        return Ok(String::new());
-    };
-    let grants = Grants {
-        content_read: !manifest.access.read.is_empty(),
-    };
-    let loaded = match Runtime::global().cached(&live.package_sha256, grants) {
-        Some(l) => Ok(l),
-        None => {
-            let bytes: Vec<u8> = timing::db(
-                sqlx::query_scalar(
-                    "SELECT package FROM extension WHERE site_id = $1 AND name = $2",
-                )
-                .bind(site_id)
-                .bind(ext)
-                .fetch_one(&mut *conn),
-            )
-            .await?;
-            Package::read(&bytes)
-                .map_err(|e| ExtError::Invalid(e.to_string()))
-                .and_then(|p| Runtime::global().load(&live.package_sha256, &p.wasm, grants))
-        }
-    };
     let input = RenderInput {
         section_type: local.to_owned(),
         section_id: s.id.to_string(),
@@ -926,18 +1326,8 @@ pub async fn render_section(
         lang,
     };
     let mut read = BTreeSet::new();
-    let out = match loaded {
-        Ok(loaded) => {
-            draw(
-                conn,
-                site_id,
-                &manifest.access.read,
-                &loaded,
-                input,
-                &mut read,
-            )
-            .await
-        }
+    let out = match live.loaded(conn, site_id).await? {
+        Ok(loaded) => draw(conn, site_id, &live, &loaded, input, &mut read).await,
         Err(e) => Err(e),
     };
     match out {
@@ -948,33 +1338,7 @@ pub async fn render_section(
                 ext.replace('_', "-"),
                 local.replace('_', "-")
             );
-            let read: Vec<String> = read.into_iter().collect();
-            timing::db(
-                sqlx::query(
-                    "INSERT INTO extension_fragment (site_id, section_id, extension, version,
-                                                     values_hash, html, dependencies)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
-                )
-                .bind(site_id)
-                .bind(s.id)
-                .bind(ext)
-                .bind(&live.version)
-                .bind(&hash)
-                .bind(&html)
-                .bind(&read)
-                .execute(&mut *conn),
-            )
-            .await?;
-            deps.extend(read);
-            if live.traps > 0 {
-                timing::db(
-                    sqlx::query("UPDATE extension SET traps = 0 WHERE site_id = $1 AND name = $2")
-                        .bind(site_id)
-                        .bind(ext)
-                        .execute(&mut *conn),
-                )
-                .await?;
-            }
+            keep_fragment(conn, site_id, s.id, &live, &hash, &html, read, deps).await?;
             Ok(html)
         }
         Err(e) => {
@@ -984,6 +1348,152 @@ pub async fn render_section(
                 trapped(conn, site_id, ext, &e.to_string()).await?;
             }
             Ok(String::new())
+        }
+    }
+}
+
+/// A fragment drawn before for `key` (a section, or an item's field) at this version and hash.
+async fn fragment(
+    conn: &mut PgConnection,
+    site: Uuid,
+    key: Uuid,
+    live: &Live,
+    hash: &str,
+    deps: &mut BTreeSet<String>,
+) -> CResult<Option<String>> {
+    let hit: Option<(String, Vec<String>)> = timing::db(
+        sqlx::query_as(
+            "SELECT html, dependencies FROM extension_fragment
+              WHERE site_id = $1 AND section_id = $2 AND extension = $3 AND version = $4
+                AND values_hash = $5",
+        )
+        .bind(site)
+        .bind(key)
+        .bind(&live.name)
+        .bind(&live.version)
+        .bind(hash)
+        .fetch_optional(&mut *conn),
+    )
+    .await?;
+    Ok(hit.map(|(html, fdeps)| {
+        deps.extend(fdeps);
+        html
+    }))
+}
+
+/// Keeps what was drawn, with what it read, and clears the crash count.
+#[allow(clippy::too_many_arguments)]
+async fn keep_fragment(
+    conn: &mut PgConnection,
+    site: Uuid,
+    key: Uuid,
+    live: &Live,
+    hash: &str,
+    html: &str,
+    read: BTreeSet<String>,
+    deps: &mut BTreeSet<String>,
+) -> CResult<()> {
+    let read: Vec<String> = read.into_iter().collect();
+    timing::db(
+        sqlx::query(
+            "INSERT INTO extension_fragment (site_id, section_id, extension, version,
+                                             values_hash, html, dependencies)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
+        )
+        .bind(site)
+        .bind(key)
+        .bind(&live.name)
+        .bind(&live.version)
+        .bind(hash)
+        .bind(html)
+        .bind(&read)
+        .execute(&mut *conn),
+    )
+    .await?;
+    deps.extend(read);
+    if live.traps > 0 {
+        timing::db(
+            sqlx::query("UPDATE extension SET traps = 0 WHERE site_id = $1 AND name = $2")
+                .bind(site)
+                .bind(&live.name)
+                .execute(&mut *conn),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// An extension field type's value on an item's page (`place`, made of `place__address`, …):
+/// drawn by the extension at publish and kept like a section's fragment; plain words while the
+/// extension is off, or on a visitor's request with nothing kept.
+pub async fn display_group(
+    conn: &mut PgConnection,
+    site: Uuid,
+    item: Uuid,
+    group: &crate::content::schema::FieldGroup,
+    value: &serde_json::Map<String, Value>,
+    deps: &mut BTreeSet<String>,
+) -> CResult<String> {
+    let plain = || {
+        let parts: Vec<String> = value
+            .values()
+            .filter(|v| !v.is_null())
+            .map(|v| match v {
+                Value::String(s) => crate::content::html::escape(s),
+                other => crate::content::html::escape(&other.to_string()),
+            })
+            .collect();
+        parts.join(", ")
+    };
+    let Some((ext, local)) = group.field_type.split_once('.') else {
+        return Ok(plain());
+    };
+    deps.insert(format!("ext:{ext}"));
+    let Some(live) = live(conn, site, ext).await? else {
+        return Ok(plain());
+    };
+    let lang = crate::theme::page_lang()
+        .map(|p| p.lang.clone())
+        .unwrap_or_else(crate::content::languages::default_cached);
+    let json = Value::Object(value.clone()).to_string();
+    let hash = baseline_ext::sha256_hex(
+        format!("field:{}:{local}\n{lang}\n{json}", group.field).as_bytes(),
+    );
+    if let Some(html) = fragment(conn, site, item, &live, &hash, deps).await? {
+        return Ok(html);
+    }
+    if request_path() {
+        mark_missed();
+        return Ok(plain());
+    }
+    let out = match live.loaded(conn, site).await? {
+        Ok(loaded) => {
+            Runtime::global()
+                .display_field(
+                    &loaded,
+                    local,
+                    json,
+                    lang,
+                    Box::new(baseline_ext::NoContent),
+                    Limits::RENDER,
+                )
+                .await
+        }
+        Err(e) => Err(e),
+    };
+    match out {
+        Ok(raw) => {
+            let prefix = format!("{}-{}", id_prefix(item), group.field.replace('_', "-"));
+            let html = baseline_ext::sanitize::sanitize(&raw, &prefix);
+            keep_fragment(conn, site, item, &live, &hash, &html, BTreeSet::new(), deps).await?;
+            Ok(html)
+        }
+        Err(e) => {
+            tracing::error!(extension = ext, field = %group.field, error = %e, "extensions: a field failed to draw");
+            if e.is_trap() {
+                trapped(conn, site, ext, &e.to_string()).await?;
+            }
+            Ok(plain())
         }
     }
 }
@@ -1028,13 +1538,18 @@ enum Req {
     List(String, u32, oneshot::Sender<Vec<Item>>),
 }
 
-/// The guest's reads, sent to [`draw`]'s loop, which answers them on the page's own connection
-/// (inside its transaction).
-struct Proxy(mpsc::Sender<Req>);
+/// The guest's reads while drawing, sent to [`draw`]'s loop, which answers them on the page's
+/// own connection (inside its transaction).
+struct Proxy {
+    tx: mpsc::Sender<Req>,
+    settings: String,
+    /// Whether it read its settings (the page then depends on them).
+    read_settings: Arc<AtomicBool>,
+}
 
 impl ContentRead for Proxy {
     fn get(&mut self, id: String) -> baseline_ext::runtime::BoxFuture<'_, Option<Item>> {
-        let tx = self.0.clone();
+        let tx = self.tx.clone();
         Box::pin(async move {
             let (r, rx) = oneshot::channel();
             if tx.send(Req::Get(id, r)).await.is_err() {
@@ -1044,7 +1559,7 @@ impl ContentRead for Proxy {
         })
     }
     fn list(&mut self, t: String, limit: u32) -> baseline_ext::runtime::BoxFuture<'_, Vec<Item>> {
-        let tx = self.0.clone();
+        let tx = self.tx.clone();
         Box::pin(async move {
             let (r, rx) = oneshot::channel();
             if tx.send(Req::List(t, limit, r)).await.is_err() {
@@ -1053,30 +1568,46 @@ impl ContentRead for Proxy {
             rx.await.unwrap_or_default()
         })
     }
+    fn settings(&mut self) -> baseline_ext::runtime::BoxFuture<'_, String> {
+        self.read_settings.store(true, Ordering::Relaxed);
+        let s = self.settings.clone();
+        Box::pin(async move { s })
+    }
 }
 
 async fn draw(
     conn: &mut PgConnection,
     site: Uuid,
-    may_read: &[String],
+    live: &Live,
     loaded: &baseline_ext::Loaded,
     input: RenderInput,
     read: &mut BTreeSet<String>,
 ) -> Result<String, ExtError> {
+    let scope = live.scope();
     let (tx, mut rx) = mpsc::channel::<Req>(1);
-    let fut = Runtime::global().render(loaded, input, Box::new(Proxy(tx)), Limits::RENDER);
+    let read_settings = Arc::new(AtomicBool::new(false));
+    let proxy = Proxy {
+        tx,
+        settings: live.settings.to_string(),
+        read_settings: read_settings.clone(),
+    };
+    let fut = Runtime::global().render(loaded, input, Box::new(proxy), Limits::RENDER);
     tokio::pin!(fut);
-    loop {
+    let out = loop {
         tokio::select! {
             biased;
-            out = &mut fut => return out,
-            Some(req) = rx.recv() => answer(conn, site, may_read, req, read).await,
+            out = &mut fut => break out,
+            Some(req) = rx.recv() => answer(conn, site, &scope, req, read).await,
         }
+    };
+    if read_settings.load(Ordering::Relaxed) {
+        read.insert(format!("ext-settings:{}", live.name));
     }
+    out
 }
 
 #[derive(sqlx::FromRow)]
-struct ItemRow {
+pub(crate) struct ItemRow {
     id: Uuid,
     type_name: String,
     title: String,
@@ -1104,14 +1635,36 @@ const ITEM_SQL: &str = "SELECT i.id, i.type AS type_name, r.title, i.path, r.fie
    JOIN content_revision r ON r.id = i.published_revision_id
   WHERE i.site_id = $1 AND i.trashed_at IS NULL";
 
-fn may(may_read: &[String], type_name: &str) -> bool {
-    may_read.iter().any(|t| t == "*" || t == type_name)
+/// `content-read.get`: a published item of a type the extension may read.
+async fn read_item(conn: &mut PgConnection, site: Uuid, scope: &Scope, id: Uuid) -> Option<Item> {
+    let row: Option<ItemRow> = sqlx::query_as(&format!("{ITEM_SQL} AND i.id = $2"))
+        .bind(site)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await
+        .ok()
+        .flatten();
+    row.filter(|r| scope.may_read(&r.type_name)).map(Into::into)
+}
+
+/// `content-read.list`: the newest published items of `t` (already its full name).
+async fn read_list(conn: &mut PgConnection, site: Uuid, t: &str, limit: u32) -> Vec<Item> {
+    let rows: Vec<ItemRow> = sqlx::query_as(&format!(
+        "{ITEM_SQL} AND i.type = $2 ORDER BY i.published_at DESC NULLS LAST, i.id LIMIT $3"
+    ))
+    .bind(site)
+    .bind(t)
+    .bind(i64::from(limit.clamp(1, 50)))
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap_or_default();
+    rows.into_iter().map(Into::into).collect()
 }
 
 async fn answer(
     conn: &mut PgConnection,
     site: Uuid,
-    may_read: &[String],
+    scope: &Scope,
     req: Req,
     read: &mut BTreeSet<String>,
 ) {
@@ -1122,31 +1675,181 @@ async fn answer(
                 return;
             };
             read.insert(format!("item:{id}"));
-            let row: Option<ItemRow> = sqlx::query_as(&format!("{ITEM_SQL} AND i.id = $2"))
-                .bind(site)
-                .bind(id)
-                .fetch_optional(&mut *conn)
-                .await
-                .ok()
-                .flatten();
-            let _ = reply.send(row.filter(|r| may(may_read, &r.type_name)).map(Into::into));
+            let _ = reply.send(read_item(conn, site, scope, id).await);
         }
         Req::List(t, limit, reply) => {
-            if !may(may_read, &t) {
+            let t = scope.full(&t);
+            if !scope.may_read(&t) {
                 let _ = reply.send(Vec::new());
                 return;
             }
             read.insert(format!("listing:{t}"));
-            let rows: Vec<ItemRow> = sqlx::query_as(&format!(
-                "{ITEM_SQL} AND i.type = $2 ORDER BY i.published_at DESC NULLS LAST, i.id LIMIT $3"
-            ))
-            .bind(site)
+            let _ = reply.send(read_list(conn, site, &t, limit).await);
+        }
+    }
+}
+
+// ---- Tools, the after-publish hook: reading and writing on the pool -------------------------
+
+/// The host for a tool or the after-publish job: reads on the pool, makes drafts as `actor`.
+pub(crate) struct DbHost {
+    pub db: PgPool,
+    pub site: Uuid,
+    pub scope: Scope,
+    pub actor: crate::content::actor::Actor,
+    pub settings: String,
+}
+
+impl ContentRead for DbHost {
+    fn get(&mut self, id: String) -> baseline_ext::runtime::BoxFuture<'_, Option<Item>> {
+        Box::pin(async move {
+            let id = Uuid::parse_str(id.trim()).ok()?;
+            let mut c = self.db.acquire().await.ok()?;
+            read_item(&mut c, self.site, &self.scope, id).await
+        })
+    }
+    fn list(&mut self, t: String, limit: u32) -> baseline_ext::runtime::BoxFuture<'_, Vec<Item>> {
+        Box::pin(async move {
+            let t = self.scope.full(&t);
+            if !self.scope.may_read(&t) {
+                return Vec::new();
+            }
+            match self.db.acquire().await {
+                Ok(mut c) => read_list(&mut c, self.site, &t, limit).await,
+                Err(_) => Vec::new(),
+            }
+        })
+    }
+    fn create_draft(
+        &mut self,
+        type_name: String,
+        title: String,
+        values: String,
+    ) -> baseline_ext::runtime::BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let t = self.scope.full(&type_name);
+            if !self.scope.may_write(&t) {
+                return Err(format!(
+                    "This extension may not make {t} items: add it to write = [...] under [access]."
+                ));
+            }
+            let title = title.trim().to_owned();
+            // Idempotent: an item of this type with this title already there is the answer.
+            let existing: Option<Uuid> = sqlx::query_scalar(
+                "SELECT i.id FROM content_item i JOIN content_revision r ON r.id = i.latest_revision_id
+                  WHERE i.site_id = $1 AND i.type = $2 AND r.title = $3 AND i.trashed_at IS NULL
+                  LIMIT 1",
+            )
+            .bind(self.site)
             .bind(&t)
-            .bind(i64::from(limit.clamp(1, 50)))
-            .fetch_all(&mut *conn)
+            .bind(&title)
+            .fetch_optional(&self.db)
             .await
-            .unwrap_or_default();
-            let _ = reply.send(rows.into_iter().map(Into::into).collect());
+            .map_err(|e| e.to_string())?;
+            if let Some(id) = existing {
+                return Ok(id.to_string());
+            }
+            let mut values: serde_json::Map<String, Value> =
+                serde_json::from_str(&values).map_err(|e| format!("values: {e}"))?;
+            values.insert("title".into(), Value::String(title));
+            let v = crate::content::items::create(
+                &self.db,
+                &self.actor,
+                crate::content::items::CreateInput {
+                    type_name: t,
+                    values,
+                    sections: None,
+                    path: None,
+                    message: format!("Made by the {} extension", self.scope.ext),
+                },
+            )
+            .await
+            .map_err(|p| match p.errors.first() {
+                Some(e) => format!("{}: {} {}", p.title, e.path, e.message),
+                None => p.title,
+            })?;
+            Ok(v.id.to_string())
+        })
+    }
+    fn settings(&mut self) -> baseline_ext::runtime::BoxFuture<'_, String> {
+        let s = self.settings.clone();
+        Box::pin(async move { s })
+    }
+}
+
+/// Runs an extension's tool for `me` on this request's site.
+pub async fn run_tool(
+    db: &PgPool,
+    me: &crate::auth::CurrentPrincipal,
+    ext: &str,
+    tool: &str,
+    args: serde_json::Map<String, Value>,
+) -> Result<Value, ApiError> {
+    let site = crate::sites::id(db).await?;
+    let mut conn = db.acquire().await?;
+    let meta: Option<(String, Option<String>, Value)> = timing::db(
+        sqlx::query_as(
+            "SELECT t.effect, t.permission, t.input FROM extension_tool t
+               JOIN extension e ON e.site_id = t.site_id AND e.name = t.extension
+              WHERE t.site_id = $1 AND t.extension = $2 AND t.name = $3 AND e.enabled",
+        )
+        .bind(site)
+        .bind(ext)
+        .bind(tool)
+        .fetch_optional(&mut *conn),
+    )
+    .await?;
+    let Some((effect, permission, input)) = meta else {
+        return Err(ApiError::not_found("Tool"));
+    };
+    if let Some(p) = permission.as_deref() {
+        me.require(p)?;
+    }
+    tools::check_args(&input, &args).map_err(|m| ApiError::bad_request("invalid_arguments", m))?;
+    let Some(live) = live(&mut conn, site, ext).await.map_err(api)? else {
+        return Err(ApiError::not_found("Tool"));
+    };
+    let loaded = live
+        .loaded(&mut conn, site)
+        .await
+        .map_err(api)?
+        .map_err(tools::tool_error)?;
+    let host = DbHost {
+        db: db.clone(),
+        site,
+        scope: live.scope(),
+        actor: crate::content::actor::Actor::from_principal(me),
+        settings: live.settings.to_string(),
+    };
+    let out = Runtime::global()
+        .call_tool(
+            &loaded,
+            tool,
+            Value::Object(args.clone()).to_string(),
+            Box::new(host),
+            Limits::TOOL,
+        )
+        .await;
+    if effect != "read" {
+        crate::auth::audit::record(
+            &mut *conn,
+            me.id,
+            "extension.tool",
+            "extension",
+            ext,
+            Some(json!({"tool": tool, "args": args, "ok": out.is_ok()})),
+        )
+        .await?;
+    }
+    match out {
+        Ok(text) => Ok(serde_json::from_str(&text).unwrap_or(Value::String(text))),
+        Err(e) => {
+            if e.is_trap() {
+                trapped(&mut conn, site, ext, &e.to_string())
+                    .await
+                    .map_err(api)?;
+            }
+            Err(tools::tool_error(e))
         }
     }
 }

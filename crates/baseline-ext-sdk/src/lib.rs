@@ -15,6 +15,7 @@
 //!     }
 //! }
 //!
+//! baseline_ext_sdk::only_sections!(Hello); // no tools, hooks or field types
 //! baseline_ext_sdk::export!(Hello);
 //! ```
 //!
@@ -31,17 +32,63 @@ wit_bindgen::generate!({
     default_bindings_module: "baseline_ext_sdk",
 });
 
-/// A published content item.
-pub use baseline::ext::types::Item;
+/// A published content item, and a problem with a save.
+pub use baseline::ext::types::{Item, Problem};
+/// Its field types' checks and display (API 1.1).
+pub use exports::baseline::ext::fields::Guest as Fields;
+/// Hooks on its content types: check a save, act after a publish (API 1.1).
+pub use exports::baseline::ext::hooks::{Guest as Hooks, SaveInput};
 /// What to implement: draw one section.
 pub use exports::baseline::ext::section::Guest as Section;
 /// What a section asks to draw.
 pub use exports::baseline::ext::section::RenderInput;
+/// Tools for agents and the API (API 1.1).
+pub use exports::baseline::ext::tools::Guest as Tools;
 
-/// Reading published content (`content-read`). Each read is recorded by the host, so the page
-/// is drawn again when what it read changes.
+/// Reading published content (`content-read`), and making drafts (`content-write`, API 1.1, in
+/// tools and the after-publish hook only). Each read is recorded by the host, so the page is
+/// drawn again when what it read changes.
 pub mod content {
     pub use crate::baseline::ext::content_read::{get, list};
+    pub use crate::baseline::ext::content_write::create_draft;
+}
+
+/// The extension's settings on this site (API 1.1): `settings::get()` is a JSON object.
+pub mod settings {
+    pub use crate::baseline::ext::settings::get;
+}
+
+/// For an extension with no tools, hooks or field types: implements those interfaces as empty.
+/// `baseline_ext_sdk::only_sections!(Hello);` before `baseline_ext_sdk::export!(Hello);`.
+#[macro_export]
+macro_rules! only_sections {
+    ($t:ty) => {
+        impl $crate::Tools for $t {
+            fn call(name: String, _args: String) -> Result<String, String> {
+                Err(format!("no tool called {name}"))
+            }
+        }
+        impl $crate::Hooks for $t {
+            fn check(_input: $crate::SaveInput) -> Vec<$crate::Problem> {
+                Vec::new()
+            }
+            fn after_publish(_item: $crate::Item) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        impl $crate::Fields for $t {
+            fn validate(_field_type: String, _value: String) -> Vec<String> {
+                Vec::new()
+            }
+            fn display(
+                field_type: String,
+                _value: String,
+                _lang: String,
+            ) -> Result<String, String> {
+                Err(format!("no field type called {field_type}"))
+            }
+        }
+    };
 }
 
 /// Escapes text for HTML: `&`, `<`, `>`, `"` and `'`.

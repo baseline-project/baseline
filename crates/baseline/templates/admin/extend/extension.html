@@ -3,7 +3,7 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block title %}{{ v.title }} · Extensions{% endblock %}
-{% block inert %}{% if confirm_remove %} inert{% endif %}{% endblock %}
+{% block inert %}{% if confirm_remove || off.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
 {% call ui::header_open(v.title.as_str(), v.icon.as_str()) %}
   <div class="hide-m-any">
@@ -18,6 +18,9 @@
 {% call ui::header_close() %}
 {%- if !done.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
 <p class="ex-lead">{{ v.description }}</p>
+{%- if v.built_in %}
+<p class="ex-builtin">Comes with Baseline. It can be turned off, not removed.</p>
+{%- endif %}
 <div class="ex-cols">
   <div class="ex-left">
     {%- if v.unsigned %}
@@ -29,7 +32,8 @@
     {% call ui::panel_open("What it adds") %}
       <ul class="ex-lines">
       {%- for a in adds %}
-        <li>{{ baseline_ui::icon_stroke("plus", 20, "2.2") }}<span>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}<strong>{{ n }}</strong>{% endfor %}</span></li>
+        <li>{{ baseline_ui::icon_stroke("plus", 20, "2.2") }}<span>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}{% if a.href.is_empty() %}<strong>{{ n }}</strong>{% else %}<a class="ex-add-link" href="{{ a.href }}">{{ n }}</a>{% endif %}{% endfor %}
+          {%- if !a.codes.is_empty() %}<span class="ex-codes">{% for c in a.codes %}<code>{{ c }}</code>{% endfor %}</span>{% endif %}</span></li>
       {%- endfor %}
       </ul>
     {% call ui::panel_close() %}
@@ -40,6 +44,23 @@
       {%- endfor %}
       </ul>
     {% call ui::panel_close() %}
+    {%- if !settings.is_empty() %}
+    {% call ui::panel_open("Settings") %}
+      <form class="ex-settings" method="post" action="/admin/extend/{{ v.name }}/settings" novalidate>
+        {% call ui::error_summary(settings_errors) %}
+        {%- for f in settings %}
+          {%- if f.kind == "boolean" %}
+          {% call ui::check(f.id.as_str(), f.label.as_str(), f.name.as_str(), checked = f.on, help = f.help.as_str()) %}
+          {%- else if f.kind == "list" %}
+          {% call ui::fld_sel(f.name.as_str(), f.label.as_str(), f.choices.as_slice(), help = f.help.as_str(), error = settings_errors.get(f.name)) %}
+          {%- else %}
+          {% call ui::fld_inp(f.name.as_str(), f.label.as_str(), value = f.value.as_str(), help = f.help.as_str(), error = settings_errors.get(f.name), itype = f.itype.as_str()) %}
+          {%- endif %}
+        {%- endfor %}
+        <p>{% call ui::btn("Save settings", variant = "outline") %}</p>
+      </form>
+    {% call ui::panel_close() %}
+    {%- endif %}
   </div>
   <div class="ex-right">
     {% call ui::panel_open("About") %}
@@ -66,6 +87,7 @@
 </div>
 {% endblock %}
 {% block after %}
+{% include "admin/extend/_off.html" %}
 {%- if confirm_remove %}
 {% call ui::overlay_open() %}
 <form method="post" action="/admin/extend/{{ v.name }}/remove" id="rm-form" novalidate></form>
@@ -82,7 +104,7 @@
   {%- endif %}
 {% call ui::dialog_foot() %}
   <a class="btn btn-outline" href="/admin/extend/{{ v.name }}" autofocus><span class="btn-label">Keep it</span></a>
-  {% call ui::btn(remove_label.as_str(), icon = "trash-2", danger = true, form = "rm-form") %}
+  {%- if !remove_blocked %}{% call ui::btn(remove_label.as_str(), icon = "trash-2", danger = true, form = "rm-form") %}{% endif %}
 {% call ui::dialog_close() %}
 {% call ui::overlay_close() %}
 {%- endif %}

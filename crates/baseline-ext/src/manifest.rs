@@ -26,6 +26,50 @@
 //! read = ["page"]                # content types it may read; "*" for any
 //! ```
 //!
+//! API 1.1 adds content types, listings, field types, tools, hooks and settings:
+//!
+//! ```toml
+//! [[content_type]]
+//! name = "event"                 # hello.event
+//! label = "Event"
+//! url_pattern = "/events/{title}"
+//! [[content_type.field]]
+//! name = "place"
+//! label = "Place"
+//! kind = "location"              # one of its own [[field_type]]s
+//!
+//! [[field_type]]                 # a group of Baseline's fields, with the extension's checks
+//! name = "location"
+//! label = "Location"
+//! [[field_type.part]]
+//! name = "address"
+//! label = "Address"
+//! kind = "text"
+//!
+//! [[listing]]
+//! name = "upcoming"
+//! label = "Upcoming events"
+//! content_type = "event"
+//!
+//! [[tool]]                       # an MCP tool and POST /api/v1/x/hello/count_events
+//! name = "count_events"
+//! title = "Count events"
+//! description = "How many events are published."
+//! effect = "read"                # read, draft, publish, delete or admin
+//! permission = "content.view"    # a Baseline permission; none: anyone signed in
+//! [tool.input.since]             # JSON Schema properties of its arguments
+//! type = "string"
+//!
+//! [hooks]
+//! check = ["event"]              # check saves of these of its content types
+//! after_publish = ["event"]      # run after these are published, in the background
+//!
+//! [[setting]]                    # a form on its page, in Baseline's field kinds
+//! name = "greeting"
+//! label = "Greeting"
+//! kind = "text"
+//! ```
+//!
 //! Unknown keys are refused: a manifest that asks for something this Baseline cannot do (writing
 //! content, sending data off the site) fails at install instead of half-working.
 use serde::{Deserialize, Serialize};
@@ -38,7 +82,100 @@ pub struct Manifest {
     pub sections: Vec<SectionDef>,
     #[serde(default)]
     pub access: Access,
+    #[serde(default, rename = "content_type")]
+    pub content_types: Vec<ContentTypeDef>,
+    #[serde(default, rename = "listing")]
+    pub listings: Vec<ListingDef>,
+    #[serde(default, rename = "field_type")]
+    pub field_types: Vec<FieldTypeDef>,
+    #[serde(default, rename = "tool")]
+    pub tools: Vec<ToolDef>,
+    #[serde(default)]
+    pub hooks: Hooks,
+    /// The settings form, in Baseline's field shape.
+    #[serde(default, rename = "setting")]
+    pub settings: Vec<serde_json::Value>,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ContentTypeDef {
+    pub name: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "puzzle")]
+    pub icon: String,
+    #[serde(default)]
+    pub url_pattern: Option<String>,
+    #[serde(default, rename = "field")]
+    pub fields: Vec<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ListingDef {
+    pub name: String,
+    pub label: String,
+    /// One of its own content types, by its short name.
+    pub content_type: String,
+    #[serde(default = "newest")]
+    pub sort: String,
+    #[serde(default = "ten")]
+    pub per_page: i32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FieldTypeDef {
+    pub name: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, rename = "part")]
+    pub parts: Vec<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ToolDef {
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default = "read")]
+    pub effect: String,
+    #[serde(default)]
+    pub permission: Option<String>,
+    /// JSON Schema `properties` of its arguments.
+    #[serde(default)]
+    pub input: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    pub required: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Hooks {
+    #[serde(default)]
+    pub check: Vec<String>,
+    #[serde(default)]
+    pub after_publish: Vec<String>,
+}
+
+fn newest() -> String {
+    "newest".into()
+}
+fn ten() -> i32 {
+    10
+}
+fn read() -> String {
+    "read".into()
+}
+
+/// Tool effects, as the agent gate knows them.
+pub const EFFECTS: &[&str] = &["read", "draft", "publish", "delete", "admin"];
+/// Listing orders.
+pub const SORTS: &[&str] = &["newest", "oldest", "title", "title_desc", "updated"];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -78,7 +215,7 @@ pub struct Access {
     /// Content types it may read (`content-read`); `"*"` for any.
     #[serde(default)]
     pub read: Vec<String>,
-    /// Content types it may change. Not in API 1.0: must be empty.
+    /// Content types it may make drafts of (`content-write`, API 1.1): its own or the site's.
     #[serde(default)]
     pub write: Vec<String>,
     /// Hosts it may send data to. Not in API 1.0: must be empty.
@@ -197,7 +334,20 @@ impl Manifest {
         if !icon_name(&e.icon) {
             return err("icon must be a Lucide icon name, like calendar-check.");
         }
-        if self.sections.is_empty() {
+        let v11 = !self.content_types.is_empty()
+            || !self.listings.is_empty()
+            || !self.field_types.is_empty()
+            || !self.tools.is_empty()
+            || !self.hooks.check.is_empty()
+            || !self.hooks.after_publish.is_empty()
+            || !self.settings.is_empty()
+            || !self.access.write.is_empty();
+        if v11 && self.api_version().is_some_and(|(_, minor)| minor < 1) {
+            return err(
+                "Content types, listings, field types, tools, hooks, settings and writing need api = \"1.1\".",
+            );
+        }
+        if self.sections.is_empty() && !v11 {
             return err("The extension adds nothing this Baseline can use: add a [[section]].");
         }
         if self.sections.len() > 32 {
@@ -237,17 +387,147 @@ impl Manifest {
                 ));
             }
         }
-        if !self.access.write.is_empty() {
-            return err(
-                "This extension asks to change content (write), which needs a newer Baseline.",
-            );
+        for t in &self.access.write {
+            if !machine(t, 64) {
+                return err(format!(
+                    "write lists {t:?}, which is not a content type's machine name (\"*\" is not allowed for writing)."
+                ));
+            }
         }
+        self.check_v11()?;
         if !self.access.http.is_empty() || !self.access.http_purpose.is_empty() {
             return err(
                 "This extension asks to send data off the site (http), which needs a newer Baseline.",
             );
         }
         Ok(())
+    }
+}
+
+impl Manifest {
+    fn check_v11(&self) -> Result<(), ManifestError> {
+        let room = 63 - self.extension.name.len().min(62);
+        let mut seen = std::collections::HashSet::new();
+        for t in &self.content_types {
+            if !machine(&t.name, room) || !seen.insert(&t.name) {
+                return err(format!(
+                    "The content type name {:?} is not lower-case letters, digits and _, or is used twice.",
+                    t.name
+                ));
+            }
+            if t.label.trim().is_empty() || t.label.chars().count() > 80 || !icon_name(&t.icon) {
+                return err(format!(
+                    "The content type {} needs a label (at most 80 characters) and a Lucide icon.",
+                    t.name
+                ));
+            }
+            if t.fields.len() > 40 {
+                return err(format!(
+                    "The content type {} has more than 40 fields.",
+                    t.name
+                ));
+            }
+        }
+        let own = |n: &str| self.content_types.iter().any(|t| t.name == n);
+        let mut seen = std::collections::HashSet::new();
+        for l in &self.listings {
+            if !machine(&l.name, room) || !seen.insert(&l.name) {
+                return err(format!(
+                    "The listing name {:?} is not usable or is used twice.",
+                    l.name
+                ));
+            }
+            if l.label.trim().is_empty() || l.label.chars().count() > 80 {
+                return err(format!(
+                    "The listing {} needs a label of at most 80 characters.",
+                    l.name
+                ));
+            }
+            if !own(&l.content_type) {
+                return err(format!(
+                    "The listing {} lists {:?}, which is not one of the extension's content types.",
+                    l.name, l.content_type
+                ));
+            }
+            if !SORTS.contains(&l.sort.as_str()) || !(1..=100).contains(&l.per_page) {
+                return err(format!(
+                    "The listing {} has sort {:?} (newest, oldest, title, title_desc or updated) or per_page outside 1 to 100.",
+                    l.name, l.sort
+                ));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for f in &self.field_types {
+            if !machine(&f.name, 40) || !seen.insert(&f.name) {
+                return err(format!(
+                    "The field type name {:?} is not usable or is used twice.",
+                    f.name
+                ));
+            }
+            if f.parts.is_empty() || f.parts.len() > 10 || f.label.trim().is_empty() {
+                return err(format!(
+                    "The field type {} needs a label and 1 to 10 parts.",
+                    f.name
+                ));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for t in &self.tools {
+            if !machine(&t.name, 48) || !seen.insert(&t.name) {
+                return err(format!(
+                    "The tool name {:?} is not usable or is used twice.",
+                    t.name
+                ));
+            }
+            if t.title.trim().is_empty() || t.description.trim().is_empty() {
+                return err(format!(
+                    "The tool {} needs a title and a description for agents.",
+                    t.name
+                ));
+            }
+            if !EFFECTS.contains(&t.effect.as_str()) {
+                return err(format!(
+                    "The tool {} has effect {:?}: use read, draft, publish, delete or admin.",
+                    t.name, t.effect
+                ));
+            }
+            for (k, v) in &t.input {
+                let ty = v
+                    .get("type")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                if !machine(k, 64)
+                    || !["string", "integer", "number", "boolean", "array", "object"].contains(&ty)
+                {
+                    return err(format!(
+                        "The tool {}'s input {k} needs a type: string, integer, number, boolean, array or object.",
+                        t.name
+                    ));
+                }
+            }
+            if let Some(r) = t.required.iter().find(|r| !t.input.contains_key(*r)) {
+                return err(format!(
+                    "The tool {} requires {r}, which is not one of its inputs.",
+                    t.name
+                ));
+            }
+        }
+        for t in self.hooks.check.iter().chain(&self.hooks.after_publish) {
+            if !own(t) {
+                return err(format!(
+                    "[hooks] names {t:?}, which is not one of the extension's content types."
+                ));
+            }
+        }
+        if self.settings.len() > 30 {
+            return err("An extension can have at most 30 settings.");
+        }
+        Ok(())
+    }
+
+    /// The machine name of one of its content types as the site knows it: `hello.event`.
+    pub fn content_type(&self, name: &str) -> String {
+        format!("{}.{name}", self.extension.name)
     }
 }
 
@@ -292,8 +572,15 @@ read = ["page"]
             Manifest::parse(&write)
                 .unwrap_err()
                 .0
-                .contains("change content")
+                .contains("api = \"1.1\"")
         );
+        let write11 = write.replace("api = \"1.0\"", "api = \"1.1\"");
+        assert!(Manifest::parse(&write11).is_ok());
+        let tool = format!(
+            "{}\n[[tool]]\nname = \"t\"\ntitle = \"T\"\ndescription = \"d\"\neffect = \"explode\"\n",
+            OK.replace("api = \"1.0\"", "api = \"1.1\"")
+        );
+        assert!(Manifest::parse(&tool).unwrap_err().0.contains("effect"));
         let http = OK.replace("read = [\"page\"]", "http = [\"example.org\"]");
         assert!(
             Manifest::parse(&http)

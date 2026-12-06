@@ -23,8 +23,8 @@ pub struct Builtin {
     pub title: &'static str,
     pub description: &'static str,
     pub icon: &'static str,
-    /// E02 "What it adds": (words, the bold part).
-    pub adds: &'static [(&'static str, &'static str)],
+    /// E02 "What it adds": (words, the bold part, where it is: linked while the module is on).
+    pub adds: &'static [(&'static str, &'static str, &'static str)],
     /// E02 "What it can access": (Lucide icon, words).
     pub access: &'static [(&'static str, &'static str)],
     /// Page keys to drop when it is turned on or off (its section type).
@@ -43,7 +43,10 @@ pub const BUILTINS: &[Builtin] = &[
         title: "Forms",
         description: "Build forms with fields, rules and email alerts.",
         icon: "clipboard-list",
-        adds: &[("One section: ", "Form"), ("A page: ", "Structure › Forms")],
+        adds: &[
+            ("One section: ", "Form", ""),
+            ("A page: ", "Structure › Forms", "/admin/structure/forms"),
+        ],
         access: &[
             ("eye", "Reads Pages"),
             ("pencil", "Keeps what visitors send in forms"),
@@ -59,7 +62,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "Search",
         description: "Site search with suggestions and result ranking.",
         icon: "search",
-        adds: &[("A page for visitors: ", "/search")],
+        adds: &[("A page for visitors: ", "/search", "/search")],
         access: &[
             ("eye", "Reads every published page"),
             ("shield-check", "Sends no data off the site"),
@@ -71,7 +74,11 @@ pub const BUILTINS: &[Builtin] = &[
         title: "Redirects",
         description: "Send old addresses to the right page.",
         icon: "signpost",
-        adds: &[("Old addresses sent on, from ", "Structure › Addresses")],
+        adds: &[(
+            "Old addresses sent on, from ",
+            "Structure › Addresses",
+            "/admin/structure/addresses",
+        )],
         access: &[
             ("eye", "Reads old and new addresses"),
             ("shield-check", "Sends no data off the site"),
@@ -83,7 +90,11 @@ pub const BUILTINS: &[Builtin] = &[
         title: "Link checker",
         description: "Finds broken links and lists them for fixing.",
         icon: "link",
-        adds: &[("A report: ", "Reports › Broken links")],
+        adds: &[(
+            "A report: ",
+            "Reports › Broken links",
+            "/admin/reports/broken-links",
+        )],
         access: &[
             ("eye", "Reads every published page"),
             ("globe", "Visits the addresses your pages link to"),
@@ -95,7 +106,7 @@ pub const BUILTINS: &[Builtin] = &[
         title: "Drupal importer",
         description: "Moves pages and files from an old Drupal site.",
         icon: "database",
-        adds: &[("A page: ", "Content › Import")],
+        adds: &[("A page: ", "Content › Import", "/admin/content/import")],
         access: &[
             (
                 "pencil",

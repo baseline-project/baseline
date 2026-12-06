@@ -35,7 +35,15 @@ fn input(section_type: &str, values: &str) -> RenderInput {
     }
 }
 
-const READ: Grants = Grants { content_read: true };
+const READ: Grants = Grants {
+    content_read: true,
+    content_write: false,
+};
+/// What hello asks for: reading pages and events, making drafts.
+const HELLO: Grants = Grants {
+    content_read: true,
+    content_write: true,
+};
 
 #[tokio::test]
 async fn hello_draws_its_greeting() {
@@ -43,7 +51,7 @@ async fn hello_draws_its_greeting() {
     assert_eq!(pkg.manifest.extension.name, "hello");
     assert_eq!(pkg.samples.len(), 2);
     let rt = Runtime::new(None).unwrap();
-    let ext = rt.load(&pkg.sha256, &pkg.wasm, READ).unwrap();
+    let ext = rt.load(&pkg.sha256, &pkg.wasm, HELLO).unwrap();
     let out = rt
         .render(
             &ext,
@@ -79,7 +87,7 @@ async fn compiled_artefacts_are_kept_and_reused() {
     let _ = std::fs::remove_dir_all(&dir);
     let pkg = Package::read(&fixture("hello.bext")).unwrap();
     let rt = Runtime::new(Some(dir.clone())).unwrap();
-    rt.load(&pkg.sha256, &pkg.wasm, READ).unwrap();
+    rt.load(&pkg.sha256, &pkg.wasm, HELLO).unwrap();
     let files: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
     assert_eq!(files.len(), 1);
     let name = files[0].as_ref().unwrap().file_name();
@@ -87,7 +95,7 @@ async fn compiled_artefacts_are_kept_and_reused() {
     // A new process (a new runtime) loads the artefact instead of compiling: even with
     // bytes that are not the component, because the cache answers first.
     let rt2 = Runtime::new(Some(dir.clone())).unwrap();
-    let ext = rt2.load(&pkg.sha256, b"\0asm\x01\0\0\0", READ).unwrap();
+    let ext = rt2.load(&pkg.sha256, b"\0asm\x01\0\0\0", HELLO).unwrap();
     let out = rt2
         .render(
             &ext,
@@ -136,7 +144,7 @@ async fn limits_stop_a_misbehaving_extension() {
     let spin = lab("spin", "{}", Box::new(NoContent)).await.unwrap_err();
     assert_eq!(
         spin,
-        ExtError::Trap("It took too long to draw the section and was stopped.".into())
+        ExtError::Trap("It took too long and was stopped.".into())
     );
     assert!(spin.is_trap());
     let hog = lab("hog", "{}", Box::new(NoContent)).await.unwrap_err();
@@ -214,7 +222,7 @@ async fn content_reads_go_through_the_host() {
     .unwrap_err();
     assert_eq!(
         many,
-        ExtError::Trap("It made more than 200 content reads and was stopped.".into())
+        ExtError::Trap("It made more than 200 content reads or writes and was stopped.".into())
     );
 }
 
@@ -224,4 +232,146 @@ async fn what_an_extension_draws_is_sanitised() {
     assert!(raw.contains("<script>"));
     let clean = baseline_ext::sanitize::sanitize(&raw, "s-0123456789ab");
     assert_eq!(clean, "<p>Hello</p><img src=\"/media/cat.png\"><div></div>");
+}
+
+#[tokio::test]
+async fn a_1_0_extension_still_runs_on_a_1_1_host() {
+    let pkg = Package::read(&fixture("hello-1.0.bext")).unwrap();
+    assert_eq!(pkg.manifest.extension.api, "1.0");
+    let rt = Runtime::new(None).unwrap();
+    let ext = rt.load(&pkg.sha256, &pkg.wasm, READ).unwrap();
+    assert_eq!(ext.exports(), vec!["section"]);
+    let out = rt
+        .render(
+            &ext,
+            input("greeting", r#"{"heading":"Still here"}"#),
+            Box::new(NoContent),
+            Limits::RENDER,
+        )
+        .await
+        .unwrap();
+    assert!(out.contains("Still here"));
+    let err = rt
+        .call_tool(&ext, "x", "{}".into(), Box::new(NoContent), Limits::TOOL)
+        .await
+        .unwrap_err();
+    assert_eq!(err, ExtError::Missing("tools"));
+}
+
+/// Records drafts, answers settings.
+struct Writer {
+    drafts: Arc<Mutex<Vec<(String, String, String)>>>,
+    settings: String,
+}
+
+impl ContentRead for Writer {
+    fn get(&mut self, _id: String) -> BoxFuture<'_, Option<Item>> {
+        Box::pin(async { None })
+    }
+    fn list(&mut self, _t: String, _l: u32) -> BoxFuture<'_, Vec<Item>> {
+        Box::pin(async { Vec::new() })
+    }
+    fn create_draft(
+        &mut self,
+        t: String,
+        title: String,
+        values: String,
+    ) -> BoxFuture<'_, Result<String, String>> {
+        self.drafts.lock().unwrap().push((t, title, values));
+        Box::pin(async { Ok("new-id".to_owned()) })
+    }
+    fn settings(&mut self) -> BoxFuture<'_, String> {
+        let s = self.settings.clone();
+        Box::pin(async move { s })
+    }
+}
+
+#[tokio::test]
+async fn hello_1_1_tools_hooks_fields_and_settings() {
+    let pkg = Package::read(&fixture("hello.bext")).unwrap();
+    assert_eq!(pkg.manifest.extension.api, "1.1");
+    assert_eq!(pkg.manifest.tools.len(), 2);
+    let rt = Runtime::global();
+    let ext = rt.load(&pkg.sha256, &pkg.wasm, HELLO).unwrap();
+    assert_eq!(ext.exports(), vec!["section", "tools", "hooks", "fields"]);
+    let drafts = Arc::new(Mutex::new(Vec::new()));
+    let host = || {
+        Box::new(Writer {
+            drafts: drafts.clone(),
+            settings: r#"{"sign_off":"The Port Alder team"}"#.into(),
+        })
+    };
+    // A tool that writes.
+    let out = rt
+        .call_tool(
+            &ext,
+            "draft_event",
+            r#"{"title":"Budget hearing","starts":"2027-01-12"}"#.into(),
+            host(),
+            Limits::TOOL,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, r#"{"id":"new-id","status":"draft"}"#);
+    assert_eq!(drafts.lock().unwrap()[0].0, "event");
+    // Settings reach a section.
+    let html = rt
+        .render(
+            &ext,
+            input("greeting", r#"{"heading":"Hi"}"#),
+            host(),
+            Limits::RENDER,
+        )
+        .await
+        .unwrap();
+    assert!(html.contains("<p>The Port Alder team</p>"), "{html}");
+    // The save check and the field type's checks.
+    let problems = rt
+        .check(&ext, "event", "Picnic TBD", "{}".into(), Limits::CHECK)
+        .await
+        .unwrap();
+    assert_eq!(problems[0].0, "title");
+    assert!(
+        rt.check(&ext, "event", "Picnic", "{}".into(), Limits::CHECK)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let bad = rt
+        .validate_field(
+            &ext,
+            "location",
+            r#"{"address":"Hall","lat":1.5,"lng":null}"#.into(),
+            Limits::CHECK,
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad.len(), 1);
+    let shown = rt
+        .display_field(
+            &ext,
+            "location",
+            r#"{"address":"Town hall","lat":48.1,"lng":-123.4}"#.into(),
+            "en".into(),
+            Box::new(NoContent),
+            Limits::RENDER,
+        )
+        .await
+        .unwrap();
+    assert!(shown.contains("See Town hall on a map"), "{shown}");
+    // After publish: a draft announcement.
+    rt.after_publish(
+        &ext,
+        Item {
+            id: "e1".into(),
+            type_name: "event".into(),
+            title: "Picnic".into(),
+            ..Item::default()
+        },
+        host(),
+        Limits::JOB,
+    )
+    .await
+    .unwrap();
+    assert_eq!(drafts.lock().unwrap()[1].1, "Coming up: Picnic");
 }

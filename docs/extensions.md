@@ -1,13 +1,14 @@
 # Extensions
 
-An extension adds section types to a Baseline site. It is a WebAssembly component, written in
+An extension adds section types, content types, listings, field types, tools for AI agents,
+hooks and a settings form to a Baseline site. It is a WebAssembly component, written in
 any language that targets the component model (Rust is the easiest today), packed with a small
 manifest into a `.bext` file and installed on one site.
 
 Extensions run in a sandbox inside the server:
 
-- An extension can reach only what its manifest asks for and the site grants. In API 1.0 that
-  means reading published content.
+- An extension can reach only what its manifest asks for and the site grants: reading published
+  content, and (API 1.1) making drafts of the types it names.
 - Its code runs when a page is published, never while a visitor waits. Visitors get the HTML it
   drew, from the page store.
 - Each call gets a fresh sandbox with limits on time, memory, output and reads. An extension that
@@ -16,8 +17,9 @@ Extensions run in a sandbox inside the server:
   checked for accessibility like any section.
 - Extensions can't add JavaScript or CSS to public pages.
 
-This is phase 1 of Extend. Content types, listings, agent tools, hooks, settings, the registry,
-signed packages, updates and network access come in later phases.
+This covers phases 1 and 2 of Extend: API 1.0 (sections) and 1.1 (content types, listings,
+field types, tools, hooks, settings). The registry, signed packages, updates and network access
+come in later phases.
 
 - Runtime and packages: `crates/baseline-ext`.
 - The API (WIT) and the Rust guest SDK: `crates/baseline-ext-sdk`. Both are MIT OR Apache-2.0,
@@ -132,7 +134,8 @@ Rules:
   characters. It can't be the name of one of Baseline's own modules: `forms`, `search`,
   `redirects`, `link_checker` or `import`.
 - Unknown keys are refused, so a manifest that asks for something this Baseline can't do fails
-  at install instead of half-working. In API 1.0, `write` and `http` must be empty.
+  at install instead of half-working. `http` must be empty (network access comes later), and
+  `write` needs API 1.1.
 - A component that imports `content-read` without `read = [...]` is refused at install. Its
   imports are checked against what the manifest grants.
 
@@ -192,13 +195,138 @@ curl -X POST https://example.org/api/v1/extensions \
 | `POST /api/v1/extensions` | `extensions.install` | `{"package": "<base64 .bext>"}` |
 | `POST /api/v1/extensions/{name}/enable` | `extensions.enable` | Turn it on |
 | `POST /api/v1/extensions/{name}/disable` | `extensions.disable` | Turn it off. Its sections stay in pages and draw nothing |
-| `DELETE /api/v1/extensions/{name}` | `extensions.remove` | Remove it. Its sections stay in pages and come back if it is installed again |
+| `DELETE /api/v1/extensions/{name}` | `extensions.remove` | Remove it. Its sections stay in pages and come back if it is installed again. Refused while items of its content types exist |
+| `GET`, `PUT /api/v1/extensions/{name}/settings` | `extensions.settings.get`, `extensions.settings.set` | Its settings form and values |
+| `POST /api/v1/x/{ext}/{tool}` | `extensions.call` (and each tool as `<ext>.<tool>`) | Run one of its tools |
 
 All of them need the `settings.change` permission. Extensions are installed **per site**. One
 installed on `parks.portalder.gov` doesn't exist on `portalder.gov`.
 
 Baseline's own modules (Forms, Search, Redirects, Link checker and the Drupal importer) are
 listed too and can be turned off per site, but not removed.
+
+## API 1.1: content types, listings, field types, tools, hooks, settings
+
+Set `api = "1.1"` in `[extension]`. A 1.0 extension keeps working unchanged: Baseline uses only
+the interfaces a component exports. With the Rust SDK, an extension implements `Section`,
+`Tools`, `Hooks` and `Fields`; one with sections only writes
+`baseline_ext_sdk::only_sections!(Hello);` before `export!`.
+
+The sample `examples/ext-hello` uses every part.
+
+### Content types and listings
+
+```toml
+[[content_type]]
+name = "event"                 # the site knows it as hello.event
+label = "Event"
+icon = "calendar"
+url_pattern = "/events/{title}"
+[[content_type.field]]         # Baseline's field kinds; a title comes first on its own
+name = "starts"
+label = "Starts"
+kind = "date"
+required = true
+
+[[listing]]
+name = "upcoming"              # hello.upcoming
+label = "Upcoming events"
+content_type = "event"
+sort = "newest"                # newest, oldest, title, title_desc, updated
+per_page = 10
+```
+
+They are ordinary content types and listings on the site, owned by the extension. Editors make
+items of them like any other. Structure can't change or delete them. Removing the extension is
+refused while items of its types exist, in the trash too. Turning it off leaves them, since they
+are data, not code.
+
+### Field types
+
+A field type is a group of Baseline's own fields that the extension checks and draws together:
+
+```toml
+[[field_type]]
+name = "location"
+label = "Location"
+[[field_type.part]]
+name = "address"
+label = "Address"
+kind = "text"
+[[field_type.part]]
+name = "lat"
+label = "Latitude"
+kind = "number"
+```
+
+Use it as `kind = "location"` in its own content types and sections. Editors see the parts as
+fields ("Place: Address", "Place: Latitude"), stored as `place__address`, `place__lat`. There is
+no extension JavaScript in the editor. On save, `fields.validate` gets the parts as one JSON
+object. On the item's page, `fields.display` draws them, at publish, kept like a section's
+fragment. While the extension is off, the parts show as plain words.
+
+### Tools for AI agents
+
+```toml
+[[tool]]
+name = "draft_event"
+title = "Draft an event"
+description = "Makes a draft event with a title and a start date."
+effect = "draft"               # read, draft, publish, delete or admin
+permission = "content.edit"    # a Baseline permission; leave out for anyone signed in
+required = ["title", "starts"]
+[tool.input.title]
+type = "string"
+[tool.input.starts]
+type = "string"
+```
+
+Each tool is the MCP tool `hello.draft_event` (in `tools/list` on `/mcp` for that site) and
+`POST /api/v1/x/hello/draft_event` with the arguments as the JSON body. Both go through
+`extensions.call`, one registered operation. The agent gate takes the effect and permission from
+the tool. So the agent's roles, actions per hour, policy and call log work exactly as for
+Baseline's own tools, and a write a policy doesn't allow alone becomes an approval request. The
+arguments are checked against the input schema before the extension runs. `tools.call` gets the
+name and the arguments as JSON, and returns JSON. Limits: about two seconds of fuel, 64 MB.
+
+### Writing content
+
+`write = ["event", "page"]` under `[access]` grants `content-write.create-draft(type, title,
+values)` in tools and the after-publish hook. It never applies while drawing a section or
+checking a save. Each item is a draft, made through the same code as the API, so the save check
+runs. It is recorded as made by whoever called the tool, or whoever published, for the hook. If
+an item of that type with that title already exists, its id comes back instead, so a retried
+call makes nothing twice.
+
+### Hooks
+
+```toml
+[hooks]
+check = ["event"]              # check saves of these of its types
+after_publish = ["event"]      # run after these are published
+```
+
+- `hooks.check(type, title, values)` returns problems, each with its field. Problems refuse the
+  save (422) at those fields. It gets a few milliseconds and no content access. A check that
+  crashes lets the save through, and the crash is logged.
+- `hooks.after-publish(item)` runs as a background job after the publish has committed. It is
+  retried on failure and can't change or stop the publish. Make it idempotent.
+
+### Settings
+
+```toml
+[[setting]]
+name = "sign_off"
+label = "Sign-off"
+kind = "text"                  # text, number, boolean, list or email
+max_length = 120
+```
+
+A site administrator fills these in on the extension's page (E02), or uses
+`extensions.settings.get` / `extensions.settings.set`
+(`GET`/`PUT /api/v1/extensions/{name}/settings`). The extension reads them with `settings.get()`,
+a JSON object. A page whose section read them depends on `ext-settings:<name>`, so saving them
+draws those pages again.
 
 ## How a section gets onto a page
 
@@ -219,12 +347,12 @@ listed too and can be turned off per site, but not removed.
 
 ### Limits per call
 
-| | |
-|---|---|
-| Fuel | 200,000,000 (a normal section uses about 25,000) |
-| Memory | 32 MB |
-| Output | 256 KB |
-| Content reads | 200 |
+| | Section, field display | Save check, field check | Tool | After-publish job |
+|---|---|---|---|---|
+| Fuel | 200,000,000 (a normal section uses about 25,000) | 5,000,000 | 4,000,000,000 | 60,000,000,000 |
+| Memory | 32 MB | 16 MB | 64 MB | 64 MB |
+| Output | 256 KB | 64 KB | 1 MB | 1 MB |
+| Content reads and writes | 200 | none | 500 | 2,000 |
 
 Running past a limit stops the call. The section draws nothing and the failure is logged. Three
 failures in a row turn the extension off, and E02 shows the reason.
@@ -254,7 +382,9 @@ write to that folder.
 The tests use prebuilt packages in `crates/baseline-ext/tests/fixtures`, so CI doesn't need the
 WebAssembly target:
 
-- `hello.bext` is the sample (`examples/ext-hello`).
+- `hello.bext` is the sample (`examples/ext-hello`), API 1.1.
+- `hello-1.0.bext` is the sample as built for API 1.0. It is kept to show that a 1.0 extension
+  still runs. Don't rebuild it.
 - `lab.bext` misbehaves on purpose, to test the limits, the sanitiser and the checker
   (`examples/ext-lab`). Never install it on a real site.
 
@@ -266,14 +396,15 @@ scripts/build-ext-fixtures.sh
 
 Then commit the `.bext` files.
 
-## WIT reference: `baseline:ext@1.0.0`
+## WIT reference: `baseline:ext@1.1.0`
 
-The file is `crates/baseline-ext-sdk/wit/baseline-ext.wit`. Version 1.x only grows. New functions
-arrive marked `@since`, and nothing in 1.0 changes shape. Baseline runs the current major version
+The file is `crates/baseline-ext-sdk/wit/baseline-ext.wit`. It is the source of truth; what
+follows is a summary. Version 1.x only grows. New functions arrive marked `@since`, and nothing in
+1.0 changes shape: a 1.0 component runs on a 1.1 host. Baseline runs the current major version
 and the one before it for 12 months.
 
 ```wit
-package baseline:ext@1.0.0;
+package baseline:ext@1.1.0;
 
 interface types {
     record item {
@@ -302,9 +433,38 @@ interface section {
     render: func(input: render-input) -> result<string, string>;
 }
 
+interface content-write {      // 1.1, granted by [access] write; tools and after-publish only
+    create-draft: func(type-name: string, title: string, values: string) -> result<string, string>;
+}
+
+interface settings {           // 1.1
+    get: func() -> string;     // JSON object
+}
+
+interface tools {              // 1.1
+    call: func(name: string, args: string) -> result<string, string>;   // JSON in and out
+}
+
+interface hooks {              // 1.1
+    use types.{item, problem}; // problem: { field: string, message: string }
+    record save-input { type-name: string, title: string, values: string }
+    check: func(input: save-input) -> list<problem>;
+    after-publish: func(item: item) -> result<_, string>;
+}
+
+interface fields {             // 1.1
+    validate: func(field-type: string, value: string) -> list<string>;
+    display: func(field-type: string, value: string, lang: string) -> result<string, string>;
+}
+
 world extension {
     import content-read;
+    import content-write;      // 1.1
+    import settings;           // 1.1
     export section;
+    export tools;              // 1.1
+    export hooks;              // 1.1
+    export fields;             // 1.1
 }
 ```
 
@@ -313,3 +473,9 @@ world extension {
 | `content-read.get(id)` | A published, untrashed item on this site, of a type in `read`. Anything else reads as `none`. Adds `item:<id>` to the page's dependencies, found or not |
 | `content-read.list(type, limit)` | The newest published items of `type`. Empty if `type` isn't in `read`. Adds `listing:<type>` |
 | `section.render(input)` | Your HTML fragment. `err(reason)` draws nothing and is logged. It doesn't count as a crash |
+| `content-write.create-draft(type, title, values)` | A draft of a type in `write` (its own by short name). Returns the id. An existing item with that type and title is returned instead |
+| `settings.get()` | Its settings on this site, a JSON object. Read while drawing, it adds `ext-settings:<name>` |
+| `tools.call(name, args)` | One of its `[[tool]]`s. `err(reason)` comes back to the caller as a 422 |
+| `hooks.check(input)` | Problems with a save of one of its types under `[hooks] check` |
+| `hooks.after-publish(item)` | After one of its types under `[hooks] after_publish` is published, in a job |
+| `fields.validate(type, value)` / `fields.display(type, value, lang)` | Its field types: problems in words; the value as visitors see it (sanitised) |

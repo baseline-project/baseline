@@ -15,6 +15,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Machine names: lower case letter first, then letters, digits and underscores, up to 64.
+/// A content type's machine name: `event`, or an extension's `hello.event`.
+pub fn valid_type_name(s: &str) -> bool {
+    match s.split_once('.') {
+        Some((ext, name)) => ext.len() <= 32 && valid_machine_name(ext) && valid_machine_name(name),
+        None => valid_machine_name(s),
+    }
+}
+
 pub fn valid_machine_name(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
@@ -44,6 +52,20 @@ pub struct FieldDef {
     /// 1 = a single value; 0 = any number; n = up to n. Anything but 1 stores a JSON array.
     #[serde(default = "one")]
     pub cardinality: u32,
+    /// Set on the parts of an extension's field type (`place__address`, `place__lat`, …):
+    /// which field they make up, checked and drawn together (`crate::extensions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<FieldGroup>,
+}
+
+/// The field an extension's field type makes of several parts.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct FieldGroup {
+    /// The field's name (`place`); its parts are `place__<part>`.
+    pub field: String,
+    pub label: String,
+    /// The extension's field type, `hello.location`.
+    pub field_type: String,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -364,6 +386,7 @@ impl ContentType {
                 kind: FieldKind::Text { .. },
                 required: true,
                 cardinality: 1,
+                group: None,
                 ..
             }) => {}
             _ => errors.push(FieldError::new(
