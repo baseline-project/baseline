@@ -10,6 +10,8 @@
 //!   re-rendered at once; other pages are rebuilt on their next request.
 //! - **Serving.** A public GET is one primary-key lookup on `(site_id, path)` returning the
 //!   stored HTML. Misses fall through to on-demand rendering, then redirects, then 404.
+//!   On-demand rendering never runs extension code: their sections come from stored fragments,
+//!   and a page missing one is not stored but queued (`crate::extensions`).
 
 use super::error::{Problem, Result};
 use super::html::escape;
@@ -99,7 +101,18 @@ pub async fn invalidate(
         )
         .bind(site)
         .bind(keys)
-        .fetch_all(conn),
+        .fetch_all(&mut *conn),
+    )
+    .await?;
+    // What extension sections drew from the same things (`crate::extensions`).
+    timing::db(
+        sqlx::query(
+            "DELETE FROM extension_fragment
+              WHERE ($1::uuid IS NULL OR site_id = $1) AND dependencies && $2::text[]",
+        )
+        .bind(site)
+        .bind(keys)
+        .execute(&mut *conn),
     )
     .await?;
     Ok(Purge(
@@ -504,7 +517,12 @@ async fn render_item_body(
         .await?;
         let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
         let deps: Vec<String> = deps.into_iter().collect();
-        if !store {
+        if store && crate::extensions::missed() {
+            // A visitor's request found an extension section not yet drawn: show the page
+            // without it, keep nothing, and have the job draw it properly.
+            crate::extensions::queue_page(conn, row.site_id, item_id, lang.unwrap_or("")).await?;
+        }
+        if !store || crate::extensions::missed() {
             return Ok(Outcome::Page(Rendered {
                 path: public_path,
                 html,
@@ -781,6 +799,10 @@ pub async fn render_section(
             };
             format!("<section class=\"listing\"{labelled}>\n{h2}{list}</section>\n")
         }
+        // Forms is turned off in Extend › Extensions: its sections draw nothing.
+        "form" if !crate::extensions::builtin::on(crate::extensions::builtin::FORMS) => {
+            String::new()
+        }
         "form" => {
             let hid = format!("s-{}", &s.id.simple().to_string()[20..]);
             crate::forms::public::section(conn, site_id, str_of(v, "form"), head, &hid, deps)
@@ -823,6 +845,9 @@ pub async fn render_section(
             };
             format!("<nav class=\"related-links\"{labelled}>\n{h2}<ul>\n{li}</ul>\n</nav>\n")
         }
+        // An extension's section type (`hello.greeting`): drawn in its sandbox, or from the
+        // fragment it drew before.
+        t if t.contains('.') => crate::extensions::render_section(conn, site_id, s, deps).await?,
         _ => {
             // A site-built section type: its fields as a plain list of details.
             let mut out = format!(
@@ -1020,11 +1045,15 @@ pub async fn serve(
         .and_then(|n| n.parse().ok())
         .filter(|n| (2..=10_000).contains(n))
         .unwrap_or(1);
-    let res = if page > 1 {
-        serve_listing_page(&state, uri.path(), page, &headers).await
-    } else {
-        serve_inner(&state, uri.path(), &headers).await
-    };
+    // Extension code never runs while a visitor waits (`crate::extensions`).
+    let res = crate::extensions::on_request_path(async {
+        if page > 1 {
+            serve_listing_page(&state, uri.path(), page, &headers).await
+        } else {
+            serve_inner(&state, uri.path(), &headers).await
+        }
+    })
+    .await;
     match res {
         Ok(r) => r,
         Err(p) => {
@@ -1120,7 +1149,9 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
         tx.commit().await?;
         return Ok(page_response(page.html, &page.etag, headers));
     }
-    if let Ok(from) = path::normalise_legacy(req_path) {
+    if crate::extensions::builtin::on(crate::extensions::builtin::REDIRECTS)
+        && let Ok(from) = path::normalise_legacy(req_path)
+    {
         let hit: Option<(String, i16)> = timing::db(
             sqlx::query_as(
                 "UPDATE redirect SET hits = hits + 1, last_hit_at = now()
@@ -1179,7 +1210,9 @@ async fn serve_translated(
         });
     }
     // An old address of the original: send visitors to the new one, in their language.
-    if let Ok(from) = path::normalise_legacy(rest) {
+    if crate::extensions::builtin::on(crate::extensions::builtin::REDIRECTS)
+        && let Ok(from) = path::normalise_legacy(rest)
+    {
         let hit: Option<(String, i16)> = timing::db(
             sqlx::query_as(
                 "UPDATE redirect SET hits = hits + 1, last_hit_at = now()

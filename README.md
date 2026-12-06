@@ -12,7 +12,7 @@ Status: early development. Not ready for production.
 
 ## Develop
 
-Requirements: Rust 1.93, PostgreSQL 17.
+Requirements: Rust 1.99, PostgreSQL 17.
 
 ```sh
 export DATABASE_URL=postgres://baseline:baseline@127.0.0.1:5432/baseline

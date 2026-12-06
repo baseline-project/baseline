@@ -58,7 +58,7 @@ pub fn routes(r: Routes) -> Routes {
             templates: T,
             ..Route::GET
         },
-        get(page),
+        crate::extensions::builtin::import_gate(get(page)),
     )
     .add(
         Route {
@@ -69,28 +69,28 @@ pub fn routes(r: Routes) -> Routes {
             templates: T,
             ..POST
         },
-        post(save_source),
+        crate::extensions::builtin::import_gate(post(save_source)),
     )
     .add(
         Route {
             path: "/admin/content/import/plan",
             ..POST
         },
-        post(plan),
+        crate::extensions::builtin::import_gate(post(plan)),
     )
     .add(
         Route {
             path: "/admin/content/import/run",
             ..POST
         },
-        post(run),
+        crate::extensions::builtin::import_gate(post(run)),
     )
     .add(
         Route {
             path: "/admin/content/import/cancel",
             ..POST
         },
-        post(cancel),
+        crate::extensions::builtin::import_gate(post(cancel)),
     )
 }
 

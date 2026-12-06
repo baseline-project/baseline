@@ -1,0 +1,385 @@
+//! Extend › Extensions: the Installed list (E01) and one extension (E02), phase 1.
+//!
+//! | Route | |
+//! |---|---|
+//! | `GET /admin/extend` | E01: installed extensions and Baseline's own modules, each with an on/off switch |
+//! | `GET /admin/extend/{name}` | E02: what it adds, what it can access, about |
+//! | `POST /admin/extend/{name}/toggle` | Turn it on (`on=1`) or off (`on=0`) |
+//! | `GET /admin/extend/{name}/remove`, `POST …/remove` | Remove it, after a dialog |
+//!
+//! Later phases' parts of the frames (the Available and Updates tabs, content types, listings
+//! and tools in "What it adds", the install dialog) are not drawn until they exist. The switch
+//! is a submit button in a small form per row, so it works without JavaScript.
+use super::View;
+use crate::AppState;
+use crate::admin::account::form;
+use crate::admin::gate::{self, SignedIn};
+use crate::auth::{CurrentPrincipal, permissions};
+use crate::manifest::{Auth, Route, Routes};
+use askama::Template;
+use axum::{
+    Form,
+    extract::{Path, RawQuery, State},
+    http::HeaderMap,
+    response::Response,
+    routing::{get, post},
+};
+use baseline_ui::{Chip, Crumb, Section, Shell};
+use serde::Deserialize;
+
+const T_LIST: &[&str] = &["crates/baseline/templates/admin/extend/list.html"];
+const T_ONE: &[&str] = &["crates/baseline/templates/admin/extend/extension.html"];
+const PAGE: &str = "Extensions";
+
+pub fn routes(r: Routes) -> Routes {
+    const GET: Route = Route {
+        auth: Auth::Admin,
+        ..Route::GET
+    };
+    const POST: Route = Route {
+        auth: Auth::Admin,
+        load_test: false, // turns extensions off or removes them
+        ..Route::POST
+    };
+    r.add(
+        Route {
+            path: "/admin/extend",
+            templates: T_LIST,
+            ..GET
+        },
+        get(list),
+    )
+    .add(
+        Route {
+            path: "/admin/extend/{name}",
+            params: &[("name", "forms")],
+            templates: T_ONE,
+            ..GET
+        },
+        get(one),
+    )
+    .add(
+        Route {
+            path: "/admin/extend/{name}/toggle",
+            params: &[("name", "nosuch")],
+            body: form("on=1"),
+            expect_status: 404,
+            ..POST
+        },
+        post(toggle),
+    )
+    .add(
+        Route {
+            path: "/admin/extend/{name}/remove",
+            params: &[("name", "nosuch")],
+            templates: T_ONE,
+            expect_status: 404,
+            ..GET
+        },
+        get(remove_page),
+    )
+    .add(
+        Route {
+            path: "/admin/extend/{name}/remove",
+            params: &[("name", "nosuch")],
+            body: form(""),
+            expect_status: 404,
+            ..POST
+        },
+        post(remove),
+    )
+}
+
+async fn allowed(state: &AppState, me: &CurrentPrincipal) -> Result<(), Response> {
+    gate::require(state, me, permissions::SETTINGS_CHANGE, "Extend").await
+}
+
+fn crumbs(here: Option<&str>) -> Vec<Crumb> {
+    let mut c = vec![Crumb::link("Extend", "/admin/extend")];
+    match here {
+        Some(h) => {
+            c.push(Crumb::link(PAGE, "/admin/extend"));
+            c.push(Crumb::here(h));
+        }
+        None => c.push(Crumb::here(PAGE)),
+    }
+    c
+}
+
+async fn shell(state: &AppState, me: &CurrentPrincipal, here: Option<&str>) -> Shell {
+    gate::shell(state, me)
+        .await
+        .at(Section::Extend, PAGE)
+        .crumbs(crumbs(here))
+}
+
+fn done_of(q: &Option<String>) -> String {
+    q.as_deref()
+        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("done=")))
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// A row of E01 or the header of E02.
+pub struct Row {
+    pub v: View,
+    pub href: String,
+}
+
+#[derive(Template)]
+#[template(path = "admin/extend/list.html")]
+struct ListPage {
+    shell: Shell,
+    tabs: Vec<Chip>,
+    rows: Vec<Row>,
+    done: String,
+}
+
+async fn list(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    RawQuery(q): RawQuery,
+) -> Response {
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    let site = match crate::sites::id(&state.db).await {
+        Ok(s) => s,
+        Err(e) => return gate::internal(e),
+    };
+    let all = match super::list(&state.db, site).await {
+        Ok(a) => a,
+        Err(e) => return gate::internal(e),
+    };
+    let done = match done_of(&q).as_str() {
+        "removed" => "Removed. Its sections no longer show on pages.".to_owned(),
+        _ => String::new(),
+    };
+    let tabs = vec![Chip::new(
+        "Installed",
+        &all.len().to_string(),
+        "/admin/extend",
+        true,
+    )];
+    let rows = all
+        .into_iter()
+        .map(|v| Row {
+            href: format!("/admin/extend/{}", v.name),
+            v,
+        })
+        .collect();
+    gate::render(&ListPage {
+        shell: shell(&state, &me, None).await,
+        tabs,
+        rows,
+        done,
+    })
+}
+
+/// "One section: ", "Two sections: ".
+fn count_lead(n: usize, one: &str, many: &str) -> String {
+    const WORDS: &[&str] = &[
+        "No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+    ];
+    let w = WORDS
+        .get(n)
+        .map_or_else(|| n.to_string(), |w| (*w).to_owned());
+    format!("{w} {}: ", if n == 1 { one } else { many })
+}
+
+/// One line of "What it adds": the words, then the bold names joined by "and".
+pub struct AddsLine {
+    pub lead: String,
+    pub names: Vec<String>,
+}
+
+fn adds_lines(v: &View) -> Vec<AddsLine> {
+    let sections: Vec<String> = v
+        .adds
+        .iter()
+        .filter(|a| a.kind == "section")
+        .map(|a| a.label.clone())
+        .collect();
+    let mut out = Vec::new();
+    if !sections.is_empty() {
+        out.push(AddsLine {
+            lead: count_lead(sections.len(), "section", "sections"),
+            names: sections,
+        });
+    }
+    out.extend(
+        v.adds
+            .iter()
+            .filter(|a| a.kind == "feature")
+            .map(|a| AddsLine {
+                lead: a.lead.clone(),
+                names: vec![a.label.clone()],
+            }),
+    );
+    out
+}
+
+#[derive(Template)]
+#[template(path = "admin/extend/extension.html")]
+struct OnePage {
+    shell: Shell,
+    v: View,
+    adds: Vec<AddsLine>,
+    installed: String,
+    done: String,
+    confirm_remove: bool,
+    /// For the Remove dialog: what stops showing.
+    remove_lines: Vec<String>,
+    remove_title: String,
+    remove_label: String,
+    remove_href: String,
+}
+
+async fn page(
+    state: &AppState,
+    me: &CurrentPrincipal,
+    name: &str,
+    q: &Option<String>,
+    confirm_remove: bool,
+) -> Response {
+    let site = match crate::sites::id(&state.db).await {
+        Ok(s) => s,
+        Err(e) => return gate::internal(e),
+    };
+    let v = match super::get(&state.db, site, name).await {
+        Ok(Some(v)) => v,
+        Ok(None) => return gate::not_found(),
+        Err(e) => return gate::internal(e),
+    };
+    if confirm_remove && v.built_in {
+        return gate::not_found();
+    }
+    let installed = match (&v.installed_at, v.built_in) {
+        (_, true) => "With Baseline".to_owned(),
+        (Some(at), false) => {
+            let day = crate::admin::content::fmt::day(*at, chrono::Utc::now());
+            match &v.installed_by {
+                Some(who) => format!("{day}, from a file, by {who}"),
+                None => format!("{day}, from a file"),
+            }
+        }
+        (None, false) => String::new(),
+    };
+    let done = match done_of(q).as_str() {
+        "on" => format!("{} is on.", v.title),
+        "off" => format!("{} is off. Nothing was removed.", v.title),
+        _ => String::new(),
+    };
+    let mut remove_lines = Vec::new();
+    if confirm_remove {
+        let pages = match super::usage(&state.db, site, &v.name).await {
+            Ok(n) => n,
+            Err(e) => return gate::internal(e),
+        };
+        let names: Vec<String> = v
+            .adds
+            .iter()
+            .filter(|a| a.kind == "section")
+            .map(|a| a.label.clone())
+            .collect();
+        let what = format!("{} sections", super::and_list(&names));
+        remove_lines.push(if pages == 0 {
+            format!("No page uses {what} yet.")
+        } else {
+            format!(
+                "{what} stop showing on {}. The rest of each page stays.",
+                crate::admin::content::fmt::count(pages, "page", "pages")
+            )
+        });
+        remove_lines.push(
+            "The sections stay in the pages: install it again and they show again.".to_owned(),
+        );
+    }
+    let title = v.title.clone();
+    gate::render(&OnePage {
+        shell: shell(state, me, Some(&title)).await,
+        adds: adds_lines(&v),
+        installed,
+        done,
+        confirm_remove,
+        remove_lines,
+        remove_title: format!("Remove {title}?"),
+        remove_label: format!("Remove {title}"),
+        remove_href: format!("/admin/extend/{}/remove", v.name),
+        v,
+    })
+}
+
+async fn one(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    Path(name): Path<String>,
+    RawQuery(q): RawQuery,
+) -> Response {
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    page(&state, &me, &name, &q, false).await
+}
+
+async fn remove_page(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    Path(name): Path<String>,
+) -> Response {
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    page(&state, &me, &name, &None, true).await
+}
+
+#[derive(Deserialize)]
+pub struct ToggleForm {
+    #[serde(default)]
+    on: String,
+    /// `list` to come back to E01; otherwise E02.
+    #[serde(default)]
+    back: String,
+}
+
+async fn toggle(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Form(f): Form<ToggleForm>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    let on = f.on == "1";
+    match super::set_enabled(&state.db, me.id, &name, on).await {
+        Ok(_) if f.back == "list" => gate::see_other(&format!("/admin/extend#ext-{name}")),
+        Ok(_) => gate::see_other(&format!(
+            "/admin/extend/{name}?done={}",
+            if on { "on" } else { "off" }
+        )),
+        Err(e) => gate::api_problem(e),
+    }
+}
+
+async fn remove(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    match super::remove(&state.db, me.id, &name).await {
+        Ok(()) => gate::see_other("/admin/extend?done=removed"),
+        Err(e) => gate::api_problem(e),
+    }
+}

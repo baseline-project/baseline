@@ -1359,6 +1359,7 @@ async fn screens_show_each_state() {
             bind: "127.0.0.1:0".into(),
             database_url: String::new(),
             origin: "http://localhost".into(),
+            allow_unsigned_extensions: false,
         }),
         auth: crate::auth::AuthState::for_tests("http://localhost"),
     };
@@ -1568,6 +1569,7 @@ async fn a_sign_in_not_kept_is_wiped_after_its_run() {
             bind: "127.0.0.1:0".into(),
             database_url: String::new(),
             origin: "http://localhost".into(),
+            allow_unsigned_extensions: false,
         }),
         auth: crate::auth::AuthState::for_tests("http://localhost"),
     });

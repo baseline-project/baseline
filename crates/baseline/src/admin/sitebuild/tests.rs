@@ -37,6 +37,7 @@ async fn app(db: PgPool) -> App {
             bind: "127.0.0.1:0".into(),
             database_url: String::new(),
             origin: "http://localhost".into(),
+            allow_unsigned_extensions: false,
         }),
         auth: crate::auth::AuthState::for_tests("http://localhost"),
     };

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Baseline server image: built with cargo, run as non-root on distroless.
-FROM rust:1.93-bookworm AS build
+FROM rust:1.99-bookworm AS build
 WORKDIR /src
 COPY . .
 ARG BASELINE_GIT_SHA=unknown

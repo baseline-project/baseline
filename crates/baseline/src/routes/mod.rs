@@ -30,6 +30,8 @@ pub fn register(r: Routes) -> Routes {
     let r = crate::backups::api::routes(r);
     let r = crate::scim::routes(r);
     let r = crate::scim::admin::routes(r);
+    let r = crate::extensions::api::routes(r);
+    let r = crate::extensions::admin::routes(r);
     crate::mcp::routes(r)
 }
 
@@ -82,6 +84,7 @@ mod tests {
                 bind: "127.0.0.1:0".into(),
                 database_url: url,
                 origin: "http://localhost".into(),
+                allow_unsigned_extensions: false,
             }),
             auth: crate::auth::AuthState::for_tests("http://localhost"),
         }

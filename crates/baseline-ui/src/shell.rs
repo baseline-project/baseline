@@ -87,7 +87,8 @@ impl Section {
                 "Search terms",
                 "Agent activity",
             ],
-            Section::Extend => &["Extensions", "Updates"],
+            // Updates (E04) comes with the registry (extensions phase 3).
+            Section::Extend => &["Extensions"],
             Section::Settings => &[
                 "Site basics",
                 "Languages",

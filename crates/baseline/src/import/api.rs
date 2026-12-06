@@ -57,19 +57,31 @@ pub fn routes(r: Routes) -> Routes {
             path: "/api/v1/import",
             ..API
         },
-        get(status),
+        crate::extensions::builtin::import_gate(get(status)),
     )
-    .add(write("/api/v1/import/source", "{}", 422), post(source))
-    .add(write("/api/v1/import/plan", "{}", 409), post(plan))
-    .add(write("/api/v1/import/run", "{}", 409), post(run))
-    .add(write("/api/v1/import/cancel", "{}", 200), post(cancel))
+    .add(
+        write("/api/v1/import/source", "{}", 422),
+        crate::extensions::builtin::import_gate(post(source)),
+    )
+    .add(
+        write("/api/v1/import/plan", "{}", 409),
+        crate::extensions::builtin::import_gate(post(plan)),
+    )
+    .add(
+        write("/api/v1/import/run", "{}", 409),
+        crate::extensions::builtin::import_gate(post(run)),
+    )
+    .add(
+        write("/api/v1/import/cancel", "{}", 200),
+        crate::extensions::builtin::import_gate(post(cancel)),
+    )
     .add(
         Route {
             path: "/api/v1/import/runs/{id}/problems",
             params: &[("id", "01938a00-0000-7000-8000-0000000000ff")],
             ..API
         },
-        get(problems),
+        crate::extensions::builtin::import_gate(get(problems)),
     )
 }
 

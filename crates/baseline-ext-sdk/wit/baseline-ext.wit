@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// The Baseline extension API, version 1. An extension is a WebAssembly component that targets
+// the `extension` world below. This file and the guest SDK (crates/baseline-ext-sdk) are under
+// MIT OR Apache-2.0, not Baseline's own licence, because they are compiled into every extension.
+//
+// Version 1.x only grows: new functions arrive with `@since`, and nothing in 1.0 changes shape.
+package baseline:ext@1.0.0;
+
+/// Types shared by the interfaces below.
+interface types {
+    /// A published content item, as an extension may read it.
+    record item {
+        /// The item's id (a UUID).
+        id: string,
+        /// Its content type's machine name, e.g. `page` or `event`.
+        type-name: string,
+        title: string,
+        /// Its address on the site, e.g. `/events/budget-meeting`.
+        path: string,
+        /// Its field values, as a JSON object (field machine name to value).
+        values: string,
+        /// When it was first published (RFC 3339).
+        published-at: string,
+    }
+}
+
+/// Read published content on the site the call is for.
+///
+/// Granted by `read = [...]` under `[access]` in extension.toml. An extension that imports this
+/// interface without that grant is refused at install. Only published, untrashed items of the
+/// granted types are visible; anything else reads as missing. Every read becomes a dependency of
+/// the page being drawn, so the page is redrawn when what it read changes.
+interface content-read {
+    use types.{item};
+
+    /// One item, if it is published and of a type the extension may read.
+    get: func(id: string) -> option<item>;
+
+    /// The newest published items of one type, newest first. `limit` is capped at 50.
+    %list: func(type-name: string, limit: u32) -> list<item>;
+}
+
+/// Section types the extension adds (`[[section]]` in extension.toml).
+interface section {
+    record render-input {
+        /// The section type without the extension's prefix: `greeting`, not `hello.greeting`.
+        section-type: string,
+        /// The section's id (a UUID), stable across revisions.
+        section-id: string,
+        /// The section's values, as a JSON object (field machine name to value).
+        values: string,
+        /// The page's language (BCP 47), e.g. `en`.
+        lang: string,
+    }
+
+    /// Draws one section as an HTML fragment.
+    ///
+    /// Called when a page is published, never while a visitor waits. The host sanitises the
+    /// result (no scripts, styles, event attributes or frames; classes from the theme's set
+    /// only; ids prefixed with the section's), then checks it for accessibility problems like
+    /// any core section. Return `err` with a short reason to draw nothing.
+    render: func(input: render-input) -> result<string, string>;
+}
+
+/// What an extension is: it may read content and must draw its sections.
+world extension {
+    import content-read;
+    export section;
+}

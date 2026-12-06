@@ -14,6 +14,7 @@
 //! - `auth` and `routes::auth`: sign-in (passkey, password + TOTP, OIDC), sessions, invitations
 //! - `agents`, `mcp`: agent tokens and policies, approvals, the call log, the MCP server and
 //!   the operation registry, OAuth for MCP clients
+//! - `extensions`: extensions per site, their sections in the page store, Extend (E01, E02)
 //! - `admin::home`, `admin::settings`, `admin::reports`, `search`, `notifications`, `checks`:
 //!   Home, search and notifications (H01–H03), Settings (T01–T11), Reports (R01–R09), live
 //!   timing and the TTFB beacon, and the scheduled checks behind them
@@ -35,6 +36,7 @@
 //! 0900–0919 v1.1 operations: search terms (`search::terms`, R06), configuration sync
 //! (`configsync`, T09), backups and environments (`backups`, T10).
 //! 0920–0939 SCIM provisioning (`scim`): `/scim/v2` and its section on T12.
+//! 0940–0959 extensions (`extensions` and the `baseline-ext` crate, E01–E04).
 
 pub mod admin;
 pub mod agents;
@@ -45,6 +47,7 @@ pub mod config;
 pub mod configsync;
 pub mod content;
 pub mod db;
+pub mod extensions;
 pub mod forms;
 pub mod import;
 pub mod jobs;
@@ -88,6 +91,7 @@ pub async fn app(config: Config) -> anyhow::Result<Router> {
     let handlers = content::page::handlers(theme::alert::handlers(handlers));
     let handlers = sites::manage::handlers(handlers);
     let handlers = backups::handlers(handlers, auth.config.secret_key);
+    let handlers = extensions::handlers(handlers);
     jobs::spawn_worker(db.clone(), handlers, jobs::WorkerConfig::default());
     checks::spawn(db.clone());
     let state = AppState {
