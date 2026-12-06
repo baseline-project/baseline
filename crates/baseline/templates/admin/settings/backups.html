@@ -1,0 +1,84 @@
+{#- T10 Settings › Backups and environments. The schedule and the staging fields belong to one
+    form whose Save button is at the foot (form="bk-save"); Restore and Copy are forms of their own. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{%- macro err(errors, key) %}{% match errors.get(key) %}{% when Some with (e) %}<p class="fld-error" id="{{ key }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ e }}</p>{% when None %}{% endmatch %}{% endmacro %}
+{% block page %}
+<form id="bk-save" method="post" action="/admin/settings/backups-and-environments"></form>
+<section class="ts-sec" aria-labelledby="bk-when">
+  <h3 class="ts-h" id="bk-when">Backup schedule</h3>
+  <div class="bk-pair">
+    <div class="fld"><label class="lbl" for="schedule"><span class="lbl-text">Run</span></label><select class="sel" id="schedule" name="schedule" form="bk-save"{% if errors.contains_key("schedule") %} aria-invalid="true" aria-describedby="schedule-error"{% endif %}>{% for o in schedules %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>{% call err(errors, "schedule") %}</div>
+    <div class="fld"><label class="lbl" for="keep_days"><span class="lbl-text">Keep for</span></label><select class="sel" id="keep_days" name="keep_days" form="bk-save"{% if errors.contains_key("keep_days") %} aria-invalid="true" aria-describedby="keep_days-error"{% endif %}>{% for o in keep %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>{% call err(errors, "keep_days") %}</div>
+  </div>
+</section>
+<section class="ts-sec bk-sec" id="backups" aria-labelledby="bk-recent">
+  <h3 class="ts-h" id="bk-recent">Recent backups</h3>
+  {%- match confirm %}
+  {%- when Some with (c) %}
+  <div class="box ts-confirm" id="restore" role="alertdialog" aria-labelledby="bk-confirm-t" aria-describedby="bk-confirm-d">
+    <h4 class="ts-h4" id="bk-confirm-t">Restore the backup of {{ c.when }}?</h4>
+    <p id="bk-confirm-d">Everything on the live site is replaced with that backup. Anything changed since is lost. This cannot be undone.</p>
+    <form method="post" action="/admin/settings/backups-and-environments/{{ c.id }}/restore" novalidate>
+      <div class="fld">
+        <label class="lbl" for="confirm"><span class="lbl-text">Type the site’s name to confirm</span><span class="help" id="confirm-help">{{ site_name }}</span></label>
+        <input class="inp" id="confirm" name="confirm" type="text" value="{{ c.typed }}" autocomplete="off" aria-describedby="confirm-help{% if !c.error.is_empty() %} confirm-error{% endif %}"{% if !c.error.is_empty() %} aria-invalid="true"{% endif %}>
+        {%- if !c.error.is_empty() %}<p class="fld-error" id="confirm-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ c.error }}</p>{% endif %}
+      </div>
+      <div class="nf-btns">
+        {% call ui::btn("Restore this backup", icon = "history", danger = true) %}
+        {% call ui::btn("Cancel", href = "/admin/settings/backups-and-environments#backups", variant = "outline") %}
+      </div>
+    </form>
+  </div>
+  {%- when None %}
+  {%- endmatch %}
+  {%- if rows.is_empty() %}
+  <p class="help">No backups yet. The first runs at the next scheduled time.</p>
+  {%- else %}
+  <table class="tbl bk-tbl">
+    <caption class="sr-only">Recent backups, newest first</caption>
+    <thead><tr><th scope="col">Backup</th><th scope="col">Size</th><th scope="col">Status</th><th scope="col" class="cell-act"><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>
+      {%- for r in rows %}
+      <tr>
+        <td class="cell-main">{% if r.restorable %}<a class="row-title" href="/admin/settings/backups-and-environments/{{ r.id }}/download"><span class="sr-only">Download the backup of </span>{{ r.when }}</a>{% else %}<span class="row-title">{{ r.when }}</span>{% endif %}</td>
+        <td class="bk-size">{{ r.size }}</td>
+        <td class="bk-status">{% call ui::status(r.kind, label = r.word.clone()) %}</td>
+        <td class="cell-act bk-act">{% if r.restorable %}<a class="btn btn-s btn-outline btn-danger" href="/admin/settings/backups-and-environments?restore={{ r.id }}#restore"><span class="btn-label">Restore</span><span class="sr-only"> the backup of {{ r.when }}</span></a>{% else if r.kind == "failed" %}<span class="bk-na">Not available</span>{% endif %}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  <p class="help bk-note">Restore replaces everything on the live site with that backup. Anything changed since is lost.</p>
+</section>
+<section class="ts-sec bk-sec" id="environments" aria-labelledby="bk-envs">
+  <h3 class="ts-h" id="bk-envs">Environments</h3>
+  <ul class="bk-envs">
+    <li><span class="bk-env-name">Production</span><span class="mono bk-env-host">{{ production.host }}</span><span class="bk-env-line">{{ production.line }}</span></li>
+    <li id="staging">
+      <span class="bk-env-name">Staging</span>
+      {%- match staging %}
+      {%- when Some with (st) %}
+      <span class="mono bk-env-host">{{ st.host }}</span><span class="bk-env-line">{{ st.line }}</span>
+      {%- when None %}
+      <span class="bk-env-line">For trying changes. Add its address and an API token made in its MCP and API settings.</span>
+      {%- endmatch %}
+      {%- if edit_staging %}
+      <div class="bk-env-fields">
+        <div class="fld"><label class="lbl" for="staging_url"><span class="lbl-text">Staging address</span></label><input class="inp inp-mono" id="staging_url" name="staging_url" type="url" form="bk-save" value="{{ staging_url }}" placeholder="https://staging.example.org" spellcheck="false"{% if errors.contains_key("staging_url") %} aria-invalid="true" aria-describedby="staging_url-error"{% endif %}>{% call err(errors, "staging_url") %}</div>
+        <div class="fld"><label class="lbl" for="staging_token"><span class="lbl-text">API token</span><span class="help" id="staging_token-help">Kept encrypted and never shown again.{% if staging.is_some() %} Leave empty to keep the current one.{% endif %}</span></label><input class="inp inp-mono" id="staging_token" name="staging_token" type="password" form="bk-save" autocomplete="off" spellcheck="false" aria-describedby="staging_token-help{% if errors.contains_key("staging_token") %} staging_token-error{% endif %}"{% if errors.contains_key("staging_token") %} aria-invalid="true"{% endif %}>{% call err(errors, "staging_token") %}</div>
+      </div>
+      {%- else %}
+      <a class="bk-env-change" href="/admin/settings/backups-and-environments?edit=staging#staging">Change staging’s address or token</a>
+      {%- endif %}
+    </li>
+  </ul>
+  {%- if staging.is_some() %}
+  <form method="post" action="/admin/settings/backups-and-environments/copy">{% call ui::btn("Copy production to staging", icon = "copy", variant = "outline") %}</form>
+  <p class="help bk-note">Replaces everything on staging with what is on production now.</p>
+  {%- endif %}
+</section>
+<div class="ts-save">{% call ui::btn("Save", form = "bk-save") %}</div>
+{% endblock %}

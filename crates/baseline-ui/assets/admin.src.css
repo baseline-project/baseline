@@ -1945,7 +1945,7 @@ form:has(#m-starter:checked) .for-starter { display: flex; }
 @media (width >= 64rem) {
   .cols-account { grid-template-columns: minmax(0, 47.5rem) minmax(0, 23.25rem); gap: 64px; }
   .cols-mapping { grid-template-columns: minmax(0, 1fr) 23.25rem; gap: 64px; }
-  .settings { grid-template-columns: 16.5rem minmax(0, 45rem); gap: 48px; }
+  .settings { grid-template-columns: 17.25rem minmax(0, 45rem); gap: 48px; }
   .side-nav { display: block; margin-top: 2px; }
 }
 
@@ -3108,3 +3108,81 @@ a.row-title.wf-link:hover { text-decoration-thickness: 3px; }
 .au-col > p.au-link { padding-block: 0; margin-block: 0; }
 .tl-fields-help { margin: 0 0 20px; }
 .cl-shared-by { flex-basis: 100%; margin: 0 0 8px; font-size: var(--text-sm); color: var(--color-ink-2); }
+
+/* ---------- R06 Search terms ---------- */
+.sq { display: grid; gap: 40px; }
+.sq-panel { border-top: var(--rule); padding-top: 14px; min-width: 0; }
+.sq-h { margin: 0; font-size: var(--text-lg); font-weight: 800; line-height: 1.3; }
+.sq-sub { margin: 2px 0 6px; font-size: var(--text-sm); color: var(--color-ink-2); }
+.sq-none { margin: 12px 0 0; color: var(--color-ink-2); }
+.sq-list { margin: 0; padding: 0; list-style: none; }
+.sq-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem; grid-template-areas: "term term" "bar count" "act act";
+  align-items: center; gap: 4px 16px; padding: 12px 0; border-bottom: var(--divider);
+}
+.sq-term { grid-area: term; font-size: var(--text-lg); font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.sq-bar { grid-area: bar; height: 16px; background: var(--color-soft); }
+.sq-bar > span { display: block; height: 100%; background: var(--color-black); }
+.sq-count { grid-area: count; font-weight: 800; text-align: right; }
+.sq-act { grid-area: act; justify-self: start; display: inline-flex; align-items: center; min-height: var(--target); white-space: nowrap; }
+@media (width >= 64rem) {
+  .sq { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; }
+  .sq-row { grid-template-columns: 13.5rem minmax(0, 1fr) 3.25rem; grid-template-areas: "term bar count"; min-height: 64px; padding: 6px 0; }
+  .sq-row-act { grid-template-columns: 15.25rem minmax(0, 1fr) 2.5rem 6.75rem; grid-template-areas: "term bar count act"; }
+  .sq-act { justify-self: end; }
+}
+
+/* ---------- T09 Configuration sync ---------- */
+.cs-head { display: flex; flex-direction: column; gap: 4px; }
+.cs-head .help, .cs-move-help { margin: 0; }
+.cs-summary { margin: 0; font-size: var(--text-lg); font-weight: 800; line-height: 1.35; }
+.cs-notes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.cs-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--color-black); }
+.cs-item { border-bottom: var(--divider); }
+.cs-item > summary {
+  list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
+  padding: 12px 0 4px; cursor: pointer;
+}
+.cs-item > summary::-webkit-details-marker { display: none; }
+.cs-what { display: flex; flex-direction: column; min-width: 0; }
+.cs-label { font-size: var(--text-lg); font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.cs-side { font-size: var(--text-sm); color: var(--color-ink-2); }
+.cs-toggle { display: inline-flex; align-items: center; min-height: var(--target); color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; }
+.cs-item > summary:hover .cs-toggle { text-decoration-thickness: 3px; }
+.cs-hide, .cs-item[open] .cs-show { display: none; }
+.cs-item[open] .cs-hide { display: inline; }
+.cs-diff { display: flex; flex-direction: column; gap: 16px; margin: 0 0 12px; padding: 16px; background: var(--color-soft); }
+.cs-field { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 24px; margin: 0; }
+.cs-field dd { display: contents; }
+.cs-path { grid-column: 1 / -1; font-size: var(--text-sm); color: var(--color-ink-2); overflow-wrap: anywhere; }
+.cs-k { font-size: var(--text-sm); font-weight: 700; }
+.cs-v { overflow-wrap: anywhere; }
+.cs-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.cs-btns form { display: contents; }
+@media (width >= 48rem) {
+  .cs-item > summary { grid-template-columns: 9.125rem minmax(0, 1fr) auto; align-items: center; gap: 16px; min-height: 64px; padding: 6px 0; }
+  .cs-toggle { justify-self: end; }
+}
+
+/* ---------- T10 Backups and environments ---------- */
+.bk-pair { display: grid; gap: 16px; }
+.bk-tbl .bk-status { order: 1; }
+.bk-tbl .bk-size { order: 2; }
+.bk-tbl .bk-act { order: 3; flex-basis: 100%; }
+.bk-na { font-size: var(--text-sm); color: var(--color-ink-2); white-space: nowrap; }
+.bk-note { margin: -6px 0 0; }
+.bk-envs { margin: 0; padding: 0; list-style: none; border-top: var(--divider); }
+.bk-envs > li { display: flex; flex-direction: column; gap: 2px; padding: 12px 0; border-bottom: var(--divider); }
+.bk-env-name { font-size: var(--text-lg); font-weight: 800; }
+.bk-env-host { font-size: var(--text-sm); overflow-wrap: anywhere; }
+.bk-env-line { overflow-wrap: anywhere; }
+.bk-env-change { align-self: flex-start; display: inline-flex; align-items: center; min-height: var(--target); }
+.bk-env-fields { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
+.bk-sec form { margin: 0; }
+@media (width >= 48rem) {
+  .bk-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .bk-tbl .bk-size { width: 6.25rem; }
+  .bk-tbl .bk-status { width: 12.5rem; }
+  .bk-tbl td.cell-main { width: auto; }
+}
+.bk-sec .ts-confirm form { display: flex; flex-direction: column; gap: 16px; }

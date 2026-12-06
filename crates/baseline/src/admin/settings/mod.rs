@@ -21,11 +21,15 @@
 //! | T07 test email | the auth `Mailer` |
 //! | T08 agents on, default policy, rate limit | the agent gate and agent creation |
 //! | T11 retention | `checks::retention`, nightly |
+//! | T09 configuration sync (`sync`) | `crate::configsync`: the config folder, one transaction per import |
+//! | T10 backups and environments (`backups`) | `crate::backups`: jobs for backup, restore and copy to staging |
 pub mod api;
+mod backups;
 mod languages;
 mod pages;
 pub mod runtime;
 pub mod store;
+mod sync;
 
 use crate::admin::account::form;
 use crate::manifest::{Auth, Kind, Route, Routes};
@@ -159,6 +163,105 @@ fn language_routes(r: Routes) -> Routes {
             ..POST
         },
         post(languages::save_type_fields),
+    )
+}
+
+/// T09 Configuration sync and T10 Backups and environments.
+fn ops_routes(r: Routes) -> Routes {
+    const GET: Route = Route {
+        auth: Auth::Admin,
+        ..Route::GET
+    };
+    const POST: Route = Route {
+        auth: Auth::Admin,
+        load_test: false, // writes files, starts jobs
+        ..Route::POST
+    };
+    const SYNC: &[&str] = &["crates/baseline/templates/admin/settings/sync.html"];
+    const BACKUPS: &[&str] = &["crates/baseline/templates/admin/settings/backups.html"];
+    r.add(
+        Route {
+            path: sync::PATH,
+            templates: SYNC,
+            ..GET
+        },
+        get(sync::page),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/configuration-sync/export",
+            body: form(""),
+            ..POST
+        },
+        post(sync::export),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/configuration-sync/import",
+            body: form(""),
+            ..POST
+        },
+        post(sync::import),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/configuration-sync/config.tar.gz",
+            kind: Kind::Asset,
+            load_test: false, // a download, made fresh each time
+            ..GET
+        },
+        get(sync::download),
+    )
+    .add(
+        Route {
+            path: backups::PATH,
+            templates: BACKUPS,
+            ..GET
+        },
+        get(backups::page),
+    )
+    .add(
+        Route {
+            path: backups::PATH,
+            body: form("schedule=hourly&keep_days=30"),
+            kind: Kind::Html,
+            expect_status: 422,
+            templates: BACKUPS,
+            ..POST
+        },
+        post(backups::save),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/backups-and-environments/{id}/restore",
+            params: NO_SUCH,
+            body: form("confirm="),
+            kind: Kind::Html,
+            expect_status: 404,
+            ..POST
+        },
+        post(backups::restore),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/backups-and-environments/{id}/download",
+            params: NO_SUCH,
+            kind: Kind::Asset,
+            expect_status: 404,
+            ..GET
+        },
+        get(backups::download),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/backups-and-environments/copy",
+            body: form(""),
+            kind: Kind::Html,
+            expect_status: 422,
+            templates: BACKUPS,
+            ..POST
+        },
+        post(backups::copy),
     )
 }
 
@@ -356,5 +459,6 @@ pub fn routes(r: Routes) -> Routes {
             post(pages::person_data),
         );
     let r = language_routes(r);
+    let r = ops_routes(r);
     api::routes(r)
 }

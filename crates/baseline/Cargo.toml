@@ -43,6 +43,8 @@ hmac = "0.12"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 lopdf = { version = "0.48.0", default-features = false }
 ego-tree = "0.11"
+toml = { version = "1", default-features = false, features = ["std", "parse", "display", "serde"] }
+flate2 = "1"
 
 [features]
 # TODO(auth): trusts the x-baseline-principal header. Development only; see content::actor.

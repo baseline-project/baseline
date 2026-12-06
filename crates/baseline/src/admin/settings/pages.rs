@@ -7,6 +7,7 @@ use crate::admin::gate::{self, SignedIn};
 use crate::auth::{CurrentPrincipal, permissions};
 use crate::checks::activity::{self, Level};
 use crate::jobs::{self, Job};
+use crate::search;
 use askama::Template;
 use axum::{
     Form,
@@ -1054,7 +1055,14 @@ pub async fn search(
         Ok(f) => f,
         Err(r) => return r,
     };
-    search_page(&s, f, SearchForms::default(), Errors::new(), StatusCode::OK).await
+    // R06 Search terms links here with the term filled in, for a synonym or a pin.
+    let term = search::clean(&param(&q, "term")).to_lowercase();
+    let forms = SearchForms {
+        term: term.clone(),
+        pin_term: term,
+        ..SearchForms::default()
+    };
+    search_page(&s, f, forms, Errors::new(), StatusCode::OK).await
 }
 
 pub async fn save_search(

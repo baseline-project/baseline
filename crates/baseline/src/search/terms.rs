@@ -1,0 +1,326 @@
+//! What visitors searched for on the public site (R06), and the public search page that counts it.
+//!
+//! - `GET /search?q=` is the site search: published pages only, ranked by [`super::content`]
+//!   (with the site's synonyms and pinned results).
+//! - Each search adds one to its term's count for the day in `search_term_day` (migration 0900),
+//!   with whether it found nothing. Only the words are kept: no address, cookie, session or
+//!   time of day, and terms that look like an email address or a phone or card number are not
+//!   kept at all. Rows go when Privacy and retention says activity logs go (`checks::retention`).
+//! - [`most_searched`] and [`found_nothing`] are what R06 and `reports.search_terms` show.
+use crate::AppState;
+use crate::content::html::escape;
+use crate::manifest::{Route, Routes};
+use crate::timing;
+use axum::{
+    extract::{Query, State},
+    http::{HeaderValue, StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::get,
+};
+use serde::Deserialize;
+use sqlx::PgPool;
+use std::collections::BTreeSet;
+use uuid::Uuid;
+
+/// The periods R06 offers, in days.
+pub const PERIODS: &[(i64, &str)] = &[
+    (7, "Last 7 days"),
+    (30, "Last 30 days"),
+    (90, "Last 90 days"),
+    (365, "Last year"),
+];
+
+/// The period's words, for a number of days R06 offers (30 otherwise).
+pub fn period(days: i64) -> (i64, &'static str) {
+    PERIODS
+        .iter()
+        .copied()
+        .find(|(d, _)| *d == days)
+        .unwrap_or((30, "Last 30 days"))
+}
+
+/// The term as it is counted: lower case, spaces collapsed, at most 100 characters. `None` for
+/// nothing, or for something that may identify a person (an email address, or seven or more
+/// digits: a phone, card or account number).
+pub fn term_of(q: &str) -> Option<String> {
+    let t: String = q
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .chars()
+        .take(100)
+        .collect();
+    let digits = t.chars().filter(char::is_ascii_digit).count();
+    if t.is_empty() || t.contains('@') || digits >= 7 {
+        return None;
+    }
+    Some(t)
+}
+
+/// Counts one search for `q` that found `results`.
+pub async fn record(db: &PgPool, q: &str, results: i64) -> sqlx::Result<()> {
+    let Some(term) = term_of(q) else {
+        return Ok(());
+    };
+    timing::db(
+        sqlx::query(
+            "INSERT INTO search_term_day (day, term, searches, empty, results)
+             VALUES (current_date, $1, 1, $2, $3)
+             ON CONFLICT (day, term) DO UPDATE SET searches = search_term_day.searches + 1,
+                 empty = search_term_day.empty + excluded.empty, results = excluded.results",
+        )
+        .bind(term)
+        .bind(i64::from(results == 0))
+        .bind(results.clamp(0, i32::MAX as i64) as i32)
+        .execute(db),
+    )
+    .await?;
+    Ok(())
+}
+
+/// A term and how many times it was searched in the period.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Term {
+    pub term: String,
+    pub count: i64,
+    /// A page title is close to it, so a synonym would likely help (R06 offers "Add a
+    /// synonym"); otherwise the site may need a page ("Create a page"). Only for
+    /// [`found_nothing`].
+    pub near: bool,
+}
+
+/// The most searched terms in the last `days` days, most first.
+pub async fn most_searched(db: &PgPool, days: i64, limit: i64) -> sqlx::Result<Vec<Term>> {
+    let rows: Vec<(String, i64)> = timing::db(
+        sqlx::query_as(
+            "SELECT term, sum(searches)::bigint FROM search_term_day
+              WHERE day > current_date - $1::int
+              GROUP BY term ORDER BY 2 DESC, term LIMIT $2",
+        )
+        .bind(days as i32)
+        .bind(limit)
+        .fetch_all(db),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(term, count)| Term {
+            term,
+            count,
+            near: false,
+        })
+        .collect())
+}
+
+/// Terms whose searches found nothing in the last `days` days, most first. A term counts while
+/// its latest search still finds nothing (a synonym, pin or new page clears it).
+pub async fn found_nothing(db: &PgPool, days: i64, limit: i64) -> sqlx::Result<Vec<Term>> {
+    let rows: Vec<(String, i64, bool)> = timing::db(
+        sqlx::query_as(
+            "WITH t AS (
+                SELECT term, sum(empty)::bigint AS n,
+                       (array_agg(results ORDER BY day DESC))[1] AS latest
+                  FROM search_term_day
+                 WHERE day > current_date - $1::int
+                 GROUP BY term HAVING sum(empty) > 0)
+             SELECT t.term, t.n, EXISTS (
+                        SELECT 1 FROM search_word w WHERE w.word % ANY (string_to_array(t.term, ' ')))
+               FROM t WHERE t.latest = 0
+              ORDER BY t.n DESC, t.term LIMIT $2",
+        )
+        .bind(days as i32)
+        .bind(limit)
+        .fetch_all(db),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(term, count, near)| Term { term, count, near })
+        .collect())
+}
+
+/// Deletes counts older than `days` days (Privacy and retention: activity logs).
+pub async fn forget_older_than(db: &PgPool, days: i64) -> sqlx::Result<u64> {
+    Ok(timing::db(
+        sqlx::query("DELETE FROM search_term_day WHERE day < current_date - $1::int")
+            .bind(days.clamp(1, 36500) as i32)
+            .execute(db),
+    )
+    .await?
+    .rows_affected())
+}
+
+// ---- The public search page ------------------------------------------------------------------
+
+pub fn routes(r: Routes) -> Routes {
+    r.add(
+        Route {
+            path: "/search",
+            query: "q=permit",
+            // Drawn in the public theme (raw HTML: browser-sized targets; see tools/lib).
+            templates: &["crates/baseline/templates/theme/default/page.html"],
+            ..Route::GET
+        },
+        get(page),
+    )
+}
+
+#[derive(Deserialize, Default)]
+pub struct PageQ {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    page: Option<i64>,
+}
+
+const PER_PAGE: i64 = 20;
+
+/// `GET /search?q=`: the site search, in the site's frame. Counts the term on the first page.
+pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response {
+    match render(&s, &f).await {
+        Ok(html) => {
+            let mut r = (StatusCode::OK, Html(html)).into_response();
+            r.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            r
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "site search failed");
+            crate::admin::gate::internal(e)
+        }
+    }
+}
+
+async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
+    let q = super::clean(&f.q);
+    let page = f.page.unwrap_or(1).clamp(1, 50);
+    let (hits, total) = if q.is_empty() {
+        (Vec::new(), 0)
+    } else {
+        super::content(
+            &s.db,
+            &super::ContentQuery {
+                q: &q,
+                published_only: true,
+                limit: PER_PAGE,
+                offset: (page - 1) * PER_PAGE,
+            },
+        )
+        .await?
+    };
+    if !q.is_empty() && page == 1 {
+        record(&s.db, &q, total).await?;
+    }
+    let mut body = String::from(
+        "<header class=\"page-head\">\n<h1>Search</h1>\n</header>\n<form class=\"site-search\" method=\"get\" action=\"/search\" role=\"search\">\n<label for=\"site-search-q\">Search this site</label>\n",
+    );
+    body.push_str(&format!(
+        "<input id=\"site-search-q\" name=\"q\" type=\"search\" value=\"{}\">\n<button type=\"submit\">Search</button>\n</form>\n",
+        escape(&q)
+    ));
+    if !q.is_empty() {
+        let found = match total {
+            0 => format!("Nothing found for “{}”.", escape(&q)),
+            1 => format!("1 page found for “{}”.", escape(&q)),
+            n => format!("{n} pages found for “{}”.", escape(&q)),
+        };
+        body.push_str(&format!(
+            "<p class=\"site-search-count\" role=\"status\">{found}</p>\n"
+        ));
+        if !hits.is_empty() {
+            body.push_str("<ol class=\"site-search-results\">\n");
+            for h in &hits {
+                body.push_str(&format!(
+                    "<li><a href=\"{}\">{}</a></li>\n",
+                    escape(&h.path),
+                    escape(&h.title)
+                ));
+            }
+            body.push_str("</ol>\n");
+        }
+        let qe = crate::admin::gate::enc(&q);
+        let mut nav = Vec::new();
+        if page > 1 {
+            nav.push(format!(
+                "<a href=\"/search?q={qe}&amp;page={}\">Previous page</a>",
+                page - 1
+            ));
+        }
+        if page * PER_PAGE < total {
+            nav.push(format!(
+                "<a href=\"/search?q={qe}&amp;page={}\">Next page</a>",
+                page + 1
+            ));
+        }
+        if !nav.is_empty() {
+            body.push_str(&format!(
+                "<nav aria-label=\"Search result pages\">{}</nav>\n",
+                nav.join(" ")
+            ));
+        }
+    }
+    let mut c = s.db.acquire().await?;
+    let site: Option<(Uuid, String, String)> = timing::db(
+        sqlx::query_as("SELECT id, name, origin FROM site ORDER BY created_at, id LIMIT 1")
+            .fetch_optional(&mut *c),
+    )
+    .await?;
+    let Some(site) = site else {
+        // Before install there is no frame: the form and results alone.
+        return Ok(format!(
+            "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Search</title></head><body><main>{body}</main></body></html>\n"
+        ));
+    };
+    let lang = crate::content::languages::default_cached();
+    let title = if q.is_empty() {
+        "Search".to_string()
+    } else {
+        format!("Search: {q}")
+    };
+    let mut deps = BTreeSet::new();
+    crate::theme::render_page(
+        &mut c,
+        &crate::theme::PageParts {
+            site_id: site.0,
+            site_name: &site.1,
+            origin: &site.2,
+            lang: &lang,
+            type_name: "page",
+            title: &title,
+            description: "Search this site",
+            path: "/search",
+            body: &body,
+            search_title: "",
+            share_image: None,
+            i18n: None,
+        },
+        &mut deps,
+    )
+    .await
+    .map_err(|p| anyhow::anyhow!("{}", p.title))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terms_keep_only_words() {
+        assert_eq!(
+            term_of("  Building   PERMIT "),
+            Some("building permit".into())
+        );
+        assert_eq!(term_of("me@example.org"), None);
+        assert_eq!(term_of("call 555 123 4567"), None);
+        assert_eq!(term_of("form 1040"), Some("form 1040".into()));
+        assert_eq!(term_of("   "), None);
+        assert_eq!(term_of(&"a".repeat(300)).unwrap().len(), 100);
+    }
+
+    #[test]
+    fn periods_default_to_thirty_days() {
+        assert_eq!(period(7), (7, "Last 7 days"));
+        assert_eq!(period(12), (30, "Last 30 days"));
+    }
+}

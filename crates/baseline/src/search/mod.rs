@@ -18,6 +18,7 @@
 //! finds "transfer station"); pinned results come first. Only a few hundred candidates are
 //! ranked, so a common word costs the same as a rare one.
 pub mod index;
+pub mod terms;
 
 use crate::auth::{CurrentPrincipal, permissions};
 use sqlx::PgPool;

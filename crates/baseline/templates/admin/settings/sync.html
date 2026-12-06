@@ -1,0 +1,51 @@
+{#- T09 Settings › Configuration sync. Each difference opens to show its values (a details
+    element, so it works without script). -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block page %}
+<section class="ts-sec cs-sec" aria-labelledby="cs-compare">
+  <div class="cs-head">
+    <h3 class="ts-h" id="cs-compare">Compare this site with files</h3>
+    <p class="help">Files live in the site’s config folder and are kept with the code.</p>
+  </div>
+  <p class="cs-summary">{{ summary }}</p>
+  {%- if !notes.is_empty() %}
+  <ul class="cs-notes">{% for n in notes %}<li>{% call ui::status("warning", label = n.clone()) %}</li>{% endfor %}</ul>
+  {%- endif %}
+  {%- if !rows.is_empty() %}
+  <ul class="cs-list">
+    {%- for r in rows %}
+    <li>
+      <details class="cs-item">
+        <summary>
+          <span class="cs-state">{% call ui::status(r.kind, label = r.word) %}</span>
+          <span class="cs-what"><span class="cs-label">{{ r.label }}</span><span class="cs-side">{{ r.side }}</span></span>
+          <span class="cs-toggle"><span class="cs-show">Show change</span><span class="cs-hide">Hide</span></span>
+        </summary>
+        <div class="cs-diff">
+          {%- for x in r.fields %}
+          <dl class="cs-field">
+            <dt class="cs-path mono">{{ x.path }}</dt>
+            <dd><span class="cs-k">In files</span><span class="cs-v mono">{{ x.files }}</span></dd>
+            <dd><span class="cs-k">Here</span><span class="cs-v mono">{{ x.here }}</span></dd>
+          </dl>
+          {%- endfor %}
+        </div>
+      </details>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</section>
+<section class="ts-sec cs-sec" aria-labelledby="cs-move">
+  <h3 class="ts-h" id="cs-move">Move changes</h3>
+  <p class="help cs-move-help">{{ export_words }}{% if has_files %} {{ import_words }}{% endif %}</p>
+  <div class="cs-btns">
+    <form method="post" action="/admin/settings/configuration-sync/export">{% call ui::btn("Export to files", icon = "download") %}</form>
+    {%- if has_files %}
+    <form method="post" action="/admin/settings/configuration-sync/import">{% call ui::btn("Import from files", icon = "upload", variant = "outline") %}</form>
+    {%- endif %}
+  </div>
+  <p class="help"><a href="/admin/settings/configuration-sync/config.tar.gz">Download this site’s configuration (.tar.gz)</a></p>
+</section>
+{% endblock %}

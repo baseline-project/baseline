@@ -31,12 +31,16 @@
 //! 0620–0639 import from Drupal (`import`, `admin::import`).
 //! 0720–0749 the items owed before release: the alert bar (`theme::alert`), email templates
 //! (`auth::templates`), page settings and moves (`content::page`).
+//! 0900–0919 v1.1 operations: search terms (`search::terms`, R06), configuration sync
+//! (`configsync`, T09), backups and environments (`backups`, T10).
 
 pub mod admin;
 pub mod agents;
 pub mod auth;
+pub mod backups;
 pub mod checks;
 pub mod config;
+pub mod configsync;
 pub mod content;
 pub mod db;
 pub mod forms;
@@ -78,6 +82,7 @@ pub async fn app(config: Config) -> anyhow::Result<Router> {
     );
     let handlers = forms::work::handlers(handlers, auth.mailer.clone(), auth.config.base());
     let handlers = content::page::handlers(theme::alert::handlers(handlers));
+    let handlers = backups::handlers(handlers, auth.config.secret_key);
     jobs::spawn_worker(db.clone(), handlers, jobs::WorkerConfig::default());
     checks::spawn(db.clone());
     let state = AppState {

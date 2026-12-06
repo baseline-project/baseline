@@ -2,7 +2,7 @@
 //!
 //! | Kept | Rule |
 //! |---|---|
-//! | Activity log, read notifications | `activity_days` |
+//! | Activity log, read notifications, site search term counts (R06) | `activity_days` |
 //! | Live traffic | 35 days of hourly rows; visits and not-found days for 90 |
 //! | Old revisions | the last `revisions_keep` per page; never the latest, the published, the scheduled or any that was ever published |
 //! | Trash | `trash_days` (at most 30: the content module empties it at 30 regardless) |
@@ -44,6 +44,7 @@ pub async fn enforce(db: &PgPool) -> anyhow::Result<Removed> {
             .execute(db)
             .await?
             .rows_affected();
+    crate::search::terms::forget_older_than(db, days as i64).await?;
     r.notifications = sqlx::query(
         "DELETE FROM notification WHERE read_at IS NOT NULL AND created_at < now() - make_interval(days => $1)",
     )

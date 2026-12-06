@@ -90,6 +90,11 @@ pub const TASKS: &[Task] = &[
         when: When::Daily(4, 15),
     },
     Task {
+        name: "backups.tick",
+        job: crate::backups::TICK_JOB,
+        when: When::Every(Duration::from_secs(300)),
+    },
+    Task {
         name: "forms.refresh",
         job: crate::forms::work::REFRESH_JOB,
         when: When::Daily(4, 30),

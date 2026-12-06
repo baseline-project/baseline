@@ -8,6 +8,7 @@
 //! | R02 Activity log | `GET /admin/reports/activity-log` |
 //! | R03 Broken links | `GET /admin/reports/broken-links`, `POST …/check`, `POST …/{id}/ignore` |
 //! | R05 Not found, make a redirect | `GET /admin/reports/not-found`, `POST …/redirect` |
+//! | R06 Search terms (`terms`) | `GET /admin/reports/search-terms` |
 //! | R08 Inaccessible PDFs | `GET /admin/reports/inaccessible-pdfs`, `GET ….csv`, `POST …/check` |
 //! | R09 Pages with accessibility issues | `GET /admin/reports/pages-with-accessibility-issues`, `GET ….csv`, `POST …/scan` |
 //!
@@ -16,6 +17,7 @@
 pub mod api;
 mod lists;
 mod status;
+pub mod terms;
 
 use crate::AppState;
 use crate::admin::account::form;
@@ -157,6 +159,7 @@ pub fn routes(r: Routes) -> Routes {
             },
             post(lists::scan_pages),
         );
+    let r = terms::routes(r);
     api::routes(r)
 }
 

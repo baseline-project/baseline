@@ -116,6 +116,9 @@ pub struct S3Store {
     pub access_key: String,
     pub secret_key: String,
     http: reqwest::Client,
+    /// Only media keys (`keys::valid`). Off for the backup store (`backups`), whose keys are
+    /// `backups/<id>.tar.gz`.
+    media_keys: bool,
 }
 
 impl S3Store {
@@ -136,7 +139,14 @@ impl S3Store {
                 .timeout(std::time::Duration::from_secs(120))
                 .build()
                 .unwrap_or_default(),
+            media_keys: true,
         }
+    }
+
+    /// Accepts any key without `..` (for backups), not only media keys.
+    pub fn any_keys(mut self) -> Self {
+        self.media_keys = false;
+        self
     }
 
     async fn send(
@@ -145,8 +155,19 @@ impl S3Store {
         key: &str,
         body: Option<(Bytes, &str)>,
     ) -> io::Result<reqwest::Response> {
-        if !super::keys::valid(key) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad media key"));
+        let ok = if self.media_keys {
+            super::keys::valid(key)
+        } else {
+            !key.is_empty()
+                && !key
+                    .split('/')
+                    .any(|p| p.is_empty() || p == "." || p == "..")
+                && key
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'.' | b'-' | b'_'))
+        };
+        if !ok {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad store key"));
         }
         let url = url::Url::parse(&format!("{}/{}/{}", self.endpoint, self.bucket, key))
             .map_err(io::Error::other)?;
