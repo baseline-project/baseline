@@ -370,6 +370,8 @@ struct ListPage {
     was_view: String,
     /// Drawn open in place after a problem in the sheet (no script can reopen the popover).
     sheet_open: bool,
+    /// The sheet's button: "Show 9 items" when the count is known.
+    sheet_result: String,
     /// "Save view", or "Change view" when the current view is the viewer's.
     show_save: bool,
     here_href: String,
@@ -798,7 +800,8 @@ async fn render(
         Some(v) => v.mine,
         None => p.in_use() > 0 || form.open,
     };
-    if form.name.is_empty() && current.is_none() {
+    // A name to start from; never over a box the person emptied.
+    if !form.open && form.name.is_empty() && current.is_none() {
         form.name = suggest_name(p, &labels);
     }
     let sheet_open = form.open && form.save_ticked;
@@ -839,6 +842,10 @@ async fn render(
             view_choices,
             was_view: current.map(|v| v.id.to_string()).unwrap_or_default(),
             sheet_open,
+            sheet_result: total.map_or_else(
+                || "Show items".to_string(),
+                |t| format!("Show {}", fmt::count(t, "item", "items")),
+            ),
             show_save,
             here_href,
             view_confirm,

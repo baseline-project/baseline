@@ -2034,7 +2034,13 @@ async fn saved_views_through_the_api() {
 async fn saved_views_on_the_content_list() {
     let db = crate::db::test_database().await;
     let a = app(db.clone()).await;
-    let (role, _) = person_in_role(&db, "editors", "Editors").await;
+    let (role, other) = person_in_role(&db, "editors", "Editors").await;
+
+    // The sheet's button carries the count when the status alone filters the list.
+    let list = a.get("/admin/content?status=draft").await;
+    assert!(list.body.contains("Show 0 items") && list.body.contains("data-sheet-result"));
+    let list = a.get("/admin/content?status=draft&type=page").await;
+    assert!(list.body.contains(">Show items<"));
 
     // C02 at 1440: Save view posts the filters in use.
     let list = a.get("/admin/content?status=draft&type=page").await;
@@ -2073,6 +2079,48 @@ async fn saved_views_on_the_content_list() {
     );
     assert!(list.body.contains("Change this view"));
     assert!(list.body.contains("Everyone in Editors sees this view"));
+    // With views, the chips carry the values and the selects their labels only.
+    assert!(list.body.contains("Type: <b>Page</b>"));
+    assert!(!list.body.contains("Type: <strong>"));
+    // The phone gets "Change view" for the viewer's own view.
+    assert!(list.body.contains("class=\"cl-inuse cl-inuse-view\""));
+    // A name already used is refused, in words that say so.
+    let r = a
+        .post("/admin/content/views", "status=archived&name=draft+pages")
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        r.body.contains(
+            "You already have a view called \u{201c}draft pages\u{201d}. Use another name."
+        ),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains("value=\"draft pages\""));
+    // An emptied box stays empty, with its own message.
+    let r = a
+        .post("/admin/content/views", "status=archived&name=")
+        .await;
+    assert!(
+        r.body.contains("Name the view")
+            && r.body
+                .contains("id=\"name\" name=\"name\" type=\"text\" value=\"\"")
+    );
+    // Someone in the role sees the shared view, without a way to change it.
+    let r = a
+        .send(
+            Request::get(format!("/admin/content?status=draft&type=page&view={id}"))
+                .header(crate::content::actor::PRINCIPAL_HEADER, other.to_string())
+                .header(crate::content::actor::PERMISSIONS_HEADER, "content.view")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert!(
+        r.body.contains("aria-current=\"true\"><svg"),
+        "current for them too"
+    );
+    assert!(!r.body.contains("Change view") && !r.body.contains("Save view"));
     assert!(list.body.contains("<title>Draft pages: Content"));
     // Other filters: the view is no longer current.
     let list = a
@@ -2295,7 +2343,12 @@ async fn show_in_menu_from_page_settings() {
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(r.body.contains("A link sits under this page"), "{}", r.body);
+    assert!(
+        r.body
+            .contains("A link sits under this one. Move it first on Structure \u{203a} Menus."),
+        "{}",
+        r.body
+    );
     let r = a
         .post(
             &format!("/admin/content/{services}/settings"),
@@ -2303,7 +2356,13 @@ async fn show_in_menu_from_page_settings() {
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(r.body.contains("Show in menu: A link sits under this page"));
+    assert!(r.body.contains("Show in menu: A link sits under this one."));
+    // The fix is a link to the menu, and the switch stays as the editor left it (off).
+    assert!(
+        r.body
+            .contains("<a href=\"/admin/structure/menus/main\">Open the Main menu</a>")
+    );
+    assert!(!r.body.contains("name=\"in_menu\" checked"));
     // A parent from another menu is refused.
     let r = a
         .api(

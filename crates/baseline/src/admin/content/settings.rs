@@ -89,6 +89,9 @@ struct SettingsPage {
     menu_words: String,
     /// "Also in the Footer menu: change it on Structure › Menus."
     menu_other: String,
+    /// With a refusal about links under this one: the menu to move them on (S10).
+    menu_fix_href: String,
+    menu_fix_label: String,
 }
 
 /// Half-hours on the site's clock ("8:00 am"), after "No time", which stands until a day is
@@ -380,6 +383,13 @@ async fn draw(
         parents,
         menu_label,
         menu_error: err("menu"),
+        menu_fix_href: match place {
+            Some(pl) if err("menu").contains("under this one") => {
+                format!("/admin/structure/menus/{}", pl.menu)
+            }
+            _ => String::new(),
+        },
+        menu_fix_label: place.map_or(String::new(), |pl| menu_words(&pl.menu_label)),
         menu_words: menu_words_now,
         menu_other,
         unpublish_on: un_date,

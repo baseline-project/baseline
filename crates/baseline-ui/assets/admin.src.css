@@ -2865,12 +2865,20 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .cl-views::before { content: ""; position: absolute; left: 0; top: 8px; width: 2px; height: 28px; background: var(--color-black); }
 .cl-view .icon { flex: none; }
 .cl-inuse { display: none; }
+/* On a phone the sheet does the filtering; only "Change view" for the viewer's own view shows. */
+.cl-inuse-view { display: block; margin: -6px 0 18px; }
+.cl-inuse-view .cl-active-d, .cl-inuse-view .cl-dds { display: none; }
+.cl-inuse-view .cl-save { display: flex; flex-direction: column; align-items: stretch; margin-left: 0; }
+.cl-inuse-view .cl-save > summary { align-self: flex-start; }
+.cl-inuse-view .cl-inuse-end { display: block; margin: 0; }
+.cl-inuse-view .cl-save { width: 100%; }
+.cl-inuse-view .cl-save-box { position: static; width: 100%; max-width: none; margin-top: 8px; box-shadow: none; }
 .cl-active-d { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .cl-active-d b { font-weight: 700; }
 .cl-save { position: relative; margin-left: auto; }
 .cl-save > summary.btn-outline { background: var(--color-white); color: var(--color-black); }
 .cl-save > summary.btn-outline:hover { background: var(--color-black); color: var(--color-white); }
-.cl-inuse-end { display: flex; align-items: flex-start; gap: 16px; margin-left: auto; }
+.cl-inuse-end { display: flex; align-items: flex-start; gap: 16px; margin-left: auto; flex-wrap: nowrap; }
 .cl-save-box {
   position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; width: 25rem; max-width: calc(100vw - 2 * var(--gutter));
   display: flex; flex-direction: column; gap: 16px; padding: 20px;
@@ -2883,7 +2891,12 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .sheet-open { display: flex; flex-direction: column; z-index: 60; }
 html:has(.sheet-open) { overflow: hidden; }
 @media (width >= 48rem) {
-  .cl-inuse { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 24px; }
+  /* Chips first; the selects and Save view wrap together to a line of their own, right-aligned. */
+  .cl-inuse, .cl-inuse-view { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; margin: 0 0 24px; }
+  .cl-inuse-view .cl-active-d, .cl-inuse-view .cl-dds { display: flex; }
+  .cl-inuse-view .cl-inuse-end { display: flex; margin-left: auto; }
+  .cl-inuse-view .cl-save { display: inline-flex; flex-direction: row; margin-left: auto; width: auto; }
+  .cl-inuse-view .cl-save-box { position: absolute; width: 25rem; max-width: calc(100vw - 2 * var(--gutter)); margin-top: 0; box-shadow: var(--shadow-menu); }
   .sheet-open { display: none; }
   html:has(.sheet-open) { overflow: visible; }
 }

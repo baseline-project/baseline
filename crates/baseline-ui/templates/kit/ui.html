@@ -240,11 +240,14 @@
     <div class="sheet-head on-black"><h2 id="{{ id }}-title">{{ title }}</h2>{% if demo %}<button class="iconbtn" type="button" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>{% else if open %}<a class="iconbtn" href="{{ close_href }}" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</a>{% else %}<button class="iconbtn" type="button" popovertarget="{{ id }}" popovertargetaction="hide" aria-label="Close">{{ baseline_ui::icon_stroke("x", 20, "2.2") }}</button>{% endif %}</div>
     <div class="sheet-body">
 {% endmacro %}
-{% macro filter_sheet_close(result, clear_href) %}
+{#- With `plain` (and `one`, `many`), kit.js keeps the button's count in step with the sheet:
+    "Show 9 items" while a radio row's count is the answer (every other select at its "any"
+    choice; a select marked data-count-ignore does not count), `plain` otherwise. -#}
+{% macro filter_sheet_close(result, clear_href, plain = "", one = "", many = "") %}
     </div>
     <div class="sheet-foot">
       <a class="btn btn-outline" href="{{ clear_href }}"><span class="btn-label">Clear all</span></a>
-      <button class="btn btn-wide" type="submit"><span class="btn-label">{{ result }}</span></button>
+      <button class="btn btn-wide" type="submit"{% if !plain.is_empty() %} data-sheet-result data-plain="{{ plain }}" data-one="{{ one }}" data-many="{{ many }}"{% endif %}><span class="btn-label">{{ result }}</span></button>
     </div>
   </form>
 </div>
@@ -261,7 +264,7 @@
 {% macro radio_rows(name, items) %}
 <div class="radio-rows">
   {%- for c in items %}
-  <label class="radio-row"><input class="radio" type="radio" name="{{ name }}" value="{{ c.value }}"{% if c.selected %} checked{% endif %}><span class="radio-row-label">{{ c.label }}</span>{% if !c.count.is_empty() %}<span class="count">{{ c.count }}</span>{% endif %}</label>
+  <label class="radio-row"><input class="radio" type="radio" name="{{ name }}" value="{{ c.value }}"{% if c.selected %} checked{% endif %}{% if !c.count.is_empty() %} data-count="{{ c.count }}"{% endif %}><span class="radio-row-label">{{ c.label }}</span>{% if !c.count.is_empty() %}<span class="count">{{ c.count }}</span>{% endif %}</label>
   {%- endfor %}
 </div>
 {% endmacro %}

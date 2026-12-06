@@ -85,3 +85,23 @@
     location.assign(url);
   });
 })();
+
+/* Filter sheets: "Show 9 items" follows the radio rows' counts while nothing else narrows the
+   list (see ui::filter_sheet_close); the server's words stand until something changes. */
+(() => {
+  const update = (form) => {
+    const btn = form.querySelector("[data-sheet-result]");
+    if (!btn) return;
+    const label = btn.querySelector(".btn-label") || btn;
+    const others = [...form.querySelectorAll("select:not([data-count-ignore])")];
+    const radio = form.querySelector("input[type=radio][data-count]:checked");
+    const count = radio && others.every((s) => s.value === "") ? radio.dataset.count : null;
+    label.textContent = count === null
+      ? btn.dataset.plain
+      : `Show ${count} ${count === "1" ? btn.dataset.one : btn.dataset.many}`;
+  };
+  document.addEventListener("change", (e) => {
+    const form = e.target instanceof Element ? e.target.closest(".sheet form") : null;
+    if (form && !e.target.matches("[data-count-ignore], [name=save], [name=name]")) update(form);
+  });
+})();

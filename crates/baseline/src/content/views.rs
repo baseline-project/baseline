@@ -177,6 +177,39 @@ fn check_name(name: &str, errors: &mut Vec<FieldError>) {
     }
 }
 
+/// One owner's views have different names (case and outer spaces aside).
+async fn check_taken(
+    conn: &mut PgConnection,
+    owner: Uuid,
+    name: &str,
+    except: Option<Uuid>,
+    errors: &mut Vec<FieldError>,
+) -> Result<()> {
+    let n = name.trim();
+    if n.is_empty() {
+        return Ok(());
+    }
+    let taken: bool = timing::db(
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM saved_view WHERE owner_id = $1
+                AND lower(btrim(name)) = lower($2) AND id IS DISTINCT FROM $3)",
+        )
+        .bind(owner)
+        .bind(n)
+        .bind(except)
+        .fetch_one(conn),
+    )
+    .await?;
+    if taken {
+        errors.push(FieldError::new(
+            "name",
+            "taken",
+            format!("You already have a view called \u{201c}{n}\u{201d}. Use another name."),
+        ));
+    }
+    Ok(())
+}
+
 async fn check_role(conn: &mut PgConnection, role: Option<Uuid>, errors: &mut Vec<FieldError>) {
     if let Some(r) = role {
         let ok: bool = timing::db(
@@ -201,6 +234,7 @@ pub async fn create(conn: &mut PgConnection, actor: &Actor, input: ViewInput) ->
     actor.require(CONTENT_VIEW)?;
     let mut errors = Vec::new();
     check_name(&input.name, &mut errors);
+    check_taken(conn, actor.id, &input.name, None, &mut errors).await?;
     input.filters.check(&mut errors);
     check_role(conn, input.role_id, &mut errors).await;
     Problem::from_errors(errors)?;
@@ -262,6 +296,7 @@ pub async fn update(
     let role = change.role_id.unwrap_or(old.role_id);
     let mut errors = Vec::new();
     check_name(&name, &mut errors);
+    check_taken(conn, old.owner_id, &name, Some(id), &mut errors).await?;
     filters.check(&mut errors);
     if role != old.role_id {
         check_role(conn, role, &mut errors).await;

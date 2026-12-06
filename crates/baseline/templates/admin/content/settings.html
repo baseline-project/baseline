@@ -106,10 +106,10 @@
     {%- if menu_can %}
     <input type="hidden" name="menu_shown" value="1">
     {% call ui::switch("st-menu-on", "Show in menu", "in_menu", checked = menu_on, help = menu_help) %}
-    {%- if !menu_error.is_empty() %}<p class="fld-error" id="st-menu-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ menu_error }}</p>{% endif %}
+    {%- if !menu_error.is_empty() %}<p class="fld-error" id="st-menu-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span><span>{{ menu_error }}{% if !menu_fix_href.is_empty() %} <a href="{{ menu_fix_href }}">Open {{ menu_fix_label }}</a>{% endif %}</span></p>{% endif %}
     <div class="st-menu-fields">
       {%- if menu_single.is_empty() %}
-      {% call ui::fld_sel("menu", "Menu", menu_choices) %}
+      {% call ui::fld_sel("menu", "Which menu", menu_choices) %}
       {%- else %}
       <input type="hidden" name="menu" value="{{ menu_single }}">
       {%- endif %}

@@ -1,10 +1,11 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
-{% macro dds(filters) %}
+{#- `values`: show the choice in use beside each label (C01); with saved views the chips carry the values. -#}
+{% macro dds(filters, values) %}
   <ul class="cl-dds" aria-label="More filters">
     {%- for f in filters %}
     <li><details class="dd cl-dd" data-dd>
-      <summary><span class="cl-dd-label">{{ f.label }}{% if !f.current.is_empty() %}: <strong>{{ f.current }}</strong>{% endif %}</span>{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</summary>
+      <summary><span class="cl-dd-label">{{ f.label }}{% if values && !f.current.is_empty() %}: <strong>{{ f.current }}</strong>{% endif %}</span>{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}</summary>
       <ul class="menu-box menu-box-end">
         {%- for o in f.options %}
         <li><a class="menu-row" href="{{ o.href }}"{% if o.current %} aria-current="true"{% endif %}><span class="cl-tick" aria-hidden="true">{% if o.current %}{{ baseline_ui::icon_stroke("check", 18, "2.6") }}{% endif %}</span><span class="menu-row-label">{{ o.label }}</span></a></li>
@@ -34,17 +35,18 @@
   </ul>
   {%- endif %}
   </div>
-  {%- if views.is_empty() %}{% call dds(filters) %}{% endif %}
+  {%- if views.is_empty() %}{% call dds(filters, true) %}{% endif %}
 </div>
+{% call ui::filters_m("c02-sheet", active = in_use, summary = summary_m) %}
 {%- if !views.is_empty() || !active.is_empty() || view_cur.is_some() || form.open %}
-<div class="cl-inuse">
+<div class="cl-inuse{% if view_cur.is_some() && show_save %} cl-inuse-view{% endif %}">
   <ul class="cl-active-d" aria-label="Filters in use">
     {%- for a in active %}
     <li><a class="chip chip-remove" href="{{ a.href }}"><span class="chip-label">{{ a.label }}: <b>{{ a.value }}</b></span>{{ baseline_ui::icon_stroke("x", 16, "2.6") }}<span class="sr-only">: remove this filter</span></a></li>
     {%- endfor %}
   </ul>
   <div class="cl-inuse-end">
-  {%- if !views.is_empty() %}{% call dds(filters) %}{% endif %}
+  {%- if !views.is_empty() %}{% call dds(filters, false) %}{% endif %}
   {%- if show_save %}
   <details class="dd cl-save"{% if form.open %} open{% endif %}>
     <summary class="btn btn-s btn-outline">{% if view_cur.is_some() %}{{ baseline_ui::icon_stroke("pencil", 18, "2.4") }}<span class="btn-label">Change view</span>{% else %}{{ baseline_ui::icon_stroke("bookmark", 18, "2.4") }}<span class="btn-label">Save view</span>{% endif %}</summary>
@@ -71,7 +73,6 @@
   </div>
 </div>
 {%- endif %}
-{% call ui::filters_m("c02-sheet", active = in_use, summary = summary_m) %}
 {%- if !imported_label.is_empty() %}
 <p class="cl-active"><a class="chip chip-remove" href="{{ imported_clear }}"><span class="chip-label">{{ imported_label }}</span>{{ baseline_ui::icon_stroke("x", 16, "2.6") }}<span class="sr-only">: show all content instead</span></a></p>
 {%- endif %}
@@ -147,12 +148,12 @@
     </div>
     <div class="fld">
       <label class="lbl" for="c02-role"><span class="lbl-text">Share with role</span><span class="help" id="c02-role-help">Everyone in this role sees the view in their list.</span></label>
-      <select class="sel" id="c02-role" name="role" aria-describedby="c02-role-help">
+      <select class="sel" id="c02-role" name="role" aria-describedby="c02-role-help" data-count-ignore>
         {%- for o in role_choices %}<option value="{{ o.value }}"{% if form.save_ticked && o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
       </select>
     </div>
   {% call ui::group_close() %}
-{% call ui::filter_sheet_close("Show items", clear_href) %}
+{% call ui::filter_sheet_close(sheet_result, clear_href, plain = "Show items", one = "item", many = "items") %}
 {% endblock %}
 {% block after %}
 {%- if let Some(c) = view_confirm %}

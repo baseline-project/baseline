@@ -869,13 +869,13 @@ pub async fn place_page(
                 "menu",
                 "has_children",
                 format!(
-                    "{} under this page in the {} menu. Move them on Structure \u{203a} Menus first.",
+                    "{} under this one. Move {} first on Structure \u{203a} Menus.",
                     if under == 1 {
                         "A link sits".to_string()
                     } else {
                         format!("{under} links sit")
                     },
-                    c.menu_label
+                    if under == 1 { "it" } else { "them" },
                 ),
             )]));
         }
