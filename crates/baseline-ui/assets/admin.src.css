@@ -169,7 +169,8 @@ a.dd-link:hover, .dd-link.is-hover { text-decoration: underline 3px; text-underl
   letter-spacing: var(--tracking-title);
 }
 .header-title .icon { width: 30px; height: 30px; flex-shrink: 0; margin-top: 5px; }
-.header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* On a phone, when the actions wrap, the primary (last) one's row goes on top. */
+.header-actions { display: flex; flex-wrap: wrap-reverse; gap: 8px; }
 .h2 { margin: 0; font-size: var(--text-xl); line-height: 1.25; font-weight: 800; letter-spacing: var(--tracking-head); }
 .h3 { margin: 0; font-size: var(--text-lg); line-height: 1.3; font-weight: 800; }
 
