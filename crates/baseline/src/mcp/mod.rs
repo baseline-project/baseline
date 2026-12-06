@@ -205,7 +205,7 @@ async fn one(app: &AppState, dispatch: &Dispatch, caller: &Caller, m: &Value) ->
         "tools/list" => format!(
             r#"{{"jsonrpc":"2.0","id":{},"result":{{"tools":{}}}}}"#,
             id,
-            registry().tools_json()
+            with_extension_tools(registry().tools_json())
         ),
         "tools/call" => match call(app, dispatch, caller, &params).await {
             Ok(result) => rpc_result(&id, result),
@@ -213,6 +213,22 @@ async fn one(app: &AppState, dispatch: &Dispatch, caller: &Caller, m: &Value) ->
         },
         other => rpc_error(&id, -32601, format!("Method not found: {other}")),
     })
+}
+
+/// Baseline's tools, then this site's extensions' (`crate::extensions::tools`).
+fn with_extension_tools(json: &str) -> std::borrow::Cow<'_, str> {
+    let more = crate::extensions::tools::mcp_tools();
+    if more.is_empty() {
+        return json.into();
+    }
+    let extra = serde_json::to_string(&more).unwrap_or_else(|_| "[]".into());
+    let base = json.trim_end().trim_end_matches(']');
+    let sep = if base.trim_end().ends_with('[') {
+        ""
+    } else {
+        ","
+    };
+    format!("{base}{sep}{}", &extra[1..]).into()
 }
 
 fn initialize(app: &AppState, caller: &Caller, params: &Value) -> Value {
@@ -260,12 +276,34 @@ async fn call(
     let name = params["name"]
         .as_str()
         .ok_or((-32602, "tools/call needs a tool name.".to_owned()))?;
-    let op = registry().get(name).ok_or_else(|| {
-        (
-            -32602,
-            format!("Unknown tool: {name}. tools/list lists them."),
-        )
-    })?;
+    let Some(op) = registry().get(name) else {
+        // One of this site's extensions' tools: its route, with the arguments as the body.
+        let Some(uri) = crate::extensions::tools::mcp_target(name) else {
+            return Err((
+                -32602,
+                format!("Unknown tool: {name}. tools/list lists them."),
+            ));
+        };
+        let args = match &params["arguments"] {
+            Value::Null => Value::Object(Map::new()),
+            Value::Object(m) => Value::Object(m.clone()),
+            _ => return Err((-32602, "Tool arguments must be an object.".to_owned())),
+        };
+        let reply = dispatch
+            .send(
+                "POST",
+                &uri,
+                Some(&args),
+                caller.principal.clone(),
+                caller.agent.clone(),
+                CallOrigin {
+                    via: Via::Mcp,
+                    approved: None,
+                },
+            )
+            .await;
+        return Ok(tool_result(reply));
+    };
     let args: Map<String, Value> = match &params["arguments"] {
         Value::Null => Map::new(),
         Value::Object(m) => m.clone(),

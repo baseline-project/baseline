@@ -34,7 +34,7 @@ pub mod gate;
 pub mod tokens;
 
 #[cfg(test)]
-mod site_tests;
+pub(crate) mod site_tests;
 
 use crate::mcp::registry::Effect;
 use serde::{Deserialize, Serialize};

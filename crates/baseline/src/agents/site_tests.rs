@@ -11,7 +11,7 @@ const A: &str = "portalder.gov";
 const B: &str = "parks.portalder.gov";
 
 /// A request with an agent token and no session.
-async fn bearer(
+pub(crate) async fn bearer(
     t: &Two,
     method: &str,
     host: &str,
@@ -50,7 +50,13 @@ async fn bearer(
     )
 }
 
-async fn tool(t: &Two, host: &str, token: &str, name: &str, args: Value) -> (StatusCode, String) {
+pub(crate) async fn tool(
+    t: &Two,
+    host: &str,
+    token: &str,
+    name: &str,
+    args: Value,
+) -> (StatusCode, String) {
     let (s, _, body) = bearer(
         t,
         "POST",
@@ -65,7 +71,7 @@ async fn tool(t: &Two, host: &str, token: &str, name: &str, args: Value) -> (Sta
 }
 
 /// Makes an agent through the API on `host`: (id, token).
-async fn agent(t: &Two, host: &str, name: &str, policy: &str) -> (Uuid, String) {
+pub(crate) async fn agent(t: &Two, host: &str, name: &str, policy: &str) -> (Uuid, String) {
     let (s, body) = t
         .send(
             "POST",

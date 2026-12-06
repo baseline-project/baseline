@@ -268,6 +268,7 @@ async fn refresh_site(db: &PgPool, zone: &str) {
     apply_basics(&store::get::<Basics>(db).await);
     apply_mcp(&store::get::<Mcp>(db).await);
     apply_builtins(&store::get::<crate::extensions::builtin::Off>(db).await);
+    crate::extensions::tools::refresh_site(db).await;
 }
 
 #[cfg(test)]
