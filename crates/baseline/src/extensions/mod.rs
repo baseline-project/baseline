@@ -89,6 +89,8 @@ pub struct Adds {
     pub label: String,
     /// For a feature, the words before it ("A page: ").
     pub lead: String,
+    /// Where it is, while the extension is on (E02 links it); empty otherwise.
+    pub href: String,
 }
 
 /// One line of "What it can access".
@@ -219,6 +221,7 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
                     name: m.section_type(&s.name),
                     label: s.label.clone(),
                     lead: String::new(),
+                    href: String::new(),
                 })
                 .collect(),
             m.access.read.clone(),
@@ -273,13 +276,14 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
 }
 
 fn builtin_view(b: &builtin::Builtin, off: &builtin::Off) -> View {
+    let enabled = !off.off.iter().any(|n| n == b.name);
     View {
         name: b.name.into(),
         title: b.title.into(),
         description: b.description.into(),
         version: env!("CARGO_PKG_VERSION").into(),
         icon: b.icon.into(),
-        enabled: !off.off.iter().any(|n| n == b.name),
+        enabled,
         off_reason: String::new(),
         built_in: true,
         unsigned: false,
@@ -291,11 +295,16 @@ fn builtin_view(b: &builtin::Builtin, off: &builtin::Off) -> View {
         adds: b
             .adds
             .iter()
-            .map(|(lead, label)| Adds {
+            .map(|(lead, label, href)| Adds {
                 kind: "feature",
                 name: String::new(),
                 label: (*label).into(),
                 lead: (*lead).into(),
+                href: if enabled {
+                    (*href).into()
+                } else {
+                    String::new()
+                },
             })
             .collect(),
         access: b
@@ -362,6 +371,86 @@ pub async fn usage(db: &PgPool, site: Uuid, name: &str) -> sqlx::Result<i64> {
         .fetch_one(db),
     )
     .await
+}
+
+/// Pages on `site` whose current revision has a section of one of `types`.
+async fn pages_using(db: &PgPool, site: Uuid, types: &[String]) -> sqlx::Result<i64> {
+    timing::db(
+        sqlx::query_scalar(
+            "SELECT count(DISTINCT i.id) FROM content_item i
+               JOIN content_revision r ON r.id = COALESCE(i.published_revision_id, i.latest_revision_id)
+              WHERE i.site_id = $1 AND i.trashed_at IS NULL
+                AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.sections) s
+                             WHERE s ->> 'type' = ANY ($2))",
+        )
+        .bind(site)
+        .bind(types)
+        .fetch_one(db),
+    )
+    .await
+}
+
+/// What stops when `v` is turned off, in words for the confirm dialog (E01): empty when
+/// nothing in use stops, so the switch acts at once.
+pub async fn stops(db: &PgPool, site: Uuid, v: &View) -> sqlx::Result<Vec<String>> {
+    let pages = |n: i64| crate::admin::content::fmt::count(n, "page", "pages");
+    let mut out = Vec::new();
+    let sections: Vec<&Adds> = v.adds.iter().filter(|a| a.kind == "section").collect();
+    let mut used = Vec::new();
+    for a in &sections {
+        if pages_using(db, site, std::slice::from_ref(&a.name)).await? > 0 {
+            used.push(*a);
+        }
+    }
+    if !used.is_empty() {
+        let types: Vec<String> = used.iter().map(|a| a.name.clone()).collect();
+        let n = pages_using(db, site, &types).await?;
+        if n > 0 {
+            let labels: Vec<String> = used.iter().map(|a| a.label.clone()).collect();
+            let (what, verb) = if labels.len() == 1 {
+                (format!("the {} section", labels[0]), "stops")
+            } else {
+                (format!("the {} sections", and_list(&labels)), "stop")
+            };
+            out.push(format!(
+                "{}: {what} {verb} showing on {}.",
+                v.title,
+                pages(n)
+            ));
+        }
+    }
+    match v.name.as_str() {
+        builtin::FORMS => {
+            let n = pages_using(db, site, &["form".to_owned()]).await?;
+            if n > 0 {
+                out.push(format!(
+                    "Forms: the Form section stops showing on {}, and visitors can't send forms.",
+                    pages(n)
+                ));
+            }
+        }
+        builtin::SEARCH => {
+            out.push("Search: the search page for visitors (/search) stops answering.".into())
+        }
+        builtin::REDIRECTS => {
+            let n: i64 = timing::db(
+                sqlx::query_scalar("SELECT count(*) FROM redirect WHERE site_id = $1")
+                    .bind(site)
+                    .fetch_one(db),
+            )
+            .await?;
+            if n > 0 {
+                out.push(format!(
+                    "Redirects: {} {} sending visitors on to the new page.",
+                    crate::admin::content::fmt::count(n, "old address", "old addresses"),
+                    if n == 1 { "stops" } else { "stop" }
+                ));
+            }
+        }
+        builtin::IMPORT => out.push("Drupal importer: Content › Import stops answering.".into()),
+        _ => {}
+    }
+    Ok(out)
 }
 
 // ---- Install, turn on or off, remove --------------------------------------------------------

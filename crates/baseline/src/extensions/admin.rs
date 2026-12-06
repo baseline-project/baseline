@@ -4,7 +4,8 @@
 //! |---|---|
 //! | `GET /admin/extend` | E01: installed extensions and Baseline's own modules, each with an on/off switch |
 //! | `GET /admin/extend/{name}` | E02: what it adds, what it can access, about |
-//! | `POST /admin/extend/{name}/toggle` | Turn it on (`on=1`) or off (`on=0`) |
+//! | `POST /admin/extend/{name}/toggle` | Turn it on (`on=1`) or off (`on=0`). Turning off something in use asks first |
+//! | `GET /admin/extend/{name}/off` | The "Turn it off?" dialog: what stops (E01, or E02 with `back=page`) |
 //! | `GET /admin/extend/{name}/remove`, `POST …/remove` | Remove it, after a dialog |
 //!
 //! Later phases' parts of the frames (the Available and Updates tabs, content types, listings
@@ -24,7 +25,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use baseline_ui::{Chip, Crumb, Section, Shell};
+use baseline_ui::{Crumb, Section, Shell};
 use serde::Deserialize;
 
 const T_LIST: &[&str] = &["crates/baseline/templates/admin/extend/list.html"];
@@ -67,6 +68,17 @@ pub fn routes(r: Routes) -> Routes {
             ..POST
         },
         post(toggle),
+    )
+    .add(
+        Route {
+            path: "/admin/extend/{name}/off",
+            params: &[("name", "nosuch")],
+            query: "back=list",
+            templates: T_LIST,
+            expect_status: 404,
+            ..GET
+        },
+        get(off_page),
     )
     .add(
         Route {
@@ -130,9 +142,21 @@ pub struct Row {
 #[template(path = "admin/extend/list.html")]
 struct ListPage {
     shell: Shell,
-    tabs: Vec<Chip>,
+    /// "6 installed", beside the heading (one tab: no chips until a second exists).
+    count: String,
     rows: Vec<Row>,
     done: String,
+    off: Option<OffDialog>,
+}
+
+/// "Turn Forms off?": what stops, then Keep it on and Turn off.
+pub struct OffDialog {
+    pub name: String,
+    pub title: String,
+    pub lines: Vec<String>,
+    /// `list` (E01) or `page` (E02).
+    pub back: String,
+    pub cancel: String,
 }
 
 async fn list(
@@ -143,6 +167,15 @@ async fn list(
     if let Err(r) = allowed(&state, &me).await {
         return r;
     }
+    list_page(&state, &me, &q, None).await
+}
+
+async fn list_page(
+    state: &AppState,
+    me: &CurrentPrincipal,
+    q: &Option<String>,
+    off: Option<OffDialog>,
+) -> Response {
     let site = match crate::sites::id(&state.db).await {
         Ok(s) => s,
         Err(e) => return gate::internal(e),
@@ -151,16 +184,11 @@ async fn list(
         Ok(a) => a,
         Err(e) => return gate::internal(e),
     };
-    let done = match done_of(&q).as_str() {
+    let done = match done_of(q).as_str() {
         "removed" => "Removed. Its sections no longer show on pages.".to_owned(),
         _ => String::new(),
     };
-    let tabs = vec![Chip::new(
-        "Installed",
-        &all.len().to_string(),
-        "/admin/extend",
-        true,
-    )];
+    let count = format!("{} installed", all.len());
     let rows = all
         .into_iter()
         .map(|v| Row {
@@ -169,10 +197,11 @@ async fn list(
         })
         .collect();
     gate::render(&ListPage {
-        shell: shell(&state, &me, None).await,
-        tabs,
+        shell: shell(state, me, None).await,
+        count,
         rows,
         done,
+        off,
     })
 }
 
@@ -191,6 +220,8 @@ fn count_lead(n: usize, one: &str, many: &str) -> String {
 pub struct AddsLine {
     pub lead: String,
     pub names: Vec<String>,
+    /// A page it adds, linked while it is on.
+    pub href: String,
 }
 
 fn adds_lines(v: &View) -> Vec<AddsLine> {
@@ -205,6 +236,7 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
         out.push(AddsLine {
             lead: count_lead(sections.len(), "section", "sections"),
             names: sections,
+            href: String::new(),
         });
     }
     out.extend(
@@ -214,6 +246,7 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
             .map(|a| AddsLine {
                 lead: a.lead.clone(),
                 names: vec![a.label.clone()],
+                href: a.href.clone(),
             }),
     );
     out
@@ -233,6 +266,7 @@ struct OnePage {
     remove_title: String,
     remove_label: String,
     remove_href: String,
+    off: Option<OffDialog>,
 }
 
 async fn page(
@@ -241,6 +275,7 @@ async fn page(
     name: &str,
     q: &Option<String>,
     confirm_remove: bool,
+    off: Option<OffDialog>,
 ) -> Response {
     let site = match crate::sites::id(&state.db).await {
         Ok(s) => s,
@@ -306,6 +341,7 @@ async fn page(
         remove_title: format!("Remove {title}?"),
         remove_label: format!("Remove {title}"),
         remove_href: format!("/admin/extend/{}/remove", v.name),
+        off,
         v,
     })
 }
@@ -319,7 +355,53 @@ async fn one(
     if let Err(r) = allowed(&state, &me).await {
         return r;
     }
-    page(&state, &me, &name, &q, false).await
+    page(&state, &me, &name, &q, false, None).await
+}
+
+/// `GET /admin/extend/{name}/off`: the "Turn it off?" dialog over E01 (`back=list`) or E02.
+async fn off_page(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    Path(name): Path<String>,
+    RawQuery(q): RawQuery,
+) -> Response {
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    let site = match crate::sites::id(&state.db).await {
+        Ok(s) => s,
+        Err(e) => return gate::internal(e),
+    };
+    let v = match super::get(&state.db, site, &name).await {
+        Ok(Some(v)) => v,
+        Ok(None) => return gate::not_found(),
+        Err(e) => return gate::internal(e),
+    };
+    let lines = match super::stops(&state.db, site, &v).await {
+        Ok(l) => l,
+        Err(e) => return gate::internal(e),
+    };
+    let back = if q.as_deref().unwrap_or("").contains("back=list") {
+        "list"
+    } else {
+        "page"
+    };
+    let dialog = OffDialog {
+        name: v.name.clone(),
+        title: format!("Turn {} off?", v.title),
+        lines,
+        back: back.to_owned(),
+        cancel: if back == "list" {
+            format!("/admin/extend#ext-{}", v.name)
+        } else {
+            format!("/admin/extend/{}", v.name)
+        },
+    };
+    if back == "list" {
+        list_page(&state, &me, &None, Some(dialog)).await
+    } else {
+        page(&state, &me, &name, &None, false, Some(dialog)).await
+    }
 }
 
 async fn remove_page(
@@ -330,7 +412,7 @@ async fn remove_page(
     if let Err(r) = allowed(&state, &me).await {
         return r;
     }
-    page(&state, &me, &name, &None, true).await
+    page(&state, &me, &name, &None, true, None).await
 }
 
 #[derive(Deserialize)]
@@ -340,6 +422,9 @@ pub struct ToggleForm {
     /// `list` to come back to E01; otherwise E02.
     #[serde(default)]
     back: String,
+    /// `1` once the person has seen what stops (the "Turn it off?" dialog).
+    #[serde(default)]
+    confirm: String,
 }
 
 async fn toggle(
@@ -356,6 +441,26 @@ async fn toggle(
         return r;
     }
     let on = f.on == "1";
+    if !on && f.confirm != "1" {
+        // Something in use stops: ask first.
+        let site = match crate::sites::id(&state.db).await {
+            Ok(s) => s,
+            Err(e) => return gate::internal(e),
+        };
+        let v = match super::get(&state.db, site, &name).await {
+            Ok(Some(v)) => v,
+            Ok(None) => return gate::not_found(),
+            Err(e) => return gate::internal(e),
+        };
+        match super::stops(&state.db, site, &v).await {
+            Ok(lines) if !lines.is_empty() => {
+                let back = if f.back == "list" { "list" } else { "page" };
+                return gate::see_other(&format!("/admin/extend/{name}/off?back={back}"));
+            }
+            Ok(_) => {}
+            Err(e) => return gate::internal(e),
+        }
+    }
     match super::set_enabled(&state.db, me.id, &name, on).await {
         Ok(_) if f.back == "list" => gate::see_other(&format!("/admin/extend#ext-{name}")),
         Ok(_) => gate::see_other(&format!(

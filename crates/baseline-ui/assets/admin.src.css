@@ -3321,3 +3321,9 @@ a.row-title.wf-link:hover { text-decoration-thickness: 3px; }
   .ex-right { flex: 0 0 372px; }
 }
 .ex-cols .panel-title { text-transform: uppercase; }
+/* v11-ext-b: Bauhaus CHECK-v11-ext fixes */
+.ex-count { margin: 0 0 0 6px; align-self: flex-end; padding-bottom: 8px; font-size: var(--text-md); color: var(--color-ink-2); white-space: nowrap; }
+a.row-title.ex-link { color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; }
+a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
+.ex-builtin { margin: -20px 0 32px; }
+.ex-add-link { font-weight: 700; }

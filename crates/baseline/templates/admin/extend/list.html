@@ -1,12 +1,14 @@
-{#- E01 Extend › Extensions, phase 1: the Installed tab. Each row's switch is a one-button form,
-    so it works without JavaScript. -#}
+{#- E01 Extend › Extensions: installed extensions and Baseline's own. Each row's switch is a
+    one-button form, so it works without JavaScript; turning off something in use asks first. -#}
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Extensions{% endblock %}
+{% block inert %}{% if off.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-{% call ui::header("Extensions", "puzzle") %}
+<div class="header">
+  <div class="header-title">{{ baseline_ui::icon_stroke("puzzle", 38, "2.4") }}<h1>Extensions</h1><p class="ex-count">{{ count }}</p></div>
+</div>
 {%- if !done.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
-{% call ui::chips(tabs, label = "Extensions") %}
 <table class="tbl ex-tbl">
   <caption class="sr-only">Installed extensions, with a switch to turn each on or off</caption>
   <thead><tr>
@@ -21,7 +23,7 @@
     <tr id="ext-{{ r.v.name }}">
       <td class="ex-ico"><span class="ex-tile">{{ baseline_ui::icon(r.v.icon, 22) }}</span></td>
       <td class="ex-main">
-        <span class="ex-name"><a class="row-title" href="{{ r.href }}">{{ r.v.title }}</a>
+        <span class="ex-name"><a class="row-title ex-link" href="{{ r.href }}">{{ r.v.title }}</a>
         {%- if r.v.unsigned %}<span class="ex-unsigned">{% call ui::mark("warning") %}Unsigned</span>{% endif %}</span>
         <span class="ex-desc hide-m-any">{{ r.v.description }}</span>
       </td>
@@ -39,4 +41,7 @@
   {%- endfor %}
   </tbody>
 </table>
+{% endblock %}
+{% block after %}
+{% include "admin/extend/_off.html" %}
 {% endblock %}

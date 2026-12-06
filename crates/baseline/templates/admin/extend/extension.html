@@ -3,7 +3,7 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block title %}{{ v.title }} · Extensions{% endblock %}
-{% block inert %}{% if confirm_remove %} inert{% endif %}{% endblock %}
+{% block inert %}{% if confirm_remove || off.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
 {% call ui::header_open(v.title.as_str(), v.icon.as_str()) %}
   <div class="hide-m-any">
@@ -18,6 +18,9 @@
 {% call ui::header_close() %}
 {%- if !done.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
 <p class="ex-lead">{{ v.description }}</p>
+{%- if v.built_in %}
+<p class="ex-builtin">Comes with Baseline. It can be turned off, not removed.</p>
+{%- endif %}
 <div class="ex-cols">
   <div class="ex-left">
     {%- if v.unsigned %}
@@ -29,7 +32,7 @@
     {% call ui::panel_open("What it adds") %}
       <ul class="ex-lines">
       {%- for a in adds %}
-        <li>{{ baseline_ui::icon_stroke("plus", 20, "2.2") }}<span>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}<strong>{{ n }}</strong>{% endfor %}</span></li>
+        <li>{{ baseline_ui::icon_stroke("plus", 20, "2.2") }}<span>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}{% if a.href.is_empty() %}<strong>{{ n }}</strong>{% else %}<a class="ex-add-link" href="{{ a.href }}">{{ n }}</a>{% endif %}{% endfor %}</span></li>
       {%- endfor %}
       </ul>
     {% call ui::panel_close() %}
@@ -66,6 +69,7 @@
 </div>
 {% endblock %}
 {% block after %}
+{% include "admin/extend/_off.html" %}
 {%- if confirm_remove %}
 {% call ui::overlay_open() %}
 <form method="post" action="/admin/extend/{{ v.name }}/remove" id="rm-form" novalidate></form>

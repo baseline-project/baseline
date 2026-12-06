@@ -1,0 +1,20 @@
+{#- "Turn X off?": what stops, then Keep it on and Turn off. Needs `off: Option<OffDialog>`. -#}
+{%- if let Some(d) = off %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/extend/{{ d.name }}/toggle" id="off-form" novalidate>
+  <input type="hidden" name="on" value="0">
+  <input type="hidden" name="confirm" value="1">
+  <input type="hidden" name="back" value="{{ d.back }}">
+</form>
+{% call ui::dialog_open("off", d.title) %}
+  <h3 class="ex-dlg-h">What stops</h3>
+  <ul class="ex-dlg-lines">
+  {%- for l in d.lines %}<li>{{ l }}</li>{% endfor %}
+  </ul>
+  <p class="x04-p">Nothing is removed. Turn it on again and everything comes back.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ d.cancel }}" autofocus><span class="btn-label">Keep it on</span></a>
+  {% call ui::btn("Turn off", icon = "power", form = "off-form") %}
+{% call ui::dialog_close() %}
+{% call ui::overlay_close() %}
+{%- endif %}
