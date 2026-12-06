@@ -642,7 +642,7 @@ async fn render(
         };
         let res = match &example {
             Some((id, title)) => {
-                as_on = format!("As on \u{201c}{title}\u{201d}, the newest page with a term.");
+                as_on = format!("Preview shows what appears on \u{201c}{title}\u{201d}.");
                 crate::theme::CURRENT_ITEM
                     .scope(*id, svc::run(c, site, l, l.filters.status, shown, 0))
                     .await?

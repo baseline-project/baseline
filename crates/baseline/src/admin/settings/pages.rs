@@ -30,6 +30,8 @@ pub struct Frame {
     pub problems: Vec<(String, String)>,
     /// Settings' own page list (desktop).
     pub side: Vec<crate::admin::sso::SideLink>,
+    /// The page's own heading when it is below a settings page (T07's "Invitation").
+    pub heading: String,
 }
 
 /// The summary lines for `errors`, in form order: (field key, field id).
@@ -54,6 +56,7 @@ async fn frame(
         error: String::new(),
         problems: Vec::new(),
         side: crate::admin::sso::side_nav(page),
+        heading: String::new(),
     })
 }
 
@@ -221,7 +224,10 @@ async fn basics_page(
             m.map(|m| {
                 (
                     crate::media::html::thumb(&m).map_or(m.url(), |d| d.url()),
-                    m.filename.clone(),
+                    match (m.width, m.height) {
+                        (Some(w), Some(h)) => format!("{} · {w} × {h}", m.filename),
+                        _ => m.filename.clone(),
+                    },
                 )
             })
             .unwrap_or_default()
@@ -1554,6 +1560,18 @@ struct TemplatePage {
     body_error: String,
     placeholders: &'static [crate::auth::templates::Placeholder],
     preview: Option<(String, String)>,
+    /// Reset to default asked: the confirm over the page.
+    confirm_reset: bool,
+}
+
+/// T07's own heading and crumbs: Settings / Email / Invitation.
+fn template_frame(f: &mut Frame, label: &'static str) {
+    f.heading = label.to_owned();
+    f.shell = f.shell.clone().crumbs(vec![
+        baseline_ui::Crumb::link("Settings", "/admin/settings"),
+        baseline_ui::Crumb::link("Email", "/admin/settings/email"),
+        baseline_ui::Crumb::here(label),
+    ]);
 }
 
 #[derive(Deserialize, Default)]
@@ -1601,6 +1619,7 @@ pub async fn email_template(
         Err(p) if p.status == StatusCode::NOT_FOUND => return gate::not_found(),
         Err(p) => return gate::internal(p.title),
     };
+    template_frame(&mut f, t.label);
     gate::render(&TemplatePage {
         shell: f.shell.clone(),
         f,
@@ -1614,6 +1633,7 @@ pub async fn email_template(
         body_error: String::new(),
         placeholders: t.placeholders,
         preview: None,
+        confirm_reset: false,
     })
 }
 
@@ -1645,7 +1665,26 @@ pub async fn save_email_template(
         .await
         .map(|t| t.edited)
         .unwrap_or(false);
+    template_frame(&mut f, k.label);
     let result = match form.action.as_str() {
+        // Reset to default, asked: the confirm over the page, the words as typed behind it.
+        "reset_ask" => {
+            return gate::render(&TemplatePage {
+                shell: f.shell.clone(),
+                f,
+                name: k.name,
+                label: k.label,
+                when: k.when,
+                edited,
+                subject: form.subject,
+                body: form.body,
+                subject_error: String::new(),
+                body_error: String::new(),
+                placeholders: k.placeholders,
+                preview: None,
+                confirm_reset: true,
+            });
+        }
         "reset" => {
             return match templates::reset(&mut c, &actor, k.name).await {
                 Ok(_) => {
@@ -1694,14 +1733,17 @@ pub async fn save_email_template(
             body_error: String::new(),
             placeholders: k.placeholders,
             preview: Some(preview),
+            confirm_reset: false,
         }),
         Err(p) if p.status == StatusCode::UNPROCESSABLE_ENTITY => {
+            // Every problem with a field, in one line beside it.
             let msg = |path: &str| {
                 p.errors
                     .iter()
-                    .find(|e| e.path == path)
+                    .filter(|e| e.path == path)
                     .map(|e| e.message.clone())
-                    .unwrap_or_default()
+                    .collect::<Vec<_>>()
+                    .join(" ")
             };
             let (subject_error, body_error) = (msg("subject"), msg("body"));
             f.error = if form.action == "preview" {
@@ -1709,13 +1751,14 @@ pub async fn save_email_template(
             } else {
                 "The template was not saved. Fix these:".into()
             };
-            for (id, label, m) in [
-                ("subject", "Subject", &subject_error),
-                ("body", "Email", &body_error),
-            ] {
-                if !m.is_empty() {
-                    f.problems.push((id.into(), format!("{label}: {m}")));
-                }
+            for e in &p.errors {
+                let (id, label) = if e.path == "subject" {
+                    ("subject", "Subject")
+                } else {
+                    ("body", "Email")
+                };
+                f.problems
+                    .push((id.into(), format!("{label}: {}", e.message)));
             }
             gate::render_status(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -1732,6 +1775,7 @@ pub async fn save_email_template(
                     body_error,
                     placeholders: k.placeholders,
                     preview: None,
+                    confirm_reset: false,
                 },
             )
         }

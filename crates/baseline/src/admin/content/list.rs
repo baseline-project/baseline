@@ -42,6 +42,8 @@ struct Params {
     /// Move: the address typed, and what was wrong with it.
     parent: String,
     parent_error: String,
+    /// Move: what was searched for in the page picker.
+    under_q: String,
     done: String,
     ok: u32,
     failed: u32,
@@ -69,6 +71,7 @@ impl Params {
                 "ids" => p.ids.extend(Uuid::parse_str(&v).ok()),
                 "parent" => p.parent = v,
                 "parent_error" => p.parent_error = v,
+                "under_q" => p.under_q = v,
                 "done" if OPS.contains(&v.as_str()) => p.done = v,
                 "ok" => p.ok = v.parse().unwrap_or(0),
                 "failed" => p.failed = v.parse().unwrap_or(0),
@@ -199,10 +202,30 @@ pub struct Confirm {
     pub ids: Vec<String>,
     pub back: String,
     pub cancel: String,
-    /// Move: ask for the address to put them under.
-    pub ask_parent: bool,
+    /// Move: the page picker and the new addresses.
+    pub mv: Option<MoveView>,
+}
+
+/// C03 Move's dialog: before a place is chosen, the picker (search for a page, or Top level,
+/// or type an address); after, the place, "Change", and the new address.
+pub struct MoveView {
+    /// The chosen parent address, normalised; empty until one is chosen.
     pub parent: String,
-    pub parent_error: String,
+    /// The chosen place's title ("Services", "Top level", or the address typed).
+    pub parent_title: String,
+    pub change_href: String,
+    /// The GET form's hidden inputs (filters, confirm, ids).
+    pub hidden: Vec<(String, String)>,
+    pub q: String,
+    /// Search results: (title, path, choose href).
+    pub results: Vec<(String, String, String)>,
+    pub top_href: String,
+    /// The typed address and what was wrong with it.
+    pub typed: String,
+    pub typed_error: String,
+    /// (title, new address, old address), first five.
+    pub moves: Vec<(String, String, String)>,
+    pub more: i64,
 }
 
 pub struct Notice {
@@ -523,9 +546,14 @@ async fn render(s: &AppState, site: &Site, me: Editor, p: &Params) -> AdminResul
         keep.push(("page", p.page.to_string()));
     }
 
-    let confirm = (!p.confirm.is_empty() && !p.ids.is_empty())
+    let mut confirm = (!p.confirm.is_empty() && !p.ids.is_empty())
         .then(|| confirm(site, p, &rows))
         .flatten();
+    if let Some(c) = confirm.as_mut()
+        && c.op == "move"
+    {
+        move_view(s, p, c).await?;
+    }
     let notice = notice(p);
 
     render_page(&ListPage {
@@ -635,10 +663,115 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
         ids: p.ids.iter().map(Uuid::to_string).collect(),
         back: p.here(),
         cancel: href(&cancel),
-        ask_parent: p.confirm == "move",
-        parent: p.parent.clone(),
-        parent_error: p.parent_error.clone(),
+        mv: None,
     })
+}
+
+/// Fills in C03 Move's dialog: the items' titles and addresses, the place chosen (or the
+/// picker's results), and the new addresses.
+async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()> {
+    let items: Vec<(Uuid, String, String)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT id, title, path FROM content_item WHERE id = ANY($1) ORDER BY title",
+        )
+        .bind(&p.ids)
+        .fetch_all(&s.db),
+    )
+    .await?;
+    if let [(_, title, _)] = items.as_slice() {
+        c.title = format!("Move \u{201c}{title}\u{201d}?");
+        c.button = "Move page".into();
+    } else {
+        c.title = format!("Move {} pages?", items.len());
+        c.button = format!("Move {} pages", items.len());
+    }
+    c.titles.clear();
+    let mut base = p.here();
+    if !base.is_empty() {
+        base.push('&');
+    }
+    base.push_str("confirm=move");
+    for id in &p.ids {
+        base.push_str(&format!("&ids={id}"));
+    }
+    let mut hidden: Vec<(String, String)> = pairs(&base).into_iter().collect();
+    hidden.retain(|(k, _)| k != "parent" && k != "under_q");
+    let with = |extra: &str| href(&format!("{base}&{extra}"));
+    let mut mv = MoveView {
+        parent: String::new(),
+        parent_title: String::new(),
+        change_href: href(&base),
+        hidden,
+        q: p.under_q.clone(),
+        results: Vec::new(),
+        top_href: with("parent=%2F"),
+        typed: String::new(),
+        typed_error: p.parent_error.clone(),
+        moves: Vec::new(),
+        more: 0,
+    };
+    if !p.parent.is_empty() && p.parent_error.is_empty() {
+        match crate::content::path::normalise(&p.parent) {
+            Ok(parent) => {
+                let title: Option<String> = crate::timing::db(
+                    sqlx::query_scalar(
+                        "SELECT title FROM content_item WHERE path = $1 AND trashed_at IS NULL LIMIT 1",
+                    )
+                    .bind(&parent)
+                    .fetch_optional(&s.db),
+                )
+                .await?;
+                mv.parent_title = if parent == "/" {
+                    "Top level".into()
+                } else {
+                    title.unwrap_or_else(|| "An address of its own".into())
+                };
+                for (_, title, path) in &items {
+                    if let Some(to) = crate::content::page::moved_path(path, &parent) {
+                        mv.moves.push((title.clone(), to, path.clone()));
+                    }
+                }
+                mv.more = (mv.moves.len() as i64 - 5).max(0);
+                mv.moves.truncate(5);
+                mv.parent = parent;
+            }
+            Err(e) => {
+                mv.typed = p.parent.clone();
+                mv.typed_error = e;
+            }
+        }
+    } else if !p.parent_error.is_empty() {
+        mv.typed = p.parent.clone();
+    }
+    let q = p.under_q.trim();
+    if mv.parent.is_empty() && !q.is_empty() {
+        let pattern = format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        let found: Vec<(String, String)> = crate::timing::db(
+            sqlx::query_as(
+                "SELECT title, path FROM content_item
+                  WHERE trashed_at IS NULL AND title ILIKE $1 AND NOT (id = ANY($2))
+                  ORDER BY (published_revision_id IS NULL), length(path), title LIMIT 8",
+            )
+            .bind(&pattern)
+            .bind(&p.ids)
+            .fetch_all(&s.db),
+        )
+        .await?;
+        mv.results = found
+            .into_iter()
+            .map(|(t, path)| {
+                let h = with(&format!("parent={}", fmt::q(&path)));
+                (t, path, h)
+            })
+            .collect();
+    }
+    c.mv = Some(mv);
+    Ok(())
 }
 
 fn notice(p: &Params) -> Option<Notice> {

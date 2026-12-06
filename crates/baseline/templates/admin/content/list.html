@@ -89,6 +89,66 @@
 {% block after %}
 {%- if let Some(c) = confirm %}
 {% call ui::overlay_open() %}
+{%- if let Some(mv) = c.mv %}
+{#- C03 Move: the page picker, then the place and the new address. No script: the picker is
+    a GET form back to this list, the move a POST. -#}
+{%- if mv.parent.is_empty() %}
+<form method="get" action="/admin/content" class="mv-pick">
+  {%- for (k, v) in mv.hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+{% call ui::dialog_open("x04", c.title) %}
+  <div class="fld">
+    <label class="lbl" for="under_q"><span class="lbl-text">Move it under</span><span class="help" id="under_q-help">Search for a page, or choose Top level.</span></label>
+    <div class="fld-row mv-search">
+      <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<input class="inp" id="under_q" name="under_q" type="search" value="{{ mv.q }}" aria-describedby="under_q-help" autocomplete="off"></div>
+      {% call ui::sbtn("Search", icon = "", variant = "outline") %}
+    </div>
+  </div>
+  <ul class="mv-results" aria-label="Places to move to">
+    <li><a class="mv-place" href="{{ mv.top_href }}">{{ baseline_ui::icon_stroke("house", 20, "2.2") }}<span><b>Top level</b><span class="mono">/</span></span></a></li>
+    {%- for (t, path, h) in mv.results %}
+    <li><a class="mv-place" href="{{ h }}">{{ baseline_ui::icon_stroke("file-text", 20, "2.2") }}<span><b>{{ t }}</b><span class="mono">{{ path }}</span></span></a></li>
+    {%- endfor %}
+  </ul>
+  {%- if !mv.q.is_empty() && mv.results.is_empty() %}<p class="help">No page is called that. Try other words, or type the address below.</p>{% endif %}
+  <details class="mv-typed"{% if !mv.typed_error.is_empty() %} open{% endif %}>
+    <summary>Or type an address</summary>
+    {% call ui::fld_inp("parent", "Address to put it under", value = mv.typed, help = "Like /services. Use / for the top level.", error = mv.typed_error, mono = true, autocomplete = "off") %}
+    {% call ui::sbtn("Use this address", variant = "outline") %}
+  </details>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ c.cancel }}"><span class="btn-label">Cancel</span></a>
+{% call ui::dialog_close() %}
+</form>
+{%- else %}
+<form method="post" action="/admin/content/bulk">
+  <input type="hidden" name="op" value="move">
+  <input type="hidden" name="back" value="{{ c.back }}">
+  <input type="hidden" name="parent" value="{{ mv.parent }}">
+  {%- for id in c.ids %}<input type="hidden" name="ids" value="{{ id }}">{% endfor %}
+{% call ui::dialog_open("x04", c.title) %}
+  <p class="lbl"><span class="lbl-text">Move it under</span><span class="help">Search for a page, or choose Top level.</span></p>
+  <div class="box mv-chosen">{{ baseline_ui::icon_stroke("file-text", 22, "2.2") }}<span class="mv-chosen-text"><b>{{ mv.parent_title }}</b><span class="mono">{{ mv.parent }}</span></span><a href="{{ mv.change_href }}">Change<span class="sr-only"> where it goes</span></a></div>
+  <div class="mv-new">
+    {%- if mv.moves.len() == 1 %}
+    {%- for (_t, to, from) in mv.moves %}
+    <p class="help">New address</p>
+    <p class="mono mv-to">{{ to }}</p>
+    <p class="help">Was {{ from }}. The old address sends visitors on.</p>
+    {%- endfor %}
+    {%- else %}
+    <p class="help">New addresses</p>
+    <ul class="mv-list">{% for (t, to, _from) in mv.moves %}<li>{{ t }}: <span class="mono">{{ to }}</span></li>{% endfor %}</ul>
+    {%- if mv.more > 0 %}<p class="help">And {{ mv.more }} more, each under {{ mv.parent }}.</p>{% endif %}
+    <p class="help">The old addresses send visitors on.</p>
+    {%- endif %}
+  </div>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn(c.button) %}
+{% call ui::dialog_close() %}
+</form>
+{%- endif %}
+{%- else %}
 <form method="post" action="/admin/content/bulk">
   <input type="hidden" name="op" value="{{ c.op }}">
   <input type="hidden" name="back" value="{{ c.back }}">
@@ -101,14 +161,12 @@
   </ul>
   {%- endif %}
   <p class="x04-p">{{ c.after }}</p>
-  {%- if c.ask_parent %}
-  {% call ui::fld_inp("parent", "Put them under", value = c.parent, help = "An address on this site, like /services. Use / for the top level.", error = c.parent_error, mono = true, autocomplete = "off", required = true) %}
-  {%- endif %}
 {% call ui::dialog_foot() %}
   <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
   {% call ui::btn(c.button, danger = c.danger) %}
 {% call ui::dialog_close() %}
 </form>
+{%- endif %}
 {% call ui::overlay_close() %}
 {%- endif %}
 {% endblock %}

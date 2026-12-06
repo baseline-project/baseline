@@ -19,12 +19,18 @@
       {% call ui::check("sev-urgent", "Urgent", "severity", value = "urgent", checked = urgent, kind = "radio", help = "\u{201c}Urgent:\u{201d} before the words, all in bold. For emergencies.") %}
     </fieldset>
     <div class="grid-2 ab-pair">
-      {% call ui::fld_inp("link_url", "Link address", value = link_url, help = "Optional. A page here, like /winter-parking, or a full https:// address.", error = self.err("link_url"), mono = true, autocomplete = "off") %}
-      {% call ui::fld_inp("link_text", "Link words", value = link_text, help = "Where the link goes, like Parking rules.", error = self.err("link_text"), autocomplete = "off") %}
+      {% call ui::fld_inp("link_url", "Link address", value = link_url, help = "Optional. A page here, or a full https:// address.", error = self.err("link_url"), mono = true, autocomplete = "off") %}
+      {% call ui::fld_inp("link_text", "Link words", value = link_text, help = "Where the link goes.", error = self.err("link_text"), autocomplete = "off") %}
     </div>
+    {%- if !message.is_empty() %}
+    <div class="fld">
+      <p class="lbl"><span class="lbl-text">As visitors get it</span><span class="help">Your theme decides how it is styled.</span></p>
+      <p class="ab-preview">{% if urgent %}<strong>Urgent: {{ message }}</strong>{% else %}<strong>Notice:</strong> {{ message }}{% endif %}{% if !link_url.is_empty() %} <span class="ab-preview-link">{{ link_text }}</span>{% endif %}</p>
+    </div>
+    {%- endif %}
   {% call ui::panel_close() %}
   {% call ui::panel_open("When it shows") %}
-    <p class="help" id="ab-zone">{{ zone_line }} Leave a day empty to start now or to keep it up until you take it down.</p>
+    <p class="help" id="ab-zone">{{ zone_line }}</p>
     <div class="grid-2 ab-pair">
       <div class="fld">
         <label class="lbl" for="starts_on"><span class="lbl-text">Starts on</span></label>

@@ -1232,7 +1232,10 @@ async fn listings_show_related_content() {
         r.body
             .contains("<b>Shares a term</b> with the page it is on")
     );
-    assert!(r.body.contains("As on \u{201c}Permit appeals\u{201d}"));
+    assert!(
+        r.body
+            .contains("Preview shows what appears on \u{201c}Permit appeals\u{201d}.")
+    );
     assert!(!r.body.contains("value=\"related\">Shares"), "offered once");
     let r = a
         .post(
@@ -1575,10 +1578,49 @@ async fn pages_move_under_another_address() {
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     // The bulk bar's Move asks for the address in its dialog, then moves.
+    // The picker: search for a page, or Top level; the typed address stays for no script.
     let r = a
-        .get(&format!("/admin/content?confirm=move&ids={fees}"))
+        .get(&format!(
+            "/admin/content?confirm=move&ids={fees}&under_q=old+hou"
+        ))
         .await;
-    assert!(r.body.contains("Put them under"), "{}", r.body);
+    assert!(
+        r.body.contains("Move \u{201c}Permit fees\u{201d}?"),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains("Move it under") && r.body.contains("Top level"));
+    assert!(
+        r.body
+            .contains("<b>Old hours</b><span class=\"mono\">/services/hours</span>"),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains("Or type an address"));
+    // Chosen: the place, Change, and the new address.
+    let r = a
+        .get(&format!(
+            "/admin/content?confirm=move&ids={fees}&parent=%2Fpermits"
+        ))
+        .await;
+    assert!(
+        r.body.contains("New address") && r.body.contains("/permits/permit-fees"),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains("Was /services/permit-fees."), "{}", r.body);
+    assert!(r.body.contains(">Move page<"));
+    // A bad typed address: the picker again, the problem beside the field.
+    let r = a
+        .get(&format!(
+            "/admin/content?confirm=move&ids={fees}&parent=%2FNot+Valid"
+        ))
+        .await;
+    assert!(
+        r.body.contains("aria-invalid=\"true\"") && r.body.contains("Use lower case"),
+        "{}",
+        r.body
+    );
     let r = a
         .post(
             "/admin/content/bulk",
@@ -1611,7 +1653,12 @@ async fn email_templates_edit_preview_and_reset() {
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(r.body.contains("{name} is not a placeholder"), "{}", r.body);
+    assert!(
+        r.body.contains("This email has no {name} placeholder"),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains("Keep {link} in the email"), "{}", r.body);
     let r = a
         .ok(
             "POST",
@@ -1669,4 +1716,57 @@ async fn email_templates_edit_preview_and_reset() {
         )
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+/// public-alert-page_375 (Bauhaus, owed-site check): "Related" on About Port Alder listed About
+/// Port Alder. A page never lists itself, in a Related links section or a related listing.
+#[tokio::test]
+async fn a_page_never_lists_itself_as_related() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    let links = |extra: Value| {
+        let mut l = vec![json!({"url": "/about", "title": "About Port Alder"})];
+        if !extra.is_null() {
+            l.push(extra);
+        }
+        json!([{"type": "related_links", "values": {"heading": "Related", "links": l}}])
+    };
+    a.publish(
+        "page",
+        "About Port Alder",
+        "/about",
+        json!({}),
+        links(json!({"url": "/contact", "title": "Contact the town"})),
+    )
+    .await;
+    a.publish("page", "Contact", "/contact", json!({}), links(Value::Null))
+        .await;
+    a.publish("page", "Fees", "/fees", json!({}), links(Value::Null))
+        .await;
+    let about = a.page("/about").await.body;
+    let related = about
+        .split("class=\"related-links\"")
+        .nth(1)
+        .expect("the section stays: it has another link");
+    assert!(related.contains("Contact the town"), "{about}");
+    assert!(
+        !related.contains("About Port Alder"),
+        "not the page itself: {about}"
+    );
+    let fees = a.page("/fees").await.body;
+    assert!(
+        fees.contains(">About Port Alder</a>"),
+        "other pages keep it"
+    );
+    // Its only link is itself: no Related section at all.
+    a.publish(
+        "page",
+        "Solo",
+        "/solo",
+        json!({}),
+        json!([{"type": "related_links", "values": {"heading": "Related",
+                 "links": [{"url": "/Solo/", "title": "Solo"}]}}]),
+    )
+    .await;
+    assert!(!a.page("/solo").await.body.contains("related-links"));
 }

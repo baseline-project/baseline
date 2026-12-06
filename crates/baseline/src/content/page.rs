@@ -79,7 +79,7 @@ pub async fn update(
             errors.push(FieldError::new(
                 "unpublish_at",
                 "past",
-                "Choose a time in the future, or unpublish now.",
+                "Choose a time in the future.",
             ));
         } else if item.status == "scheduled" && item.publish_at.is_some_and(|p| at <= p) {
             errors.push(FieldError::new(

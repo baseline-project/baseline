@@ -66,6 +66,21 @@ struct SettingsPage {
     errors: baseline_ui::FormErrors,
 }
 
+/// Half-hours on the site's clock ("8:00 am"), after "No time", which stands until a day is
+/// chosen so an empty day never looks set.
+pub(crate) fn time_choices(current: &str) -> Vec<Choice> {
+    let mut out = vec![Choice::new("", "No time", "", current.is_empty())];
+    out.extend((0..48).map(|h| {
+        let t = NaiveTime::from_hms_opt(h / 2, (h % 2) * 30, 0).unwrap_or_default();
+        let v = t.format("%H:%M").to_string();
+        let label = t.format("%-I:%M %p").to_string().to_lowercase();
+        Choice::new(&v, &label, "", v == current)
+    }));
+    out
+}
+
+const NEED_TIME: &str = "Choose a time as well as the day.";
+
 fn action_label(a: Action) -> Option<&'static str> {
     Some(match a {
         Action::Submit => "In review: send for review",
@@ -171,22 +186,11 @@ async fn draw(
         p.date.clone()
     };
     let time = if p.time.is_empty() {
-        if sched_time.is_empty() {
-            "08:00".to_string()
-        } else {
-            sched_time
-        }
+        sched_time
     } else {
         p.time.clone()
     };
-    let times = (0..48)
-        .map(|h| {
-            let t = NaiveTime::from_hms_opt(h / 2, (h % 2) * 30, 0).unwrap();
-            let v = t.format("%H:%M").to_string();
-            let label = t.format("%-I:%M %p").to_string().to_lowercase();
-            Choice::new(&v, &label, "", v == time)
-        })
-        .collect();
+    let times = time_choices(&time);
     let (un_date, un_time) = item
         .unpublish_at
         .map(|at| {
@@ -204,19 +208,10 @@ async fn draw(
     };
     let un_time = if !p.unpublish_time.is_empty() {
         p.unpublish_time.clone()
-    } else if un_time.is_empty() {
-        "17:00".to_string()
     } else {
         un_time
     };
-    let unpublish_times = (0..48)
-        .map(|h| {
-            let t = NaiveTime::from_hms_opt(h / 2, (h % 2) * 30, 0).unwrap();
-            let v = t.format("%H:%M").to_string();
-            let label = t.format("%-I:%M %p").to_string().to_lowercase();
-            Choice::new(&v, &label, "", v == un_time)
-        })
-        .collect();
+    let unpublish_times = time_choices(&un_time);
     let search_title = p
         .search_title
         .clone()
@@ -314,7 +309,7 @@ async fn draw(
         ),
         has_summary: summary_def.is_some(),
         summary_help: format!(
-            "Shown in search results and on listing pages. {} of {max} characters.",
+            "Shown in search results and on listing pages. Search engines show about 160 characters. {} of {max} characters.",
             summary.chars().count()
         ),
         summary,
@@ -488,6 +483,7 @@ pub async fn save(
     let mut transition: Option<(Action, Option<DateTime<Utc>>)> = None;
     if wanted != scheduled_at {
         match &wanted {
+            Some(_) if p.time.is_empty() => p.errors.push(("publish_at", NEED_TIME.into())),
             Some(_) => {
                 let at = NaiveDate::parse_from_str(&p.date, "%Y-%m-%d")
                     .ok()
@@ -548,6 +544,8 @@ pub async fn save(
     let mut input = crate::content::page::SettingsInput::default();
     let wanted_un = if p.unpublish_date.is_empty() {
         Ok(None)
+    } else if p.unpublish_time.is_empty() {
+        Err(NEED_TIME)
     } else {
         NaiveDate::parse_from_str(&p.unpublish_date, "%Y-%m-%d")
             .ok()
@@ -557,14 +555,12 @@ pub async fn save(
                     .and_then(|t| fmt::from_local(d.and_time(t), &zone))
             })
             .map(Some)
-            .ok_or(())
+            .ok_or("Enter the date as year-month-day.")
     };
     match wanted_un {
         Ok(at) if at != item.unpublish_at => input.unpublish_at = Some(at),
         Ok(_) => {}
-        Err(()) => p
-            .errors
-            .push(("unpublish_at", "Enter the date as year-month-day.".into())),
+        Err(m) => p.errors.push(("unpublish_at", m.into())),
     }
     if let Some(t) = &p.search_title
         && t.split_whitespace().collect::<Vec<_>>().join(" ") != item.search_title

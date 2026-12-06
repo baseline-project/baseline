@@ -33,6 +33,7 @@ mod trash;
 mod tests;
 
 pub use checks::{forget as forget_checks, record as record_checks};
+pub(crate) use settings::time_choices;
 
 use crate::AppState;
 use crate::auth::CurrentPrincipal;

@@ -19,19 +19,17 @@
     <div class="fld" id="share">
       <p class="lbl"><span class="lbl-text">Sharing image</span><span class="help">Shown when a page with no picture of its own is shared. 1200 by 630 works best.</span></p>
       <input type="hidden" name="share_image" value="{{ share_image }}">
-      <div class="st-share">
+      <div class="ts-share">
         {%- if share_thumb.is_empty() %}
         <span class="st-share-img st-share-none" aria-hidden="true">{{ baseline_ui::icon_stroke("image", 36, "2") }}</span>
         {%- else %}
         <img class="st-share-img" src="{{ share_thumb }}" alt="" width="300" height="158">
         {%- endif %}
-        <div class="st-share-side">
-          {%- if !share_name.is_empty() %}<p class="st-share-name">{{ share_name }}</p>{% endif %}
-          {%- if !share_note.is_empty() %}<p class="help">{{ share_note }}</p>{% endif %}
-          <div class="st-share-btns">
-            {% call ui::sbtn("Choose image", href = "/admin/media/picker?field=share_image&kind=image&return_to=%2Fadmin%2Fsettings%23share") %}
-            {%- if !share_image.is_empty() %}<a class="btn btn-s btn-outline" href="/admin/settings?pick=share_image&amp;media=none#share">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}<span class="btn-label">Remove<span class="sr-only"> the sharing image</span></span></a>{% endif %}
-          </div>
+        {%- if !share_name.is_empty() %}<p class="help ts-share-name">{{ share_name }}</p>{% endif %}
+        {%- if !share_note.is_empty() %}<p class="help">{{ share_note }}</p>{% endif %}
+        <div class="st-share-btns">
+          {%- if share_image.is_empty() %}{% call ui::sbtn("Choose image", href = "/admin/media/picker?field=share_image&kind=image&return_to=%2Fadmin%2Fsettings%23share") %}{% else %}{% call ui::sbtn("Change image", href = "/admin/media/picker?field=share_image&kind=image&return_to=%2Fadmin%2Fsettings%23share") %}
+          <a class="btn btn-s btn-outline btn-danger" href="/admin/settings?pick=share_image&amp;media=none#share"><span class="btn-label">Remove<span class="sr-only"> the sharing image</span></span></a>{% endif %}
         </div>
       </div>
       {% call err(errors, "share_image") %}

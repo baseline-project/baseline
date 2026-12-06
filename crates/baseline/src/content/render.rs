@@ -374,6 +374,26 @@ fn link_html(v: &Value) -> String {
     format!("<a href=\"{}\">{}</a>", escape(url), escape(title))
 }
 
+/// Whether a link's address is the page at `path` (on this site, written either way).
+fn same_page(url: &str, path: &str, origin: &str) -> bool {
+    let url = url.trim();
+    let local = url
+        .strip_prefix(origin.trim_end_matches('/'))
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+        .unwrap_or(url);
+    let local = local.split(['?', '#']).next().unwrap_or("");
+    let local = if local.is_empty() { "/" } else { local };
+    let trim = |p: &str| {
+        let t = p.trim_end_matches('/');
+        if t.is_empty() {
+            "/".to_owned()
+        } else {
+            t.to_lowercase()
+        }
+    };
+    local.starts_with('/') && trim(local) == trim(path)
+}
+
 fn heading(id: Uuid, text: &str) -> (String, String) {
     let hid = format!("s-{}", &id.simple().to_string()[20..]);
     (
@@ -523,13 +543,35 @@ pub async fn render_section(
                 .await?
         }
         "related_links" => {
+            // A page never lists itself as related (a shared section, or one copied across).
+            let here: Option<(String, String)> = match crate::theme::current_item() {
+                Some(id) => timing::db(
+                    sqlx::query_as(
+                        "SELECT i.path, s.origin FROM content_item i JOIN site s ON s.id = i.site_id
+                          WHERE i.id = $1",
+                    )
+                    .bind(id)
+                    .fetch_optional(&mut *conn),
+                )
+                .await?,
+                None => None,
+            };
             let li: String = v
                 .get("links")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
+                .filter(|l| {
+                    let url = l.get("url").and_then(Value::as_str).unwrap_or("");
+                    !here
+                        .as_ref()
+                        .is_some_and(|(path, origin)| same_page(url, path, origin))
+                })
                 .map(|l| format!("<li>{}</li>\n", link_html(l)))
                 .collect();
+            if li.is_empty() {
+                return Ok(String::new());
+            }
             let (labelled, h2) = heading(s.id, if head.is_empty() { "Related" } else { head });
             format!("<nav class=\"related-links\"{labelled}>\n{h2}<ul>\n{li}</ul>\n</nav>\n")
         }
@@ -834,4 +876,19 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
         return Ok(redirect(&canon, 301));
     }
     Ok(not_found())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_to_the_page_itself_is_recognised() {
+        let o = "https://portalder.gov";
+        assert!(same_page("/about", "/about", o));
+        assert!(same_page("/About/", "/about", o));
+        assert!(same_page("https://portalder.gov/about#team", "/about", o));
+        assert!(!same_page("/about-us", "/about", o));
+        assert!(!same_page("https://other.gov/about", "/about", o));
+    }
 }

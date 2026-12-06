@@ -23,7 +23,7 @@
     {%- else %}
     <ul class="st-old">
       {%- for o in old %}
-      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span><button class="link-btn" type="submit" formaction="{{ o.remove }}" formmethod="post">Remove<span class="sr-only"> {{ o.path }}</span></button></li>
+      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span><button class="link-btn st-remove" type="submit" formaction="{{ o.remove }}" formmethod="post">Remove<span class="sr-only"> {{ o.path }}</span></button></li>
       {%- endfor %}
     </ul>
     {%- endif %}
@@ -53,6 +53,7 @@
       <div class="fld">
         <label class="lbl" for="st-undate"><span class="lbl-text">Unpublish on</span></label>
         <input class="inp" id="st-undate" name="unpublish_on" type="date" value="{{ unpublish_on }}" aria-describedby="st-sched-help{% if !unpublish_error.is_empty() %} st-undate-error{% endif %}"{% if !unpublish_error.is_empty() %} aria-invalid="true"{% endif %}>
+        {%- if !unpublish_error.is_empty() %}<p class="fld-error" id="st-undate-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ unpublish_error }}</p>{% endif %}
       </div>
       <div class="fld">
         <label class="lbl" for="st-untime"><span class="lbl-text">Time</span></label>
@@ -63,7 +64,6 @@
     </div>
     <p class="help" id="st-sched-help">{{ scheduled_note }} Unpublish on takes the page off the site then; leave it empty to keep it up.</p>
     {%- if !schedule_error.is_empty() %}<p class="fld-error" id="st-sched-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ schedule_error }}</p>{% endif %}
-    {%- if !unpublish_error.is_empty() %}<p class="fld-error" id="st-undate-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ unpublish_error }}</p>{% endif %}
   </section>
   <section class="panel" aria-labelledby="st-search">
     <h2 class="panel-title" id="st-search">Search and sharing</h2>
@@ -92,8 +92,8 @@
           {%- if !share_name.is_empty() %}<p class="st-share-name">{{ share_name }}</p>{% endif %}
           {%- if !share_note.is_empty() %}<p class="help">{{ share_note }}</p>{% endif %}
           <div class="st-share-btns">
-            {% call ui::sbtn("Choose image", href = pick_href) %}
-            {%- if !share_image.is_empty() %}<a class="btn btn-s btn-outline" href="{{ action }}?pick=share_image&amp;media=none#st-share">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}<span class="btn-label">Remove<span class="sr-only"> the sharing image</span></span></a>{% endif %}
+            {%- if share_image.is_empty() %}{% call ui::sbtn("Choose image", href = pick_href) %}{% else %}{% call ui::sbtn("Change image", href = pick_href) %}{% endif %}
+            {%- if !share_image.is_empty() %}<a class="btn btn-s btn-outline btn-danger" href="{{ action }}?pick=share_image&amp;media=none#st-share">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}<span class="btn-label">Remove<span class="sr-only"> the sharing image</span></span></a>{% endif %}
           </div>
         </div>
       </div>

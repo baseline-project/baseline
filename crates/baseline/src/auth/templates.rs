@@ -281,11 +281,17 @@ pub fn check(k: &Kind, subject: &str, body: &str) -> Result<(String, String)> {
         match tokens(text) {
             Err(m) => errors.push(FieldError::new(field, "placeholder", m)),
             Ok(found) => {
-                if let Some(bad) = found.iter().find(|n| !known.contains(n)) {
+                let mut bad: Vec<&str> = found
+                    .iter()
+                    .copied()
+                    .filter(|n| !known.contains(n))
+                    .collect();
+                bad.dedup();
+                for b in bad {
                     errors.push(FieldError::new(
                         field,
                         "placeholder",
-                        format!("{{{bad}}} is not a placeholder this email has. Use {list}."),
+                        format!("This email has no {{{b}}} placeholder. Use {list}."),
                     ));
                 }
             }
@@ -298,7 +304,8 @@ pub fn check(k: &Kind, subject: &str, body: &str) -> Result<(String, String)> {
             "Keep the subject on one line.",
         ));
     }
-    if !errors.iter().any(|e| e.path == "body")
+    // Every missing required one, whatever else is wrong with the words.
+    if !body.trim().is_empty()
         && let Ok(found) = tokens(&body)
     {
         for p in k.placeholders.iter().filter(|p| p.required) {
@@ -647,7 +654,14 @@ mod tests {
         };
         let e = err("Join {site}", "Hello {name}\n{link}");
         assert_eq!(e[0].0, "body");
-        assert!(e[0].1.contains("{name} is not a placeholder"), "{e:?}");
+        assert!(
+            e[0].1.contains("This email has no {name} placeholder"),
+            "{e:?}"
+        );
+        // T07-error: an unknown one and a missing required one are both flagged.
+        let e = err("Join {site}", "Hello {name}");
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e[1].1.starts_with("Keep {link} in the email"), "{e:?}");
         assert!(e[0].1.contains("{inviter}, {site}, {link}"), "{e:?}");
         let e = err("Join {site}", "Come and join us.");
         assert!(e[0].1.starts_with("Keep {link} in the email"), "{e:?}");

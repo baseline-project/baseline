@@ -99,7 +99,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "settings.update",
         title: "Change site settings",
-        description: "Changes some values on one settings page; send only what changes. Pages: basics {language, visibility: open|signed_in}, formats {headings, bold, links, lists, quotes}, search {types: [content types] or null for all}, cache {enabled, ttl_secs}, mcp {enabled, default_policy, rate_limit}, privacy {activity_days, audit_days (at least 365), submissions_days, revisions_keep, trash_days (at most 30)}.",
+        description: "Changes some values on one settings page; send only what changes. Pages: basics {language, visibility: open|signed_in, share_image: an image's media id or null (shown when a page with no picture of its own is shared)}, formats {headings, bold, links, lists, quotes}, search {types: [content types] or null for all}, cache {enabled, ttl_secs}, mcp {enabled, default_policy, rate_limit}, privacy {activity_days, audit_days (at least 365), submissions_days, revisions_keep, trash_days (at most 30)}.",
         method: Method::Patch,
         path: "/api/v1/settings/{page}",
         permission: Some(permissions::SETTINGS_CHANGE),
@@ -191,7 +191,22 @@ async fn update(
     let db = &s.db;
     let out = match page.as_str() {
         "basics" => {
-            let v: Basics = merge(&store::get::<Basics>(db).await, &change)?;
+            let before: Basics = store::get(db).await;
+            let v: Basics = merge(&before, &change)?;
+            if let Some(id) = v.share_image {
+                let kind: Option<String> = crate::timing::db(
+                    sqlx::query_scalar("SELECT kind FROM media WHERE id = $1")
+                        .bind(id)
+                        .fetch_optional(db),
+                )
+                .await?;
+                if kind.as_deref() != Some("image") {
+                    return Err(ApiError::bad_request(
+                        "invalid_value",
+                        "share_image is the id of an image in the media library.",
+                    ));
+                }
+            }
             if !LANGUAGES.iter().any(|(l, _)| *l == v.language) {
                 return Err(ApiError::bad_request("invalid_value", "Unknown language."));
             }
@@ -203,6 +218,18 @@ async fn update(
             }
             store::put(db, &v, me.id).await?;
             runtime::apply_basics(&v);
+            if before.share_image != v.share_image {
+                // Pages without their own sharing image show the site's.
+                let mut c = db.acquire().await?;
+                crate::content::render::invalidate(
+                    &mut c,
+                    None,
+                    &[crate::theme::SITE_SHARE_KEY.to_owned()],
+                )
+                .await
+                .map_err(|p| ApiError::bad_request("internal", p.title))?
+                .send();
+            }
             json!(v)
         }
         "formats" => {

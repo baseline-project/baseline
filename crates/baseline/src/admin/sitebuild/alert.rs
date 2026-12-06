@@ -85,24 +85,8 @@ impl AlertPage {
     }
 }
 
-/// Half-hours as choices, `current` (`HH:MM`) chosen.
 fn times(current: &str) -> Vec<Choice> {
-    (0..48)
-        .map(|h| {
-            let t = NaiveTime::from_hms_opt(h / 2, (h % 2) * 30, 0).unwrap_or_default();
-            let v = t.format("%H:%M").to_string();
-            let (pm, h12) = {
-                use chrono::Timelike;
-                t.hour12()
-            };
-            let label = format!(
-                "{h12}:{:02} {}",
-                chrono::Timelike::minute(&t),
-                if pm { "pm" } else { "am" }
-            );
-            Choice::new(&v, &label, "", v == current)
-        })
-        .collect()
+    crate::admin::content::time_choices(current)
 }
 
 #[derive(Default, Clone)]
@@ -167,7 +151,7 @@ async fn draw(
         Some(a) if a.showing(now) => (
             match a.ends_at {
                 Some(e) => format!(
-                    "Showing on every page until {}, {}.",
+                    "Showing on every page until {} at {}.",
                     fmt::day(e, now),
                     fmt::clock(e)
                 ),
@@ -180,7 +164,13 @@ async fn draw(
                 format!("Starts showing {}, {}.", fmt::day(st, now), fmt::clock(st)),
                 "scheduled",
             ),
-            _ => ("Ended. Visitors no longer see it.".to_owned(), "archived"),
+            _ => (
+                match a.ends_at {
+                    Some(e) => format!("Ended {}. Visitors no longer see it.", fmt::day(e, now)),
+                    None => "Ended. Visitors no longer see it.".to_owned(),
+                },
+                "archived",
+            ),
         },
     };
     let t = typed.unwrap_or_else(|| {
@@ -198,21 +188,13 @@ async fn draw(
         urgent: t.urgent,
         link_url: t.link_url,
         link_text: t.link_text,
-        starts_times: times(if t.starts_at.is_empty() {
-            "08:00"
-        } else {
-            &t.starts_at
-        }),
+        starts_times: times(&t.starts_at),
         starts_on: t.starts_on,
-        ends_times: times(if t.ends_at.is_empty() {
-            "17:00"
-        } else {
-            &t.ends_at
-        }),
+        ends_times: times(&t.ends_at),
         ends_on: t.ends_on,
         zone_line: format!(
-            "Times are {}, the site's time zone.",
-            fmt::tz_words(&zone_name)
+            "Times are {}. No start day: it shows now. No end day: it stays until you take it down.",
+            fmt::zone_short(&zone_name)
         ),
         notice,
         errors,
@@ -236,13 +218,21 @@ async fn page(State(s): State<AppState>, me: Editor, RawQuery(q): RawQuery) -> R
 }
 
 /// A typed day and time on the site's clock as an instant; `Err` when the day cannot be read.
-fn instant(day: &str, time: &str, zone: &jiff::tz::TimeZone) -> Result<Option<DateTime<Utc>>, ()> {
+fn instant(
+    day: &str,
+    time: &str,
+    zone: &jiff::tz::TimeZone,
+) -> Result<Option<DateTime<Utc>>, &'static str> {
     if day.trim().is_empty() {
         return Ok(None);
     }
-    let d = NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d").map_err(|_| ())?;
-    let t = NaiveTime::parse_from_str(time, "%H:%M").unwrap_or_default();
-    fmt::from_local(d.and_time(t), zone).map(Some).ok_or(())
+    let d = NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d")
+        .map_err(|_| "enter the day as year-month-day, like 2026-12-09.")?;
+    let t = NaiveTime::parse_from_str(time, "%H:%M")
+        .map_err(|_| "choose a time as well as the day.")?;
+    fmt::from_local(d.and_time(t), zone)
+        .map(Some)
+        .ok_or("that time does not exist on the site's clock.")
 }
 
 async fn save(

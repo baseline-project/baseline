@@ -1,11 +1,12 @@
 {#- T07 Settings › Email › one template: subject and words with placeholders, Preview, Reset. -#}
 {% extends "admin/settings/frame.html" %}
 {%- import "kit/ui.html" as ui -%}
+{% block inert %}{% if confirm_reset %} inert{% endif %}{% endblock %}
 {% block page %}
 <p class="ts-back"><a href="/admin/settings/email#templates">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}All email templates</a></p>
 <section class="ts-sec" aria-labelledby="tpl-h">
-  <h3 class="ts-h" id="tpl-h">{{ label }}</h3>
-  <p class="help ts-tpl-when">{{ when }} {% if edited %}Edited here.{% else %}In Baseline's own words.{% endif %}</p>
+  <h3 class="ts-h" id="tpl-h">Template</h3>
+  <p class="help ts-tpl-when">{{ when }}{% if edited %} Edited here.{% endif %}</p>
   <form class="ts-form" method="post" action="/admin/settings/email/templates/{{ name }}" novalidate>
     {% call ui::fld_inp("subject", "Subject", value = subject, error = subject_error, autocomplete = "off") %}
     {% call ui::fld_area("body", "Email", value = body, help = "Plain text. Placeholders in braces are filled in when it is sent.", error = body_error, rows = 12) %}
@@ -20,7 +21,7 @@
     <div class="ts-tpl-actions">
       {% call ui::btn("Save template", name = "do", value = "save") %}
       {% call ui::btn("Preview", icon = "eye", variant = "outline", name = "do", value = "preview") %}
-      {%- if edited %}{% call ui::btn("Reset to default", icon = "undo-2", variant = "outline", name = "do", value = "reset") %}{% endif %}
+      {%- if edited %}{% call ui::btn("Reset to default", icon = "undo-2", variant = "outline", name = "do", value = "reset_ask") %}{% endif %}
     </div>
   </form>
 </section>
@@ -33,4 +34,18 @@
 </section>
 {%- when None %}
 {%- endmatch %}
+{% endblock %}
+{% block after %}
+{%- if confirm_reset %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/settings/email/templates/{{ name }}">
+{% call ui::dialog_open("x04", "Reset to Baseline's words?") %}
+  <p class="x04-p">The {{ label|lower }} email's subject and words go back to Baseline's own. Your changes are lost. The next email uses them.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="/admin/settings/email/templates/{{ name }}" autofocus><span class="btn-label">Keep my words</span></a>
+  {% call ui::btn("Reset to default", danger = true, name = "do", value = "reset") %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
 {% endblock %}

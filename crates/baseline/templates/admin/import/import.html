@@ -23,8 +23,8 @@
     {% call ui::check("keep", "Keep this sign-in for importing again", "keep", checked = keep, help = "Stored encrypted. If you leave this off, you sign in again each time.") %}
   </fieldset>
   <div class="im-actions">
-    {%- if has_source %}{% call ui::btn("Cancel", href = "/admin/content/import", variant = "outline") %}{% endif %}
     {% call ui::btn("Make a plan", icon = "list-checks") %}
+    {%- if has_source %}{% call ui::btn("Cancel", href = "/admin/content/import", variant = "outline") %}{% endif %}
   </div>
   <p class="help im-foot">Making a plan only reads the Drupal site. Nothing is written here until you choose Import.</p>
 </form>
@@ -72,9 +72,9 @@
     button per action). -#}
 <form class="im-signin" method="post" action="/admin/content/import/run" novalidate>
   {%- if source_bearer %}
-  {% call ui::fld_inp("token", "Access token", help = "It was not kept. It is used for this run, then wiped.", error = password_error, itype = "password", mono = true, autocomplete = "off") %}
+  {% call ui::fld_inp("token", "Access token", help = "The token was not kept. Enter it again; it is used once.", error = password_error, itype = "password", mono = true, autocomplete = "off") %}
   {%- else %}
-  {% call ui::fld_inp("password", "Drupal password for " ~ username, help = "It was not kept. It is used for this run, then wiped.", error = password_error, itype = "password", autocomplete = "current-password") %}
+  {% call ui::fld_inp("password", "Drupal password for " ~ username, help = "The password was not kept. Enter it again; it is used once.", error = password_error, itype = "password", autocomplete = "current-password") %}
   {%- endif %}
   <div class="im-actions">
     {%- if state == "plan" %}

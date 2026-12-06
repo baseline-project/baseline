@@ -4,7 +4,7 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {%- import "admin/people/_ui.html" as pp -%}
-{% block title %}{{ f.page }} · Settings{% endblock %}
+{% block title %}{% if !f.heading.is_empty() %}{{ f.heading }} · {% endif %}{{ f.page }} · Settings{% endblock %}
 {% block main %}
 {% call ui::header("Settings", "settings") %}
 <div class="settings">
@@ -16,7 +16,7 @@
     </ul>
   </nav>
   <div class="ts">
-    <h2 class="ts-title">{{ f.page }}</h2>
+    <h2 class="ts-title">{% if f.heading.is_empty() %}{{ f.page }}{% else %}{{ f.heading }}{% endif %}</h2>
     {%- if !f.notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = f.notice.clone()) %}</p>{% endif %}
     {%- if !f.error.is_empty() %}
     {%- if f.problems.is_empty() %}<div class="ts-error" role="alert">{% call ui::alert(f.error.clone(), kind = "failed") %}</div>
