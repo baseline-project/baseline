@@ -63,6 +63,12 @@ impl Actor {
         }
     }
 
+    /// The system (or a test or dev placeholder with every permission): no person or agent
+    /// to hold to a workflow's roles.
+    pub fn is_system(&self) -> bool {
+        self.permissions.is_none()
+    }
+
     pub fn from_principal(p: &CurrentPrincipal) -> Self {
         Actor::new(p.id, p.permissions.clone())
     }

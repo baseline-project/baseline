@@ -751,3 +751,175 @@ fn renumbered_positions_keep_a_dragged_order() {
     let chosen = [Some(3), Some(1), Some(4), Some(2)];
     assert_eq!(super::types::reorder(items, &chosen), ["b", "d", "a", "c"]);
 }
+
+// --- S17, S18: workflows ----------------------------------------------------------------------
+
+fn enc(s: &str) -> String {
+    s.replace(' ', "+")
+}
+
+#[tokio::test]
+async fn workflow_screens_list_create_edit_and_delete() {
+    let db = crate::db::test_database().await;
+    let a = app(db.clone()).await;
+    let builtin = crate::content::workflows::BUILT_IN;
+
+    let r = a.get("/admin/structure/workflows").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.body.contains("Standard") && r.body.contains("In review"),
+        "S17"
+    );
+    let r = a.get("/admin/structure/workflows?new=1").await;
+    assert!(r.body.contains("role=\"dialog\"") && r.body.contains("Create workflow"));
+
+    // New workflow: the name is required, then it opens in S18.
+    let r = a.post("/admin/structure/workflows", "name=").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Give it a name."));
+    let r = a
+        .post(
+            "/admin/structure/workflows",
+            &format!("name=News+desk&copy_of={builtin}"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let edit = r.location.clone();
+    let id: Uuid = edit.rsplit('/').next().unwrap().parse().unwrap();
+    let r = a.get(&edit).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.body.contains("<svg class=\"wf-svg\""), "the diagram");
+    assert!(r.body.contains("Who can move content"));
+    assert!(r.body.contains("No content type uses it yet"));
+
+    // The form as S18 sends it: rename, drop Scheduled, rename a state, tick only Editor
+    // for "Send for review", untick Agents for publishing, add a move.
+    let w = a.ok("GET", &format!("/api/v1/workflows/{id}"), None).await;
+    let states = w["states"].as_array().unwrap();
+    let sid = |n: &str| {
+        states.iter().find(|s| s["name"] == n).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mut f = vec!["name=News+desk+2".to_owned()];
+    for (i, s) in states.iter().enumerate() {
+        let name = s["name"].as_str().unwrap();
+        let shown = if name == "In review" {
+            "Copy desk"
+        } else {
+            name
+        };
+        f.push(format!(
+            "state_id={}&state_name={}&state_shape={}&state_pos={}",
+            s["id"].as_str().unwrap(),
+            enc(shown),
+            s["shape"].as_str().unwrap(),
+            i + 1
+        ));
+    }
+    f.push(format!("remove_state={}", sid("Scheduled")));
+    let editor_role = "01938a00-0000-7000-8000-00000000e001";
+    for (i, t) in w["transitions"].as_array().unwrap().iter().enumerate() {
+        f.push(format!(
+            "move_from={}&move_to={}&move_name={}",
+            t["from"].as_str().unwrap(),
+            t["to"].as_str().unwrap(),
+            enc(t["name"].as_str().unwrap())
+        ));
+        if i == 0 {
+            f.push(format!("m{i}_role={editor_role}&m{i}_agents=1"));
+        } else if t["name"] == "Unarchive" {
+            f.push(format!("m{i}_remove=1"));
+        }
+        // Other rows send no ticks: "nobody but the system" for people, no agents.
+    }
+    f.push(format!(
+        "new_state_name=Legal&new_state_shape=in_review&new_move_from={}&new_move_to={}",
+        sid("Archived"),
+        sid("Draft")
+    ));
+    let r = a.post(&edit, &f.join("&")).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let w = a.ok("GET", &format!("/api/v1/workflows/{id}"), None).await;
+    assert_eq!(w["name"], "News desk 2");
+    let names: Vec<&str> = w["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Draft", "Copy desk", "Published", "Archived", "Legal"]
+    );
+    let ts = w["transitions"].as_array().unwrap();
+    assert_eq!(ts[0]["name"], "Send for review");
+    assert_eq!(ts[0]["roles"], json!([editor_role]));
+    assert_eq!(ts[0]["agents"], true);
+    assert_eq!(ts[1]["agents"], false);
+    assert!(
+        ts.iter().all(|t| t["name"] != "Schedule"),
+        "Scheduled took its moves"
+    );
+    let last = ts.last().unwrap();
+    assert_eq!(
+        (last["name"].as_str(), last["from"].as_str()),
+        (Some("Unarchive"), Some(sid("Archived").as_str()))
+    );
+
+    // A refused save shows the form again with the problem at its row.
+    let r = a
+        .post(
+            &edit,
+            &format!(
+                "name=News+desk+2&state_id={}&state_name=Draft&state_shape=draft&state_pos=1&new_state_name=draft",
+                sid("Draft")
+            ),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Two states have this name."));
+
+    // S02 chooses it; then it cannot be deleted.
+    let r = a.get("/admin/structure/content-types/news").await;
+    assert!(r.body.contains("News desk 2"), "S02 lists workflows");
+    let r = a
+        .post(
+            "/admin/structure/content-types/news",
+            &format!("label=News&workflow={id}"),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let used: Uuid =
+        sqlx::query_scalar("SELECT workflow_id FROM content_type WHERE machine_name = 'news'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(used, id);
+    let r = a.get(&format!("{edit}/delete")).await;
+    assert!(
+        r.body.contains("is in use") && r.body.contains("News uses it"),
+        "{}",
+        r.body
+    );
+    let r = a.post(&format!("{edit}/delete"), "").await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    let r = a.get("/admin/structure/workflows").await;
+    assert!(r.body.contains("News desk 2"));
+
+    a.post(
+        "/admin/structure/content-types/news",
+        &format!("label=News&workflow={builtin}"),
+    )
+    .await;
+    let r = a.post(&format!("{edit}/delete"), "").await;
+    assert_eq!(
+        (r.status, r.location.as_str()),
+        (StatusCode::SEE_OTHER, "/admin/structure/workflows")
+    );
+    let r = a
+        .get(&format!("/admin/structure/workflows/{builtin}/delete"))
+        .await;
+    assert!(r.body.contains("cannot be deleted"));
+}

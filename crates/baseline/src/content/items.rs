@@ -9,7 +9,8 @@ use super::render::{self, Purge};
 use super::schema::ContentType;
 use super::types;
 use super::validate::{self, Section, SectionInput};
-use super::workflow::{self, Action, Status};
+use super::workflow::{Action, Status};
+use super::workflows::{self, Move, StateRef};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,8 @@ pub struct ItemRow {
     pub unpublish_by: Option<Uuid>,
     pub search_title: String,
     pub share_image: Option<Uuid>,
+    /// The named state in its workflow (`content::workflows`); `None`: the first of its shape.
+    pub state_id: Option<Uuid>,
 }
 
 impl ItemRow {
@@ -83,7 +86,7 @@ pub(crate) async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<ItemRow> {
     crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
                   revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by,
-                  unpublish_at, unpublish_by, search_title, share_image
+                  unpublish_at, unpublish_by, search_title, share_image, state_id
              FROM content_item WHERE id = $1 FOR UPDATE"#).bind(id).fetch_optional(conn)).await?
     .ok_or_else(|| Problem::not_found("Content item"))
 }
@@ -171,7 +174,13 @@ pub struct ItemView {
     pub scheduled: Option<Scheduled>,
     pub trashed_at: Option<DateTime<Utc>>,
     pub trashed_by: Option<Uuid>,
+    /// The v1 actions its workflow allows now.
     pub allowed_actions: Vec<Action>,
+    /// The named state it is in, in its type's workflow (`None` if the workflow has no state
+    /// of its status).
+    pub state: Option<StateRef>,
+    /// Every move its workflow allows now: send `{"to": <state id>}` or the action.
+    pub moves: Vec<Move>,
     pub pending_suggestions: i64,
     /// C10 "Unpublish on": when the live page comes off the site.
     pub unpublish_at: Option<DateTime<Utc>>,
@@ -203,7 +212,7 @@ pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
     let item = crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
                   revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by,
-                  unpublish_at, unpublish_by, search_title, share_image
+                  unpublish_at, unpublish_by, search_title, share_image, state_id
              FROM content_item WHERE id = $1"#).bind(id).fetch_optional(&mut *conn)).await?
     .ok_or_else(|| Problem::not_found("Content item"))?;
     let latest = revision_by_id(conn, item.latest_revision_id).await?;
@@ -224,13 +233,15 @@ pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
         None => None,
     };
     let pending = crate::timing::db(sqlx::query_scalar(r#"SELECT count(*) AS n FROM content_suggestion WHERE item_id = $1 AND status = 'pending'"#).bind(id).fetch_one(&mut *conn)).await?;
-    let status = item.status();
+    let mut pos =
+        workflows::position(&mut *conn, &item.type_name, item.status(), item.state_id).await?;
+    if item.trashed_at.is_some() {
+        pos.moves.clear();
+    }
     Ok(ItemView {
-        allowed_actions: if item.trashed_at.is_some() {
-            Vec::new()
-        } else {
-            workflow::allowed(status)
-        },
+        allowed_actions: pos.actions(),
+        state: pos.state,
+        moves: pos.moves,
         scheduled: match (item.scheduled_revision_id, item.publish_at) {
             (Some(revision_id), Some(publish_at)) => Some(Scheduled {
                 revision_id,
@@ -624,9 +635,14 @@ pub async fn compare(db: &PgPool, actor: &Actor, id: Uuid, from: i32, to: i32) -
     }))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct TransitionInput {
-    pub action: Action,
+    /// The v1 action (`publish`); the workflow decides which state it lands in.
+    #[serde(default)]
+    pub action: Option<Action>,
+    /// Or the state to move to, by id (the item's `moves` list them).
+    #[serde(default)]
+    pub to: Option<Uuid>,
     /// For `schedule`: when the latest revision goes live.
     #[serde(default)]
     pub publish_at: Option<DateTime<Utc>>,
@@ -634,27 +650,52 @@ pub struct TransitionInput {
     pub message: String,
 }
 
+impl TransitionInput {
+    /// Just the action, as the admin screens send it.
+    pub fn action(action: Action) -> Self {
+        TransitionInput {
+            action: Some(action),
+            ..Default::default()
+        }
+    }
+}
+
+/// Moves an item through its type's workflow, by action or to a named state. The one gate for
+/// every status change people and agents make (the editor, C09, bulk actions, the API, MCP and
+/// approved agent requests): the workflow must have the move, and the actor must hold its
+/// permission and one of its roles (`workflows::check_move`).
 pub async fn transition(
     db: &PgPool,
     actor: &Actor,
     id: Uuid,
     input: TransitionInput,
 ) -> Result<(ItemView, Purge)> {
-    actor.require(super::actor::action_permission(input.action))?;
-    let actor = actor.id;
-
+    if let Some(a) = input.action {
+        actor.require(super::actor::action_permission(a))?;
+    }
     let mut tx = db.begin().await?;
     let item = lock(&mut tx, id).await?;
-    let purge = apply_transition(&mut tx, actor, &item, input).await?;
+    if item.trashed_at.is_some() {
+        return Err(Problem::conflict(
+            "trashed",
+            "This item is in the trash. Restore it first.",
+        ));
+    }
+    let pos = workflows::position(&mut tx, &item.type_name, item.status(), item.state_id).await?;
+    let m = pos.pick(input.action, input.to)?;
+    workflows::check_move(&mut tx, actor, &m).await?;
+    let purge = apply_transition(&mut tx, actor.id, &item, &m, input).await?;
     let v = view(&mut tx, id).await?;
     tx.commit().await?;
     Ok((v, purge))
 }
 
+/// Makes a move the caller has checked (or the scheduler's publish).
 async fn apply_transition(
     conn: &mut PgConnection,
     actor: Uuid,
     item: &ItemRow,
+    m: &Move,
     input: TransitionInput,
 ) -> Result<Purge> {
     if item.trashed_at.is_some() {
@@ -663,23 +704,9 @@ async fn apply_transition(
             "This item is in the trash. Restore it first.",
         ));
     }
-    let from = item.status();
-    let action = input.action;
-    let Some(to) = workflow::transition(from, action) else {
-        let allowed: Vec<&str> = workflow::allowed(from).iter().map(|a| a.as_str()).collect();
-        return Err(Problem::conflict(
-            "transition_not_allowed",
-            format!(
-                "A {} item cannot be sent to {}.",
-                from.as_str(),
-                action.as_str()
-            ),
-        )
-        .detail(format!(
-            "Allowed from {}: {}.",
-            from.as_str(),
-            allowed.join(", ")
-        )));
+    let to = m.status;
+    let Some(action) = m.action else {
+        return move_within_shape(conn, actor, item, m, &input.message).await;
     };
     if matches!(action, Action::Submit | Action::Schedule | Action::Publish) {
         check_complete(conn, item).await?;
@@ -733,7 +760,8 @@ async fn apply_transition(
                 scheduled_revision_id = $5, publish_at = $6, scheduled_by = $7,
                 updated_by = $8, updated_at = now(),
                 unpublish_at = CASE WHEN $9 THEN NULL ELSE unpublish_at END,
-                unpublish_by = CASE WHEN $9 THEN NULL ELSE unpublish_by END
+                unpublish_by = CASE WHEN $9 THEN NULL ELSE unpublish_by END,
+                state_id = $10
           WHERE id = $1",
         )
         .bind(item.id)
@@ -745,6 +773,7 @@ async fn apply_transition(
         .bind(sched_by)
         .bind(actor)
         .bind(off)
+        .bind(m.to)
         .execute(&mut *conn),
     )
     .await?;
@@ -752,6 +781,10 @@ async fn apply_transition(
         crate::timing::db(sqlx::query("INSERT INTO content_publication (revision_id, item_id, published_by) VALUES ($1, $2, $3)").bind(item.latest_revision_id).bind(item.id).bind(actor).execute(&mut *conn)).await?;
     }
     let mut after = json!({"status": to.as_str(), "published_revision_id": published});
+    if let Some(state) = m.to {
+        after["state_id"] = json!(state);
+        after["state"] = json!(m.to_name);
+    }
     if let Some(at) = publish_at {
         after["publish_at"] = json!(at);
     }
@@ -773,6 +806,42 @@ async fn apply_transition(
     } else {
         Ok(Purge::default())
     }
+}
+
+/// A move between two states of one shape (Legal review to Final review): only the state
+/// changes.
+async fn move_within_shape(
+    conn: &mut PgConnection,
+    actor: Uuid,
+    item: &ItemRow,
+    m: &Move,
+    message: &str,
+) -> Result<Purge> {
+    crate::timing::db(
+        sqlx::query(
+            "UPDATE content_item SET state_id = $2, updated_by = $3, updated_at = now() WHERE id = $1",
+        )
+        .bind(item.id)
+        .bind(m.to)
+        .bind(actor)
+        .execute(&mut *conn),
+    )
+    .await?;
+    let mut after = json!({"status": item.status, "state_id": m.to, "state": m.to_name});
+    if !message.is_empty() {
+        after["message"] = json!(message);
+    }
+    audit::record(
+        conn,
+        actor,
+        "content.move",
+        "content_item",
+        item.id,
+        Some(json!({"status": item.status, "state_id": item.state_id})),
+        Some(after),
+    )
+    .await?;
+    Ok(Purge::default())
 }
 
 /// Before an item goes for review or live, its latest revision must be complete: every
@@ -816,14 +885,29 @@ pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
         let Some(id) = due else { break };
         let item = lock(&mut tx, id).await?;
         let actor = item.scheduled_by.unwrap_or(item.updated_by);
+        // The schedule was the move; it is kept even if the workflow changed since.
+        let pos =
+            workflows::position(&mut tx, &item.type_name, item.status(), item.state_id).await?;
+        let m = pos
+            .pick(Some(Action::Publish), None)
+            .unwrap_or_else(|_| Move {
+                id: None,
+                name: Action::Publish.label().into(),
+                to: None,
+                to_name: Status::Published.label().into(),
+                status: Status::Published,
+                action: Some(Action::Publish),
+                roles: None,
+                agents: true,
+            });
         let purge = apply_transition(
             &mut tx,
             actor,
             &item,
+            &m,
             TransitionInput {
-                action: Action::Publish,
-                publish_at: None,
                 message: "Published on schedule".into(),
+                ..TransitionInput::action(Action::Publish)
             },
         )
         .await?;

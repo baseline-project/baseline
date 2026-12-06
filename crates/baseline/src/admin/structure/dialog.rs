@@ -1,5 +1,6 @@
 //! Dialogs drawn over a page, with the page behind made `inert` (`_dialog.html`): choosing a
-//! field kind (S03), choosing an icon, and confirming a destructive change (X04).
+//! field kind (S03), choosing an icon, confirming a destructive change (X04), and naming a new
+//! workflow (S17).
 
 /// A hidden form value carried by a dialog.
 pub type Hidden = Vec<(String, String)>;
@@ -8,6 +9,21 @@ pub enum Dialog {
     Kinds(Kinds),
     Icons(Icons),
     Confirm(Confirm),
+    Name(NameDialog),
+}
+
+/// Name something new (S17 "New workflow"), with an optional choice to start from.
+pub struct NameDialog {
+    pub title: String,
+    pub action: String,
+    pub value: String,
+    pub error: String,
+    pub help: String,
+    /// A select under the name; empty for none.
+    pub choices: Vec<baseline_ui::Choice>,
+    pub choices_label: String,
+    pub button: String,
+    pub cancel: String,
 }
 
 /// S03: choose a field kind, shown with examples; searchable by GET.

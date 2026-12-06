@@ -14,7 +14,10 @@
 //! Saving a draft is not a transition: it makes a new revision and moves `published` and
 //! `scheduled` items back to `draft` (visitors keep seeing the published revision), while
 //! `in_review` stays in review. Archived items must be unarchived before editing.
-//! Roles and per-type workflows (S02 "Review, then publish") come later.
+//!
+//! These five statuses are the *shapes* custom workflows build on (`content::workflows`): a
+//! workflow's states each have one, and a move between two states is the action that goes
+//! between their shapes. Visitors see an item only in the `published` shape.
 
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +54,25 @@ impl Status {
         Self::ALL.into_iter().find(|x| x.as_str() == s)
     }
 
+    /// For people: "In review".
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Draft => "Draft",
+            Status::InReview => "In review",
+            Status::Scheduled => "Scheduled",
+            Status::Published => "Published",
+            Status::Archived => "Archived",
+        }
+    }
+
+    /// The kit's status kind (`baseline_ui::mark_class`): `in-review`.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Status::InReview => "in-review",
+            s => s.as_str(),
+        }
+    }
+
     /// The status after a draft is saved over this one, or `None` if editing isn't allowed.
     pub fn after_save(self) -> Option<Status> {
         match self {
@@ -75,6 +97,31 @@ pub enum Action {
 }
 
 impl Action {
+    pub const ALL: [Action; 8] = [
+        Action::Submit,
+        Action::Return,
+        Action::Schedule,
+        Action::Unschedule,
+        Action::Publish,
+        Action::Unpublish,
+        Action::Archive,
+        Action::Unarchive,
+    ];
+
+    /// The name a move gets when it is not given one.
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Submit => "Send for review",
+            Action::Return => "Request changes",
+            Action::Schedule => "Schedule",
+            Action::Unschedule => "Unschedule",
+            Action::Publish => "Publish",
+            Action::Unpublish => "Unpublish",
+            Action::Archive => "Archive",
+            Action::Unarchive => "Unarchive",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Action::Submit => "submit",
@@ -106,15 +153,20 @@ pub fn transition(from: Status, action: Action) -> Option<Status> {
     }
 }
 
+/// The action that takes an item from `from` to `to`, if there is one. Each pair has at most
+/// one.
+pub fn action_between(from: Status, to: Status) -> Option<Action> {
+    Action::ALL
+        .into_iter()
+        .find(|a| transition(from, *a) == Some(to))
+}
+
 /// The actions allowed from a status, for clients that draw buttons.
 pub fn allowed(from: Status) -> Vec<Action> {
-    use Action::*;
-    [
-        Submit, Return, Schedule, Unschedule, Publish, Unpublish, Archive, Unarchive,
-    ]
-    .into_iter()
-    .filter(|a| transition(from, *a).is_some())
-    .collect()
+    Action::ALL
+        .into_iter()
+        .filter(|a| transition(from, *a).is_some())
+        .collect()
 }
 
 #[cfg(test)]
@@ -133,6 +185,23 @@ mod tests {
         assert_eq!(allowed(Status::Archived), vec![Action::Unarchive]);
         for s in Status::ALL {
             assert_eq!(Status::parse(s.as_str()), Some(s));
+        }
+        assert_eq!(
+            action_between(Status::InReview, Status::Draft),
+            Some(Action::Return)
+        );
+        assert_eq!(
+            action_between(Status::Scheduled, Status::Published),
+            Some(Action::Publish)
+        );
+        assert_eq!(action_between(Status::Archived, Status::Published), None);
+        assert_eq!(action_between(Status::Draft, Status::Draft), None);
+        // Every (from, action) pair has exactly one inverse.
+        for from in Status::ALL {
+            for a in allowed(from) {
+                let to = transition(from, a).unwrap();
+                assert_eq!(action_between(from, to), Some(a));
+            }
         }
     }
 }

@@ -1251,11 +1251,7 @@ pub async fn save(
             &s.db,
             &me.actor,
             id,
-            TransitionInput {
-                action: Action::Unarchive,
-                publish_at: None,
-                message: String::new(),
-            },
+            TransitionInput::action(Action::Unarchive),
         )
         .await?;
         purge.send();
@@ -1326,18 +1322,7 @@ pub async fn save(
             } else {
                 Action::Publish
             };
-            match items::transition(
-                &s.db,
-                &me.actor,
-                id,
-                TransitionInput {
-                    action,
-                    publish_at: None,
-                    message: String::new(),
-                },
-            )
-            .await
-            {
+            match items::transition(&s.db, &me.actor, id, TransitionInput::action(action)).await {
                 Ok((_, purge)) => {
                     purge.send();
                     Ok(see_other(&format!("{here}?done={verb}")))

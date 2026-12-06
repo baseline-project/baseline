@@ -660,9 +660,8 @@ pub async fn save(
             &me.actor,
             id,
             TransitionInput {
-                action,
                 publish_at,
-                message: String::new(),
+                ..TransitionInput::action(action)
             },
         )
         .await

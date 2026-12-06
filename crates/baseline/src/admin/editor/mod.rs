@@ -705,12 +705,27 @@ struct ItemLite {
     field_values: Value,
     sections: Value,
     published: Option<i32>,
+    /// The shapes its workflow lets it move to now (`content::workflows`).
+    #[serde(default)]
+    wf_targets: Vec<String>,
+    /// Its workflow has no state of its status: the v1 moves are offered.
+    #[serde(default)]
+    wf_stranded: bool,
 }
 
 impl ItemLite {
+    /// The v1 actions the item's workflow allows now (`items::view` works out the same list).
     fn allowed(&self) -> Vec<Action> {
-        match crate::content::workflow::Status::parse(&self.status) {
-            Some(st) if !self.trashed => crate::content::workflow::allowed(st),
+        use crate::content::workflow;
+        match workflow::Status::parse(&self.status) {
+            Some(st) if !self.trashed => workflow::allowed(st)
+                .into_iter()
+                .filter(|a| {
+                    self.wf_stranded
+                        || workflow::transition(st, *a)
+                            .is_some_and(|to| self.wf_targets.iter().any(|t| t == to.as_str()))
+                })
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -771,8 +786,12 @@ const LOAD_SQL: &str = concat!(
       (SELECT row_to_json(x) FROM (
          SELECT i.id, i.site_id, i.type, i.status, i.path, i.trashed_at IS NOT NULL AS trashed,
                 i.publish_at, r.id AS revision_id, r.number, r.title, r.field_values, r.sections,
-                (SELECT p.number FROM content_revision p WHERE p.id = i.published_revision_id) AS published
-           FROM i, r) x) AS item,
+                (SELECT p.number FROM content_revision p WHERE p.id = i.published_revision_id) AS published,
+                ARRAY(SELECT ts.shape FROM workflow_transition t JOIN workflow_state ts ON ts.id = t.to_state
+                       WHERE t.from_state = w.state) AS wf_targets,
+                w.state IS NULL AS wf_stranded
+           FROM i CROSS JOIN r
+           CROSS JOIN LATERAL (SELECT workflow_item_state(i.type, i.status, i.state_id) AS state) w) x) AS item,
       (SELECT row_to_json(x) FROM (SELECT name, origin FROM site ORDER BY created_at, id LIMIT 1) x) AS site,
       (SELECT row_to_json(x) FROM (
          SELECT c.machine_name, c.label, c.description, c.icon, c.fields, c.default_sections, c.url_pattern,
@@ -1411,11 +1430,7 @@ pub async fn submit(
         &s.db,
         &me.actor,
         id,
-        TransitionInput {
-            action: Action::Submit,
-            publish_at: None,
-            message: String::new(),
-        },
+        TransitionInput::action(Action::Submit),
     )
     .await?;
     purge.send();

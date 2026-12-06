@@ -1,0 +1,25 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Workflows{% endblock %}
+{% block inert %}{% if dialog.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+{% call ui::header_open("Workflows", "network") %}
+  {% call ui::btn("New workflow", icon = "plus", href = "/admin/structure/workflows?new=1") %}
+{% call ui::header_close() %}
+{% call ui::table_open("Workflows") %}
+{% call ui::thead_open() %}
+  {% call ui::th("Name") %}{% call ui::th("States") %}{% call ui::th("Used by", class = "hide-m") %}{% call ui::th("Actions", class = "cell-act hide-m", hidden = true) %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main wf-name-cell"><a class="row-title" href="{{ r.href }}">{{ r.name }}</a></td>
+    <td class="cell-block"><ol class="wf-line" aria-label="States of {{ r.name }}">
+      {%- for s in r.states %}<li>{% if !loop.first %}{{ baseline_ui::icon_stroke("arrow-right", 16, "2") }}{% endif %}{% call ui::status(s.kind, s.name) %}</li>{% endfor -%}
+    </ol><span class="row-sub hide-d wf-used-m">Used by {{ r.used_by }}</span></td>
+    <td class="hide-m">{{ r.used_by }}</td>
+    <td class="hide-m cell-act"><a href="{{ r.href }}">Edit<span class="sr-only"> {{ r.name }}</span></a></td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{% endblock %}
+{% block after %}{% include "admin/structure/_dialog.html" %}{% endblock %}
