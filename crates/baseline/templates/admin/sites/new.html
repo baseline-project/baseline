@@ -1,18 +1,16 @@
 {#- H05 "Add a site": name, address and time zone. Works without script. -#}
-{% extends "kit/layout.html" %}
+{% extends "admin/sites/frame.html" %}
 {%- import "kit/ui.html" as ui -%}
-{% block title %}Add a site{% endblock %}
-{% block main %}
-{% call ui::header("Add a site", "plus") %}
-<form class="page-narrow" method="post" action="/admin/sites" novalidate>
+{% block page %}
+{%- if !copy_from.is_empty() %}
+<p class="sites-intro">The new site starts with {{ copy_from }}'s content types and workflows, and no content, media, menus or people. You will be its administrator.</p>
+{%- endif %}
+<form class="sites-form" method="post" action="/admin/sites" novalidate>
   {% call ui::error_summary(errors) %}
   {% call ui::fld_inp("name", "Name", value = name, help = "As visitors know it, like Port Alder Parks.", error = errors.get("name"), autocomplete = "off", required = true) %}
   {% call ui::fld_inp("address", "Address", value = address, help = "Where visitors find it, like parks.portalder.gov. You can add more addresses after.", error = errors.get("address"), mono = true, autocomplete = "off", required = true) %}
   {% call ui::fld_sel("time_zone", "Time zone", zones, help = "Publishing times and reports use it.") %}
-  {%- if !copy_from.is_empty() %}
-  <p class="help">It starts with {{ copy_from }}'s content types and workflows, and no content, media, menus or people. You will be its administrator.</p>
-  {%- endif %}
-  <div class="pp-actions sites-actions">
+  <div class="pp-actions">
     {% call ui::btn("Add site", icon = "plus") %}
     {% call ui::btn("Cancel", href = "/admin/sites", variant = "outline") %}
   </div>

@@ -12,7 +12,7 @@
     {%- if shell.switcher() %}
     {#- H05: the site name opens the list of sites this person can reach. -#}
     <details class="sw dd" data-dd>
-      <summary class="band-name">{{ shell.site_name }}<span class="sr-only">: switch site</span></summary>
+      <summary class="sw-summary"><span class="band-name">{{ shell.site_name }}</span>{{ baseline_ui::icon_stroke("chevron-down", 16, "2.6") }}<span class="sr-only">: switch site</span></summary>
       <div class="sw-panel">
         <p class="sw-head" id="sw-head">Switch site</p>
         <form method="post" action="{{ shell.switch_action }}">

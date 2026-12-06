@@ -1,0 +1,22 @@
+{#- The Sites pages sit under Settings: the Settings title, its page list at the left on desktop
+    with "Sites" current, and the page in the 720px column. Block `page`. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ title }} · Settings{% endblock %}
+{% block main %}
+{% call ui::header("Settings", "settings") %}
+<div class="settings">
+  <nav class="side-nav" aria-label="Settings pages">
+    <ul>
+      {%- for l in side %}
+      <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
+      {%- endfor %}
+    </ul>
+  </nav>
+  <div class="ts">
+    <h2 class="ts-title">{{ title }}</h2>
+    {%- if !done.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
+    {% block page %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

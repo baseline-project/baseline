@@ -82,12 +82,12 @@ pub async fn domains(db: &PgPool, site: Uuid) -> sqlx::Result<Vec<Domain>> {
     .await
 }
 
-/// Who may add sites and domains: someone who may change settings and, once there are several
-/// sites, an install administrator (`super::may_change_shared`). People only.
+/// Who may add sites and domains: an install administrator who may change settings, on any
+/// install (Settings › Sites shows only to them). People only.
 pub async fn may_manage(db: &PgPool, me: &CurrentPrincipal) -> sqlx::Result<bool> {
     Ok(me.kind == PrincipalKind::Person
         && me.can(permissions::SETTINGS_CHANGE)
-        && super::may_change_shared(db, me.id).await?)
+        && super::is_install_admin(db, me.id).await?)
 }
 
 /// `parks.portalder.gov`, `www.parks.example:8443` from what someone typed (a host, or an
@@ -246,4 +246,185 @@ mod tests {
         assert_eq!(clean_host("parks.portalder.gov/news"), None);
         assert_eq!(clean_host("a b"), None);
     }
+}
+
+// ---- Removing a site ------------------------------------------------------------------------
+
+/// The job that deletes a removed site's rows and files (`run_removal`).
+pub const REMOVE_JOB: &str = "sites.remove";
+
+/// Why a site was not removed.
+#[derive(Debug)]
+pub enum RemoveError {
+    NotFound,
+    /// The name typed doesn't match.
+    NameMismatch,
+    /// The request came to this site's own address.
+    Current,
+    /// The install's last site.
+    Last,
+    Db(sqlx::Error),
+}
+
+impl From<sqlx::Error> for RemoveError {
+    fn from(e: sqlx::Error) -> Self {
+        RemoveError::Db(e)
+    }
+}
+
+impl RemoveError {
+    pub fn words(&self) -> &'static str {
+        match self {
+            RemoveError::NotFound => "There is no such site.",
+            RemoveError::NameMismatch => "Type the site's name exactly as it is shown.",
+            RemoveError::Current => {
+                "You can't remove the site you are on. Switch to another site to remove this one."
+            }
+            RemoveError::Last => "This is the install's only site, so it can't be removed.",
+            RemoveError::Db(_) => "The site could not be removed. Try again.",
+        }
+    }
+}
+
+impl From<RemoveError> for ApiError {
+    fn from(e: RemoveError) -> Self {
+        match e {
+            RemoveError::NotFound => ApiError::not_found("That site"),
+            RemoveError::NameMismatch => ApiError::bad_request("confirm_name", e.words()),
+            RemoveError::Current => ApiError::conflict("current_site", e.words()),
+            RemoveError::Last => ApiError::conflict("last_site", e.words()),
+            RemoveError::Db(e) => e.into(),
+        }
+    }
+}
+
+/// Checks the typed name and queues the removal. At once, the site stops answering (its
+/// addresses go) and leaves every list; the job then deletes everything on it.
+pub async fn queue_removal(
+    db: &PgPool,
+    me: &CurrentPrincipal,
+    site: Uuid,
+    typed: &str,
+) -> Result<(), RemoveError> {
+    let mut tx = crate::timing::db(db.begin()).await?;
+    let row: Option<(String, i64)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT name, (SELECT count(*) FROM site) FROM site WHERE id = $1 FOR UPDATE",
+        )
+        .bind(site)
+        .fetch_optional(&mut *tx),
+    )
+    .await?;
+    let Some((name, count)) = row else {
+        return Err(RemoveError::NotFound);
+    };
+    if super::current() == Some(site) {
+        return Err(RemoveError::Current);
+    }
+    if count <= 1 {
+        return Err(RemoveError::Last);
+    }
+    if typed.trim() != name.trim() {
+        return Err(RemoveError::NameMismatch);
+    }
+    // Nobody reaches it from here on: no address, no roles.
+    crate::timing::db(
+        sqlx::query("DELETE FROM site_domain WHERE site_id = $1")
+            .bind(site)
+            .execute(&mut *tx),
+    )
+    .await?;
+    crate::timing::db(
+        sqlx::query("DELETE FROM principal_role WHERE site_id = $1")
+            .bind(site)
+            .execute(&mut *tx),
+    )
+    .await?;
+    crate::jobs::enqueue(
+        &mut *tx,
+        crate::jobs::Job::new(REMOVE_JOB, serde_json::json!({"site": site, "by": me.id}))
+            .dedupe(format!("{REMOVE_JOB}:{site}"))
+            .site(None),
+    )
+    .await?;
+    crate::auth::audit::record(
+        &mut *tx,
+        me.id,
+        "site.remove",
+        "site",
+        site,
+        Some(serde_json::json!({"name": name})),
+    )
+    .await
+    .map_err(|e| RemoveError::Db(sqlx::Error::Protocol(e.message)))?;
+    crate::timing::db(tx.commit()).await?;
+    Ok(())
+}
+
+/// `sites.remove`: deletes the site's media (and their files, unless another site has the same
+/// file), its backups' files, its content, then the site itself; everything else on it goes with
+/// the site (search term counts, backups, staging targets and config sync state cascade).
+pub async fn run_removal(db: &PgPool, site: Uuid, by: Uuid) -> anyhow::Result<()> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM site WHERE id = $1)")
+        .bind(site)
+        .fetch_one(db)
+        .await?;
+    if !exists {
+        return Ok(());
+    }
+    super::scope(site, async {
+        let actor = crate::content::actor::Actor::system(by);
+        loop {
+            let ids: Vec<Uuid> =
+                sqlx::query_scalar("SELECT id FROM media WHERE site_id = $1 LIMIT 200")
+                    .bind(site)
+                    .fetch_all(db)
+                    .await?;
+            if ids.is_empty() {
+                break;
+            }
+            for id in ids {
+                crate::media::service::delete(db, &actor, id, true)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("media {id}: {}", e.title))?;
+            }
+        }
+        // Its backup files (T10): the rows go with the site, the files would not.
+        crate::backups::forget_site(db, site).await?;
+        // Content first, on its own: its counters settle when that commits. Then the site, and
+        // everything that hangs off it.
+        let mut tx = db.begin().await?;
+        for sql in [
+            "DELETE FROM a11y_page_check WHERE site_id = $1",
+            "DELETE FROM content_item WHERE site_id = $1",
+        ] {
+            sqlx::query(sql).bind(site).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        let mut tx = db.begin().await?;
+        for sql in [
+            "DELETE FROM structure_usage WHERE site_id = $1",
+            "DELETE FROM content_status_count WHERE site_id = $1",
+            "DELETE FROM traffic_hour WHERE site_id = $1",
+            "DELETE FROM traffic_24h WHERE site_id = $1",
+            "DELETE FROM site WHERE id = $1",
+        ] {
+            sqlx::query(sql).bind(site).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        crate::admin::settings::runtime::refresh(db).await;
+        anyhow::Ok(())
+    })
+    .await
+}
+
+/// The removal job's handler.
+pub fn handlers(h: crate::jobs::Handlers) -> crate::jobs::Handlers {
+    h.on(REMOVE_JOB, |db, payload| {
+        Box::pin(async move {
+            let site: Uuid = serde_json::from_value(payload["site"].clone())?;
+            let by: Uuid = serde_json::from_value(payload["by"].clone()).unwrap_or(Uuid::nil());
+            run_removal(&db, site, by).await
+        })
+    })
 }

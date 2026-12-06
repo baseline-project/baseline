@@ -84,6 +84,7 @@ pub async fn app(config: Config) -> anyhow::Result<Router> {
     );
     let handlers = forms::work::handlers(handlers, auth.mailer.clone(), auth.config.base());
     let handlers = content::page::handlers(theme::alert::handlers(handlers));
+    let handlers = sites::manage::handlers(handlers);
     let handlers = backups::handlers(handlers, auth.config.secret_key);
     jobs::spawn_worker(db.clone(), handlers, jobs::WorkerConfig::default());
     checks::spawn(db.clone());

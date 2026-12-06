@@ -35,14 +35,28 @@ const submit = (fill, button) => async (page) => {
 };
 
 const SCREENS = [
-  ['H05', '/admin', async (page) => { await page.click('details.sw > summary'); }],
+  ['H05', '/admin', async (page) => { await page.click('details.sw > summary'); await page.mouse.move(1, 899); }],
   ['H05-closed', '/admin'],
   ['H05-hover', '/admin', async (page, cdp) => { await page.click('details.sw > summary'); await force('.sw-row:not([aria-current]), .sw-add', ['hover'])(page, cdp); }],
   ['H05-focus', '/admin', async (page, cdp) => { await page.click('details.sw > summary'); await force('.sw-row, .sw-add, .sw > summary', ['focus', 'focus-visible'])(page, cdp); }],
+  ['settings-sites', '/admin/settings'],
   ['sites', '/admin/sites'],
   ['sites-new', '/admin/sites/new'],
-  ['sites-new-error', '/admin/sites/new', submit(async (page) => { await page.fill('#address', 'parks.portalder.gov'); }, '.sites-actions button[type=submit]')],
+  ['sites-new-error', '/admin/sites/new', submit(async (page) => { await page.fill('#address', 'parks.portalder.gov'); }, '.sites-form .pp-actions button[type=submit]')],
   ['sites-site', `/admin/sites/${ids.site}`],
+  ['sites-remove', `/admin/sites/${ids.site}/remove`],
+  ['sites-remove-error', `/admin/sites/${ids.site}/remove`, submit(async (page) => { await page.fill('#confirm', 'Parks'); }, '.dialog-foot button[type=submit]')],
+  // The hand-over page, held still (its refresh taken out) so it can be seen. ARRIVE is a
+  // code made for the shot (see the report's notes); the page is on the other site's address.
+  ['sites-arrive', null, async (page) => {
+    await page.route('**/admin/sites/arrive**', async (route) => {
+      const res = await route.fetch({ maxRedirects: 0 });
+      const body = (await res.text()).replace(/<meta http-equiv="refresh"[^>]*>/, '');
+      await route.fulfill({ response: res, body });
+    });
+    await page.goto(process.env.ARRIVE, { waitUntil: 'networkidle' });
+  }],
+
 ];
 if (process.env.EXTRA) for (const e of process.env.EXTRA.split(',')) SCREENS.push(e.split('='));
 const only = process.env.PAGES ? process.env.PAGES.split(',') : null;
@@ -84,7 +98,7 @@ for (const width of widths) {
   for (const [code, url, prep] of SCREENS) {
     if (only && !only.includes(code)) continue;
     const page = await ctx.newPage();
-    const res = await page.goto(base + url, { waitUntil: 'networkidle' });
+    const res = url === null ? { status: () => 200 } : await page.goto(base + url, { waitUntil: 'networkidle' });
     if (!res || res.status() !== 200) {
       failures += 1;
       console.log(`FAIL ${code}_${width} answered ${res && res.status()} (${page.url()})`);
@@ -113,7 +127,7 @@ for (const width of widths) {
       console.log(`FAIL ${name} clips text:\n    ${clipped.slice(0, 8).join('\n    ')}`);
     }
     // The open switcher is axe-checked too; other state shots are pictures only.
-    if (prep && code !== 'H05') {
+    if (prep && !['H05', 'sites-remove-error', 'sites-new-error'].includes(code)) {
       await page.close();
       continue; // state shots: axe runs on the plain screens, with every state forced
     }

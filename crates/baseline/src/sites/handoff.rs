@@ -77,9 +77,17 @@ pub fn arrive_url(origin: &str, code: &str) -> String {
     )
 }
 
-/// The session cookie for a redeemed code, on a redirect to the admin home.
-pub fn signed_in(state: &AppState, token: &str) -> Response {
-    let mut res = crate::admin::gate::see_other(crate::admin::gate::DEFAULT_NEXT);
+/// The hand-over page (H05 ruling 3): signed in here now, it says where you are going in the
+/// band's style and goes on to the admin home at once (a meta refresh: no script needed).
+#[derive(askama::Template)]
+#[template(path = "admin/sites/arrive.html")]
+struct Arriving<'a> {
+    name: &'a str,
+}
+
+/// The session cookie for a redeemed code, on the hand-over page.
+pub fn signed_in(state: &AppState, token: &str, site_name: &str) -> Response {
+    let mut res = crate::admin::gate::render(&Arriving { name: site_name });
     let cookie: HeaderValue = session::session_cookie(&state.auth.config, token);
     res.headers_mut().append(header::SET_COOKIE, cookie);
     res

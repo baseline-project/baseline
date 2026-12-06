@@ -199,8 +199,9 @@ async fn search_terms_are_counted_without_personal_data_and_reported() {
     .await
     .unwrap();
     assert!(
-        cols.iter()
-            .all(|c| ["day", "term", "searches", "empty", "results"].contains(&c.as_str())),
+        cols.iter().all(
+            |c| ["site_id", "day", "term", "searches", "empty", "results"].contains(&c.as_str())
+        ),
         "nothing about the visitor: {cols:?}"
     );
 
@@ -282,7 +283,14 @@ async fn search_terms_are_counted_without_personal_data_and_reported() {
 async fn config_sync_compares_exports_and_imports() {
     let db = baseline::db::test_database().await;
     let a = app(db).await;
-    let dir = configsync::config_dir();
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    let dir = {
+        let mut c = a.db.acquire().await.unwrap();
+        configsync::site_dir(&mut c, site).await.unwrap()
+    };
     let _ = std::fs::remove_dir_all(&dir);
 
     let r = a.get("/admin/settings/configuration-sync").await;
@@ -291,9 +299,10 @@ async fn config_sync_compares_exports_and_imports() {
 
     // A secret in a settings page never reaches the files.
     sqlx::query(
-        "INSERT INTO site_setting (key, value) VALUES ('email', '{\"sender_address\": \"web@example.org\", \"smtp_password\": \"hunter2\"}')
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        "INSERT INTO site_setting (site_id, key, value) VALUES ($1, 'search', '{\"files\": false, \"api_token\": \"hunter2\"}')
+         ON CONFLICT (site_id, key) WHERE site_id IS NOT NULL DO UPDATE SET value = excluded.value",
     )
+    .bind(site)
     .execute(&a.db)
     .await
     .unwrap();
@@ -314,11 +323,9 @@ async fn config_sync_compares_exports_and_imports() {
         r.body
     );
     for f in [
-        "settings/email.toml",
+        "settings/search.toml",
         "settings/site.toml",
         "content_types/page.toml",
-        "roles/administrator.toml",
-        "image_sizes/thumb.toml",
         "text_formats/basic_html.toml",
         "languages/en.toml",
         "workflows/standard.toml",
@@ -329,8 +336,9 @@ async fn config_sync_compares_exports_and_imports() {
     for e in walk(&dir) {
         all.push_str(&std::fs::read_to_string(e).unwrap());
     }
-    assert!(!all.contains("hunter2") && !all.contains("smtp_password"));
-    assert!(all.contains("web@example.org"));
+    assert!(!all.contains("hunter2") && !all.contains("api_token"));
+    // Only this site's configuration: nothing the install shares.
+    assert!(!dir.join("roles").exists() && !dir.join("image_sizes").exists());
 
     // Deterministic: the same configuration, the same archive.
     let t1 = a
@@ -350,8 +358,9 @@ async fn config_sync_compares_exports_and_imports() {
         .api("PATCH", "/api/v1/settings/cache", json!({"ttl_secs": 3600}))
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    let size = dir.join("image_sizes/thumb.toml");
-    std::fs::write(&size, "width = 400\n").unwrap();
+    let fmt = dir.join("text_formats/basic_html.toml");
+    let text = std::fs::read_to_string(&fmt).unwrap();
+    std::fs::write(&fmt, text.replace("bold = true", "bold = false")).unwrap();
     let r = a.get("/admin/settings/configuration-sync").await;
     assert!(
         r.body
@@ -361,7 +370,7 @@ async fn config_sync_compares_exports_and_imports() {
     );
     assert!(r.body.contains("Speed and cache: page cache time"));
     assert!(r.body.contains("Here, not in files") && r.body.contains("In files, not here"));
-    assert!(r.body.contains("cache.ttl_secs") && r.body.contains("thumb.width"));
+    assert!(r.body.contains("cache.ttl_secs") && r.body.contains("basic_html.bold"));
     let d = a.get("/api/v1/config/diff").await.json();
     assert_eq!(
         (d["changes_here"].as_i64(), d["changes_in_files"].as_i64()),
@@ -374,11 +383,8 @@ async fn config_sync_compares_exports_and_imports() {
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
     assert!(r.location.contains("done=imported&n=1"), "{}", r.location);
-    let width: i32 = sqlx::query_scalar("SELECT width FROM media_image_size WHERE name = 'thumb'")
-        .fetch_one(&a.db)
-        .await
-        .unwrap();
-    assert_eq!(width, 400);
+    let bold = a.get("/api/v1/settings").await.json()["formats"]["bold"].clone();
+    assert_eq!(bold, false);
     let ttl = a.get("/api/v1/settings").await.json()["cache"]["ttl_secs"].clone();
     assert_eq!(ttl, 3600);
     let r = a.get("/admin/settings/configuration-sync").await;
@@ -389,20 +395,25 @@ async fn config_sync_compares_exports_and_imports() {
         r.body
     );
     // The site's own secret survived the import of its settings page.
-    let email: Value = sqlx::query_scalar("SELECT value FROM site_setting WHERE key = 'email'")
-        .fetch_one(&a.db)
-        .await
-        .unwrap();
-    assert_eq!(email["smtp_password"], "hunter2");
+    let search: Value =
+        sqlx::query_scalar("SELECT value FROM site_setting WHERE key = 'search' AND site_id = $1")
+            .bind(site)
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+    assert_eq!(search["api_token"], "hunter2");
 
     // Through the API: export, a dry run, an import that changes and adds things.
     let files = a.get("/api/v1/config").await.json()["files"].clone();
     let mut files: serde_json::Map<String, Value> = files.as_object().unwrap().clone();
     files.insert(
-        "roles/archivist.toml".into(),
-        json!("name = \"Archivist\"\npermissions = [\"content.view\"]\n"),
+        "taxonomies/topics.toml".into(),
+        json!("label = \"Topics\"\n"),
     );
-    files.insert("image_sizes/share.toml".into(), json!("width = 1200\n"));
+    files.insert(
+        "taxonomies/archive.toml".into(),
+        json!("label = \"Archive\"\n"),
+    );
     let r = a
         .api(
             "POST",
@@ -422,28 +433,36 @@ async fn config_sync_compares_exports_and_imports() {
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.json()["added"].as_array().unwrap().len(), 2, "{}", r.body);
-    let perms: Vec<String> =
-        sqlx::query_scalar("SELECT permissions FROM role WHERE slug = 'archivist'")
-            .fetch_one(&a.db)
-            .await
-            .unwrap();
-    assert_eq!(perms, ["content.view"]);
+    let label: String = sqlx::query_scalar(
+        "SELECT label FROM vocabulary WHERE machine_name = 'topics' AND site_id = $1",
+    )
+    .bind(site)
+    .fetch_one(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(label, "Topics");
 
     // Removing a content type that has content refuses the whole import: nothing changes.
     a.page("About", "/about").await;
     files.remove("content_types/page.toml");
-    files.insert("image_sizes/share.toml".into(), json!("width = 800\n"));
+    files.insert(
+        "taxonomies/archive.toml".into(),
+        json!("label = \"Changed\"\n"),
+    );
     let r = a
         .api("POST", "/api/v1/config/import", json!({"files": files}))
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
     assert_eq!(r.json()["error"]["code"], "import_refused", "{}", r.body);
-    let width: i32 = sqlx::query_scalar("SELECT width FROM media_image_size WHERE name = 'share'")
-        .fetch_one(&a.db)
-        .await
-        .unwrap();
+    let label: String = sqlx::query_scalar(
+        "SELECT label FROM vocabulary WHERE machine_name = 'archive' AND site_id = $1",
+    )
+    .bind(site)
+    .fetch_one(&a.db)
+    .await
+    .unwrap();
     assert_eq!(
-        width, 1200,
+        label, "Archive",
         "one transaction: the earlier change was rolled back"
     );
 
@@ -562,18 +581,22 @@ async fn backups_run_download_and_restore_on_a_test_database() {
     assert!(
         names.contains(&"manifest.json".to_string()) && names.contains(&"data.sql".to_string())
     );
-    assert!(data.contains("COPY public.\"role\" (") && data.contains("\\.\n"));
+    assert!(data.contains("COPY public.\"content_item\" (") && data.contains("\\.\n"));
+    assert!(
+        !data.contains("COPY public.\"person\""),
+        "people are the install's"
+    );
     assert!(
         !data.contains("COPY public.\"job\""),
         "the job queue is not backed up"
     );
-    let role = data.find("COPY public.\"role\"").unwrap();
-    let principal_role = data.find("COPY public.\"principal_role\"").unwrap();
-    assert!(role < principal_role, "parents before children");
+    let ty = data.find("COPY public.\"content_type\"").unwrap();
+    let item = data.find("COPY public.\"content_item\"").unwrap();
+    assert!(ty < item, "parents before children");
 
     // Things change after the backup.
     a.page("Made after the backup", "/made-after").await;
-    sqlx::query("UPDATE role SET name = 'Renamed' WHERE slug = 'administrator'")
+    sqlx::query("UPDATE content_type SET label = 'Renamed' WHERE machine_name = 'page'")
         .execute(&a.db)
         .await
         .unwrap();
@@ -621,11 +644,12 @@ async fn backups_run_download_and_restore_on_a_test_database() {
     // The job, on this test's own database.
     let me: uuid::Uuid = uuid::Uuid::nil();
     backups::restore(&a.db, id, me).await.unwrap();
-    let name: String = sqlx::query_scalar("SELECT name FROM role WHERE slug = 'administrator'")
-        .fetch_one(&a.db)
-        .await
-        .unwrap();
-    assert_eq!(name, "Site administrator");
+    let name: String =
+        sqlx::query_scalar("SELECT label FROM content_type WHERE machine_name = 'page'")
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+    assert_eq!(name, "Page");
     let after: i64 =
         sqlx::query_scalar("SELECT count(*) FROM content_item WHERE path = '/made-after'")
             .fetch_one(&a.db)
@@ -686,8 +710,10 @@ async fn copy_to_staging_pushes_configuration_and_content_through_the_api() {
         json!({"term": "dump", "also": "transfer station"}),
     )
     .await;
-    sqlx::query("INSERT INTO media_image_size (name, width) VALUES ('share', 1200)")
-        .execute(&prod.db)
+    sqlx::query(
+        "INSERT INTO vocabulary (id, site_id, machine_name, label) SELECT gen_random_uuid(), id, 'trails', 'Trails' FROM site",
+    )
+    .execute(&prod.db)
         .await
         .unwrap();
     let page = prod.page("Transfer station", "/transfer-station").await;
@@ -725,12 +751,12 @@ async fn copy_to_staging_pushes_configuration_and_content_through_the_api() {
             .unwrap();
     assert_eq!((status.as_str(), err.as_str()), ("complete", ""));
 
-    let width: Option<i32> =
-        sqlx::query_scalar("SELECT width FROM media_image_size WHERE name = 'share'")
+    let trails: Option<String> =
+        sqlx::query_scalar("SELECT label FROM vocabulary WHERE machine_name = 'trails'")
             .fetch_optional(&staging_db)
             .await
             .unwrap();
-    assert_eq!(width, Some(1200), "configuration arrived");
+    assert_eq!(trails.as_deref(), Some("Trails"), "configuration arrived");
     let (path, status): (String, String) =
         sqlx::query_as("SELECT path, status FROM content_item WHERE id = $1::uuid")
             .bind(&page)

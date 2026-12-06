@@ -35,6 +35,14 @@ pub struct Frame {
     pub heading: String,
 }
 
+impl Frame {
+    /// Settings' page list, as the menu has it for this person.
+    fn with_side(mut self) -> Self {
+        self.side = crate::admin::sso::side_nav(&self.shell, self.page);
+        self
+    }
+}
+
 /// The summary lines for `errors`, in form order: (field key, field id).
 fn problems(errors: &Errors, order: &[(&str, &str)]) -> Vec<(String, String)> {
     order
@@ -56,9 +64,10 @@ pub(super) async fn frame(
         notice: notice(done),
         error: String::new(),
         problems: Vec::new(),
-        side: crate::admin::sso::side_nav(page),
+        side: Vec::new(),
         heading: String::new(),
-    })
+    }
+    .with_side())
 }
 
 pub(super) fn notice(done: &str) -> String {

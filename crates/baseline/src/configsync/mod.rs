@@ -43,6 +43,8 @@
 //!   role people hold) refuses the whole import.
 pub mod api;
 pub mod content;
+#[cfg(test)]
+mod site_tests;
 pub mod tar;
 
 use serde_json::{Map, Value, json};
@@ -1316,7 +1318,7 @@ mod tests {
         ]);
         let here = snap(&[
             ("settings/cache", json!({"ttl_secs": 900})),
-            ("image_sizes/share", json!({"width": 1200})),
+            ("taxonomies/share", json!({"label": "Share image"})),
             ("settings/email", json!({"sender_address": "a@x.org"})),
         ]);
         let files = snap(&[
@@ -1337,9 +1339,9 @@ mod tests {
                 here: "900".into()
             }]
         );
-        let size = by("image_sizes/share");
+        let size = by("taxonomies/share");
         assert_eq!((size.change, size.side), (Change::Added, Side::Here));
-        assert_eq!(size.label, "Image size: Share");
+        assert_eq!(size.label, "Taxonomy: Share image");
         let fmt = by("text_formats/basic_html");
         assert_eq!((fmt.change, fmt.side), (Change::Removed, Side::Here));
         assert_eq!(fmt.label, "Text format: Basic HTML");
@@ -1353,11 +1355,8 @@ mod tests {
     #[test]
     fn archive_is_deterministic_and_reads_back() {
         let s = snap(&[
-            (
-                "roles/editor",
-                json!({"name": "Editor", "permissions": ["a", "b"]}),
-            ),
-            ("image_sizes/thumb", json!({"width": 320})),
+            ("menus/main", json!({"label": "Main", "links": []})),
+            ("taxonomies/topics", json!({"label": "Topics"})),
         ]);
         let a = archive(&s).unwrap();
         assert_eq!(a, archive(&s).unwrap());
@@ -1368,14 +1367,14 @@ mod tests {
     fn export_writes_and_prunes_the_folder() {
         let dir = std::env::temp_dir().join(format!("bl-config-{}", Uuid::now_v7().simple()));
         let s = snap(&[
-            ("roles/editor", json!({"name": "Editor"})),
-            ("image_sizes/thumb", json!({"width": 320})),
+            ("menus/main", json!({"label": "Main"})),
+            ("taxonomies/topics", json!({"label": "Topics"})),
         ]);
         assert_eq!(export_dir(&s, &dir).unwrap(), 2);
         assert_eq!(read_dir(&dir).unwrap().unwrap(), s);
-        let fewer = snap(&[("roles/editor", json!({"name": "Editor"}))]);
+        let fewer = snap(&[("menus/main", json!({"label": "Main"}))]);
         export_dir(&fewer, &dir).unwrap();
-        assert!(!dir.join("image_sizes/thumb.toml").exists());
+        assert!(!dir.join("taxonomies/topics.toml").exists());
         assert_eq!(read_dir(&dir).unwrap().unwrap(), fewer);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(read_dir(&dir).unwrap().is_none());

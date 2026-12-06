@@ -91,3 +91,14 @@ pub async fn loadtest_cookie(db: &PgPool, origin: &str) -> anyhow::Result<String
     let id = ensure_loadtest_admin(db).await?;
     mint_session_cookie(db, &cfg, id).await
 }
+
+/// Makes the load-test administrator an install administrator too, as the owner of a real
+/// install is, so the load test reaches Settings › Sites. For the `session-cookie` command only:
+/// tests keep a plain site administrator.
+pub async fn make_loadtest_install_admin(db: &PgPool) -> anyhow::Result<()> {
+    sqlx::query("UPDATE person SET install_admin = true WHERE id = $1")
+        .bind(LOADTEST_ADMIN_ID)
+        .execute(db)
+        .await?;
+    Ok(())
+}

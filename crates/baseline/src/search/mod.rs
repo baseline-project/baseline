@@ -21,6 +21,8 @@ pub mod index;
 #[cfg(test)]
 mod site_tests;
 pub mod terms;
+#[cfg(test)]
+mod terms_site_tests;
 
 use crate::auth::{CurrentPrincipal, permissions};
 use sqlx::PgPool;

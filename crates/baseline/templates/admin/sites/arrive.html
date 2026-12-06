@@ -1,0 +1,17 @@
+{#- H05 hand-over: shown for a moment while switching site, then the admin home. -#}
+{%- import "kit/ui.html" as ui -%}
+<!doctype html>
+<html lang="en">
+<head>
+{% include "kit/head.html" %}
+<meta http-equiv="refresh" content="0; url=/admin">
+<title>Switching to {{ name }}</title>
+</head>
+<body>
+{% call ui::bare_band(name) %}
+<main id="main" class="page page-bare sw-arrive">
+  <p class="sw-arrive-text" role="status">Switching to {{ name }}…</p>
+  <p><a href="/admin">Go to {{ name }}</a></p>
+</main>
+</body>
+</html>

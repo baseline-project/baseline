@@ -178,6 +178,9 @@ pub struct MenuPage {
     pub current: bool,
 }
 
+/// Settings › Sites (H05): listed for install administrators only (`Shell::sites_page`).
+pub const SITES_PAGE: &str = "Sites";
+
 /// One site in the band's site switcher (H05).
 #[derive(Clone, Debug)]
 pub struct SiteChoice {
@@ -212,6 +215,8 @@ pub struct Shell {
     /// H05 "Add a site", for install administrators.
     pub add_site_href: Option<String>,
     pub switch_action: String,
+    /// Settings › Sites in the menu, for install administrators.
+    pub sites_page: bool,
 }
 
 impl Shell {
@@ -233,6 +238,7 @@ impl Shell {
             sites: Vec::new(),
             add_site_href: None,
             switch_action: format!("{ADMIN}/sites/switch"),
+            sites_page: false,
         }
     }
 
@@ -240,6 +246,12 @@ impl Shell {
     pub fn sites(mut self, sites: Vec<SiteChoice>, add_site_href: Option<String>) -> Self {
         self.sites = sites;
         self.add_site_href = add_site_href;
+        self
+    }
+
+    /// Adds Settings › Sites (`/admin/sites`) to the menu: install administrators only.
+    pub fn sites_page(mut self, show: bool) -> Self {
+        self.sites_page = show;
         self
     }
 
@@ -283,21 +295,29 @@ impl Shell {
             .iter()
             .map(|&s| {
                 let current = self.section == Some(s);
+                let mut pages: Vec<MenuPage> = s
+                    .pages()
+                    .iter()
+                    .map(|&p| MenuPage {
+                        label: p,
+                        href: s.page_href(p),
+                        current: current && self.page.as_deref() == Some(p),
+                    })
+                    .collect();
+                if s == Section::Settings && self.sites_page {
+                    pages.push(MenuPage {
+                        label: SITES_PAGE,
+                        href: format!("{ADMIN}/sites"),
+                        current: current && self.page.as_deref() == Some(SITES_PAGE),
+                    });
+                }
                 MenuSection {
                     section: s,
                     label: s.label(),
                     icon: s.icon(),
                     current,
                     open: self.open == Some(s),
-                    pages: s
-                        .pages()
-                        .iter()
-                        .map(|&p| MenuPage {
-                            label: p,
-                            href: s.page_href(p),
-                            current: current && self.page.as_deref() == Some(p),
-                        })
-                        .collect(),
+                    pages,
                 }
             })
             .collect()

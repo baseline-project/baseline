@@ -47,10 +47,9 @@ async fn main() -> anyhow::Result<()> {
             let config = baseline::Config::from_env()?;
             let db = baseline::db::connect(&config.database_url).await?;
             baseline::db::migrate(&db).await?;
-            println!(
-                "{}",
-                baseline::auth::dev::loadtest_cookie(&db, &config.origin).await?
-            );
+            let cookie = baseline::auth::dev::loadtest_cookie(&db, &config.origin).await?;
+            baseline::auth::dev::make_loadtest_install_admin(&db).await?;
+            println!("{cookie}");
             Ok(())
         }
         Some("agent-token") => {
@@ -84,7 +83,6 @@ async fn main() -> anyhow::Result<()> {
 
 /// `baseline config export|import <dir> [--dry-run]`.
 async fn config_cli() -> anyhow::Result<()> {
-    use baseline::configsync;
     let args: Vec<String> = std::env::args().skip(2).collect();
     let dry_run = args.iter().any(|a| a == "--dry-run");
     let host = args
@@ -94,7 +92,7 @@ async fn config_cli() -> anyhow::Result<()> {
     let rest: Vec<&String> = args
         .iter()
         .enumerate()
-        .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[i - 1] == "--site"))
+        .filter(|(i, a)| !(a.starts_with("--") || (*i > 0 && args[i - 1] == "--site")))
         .map(|(_, a)| a)
         .collect();
     let (Some(what), Some(dir)) = (rest.first(), rest.get(1)) else {

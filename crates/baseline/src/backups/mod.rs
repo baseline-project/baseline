@@ -38,6 +38,8 @@
 //! administrator role that may act alone). The token is kept encrypted with
 //! `BASELINE_SECRET_KEY` and never shown or exported.
 pub mod api;
+#[cfg(test)]
+mod site_tests;
 
 use crate::admin::settings::store::{self, Setting};
 use crate::configsync::tar;
@@ -349,8 +351,12 @@ pub async fn tables(conn: &mut PgConnection, site: Uuid) -> sqlx::Result<Vec<Pla
     loop {
         let mut more = Vec::new();
         for (child, col, required, parent, pcol, _) in &keys {
-            if *required && cols.contains_key(child) && !rows.contains_key(child) {
-                if let Some(cond) = rows.get(parent) {
+            if *required
+                && cols.contains_key(child)
+                && !rows.contains_key(child)
+                && let Some(cond) = rows.get(parent)
+            {
+                {
                     more.push((
                         child.clone(),
                         format!(
@@ -370,11 +376,17 @@ pub async fn tables(conn: &mut PgConnection, site: Uuid) -> sqlx::Result<Vec<Pla
             rows.entry(t).or_insert(c);
         }
     }
-    let edges: Vec<(String, String)> = keys
-        .iter()
-        .filter(|k| !k.5)
-        .map(|k| (k.0.clone(), k.3.clone()))
-        .collect();
+    // Order by every immediate key, single-column or not (content_item → content_type is two).
+    let edges: Vec<(String, String)> = sqlx::query_as(
+        "SELECT cl.relname::text, pl.relname::text FROM pg_constraint k
+           JOIN pg_class cl ON cl.oid = k.conrelid
+           JOIN pg_class pl ON pl.oid = k.confrelid
+           JOIN pg_namespace n ON n.oid = cl.relnamespace
+          WHERE k.contype = 'f' AND NOT k.condeferrable AND n.nspname = 'public'
+            AND cl.oid <> pl.oid",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     let order = parents_first(rows.keys().cloned().collect(), &edges);
     Ok(order
         .into_iter()
@@ -724,7 +736,7 @@ pub async fn load(db: &PgPool, site: Uuid, data: &Path) -> anyhow::Result<()> {
         }
         let sent = copy.finish().await?;
         let kept = sqlx::query(&format!(
-            "INSERT INTO public.{} ({cols}) SELECT {cols} FROM restore_rows WHERE {}",
+            "INSERT INTO public.{} ({cols}) OVERRIDING SYSTEM VALUE SELECT {cols} FROM restore_rows WHERE {}",
             quote(&table),
             plan.rows
         ))
@@ -739,6 +751,10 @@ pub async fn load(db: &PgPool, site: Uuid, data: &Path) -> anyhow::Result<()> {
             .execute(&mut *tx)
             .await?;
     }
+    // Check the deferred keys now, so the triggers can be turned back on.
+    sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+        .execute(&mut *tx)
+        .await?;
     for t in &names {
         sqlx::query(&format!(
             "ALTER TABLE public.{} ENABLE TRIGGER USER",
@@ -830,6 +846,24 @@ pub async fn restore(db: &PgPool, id: Uuid, by: Uuid) -> anyhow::Result<()> {
         &format!("The site was restored from the backup of {id} (started by {by})."),
     )
     .await;
+    Ok(())
+}
+
+/// Deletes `site`'s backup files from the store and their rows (when the site is removed).
+pub async fn forget_site(db: &PgPool, site: Uuid) -> anyhow::Result<()> {
+    let keys: Vec<String> =
+        sqlx::query_scalar("SELECT store_key FROM backup WHERE site_id = $1 AND store_key <> ''")
+            .bind(site)
+            .fetch_all(db)
+            .await?;
+    let st = store();
+    for key in keys {
+        st.delete(&key).await?;
+    }
+    sqlx::query("DELETE FROM backup WHERE site_id = $1")
+        .bind(site)
+        .execute(db)
+        .await?;
     Ok(())
 }
 

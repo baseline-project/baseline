@@ -196,12 +196,42 @@ pub fn band_host(origin: &str) -> String {
 
 /// The admin shell (band, menu, crumbs) for `me`. Set the section with `.at(…)`.
 pub async fn shell(state: &AppState, me: &CurrentPrincipal) -> Shell {
-    let s = site(state).await;
+    // The site's name and address, and whether `me` administers the install: one round trip.
+    let row: Option<(Option<String>, Option<String>, bool)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT s.name, s.origin,
+                    EXISTS (SELECT 1 FROM person WHERE id = $2 AND install_admin AND status = 'active')
+               FROM (SELECT 1) one
+               LEFT JOIN site s ON s.id = COALESCE($1::uuid, site_only())",
+        )
+        .bind(crate::sites::current())
+        .bind(me.id)
+        .fetch_optional(&state.db),
+    )
+    .await
+    .ok()
+    .flatten();
+    let (name, origin, install_admin) = match row {
+        Some((Some(n), Some(o), a)) => (n, o, a),
+        Some((_, _, a)) => (
+            state.auth.config.site_name.clone(),
+            state.auth.config.base(),
+            a,
+        ),
+        None => (
+            state.auth.config.site_name.clone(),
+            state.auth.config.base(),
+            false,
+        ),
+    };
+    let host = band_host(&origin);
     // H05: the switcher, only when this person can reach more than one site.
-    let (sites, add) = crate::sites::admin::shell_sites(state, me).await;
-    Shell::new(s.name, me.name.clone())
-        .site(s.host, s.origin)
+    let (sites, add) = crate::sites::admin::shell_sites(state, me, install_admin).await;
+    Shell::new(name, me.name.clone())
+        .site(host, origin)
         .sites(sites, add)
+        // Settings › Sites: install administrators only, on every install.
+        .sites_page(install_admin && me.can(permissions::SETTINGS_CHANGE))
 }
 
 // ---- Rendering ----------------------------------------------------------------
