@@ -71,6 +71,17 @@ pub fn routes(r: Routes) -> Routes {
     )
     .add(
         Route {
+            path: "/admin/extend/{name}/settings",
+            params: &[("name", "nosuch")],
+            body: form(""),
+            templates: T_ONE,
+            expect_status: 404,
+            ..POST
+        },
+        post(save_settings),
+    )
+    .add(
+        Route {
             path: "/admin/extend/{name}/off",
             params: &[("name", "nosuch")],
             query: "back=list",
@@ -222,21 +233,50 @@ pub struct AddsLine {
     pub names: Vec<String>,
     /// A page it adds, linked while it is on.
     pub href: String,
+    /// Tool names, one per line in mono under the words.
+    pub codes: Vec<String>,
 }
 
 fn adds_lines(v: &View) -> Vec<AddsLine> {
-    let sections: Vec<String> = v
+    let of = |kind: &str| -> Vec<String> {
+        v.adds
+            .iter()
+            .filter(|a| a.kind == kind)
+            .map(|a| a.label.clone())
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (kind, one, many) in [
+        ("content_type", "content type", "content types"),
+        ("section", "section", "sections"),
+        ("listing", "listing", "listings"),
+    ] {
+        let names = of(kind);
+        if !names.is_empty() {
+            out.push(AddsLine {
+                lead: count_lead(names.len(), one, many),
+                names,
+                href: String::new(),
+                codes: Vec::new(),
+            });
+        }
+    }
+    let tools: Vec<String> = v
         .adds
         .iter()
-        .filter(|a| a.kind == "section")
-        .map(|a| a.label.clone())
+        .filter(|a| a.kind == "tool")
+        .map(|a| a.name.clone())
         .collect();
-    let mut out = Vec::new();
-    if !sections.is_empty() {
+    if !tools.is_empty() {
+        let lead = count_lead(tools.len(), "tool", "tools");
         out.push(AddsLine {
-            lead: count_lead(sections.len(), "section", "sections"),
-            names: sections,
+            lead: format!(
+                "{}for AI agents (MCP):",
+                lead.trim_end_matches(": ").to_owned() + " "
+            ),
+            names: Vec::new(),
             href: String::new(),
+            codes: tools,
         });
     }
     out.extend(
@@ -247,6 +287,7 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
                 lead: a.lead.clone(),
                 names: vec![a.label.clone()],
                 href: a.href.clone(),
+                codes: Vec::new(),
             }),
     );
     out
@@ -266,7 +307,78 @@ struct OnePage {
     remove_title: String,
     remove_label: String,
     remove_href: String,
+    /// Removing is refused while items of its content types exist.
+    remove_blocked: bool,
     off: Option<OffDialog>,
+    settings: Vec<SettingField>,
+    settings_errors: baseline_ui::FormErrors,
+}
+
+/// One field of an extension's settings form (E02).
+pub struct SettingField {
+    pub name: String,
+    pub id: String,
+    pub label: String,
+    pub help: String,
+    /// text, number, email, boolean or list.
+    pub kind: &'static str,
+    pub itype: String,
+    pub value: String,
+    pub on: bool,
+    pub choices: Vec<baseline_ui::Choice>,
+}
+
+/// What a failed settings save sends back to the page.
+pub struct SettingsForm {
+    pub values: serde_json::Map<String, serde_json::Value>,
+    pub errors: baseline_ui::FormErrors,
+}
+
+fn setting_fields(
+    fields: &[crate::content::schema::FieldDef],
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<SettingField> {
+    use crate::content::schema::FieldKind;
+    use serde_json::Value;
+    fields
+        .iter()
+        .map(|f| {
+            let v = values.get(&f.name).cloned().unwrap_or(Value::Null);
+            let text = match &v {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => String::new(),
+            };
+            let (kind, itype) = match &f.kind {
+                FieldKind::Boolean => ("boolean", "checkbox"),
+                FieldKind::List { .. } => ("list", "text"),
+                FieldKind::Number { .. } => ("number", "text"),
+                FieldKind::Email => ("email", "email"),
+                _ => ("text", "text"),
+            };
+            let choices = match &f.kind {
+                FieldKind::List { options } => {
+                    std::iter::once(baseline_ui::Choice::new("", "Not set", "", text.is_empty()))
+                        .chain(options.iter().map(|o| {
+                            baseline_ui::Choice::new(&o.value, &o.label, "", o.value == text)
+                        }))
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            SettingField {
+                name: f.name.clone(),
+                id: format!("setting-{}", f.name),
+                label: f.label.clone(),
+                help: f.help.clone(),
+                kind,
+                itype: itype.to_owned(),
+                on: v.as_bool() == Some(true),
+                value: text,
+                choices,
+            }
+        })
+        .collect()
 }
 
 async fn page(
@@ -276,6 +388,7 @@ async fn page(
     q: &Option<String>,
     confirm_remove: bool,
     off: Option<OffDialog>,
+    form: Option<SettingsForm>,
 ) -> Response {
     let site = match crate::sites::id(&state.db).await {
         Ok(s) => s,
@@ -303,10 +416,42 @@ async fn page(
     let done = match done_of(q).as_str() {
         "on" => format!("{} is on.", v.title),
         "off" => format!("{} is off. Nothing was removed.", v.title),
+        "settings" => "Settings saved.".to_owned(),
         _ => String::new(),
     };
     let mut remove_lines = Vec::new();
+    let mut remove_blocked = false;
     if confirm_remove {
+        let types: Vec<String> = v
+            .adds
+            .iter()
+            .filter(|a| a.kind == "content_type")
+            .map(|a| a.name.clone())
+            .collect();
+        if !types.is_empty() {
+            let items: i64 = match sqlx::query_scalar(
+                "SELECT count(*) FROM content_item WHERE site_id = $1 AND type = ANY ($2)",
+            )
+            .bind(site)
+            .bind(&types)
+            .fetch_one(&state.db)
+            .await
+            {
+                Ok(n) => n,
+                Err(e) => return gate::internal(e),
+            };
+            if items > 0 {
+                remove_blocked = true;
+                remove_lines.push(format!(
+                    "{} of its content types {} still on the site (the trash counts). Delete {} for good before removing it.",
+                    crate::admin::content::fmt::count(items, "item", "items"),
+                    if items == 1 { "is" } else { "are" },
+                    if items == 1 { "it" } else { "them" },
+                ));
+            }
+        }
+    }
+    if confirm_remove && !remove_blocked {
         let pages = match super::usage(&state.db, site, &v.name).await {
             Ok(n) => n,
             Err(e) => return gate::internal(e),
@@ -318,7 +463,9 @@ async fn page(
             .map(|a| a.label.clone())
             .collect();
         let what = format!("{} sections", super::and_list(&names));
-        remove_lines.push(if pages == 0 {
+        remove_lines.push(if names.is_empty() {
+            "Its content types, listings and tools go. No page shows its sections.".to_owned()
+        } else if pages == 0 {
             format!("No page uses {what} yet.")
         } else {
             format!(
@@ -330,20 +477,45 @@ async fn page(
             "The sections stay in the pages: install it again and they show again.".to_owned(),
         );
     }
+    let (settings, settings_errors) = if v.built_in {
+        (Vec::new(), baseline_ui::FormErrors::new())
+    } else {
+        match super::settings::values(&state.db, &v.name).await {
+            Ok((fields, values)) => match form {
+                Some(f) => (setting_fields(&fields, &f.values), f.errors),
+                None => (
+                    setting_fields(&fields, &values),
+                    baseline_ui::FormErrors::new(),
+                ),
+            },
+            Err(e) => return gate::api_problem(e),
+        }
+    };
+    let status = if settings_errors.any() {
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        axum::http::StatusCode::OK
+    };
     let title = v.title.clone();
-    gate::render(&OnePage {
-        shell: shell(state, me, Some(&title)).await,
-        adds: adds_lines(&v),
-        installed,
-        done,
-        confirm_remove,
-        remove_lines,
-        remove_title: format!("Remove {title}?"),
-        remove_label: format!("Remove {title}"),
-        remove_href: format!("/admin/extend/{}/remove", v.name),
-        off,
-        v,
-    })
+    gate::render_status(
+        status,
+        &OnePage {
+            shell: shell(state, me, Some(&title)).await,
+            adds: adds_lines(&v),
+            installed,
+            done,
+            confirm_remove,
+            remove_lines,
+            remove_title: format!("Remove {title}?"),
+            remove_label: format!("Remove {title}"),
+            remove_href: format!("/admin/extend/{}/remove", v.name),
+            remove_blocked,
+            off,
+            settings,
+            settings_errors,
+            v,
+        },
+    )
 }
 
 async fn one(
@@ -355,7 +527,7 @@ async fn one(
     if let Err(r) = allowed(&state, &me).await {
         return r;
     }
-    page(&state, &me, &name, &q, false, None).await
+    page(&state, &me, &name, &q, false, None, None).await
 }
 
 /// `GET /admin/extend/{name}/off`: the "Turn it off?" dialog over E01 (`back=list`) or E02.
@@ -400,7 +572,7 @@ async fn off_page(
     if back == "list" {
         list_page(&state, &me, &None, Some(dialog)).await
     } else {
-        page(&state, &me, &name, &None, false, Some(dialog)).await
+        page(&state, &me, &name, &None, false, Some(dialog), None).await
     }
 }
 
@@ -412,7 +584,7 @@ async fn remove_page(
     if let Err(r) = allowed(&state, &me).await {
         return r;
     }
-    page(&state, &me, &name, &None, true, None).await
+    page(&state, &me, &name, &None, true, None, None).await
 }
 
 #[derive(Deserialize)]
@@ -487,4 +659,60 @@ async fn remove(
         Ok(()) => gate::see_other("/admin/extend?done=removed"),
         Err(e) => gate::api_problem(e),
     }
+}
+
+/// `POST /admin/extend/{name}/settings`: the E02 settings form.
+async fn save_settings(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Form(f): Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    use crate::content::schema::FieldKind;
+    use serde_json::Value;
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    let (fields, _) = match super::settings::values(&state.db, &name).await {
+        Ok(v) => v,
+        Err(e) => return gate::api_problem(e),
+    };
+    let mut values = serde_json::Map::new();
+    let mut errors = baseline_ui::FormErrors::new();
+    for fd in &fields {
+        let raw = f.get(&fd.name).map(|s| s.trim()).unwrap_or("");
+        let v = match &fd.kind {
+            FieldKind::Boolean => Value::Bool(f.contains_key(&fd.name)),
+            _ if raw.is_empty() => Value::Null,
+            FieldKind::Number { .. } => match raw.replace(',', "").parse::<f64>() {
+                Ok(n) => serde_json::json!(n),
+                Err(_) => {
+                    errors.add(&fd.name, format!("Enter a number for {}.", fd.label));
+                    Value::String(raw.to_owned())
+                }
+            },
+            _ => Value::String(raw.to_owned()),
+        };
+        values.insert(fd.name.clone(), v);
+    }
+    if !errors.any() {
+        match super::settings::set(&state.db, me.id, &name, values.clone()).await {
+            Ok(Ok(_)) => return gate::see_other(&format!("/admin/extend/{name}?done=settings")),
+            Ok(Err(problems)) => {
+                for (field, message) in problems {
+                    errors.add(&field, message);
+                }
+            }
+            Err(e) => return gate::api_problem(e),
+        }
+    }
+    let form = SettingsForm {
+        values,
+        errors: errors.finish(),
+    };
+    page(&state, &me, &name, &None, false, None, Some(form)).await
 }

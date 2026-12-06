@@ -3327,3 +3327,9 @@ a.row-title.ex-link { color: var(--color-link); text-decoration: underline; text
 a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .ex-builtin { margin: -20px 0 32px; }
 .ex-add-link { font-weight: 700; }
+/* v11-ext-b: E02 phase 2 */
+.ex-codes { display: flex; flex-direction: column; margin-top: 4px; }
+.ex-codes code { font-family: var(--font-mono); font-size: var(--text-sm); }
+.ex-lines li:has(.ex-codes) { align-items: flex-start; }
+.ex-settings { display: flex; flex-direction: column; gap: 20px; }
+.ex-settings p { margin: 0; }

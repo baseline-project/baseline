@@ -98,8 +98,8 @@ async fn an_installed_section_is_drawn_at_publish_and_served_from_the_store() {
     assert_eq!(ext["name"], "hello");
     assert_eq!(ext["unsigned"], true);
     assert_eq!(ext["enabled"], true);
-    assert_eq!(ext["adds"][0]["name"], "hello.greeting");
-    assert_eq!(ext["access"][0]["words"], "Reads Pages");
+    assert_eq!(ext["adds"][1]["name"], "hello.greeting");
+    assert_eq!(ext["access"][0]["words"], "Reads Pages and Events");
 
     // Its section types are on the site, with their fields.
     let (_, types) = t.get(A, "/api/v1/section-types").await;
