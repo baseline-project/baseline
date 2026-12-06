@@ -202,10 +202,11 @@ async fn basics_page(
     let home: Option<(Uuid, String, String, String)> = crate::timing::db(
         sqlx::query_as(
             "SELECT i.id, i.title, coalesce(t.label, i.type), i.status FROM content_item i
-               LEFT JOIN content_type t ON t.machine_name = i.type
+               LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
               WHERE i.path = '/' AND i.trashed_at IS NULL
-                AND i.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)",
+                AND i.site_id = COALESCE($1::uuid, site_only())",
         )
+        .bind(crate::sites::current())
         .fetch_optional(&s.db),
     )
     .await
@@ -276,8 +277,11 @@ pub async fn basics(
         Err(r) => return r,
     };
     let site: Option<(String, String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT name, origin, time_zone FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_optional(&s.db),
+        sqlx::query_as(
+            "SELECT name, origin, time_zone FROM site WHERE id = COALESCE($1::uuid, site_only())",
+        )
+        .bind(crate::sites::current())
+        .fetch_optional(&s.db),
     )
     .await
     .unwrap_or(None);
@@ -384,11 +388,12 @@ pub async fn save_basics(
     let r = crate::timing::db(
         sqlx::query(
             "UPDATE site SET name = $1, origin = $2, time_zone = $3
-              WHERE id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)",
+              WHERE id = COALESCE($4::uuid, site_only())",
         )
         .bind(&name)
         .bind(&origin)
         .bind(&form.time_zone)
+        .bind(crate::sites::current())
         .execute(&s.db),
     )
     .await;
@@ -982,8 +987,11 @@ async fn search_page(
     let settings: SearchSettings = store::get(&s.db).await;
     let got = tokio::try_join!(
         crate::timing::db(
-            sqlx::query_as::<_, (String, String)>("SELECT machine_name, label FROM content_type ORDER BY label")
-                .fetch_all(&s.db)
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT machine_name, label FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label"
+            )
+            .bind(crate::sites::current())
+            .fetch_all(&s.db)
         ),
         crate::timing::db(
             sqlx::query_as::<_, (Uuid, String, String)>(
@@ -1075,7 +1083,9 @@ pub async fn save_search(
         .map(|(_, v)| v.into_owned())
         .collect();
     let known: Vec<String> = match crate::timing::db(
-        sqlx::query_scalar("SELECT machine_name FROM content_type").fetch_all(&s.db),
+        sqlx::query_scalar("SELECT machine_name FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())")
+            .bind(crate::sites::current())
+            .fetch_all(&s.db),
     )
     .await
     {
@@ -1143,12 +1153,14 @@ pub async fn add_synonym(
     if errors.is_empty() {
         let r = crate::timing::db(
             sqlx::query(
-                "INSERT INTO search_synonym (id, term, also) VALUES ($1, $2, $3)
-                 ON CONFLICT (term, also) DO NOTHING",
+                "INSERT INTO search_synonym (id, term, also, site_id)
+                 VALUES ($1, $2, $3, COALESCE($4, site_only()))
+                 ON CONFLICT (site_id, term, also) DO NOTHING",
             )
             .bind(Uuid::now_v7())
             .bind(&term)
             .bind(&also)
+            .bind(crate::sites::current())
             .execute(&s.db),
         )
         .await;

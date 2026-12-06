@@ -39,7 +39,13 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             crate::checks::traffic::record,
         ));
-    crate::mcp::wire(routes, state).layer(middleware::from_fn(crate::timing::server_timing))
+    // Outside everything but timing: the site for the request's host (see crate::sites).
+    crate::mcp::wire(routes, state.clone())
+        .layer(middleware::from_fn_with_state(
+            state,
+            crate::sites::middleware,
+        ))
+        .layer(middleware::from_fn(crate::timing::server_timing))
 }
 
 #[cfg(test)]

@@ -81,11 +81,15 @@ async fn set_manual_roles(
     principal_id: Uuid,
     roles: &[RoleGrantInput],
 ) -> ApiResult<()> {
+    // Roles on this site only (`crate::sites`); other sites keep theirs.
+    let site = crate::sites::current();
     crate::timing::db(
-        sqlx::query!(
-            "DELETE FROM principal_role WHERE principal_id = $1 AND source = 'manual'",
-            principal_id
+        sqlx::query(
+            "DELETE FROM principal_role WHERE principal_id = $1 AND source = 'manual'
+                AND site_id IS NOT DISTINCT FROM COALESCE($2, site_only())",
         )
+        .bind(principal_id)
+        .bind(site)
         .execute(&mut *conn),
     )
     .await?;
@@ -98,15 +102,16 @@ async fn set_manual_roles(
             .collect();
         // A hand-given role takes over an SSO one for the same role.
         crate::timing::db(
-            sqlx::query!(
-                "INSERT INTO principal_role (principal_id, role_id, source, departments)
-             VALUES ($1, $2, 'manual', $3)
-             ON CONFLICT (principal_id, role_id) DO UPDATE
+            sqlx::query(
+                "INSERT INTO principal_role (principal_id, role_id, source, departments, site_id)
+             VALUES ($1, $2, 'manual', $3, COALESCE($4, site_only()))
+             ON CONFLICT (principal_id, role_id, site_id) DO UPDATE
                SET source = 'manual', provider_id = NULL, departments = EXCLUDED.departments",
-                principal_id,
-                r.role_id,
-                &departments
             )
+            .bind(principal_id)
+            .bind(r.role_id)
+            .bind(&departments)
+            .bind(site)
             .execute(&mut *conn),
         )
         .await?;
@@ -114,7 +119,7 @@ async fn set_manual_roles(
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, sqlx::FromRow)]
 pub struct GrantView {
     pub role_id: Uuid,
     pub slug: String,
@@ -126,13 +131,14 @@ pub struct GrantView {
 
 async fn grants(state: &AppState, principal_id: Uuid) -> ApiResult<Vec<GrantView>> {
     Ok(crate::timing::db(
-        sqlx::query_as!(
-            GrantView,
+        sqlx::query_as::<_, GrantView>(
             "SELECT r.id AS role_id, r.slug, r.name, pr.source, pr.departments
          FROM principal_role pr JOIN role r ON r.id = pr.role_id
-         WHERE pr.principal_id = $1 ORDER BY r.name",
-            principal_id
+         WHERE pr.principal_id = $1 AND pr.site_id IS NOT DISTINCT FROM COALESCE($2, site_only())
+         ORDER BY r.name",
         )
+        .bind(principal_id)
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await?)
@@ -1447,14 +1453,14 @@ pub async fn create_agent(
         sqlx::query!("INSERT INTO principal (id, kind) VALUES ($1, 'agent')", id).execute(&mut *tx),
     )
     .await?;
+    let site = crate::sites::id(&mut *tx).await?;
     crate::timing::db(
-        sqlx::query!(
-            "INSERT INTO agent (id, name, created_by) VALUES ($1, $2, $3)",
-            id,
-            name,
-            me.id
-        )
-        .execute(&mut *tx),
+        sqlx::query("INSERT INTO agent (id, name, created_by, site_id) VALUES ($1, $2, $3, $4)")
+            .bind(id)
+            .bind(name)
+            .bind(me.id)
+            .bind(site)
+            .execute(&mut *tx),
     )
     .await?;
     set_manual_roles(&mut tx, id, &input.roles).await?;
@@ -1499,10 +1505,11 @@ pub async fn create_owner(state: &AppState, name: &str, email: &str) -> ApiResul
     }
     let id = create_person(&mut tx, name, &email, "invited").await?;
     crate::timing::db(
-        sqlx::query!(
-            "UPDATE person SET emergency_access = true WHERE id = $1",
-            id
+        // The install's owner administers every site (`crate::sites`).
+        sqlx::query(
+            "UPDATE person SET emergency_access = true, install_admin = true WHERE id = $1",
         )
+        .bind(id)
         .execute(&mut *tx),
     )
     .await?;

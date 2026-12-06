@@ -11,7 +11,6 @@ use super::types;
 use super::validate::{self, Section, SectionInput};
 use super::workflow::{Action, Status};
 use super::workflows::{self, Move, StateRef};
-use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -21,21 +20,9 @@ use uuid::Uuid;
 /// Items stay in the trash this long before they are deleted for good (C15).
 pub const TRASH_DAYS: i64 = 30;
 
-/// The site content belongs to.
-/// TODO(sites): one site per install for now; resolve from the request once there are more.
+/// The site content belongs to: the request's (see `crate::sites`).
 pub async fn current_site(conn: &mut PgConnection) -> Result<Uuid> {
-    crate::timing::db(
-        sqlx::query_scalar("SELECT id FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_optional(conn),
-    )
-    .await?
-    .ok_or_else(|| {
-        Problem::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "not_installed",
-            "Baseline is not installed yet",
-        )
-    })
+    Ok(crate::sites::id(conn).await?)
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -884,20 +871,46 @@ pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
     let mut published = 0;
     loop {
         let mut tx = db.begin().await?;
-        let due = crate::timing::db(
-            sqlx::query_scalar(
-                "SELECT id FROM content_item WHERE status = 'scheduled' AND publish_at <= now()
+        let due: Option<(Uuid, Uuid)> = crate::timing::db(
+            sqlx::query_as(
+                "SELECT id, site_id FROM content_item WHERE status = 'scheduled' AND publish_at <= now()
               ORDER BY publish_at LIMIT 1 FOR UPDATE SKIP LOCKED",
             )
             .fetch_optional(&mut *tx),
         )
         .await?;
-        let Some(id) = due else { break };
-        let item = lock(&mut tx, id).await?;
+        let Some((id, site)) = due else { break };
+        // Each item in its own site's scope (`crate::sites`).
+        let purge = crate::sites::scope(site, publish_due(&mut tx, id)).await?;
+        tx.commit().await?;
+        purge.send();
+        published += 1;
+    }
+    let old: Vec<(Uuid, Uuid, Uuid)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT id, coalesce(trashed_by, updated_by) AS by, site_id FROM content_item
+          WHERE trashed_at < now() - make_interval(days => $1::int) LIMIT 500",
+        )
+        .bind(TRASH_DAYS as i32)
+        .fetch_all(db),
+    )
+    .await?;
+    let deleted = old.len();
+    for (id, by, site) in old {
+        crate::sites::scope(site, delete_for_good(db, &Actor::system(by), id))
+            .await?
+            .send();
+    }
+    Ok((published, deleted))
+}
+
+/// Publishes one scheduled item, locked in `tx`.
+async fn publish_due(tx: &mut PgConnection, id: Uuid) -> Result<Purge> {
+    {
+        let item = lock(tx, id).await?;
         let actor = item.scheduled_by.unwrap_or(item.updated_by);
         // The schedule was the move; it is kept even if the workflow changed since.
-        let pos =
-            workflows::position(&mut tx, &item.type_name, item.status(), item.state_id).await?;
+        let pos = workflows::position(tx, &item.type_name, item.status(), item.state_id).await?;
         let m = pos
             .pick(Some(Action::Publish), None)
             .unwrap_or_else(|_| Move {
@@ -910,8 +923,8 @@ pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
                 roles: None,
                 agents: true,
             });
-        let purge = apply_transition(
-            &mut tx,
+        apply_transition(
+            tx,
             actor,
             &item,
             &m,
@@ -920,25 +933,8 @@ pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
                 ..TransitionInput::action(Action::Publish)
             },
         )
-        .await?;
-        tx.commit().await?;
-        purge.send();
-        published += 1;
+        .await
     }
-    let old: Vec<(Uuid, Uuid)> = crate::timing::db(
-        sqlx::query_as(
-            "SELECT id, coalesce(trashed_by, updated_by) AS by FROM content_item
-          WHERE trashed_at < now() - make_interval(days => $1::int) LIMIT 500",
-        )
-        .bind(TRASH_DAYS as i32)
-        .fetch_all(db),
-    )
-    .await?;
-    let deleted = old.len();
-    for (id, by) in old {
-        delete_for_good(db, &Actor::system(by), id).await?.send();
-    }
-    Ok((published, deleted))
 }
 
 /// Starts the background job that runs [`run_due`] every 30 seconds.

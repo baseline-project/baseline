@@ -6,7 +6,7 @@
 //! range is an id range; "one person or agent" and "one kind of action" have their own
 //! `(…, id DESC)` indexes (migration 0440); "all agents", "all people" and search walk each
 //! matching actor's or item's index and merge the heads, instead of filtering the whole table.
-use super::fmt::{self, Clock, ZONE_SQL};
+use super::fmt::{self, Clock, zone_sql};
 use crate::AppState;
 use crate::admin::gate::{self, SignedIn};
 use crate::auth::{ApiError, ApiResult, CurrentPrincipal, permissions};
@@ -386,7 +386,8 @@ fn label_sql() -> String {
            WHEN 'oauth_grant' THEN {}
            WHEN 'oidc_provider' THEN {}
            WHEN 'redirect' THEN {}
-           WHEN 'content_type' THEN (SELECT ct.label FROM content_type ct WHERE ct.machine_name = e.target_id)
+           WHEN 'content_type' THEN (SELECT ct.label FROM content_type ct WHERE ct.machine_name = e.target_id
+                                              AND ct.site_id IS NOT DISTINCT FROM e.site_id)
            WHEN 'section_type' THEN (SELECT st.label FROM section_type st WHERE st.machine_name = e.target_id)
          END",
         u(&format!(
@@ -593,11 +594,12 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
         },
     }
     qb.push(format!(
-        ") e CROSS JOIN (SELECT {ZONE_SQL} AS z) z
+        ") e CROSS JOIN (SELECT {} AS z) z
            LEFT JOIN principal pr ON pr.id = e.actor_id
            LEFT JOIN person pe ON pe.id = e.actor_id
            LEFT JOIN agent ag ON ag.id = e.actor_id
-          ORDER BY e.id {dir}"
+          ORDER BY e.id {dir}",
+        zone_sql()
     ));
     let mut rows: Vec<Row> = crate::timing::db(qb.build_query_as::<Row>().fetch_all(db)).await?;
     let more = rows.len() as i64 > limit;

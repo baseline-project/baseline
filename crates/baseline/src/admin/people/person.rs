@@ -283,13 +283,13 @@ async fn render(
     let content = crate::timing::db(
         sqlx::query_as::<_, (Uuid, String, String, String, DateTime<Utc>)>(
             "SELECT i.id, i.title, COALESCE(t.label, i.type), i.status, i.updated_at
-               FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type
-              WHERE i.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+               FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
+              WHERE i.site_id = COALESCE($2::uuid, site_only())
                 AND i.created_by = $1 AND i.trashed_at IS NULL
               ORDER BY i.updated_at DESC, i.id DESC LIMIT 5",
         )
         .bind(id)
-        .fetch_all(&state.db),
+        .bind(crate::sites::current()).fetch_all(&state.db),
     );
     let show_sessions = me.id == id || me.can(permissions::PEOPLE_MANAGE);
     let sessions = async {

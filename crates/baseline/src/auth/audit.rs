@@ -15,8 +15,8 @@ pub async fn record<'e, E: sqlx::PgExecutor<'e>>(
 ) -> ApiResult<()> {
     crate::timing::db(
         sqlx::query(
-            "INSERT INTO audit_event (id, actor_id, action, target_type, target_id, after)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO audit_event (id, actor_id, action, target_type, target_id, after, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(Uuid::now_v7())
         .bind(actor)
@@ -24,6 +24,7 @@ pub async fn record<'e, E: sqlx::PgExecutor<'e>>(
         .bind(target_type)
         .bind(target_id.to_string())
         .bind(after)
+        .bind(crate::sites::current())
         .execute(db),
     )
     .await?;

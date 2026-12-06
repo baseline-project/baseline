@@ -8,13 +8,34 @@ use uuid::Uuid;
 
 pub trait Setting: Serialize + DeserializeOwned + Default {
     const KEY: &'static str;
+    /// The install's, the same on every site (sign-in, email, privacy). Otherwise each site has
+    /// its own (`crate::sites`).
+    const INSTALL: bool = false;
+}
+
+/// The keys [`Setting::INSTALL`] marks (migration 0880 lists the same).
+pub const INSTALL_KEYS: &[&str] = &["sign_in", "email", "privacy"];
+
+/// The site a setting is read from and written to: `None` for the install's own.
+fn site_of<T: Setting>() -> Option<Uuid> {
+    if T::INSTALL {
+        None
+    } else {
+        crate::sites::current()
+    }
 }
 
 pub async fn get<'e, T: Setting>(db: impl PgExecutor<'e>) -> T {
     let v: Option<serde_json::Value> = crate::timing::db(
-        sqlx::query_scalar("SELECT value FROM site_setting WHERE key = $1")
-            .bind(T::KEY)
-            .fetch_optional(db),
+        sqlx::query_scalar(
+            "SELECT value FROM site_setting
+              WHERE key = $1
+                AND site_id IS NOT DISTINCT FROM (CASE WHEN $2 THEN NULL ELSE COALESCE($3, site_only()) END)",
+        )
+        .bind(T::KEY)
+        .bind(T::INSTALL)
+        .bind(site_of::<T>())
+        .fetch_optional(db),
     )
     .await
     .ok()
@@ -25,16 +46,26 @@ pub async fn get<'e, T: Setting>(db: impl PgExecutor<'e>) -> T {
 
 pub async fn put<'e, T: Setting>(db: impl PgExecutor<'e>, value: &T, by: Uuid) -> sqlx::Result<()> {
     let v = serde_json::to_value(value).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    // Before install a site's settings wait with no site; the first site claims them.
+    let sql = if T::INSTALL {
+        "INSERT INTO site_setting (key, value, updated_by, site_id) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (key) WHERE site_id IS NULL DO UPDATE SET value = excluded.value,
+            updated_by = excluded.updated_by, updated_at = now()"
+    } else {
+        "WITH here AS (SELECT COALESCE($4, site_only()) AS site),
+              upd AS (UPDATE site_setting s SET value = $2, updated_by = $3, updated_at = now()
+                        FROM here WHERE s.key = $1 AND s.site_id IS NOT DISTINCT FROM here.site
+                      RETURNING 1)
+         INSERT INTO site_setting (key, value, updated_by, site_id)
+         SELECT $1, $2, $3, here.site FROM here WHERE NOT EXISTS (SELECT 1 FROM upd)"
+    };
     crate::timing::db(
-        sqlx::query(
-            "INSERT INTO site_setting (key, value, updated_by) VALUES ($1, $2, $3)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value,
-                updated_by = excluded.updated_by, updated_at = now()",
-        )
-        .bind(T::KEY)
-        .bind(v)
-        .bind(by)
-        .execute(db),
+        sqlx::query(sql)
+            .bind(T::KEY)
+            .bind(v)
+            .bind(by)
+            .bind(site_of::<T>())
+            .execute(db),
     )
     .await?;
     Ok(())
@@ -156,6 +187,7 @@ pub struct EmailSettings {
 
 impl Setting for EmailSettings {
     const KEY: &'static str = "email";
+    const INSTALL: bool = true;
 }
 
 /// T08.
@@ -214,6 +246,7 @@ impl Default for Privacy {
 
 impl Setting for Privacy {
     const KEY: &'static str = "privacy";
+    const INSTALL: bool = true;
 }
 
 /// T12 sign-in rules that are not about single sign-on.
@@ -227,4 +260,5 @@ pub struct SignIn {
 
 impl Setting for SignIn {
     const KEY: &'static str = "sign_in";
+    const INSTALL: bool = true;
 }

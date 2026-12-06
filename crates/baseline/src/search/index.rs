@@ -164,13 +164,14 @@ pub async fn sync(db: &PgPool) -> sqlx::Result<i64> {
         .execute(db)
         .await?;
         sqlx::query(
-            "INSERT INTO search_word (word)
-             SELECT DISTINCT w FROM unnest($1::text[]) AS t(title),
+            "INSERT INTO search_word (site_id, word)
+             SELECT DISTINCT t.site, w FROM unnest($1::text[], $2::uuid[]) AS t(title, site),
                     regexp_split_to_table(lower(t.title), '[^[:alnum:]]+') AS w
               WHERE length(w) BETWEEN 3 AND 40
              ON CONFLICT DO NOTHING",
         )
         .bind(&titles)
+        .bind(&sites)
         .execute(db)
         .await?;
         done += n;

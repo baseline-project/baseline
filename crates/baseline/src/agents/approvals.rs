@@ -101,9 +101,13 @@ async fn preview(db: &PgPool, op: &Op, args: &Map<String, Value>) -> Preview {
     if op.name == "content.create" {
         let ty = args.get("type").and_then(Value::as_str).unwrap_or("");
         let label: Option<String> = crate::timing::db(
-            sqlx::query_scalar("SELECT label FROM content_type WHERE machine_name = $1")
-                .bind(ty)
-                .fetch_optional(db),
+            sqlx::query_scalar(
+                "SELECT label FROM content_type
+                  WHERE machine_name = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+            )
+            .bind(ty)
+            .bind(crate::sites::current())
+            .fetch_optional(db),
         )
         .await
         .ok()
@@ -135,7 +139,7 @@ async fn preview(db: &PgPool, op: &Op, args: &Map<String, Value>) -> Preview {
     let info: Option<ItemInfo> = crate::timing::db(
         sqlx::query_as(
             "SELECT i.title, i.status, COALESCE(t.label, i.type) AS type_label
-               FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type
+               FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
               WHERE i.id = $1",
         )
         .bind(id)
@@ -226,8 +230,9 @@ pub async fn create(
     crate::timing::db(
         sqlx::query(
             "INSERT INTO agent_approval (id, agent_id, operation, verb, method, uri, body, args,
-                                         target_type, target_id, target_label, summary, note, preview)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                                         target_type, target_id, target_label, summary, note, preview, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                     COALESCE($15::uuid, site_only()))",
         )
         .bind(id)
         .bind(agent.id)
@@ -243,6 +248,7 @@ pub async fn create(
         .bind(&p.summary)
         .bind(&note)
         .bind(&p.diff)
+        .bind(crate::sites::current())
         .execute(&mut *tx),
     )
     .await?;

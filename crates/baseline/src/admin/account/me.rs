@@ -239,7 +239,8 @@ async fn render(
     };
     // Times read in the site's time zone, named, as C10 does.
     let zone_name: String = crate::timing::db(
-        sqlx::query_scalar("SELECT time_zone FROM site ORDER BY created_at, id LIMIT 1")
+        sqlx::query_scalar("SELECT time_zone FROM site WHERE id = COALESCE($1::uuid, site_only())")
+            .bind(crate::sites::current())
             .fetch_optional(&state.db),
     )
     .await

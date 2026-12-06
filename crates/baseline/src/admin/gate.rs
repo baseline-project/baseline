@@ -132,7 +132,18 @@ pub fn same_origin(headers: &HeaderMap, state: &AppState) -> Result<(), Response
     }
     if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         let ours = state.auth.config.origin.origin().ascii_serialization();
-        if origin != "null" && origin != ours {
+        // Each site answers at its own address (`crate::sites`): a form from the address this
+        // request came to is ours too.
+        let here = crate::sites::host_of(headers);
+        let same_host = url::Url::parse(origin).ok().is_some_and(|u| {
+            let h = match (u.host_str(), u.port()) {
+                (Some(h), Some(p)) => format!("{h}:{p}"),
+                (Some(h), None) => h.to_owned(),
+                _ => return false,
+            };
+            here.as_deref() == Some(h.as_str())
+        });
+        if origin != "null" && origin != ours && !same_host {
             return Err(cross("origin"));
         }
     }
@@ -153,7 +164,8 @@ pub struct Site {
 /// The install's site, or the configured name and origin before install.
 pub async fn site(state: &AppState) -> Site {
     let row: Option<(String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT name, origin FROM site ORDER BY created_at, id LIMIT 1")
+        sqlx::query_as("SELECT name, origin FROM site WHERE id = COALESCE($1::uuid, site_only())")
+            .bind(crate::sites::current())
             .fetch_optional(&state.db),
     )
     .await

@@ -148,11 +148,11 @@ async fn list(State(s): State<AppState>, ed: Editor) -> PageResult {
                     (SELECT count(*) FROM section_type s
                       WHERE s.allowed_everywhere
                          OR EXISTS (SELECT 1 FROM content_type_section_type j
-                                     WHERE j.content_type = c.machine_name
+                                     WHERE j.site_id = c.site_id AND j.content_type = c.machine_name
                                        AND j.section_type = s.machine_name)),
                     coalesce((SELECT n FROM structure_usage u
                                WHERE u.site_id = $1 AND u.key = 'type:' || c.machine_name), 0)
-               FROM content_type c ORDER BY c.label",
+               FROM content_type c WHERE c.site_id = $1 ORDER BY c.label",
         )
         .bind(site)
         .fetch_all(&mut *c),
@@ -335,7 +335,9 @@ async fn section_info(c: &mut PgConnection) -> Result<Vec<(String, SectionInfo)>
 
 async fn type_labels(c: &mut PgConnection) -> Result<HashMap<String, String>, Problem> {
     let rows: Vec<(String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT machine_name, label FROM content_type").fetch_all(&mut *c),
+        sqlx::query_as("SELECT machine_name, label FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())")
+            .bind(crate::sites::current())
+            .fetch_all(&mut *c),
     )
     .await?;
     Ok(rows.into_iter().collect())
@@ -440,13 +442,16 @@ async fn render(
             "SELECT w.id, w.name,
                     coalesce((SELECT string_agg(s.name, ', ' ORDER BY s.position)
                                 FROM workflow_state s WHERE s.workflow_id = w.id), ''),
-                    w.id = coalesce($1, (SELECT workflow_id FROM content_type WHERE machine_name = $2),
-                                    $3)
-               FROM workflow w ORDER BY w.built_in DESC, lower(w.name), w.id",
+                    w.id = coalesce($1, (SELECT workflow_id FROM content_type
+                                          WHERE machine_name = $2 AND site_id = w.site_id),
+                                    (SELECT id FROM workflow b WHERE b.built_in AND b.site_id = w.site_id))
+               FROM workflow w
+              WHERE w.site_id IS NOT DISTINCT FROM COALESCE($3::uuid, site_only())
+              ORDER BY w.built_in DESC, lower(w.name), w.id",
         )
         .bind(workflow)
         .bind(if is_new { "" } else { ty.machine_name.as_str() })
-        .bind(workflows::BUILT_IN)
+        .bind(crate::sites::current())
         .fetch_all(&mut *c),
     )
     .await?;

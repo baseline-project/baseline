@@ -3,6 +3,9 @@
 //! Rules are checked in order; a person in several groups gets every matching
 //! role. When nothing matches, the provider's default role applies (none
 //! means no access). Re-applied at every SSO sign-in.
+//!
+//! Rules and the roles they give belong to a site (`crate::sites`): signing in on a site maps
+//! roles on that site.
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -97,17 +100,22 @@ pub async fn load(db: &PgPool, provider_id: Uuid) -> sqlx::Result<Option<Mapping
     else {
         return Ok(None);
     };
-    let rules = crate::timing::db(sqlx::query!(
-        "SELECT group_name, role_id, departments FROM oidc_role_rule WHERE provider_id = $1 ORDER BY position",
-        provider_id
+    let rules = crate::timing::db(
+        sqlx::query_as::<_, (String, Uuid, Vec<String>)>(
+            "SELECT group_name, role_id, departments FROM oidc_role_rule
+              WHERE provider_id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2, site_only())
+              ORDER BY position",
+        )
+        .bind(provider_id)
+        .bind(crate::sites::current())
+        .fetch_all(db),
     )
-    .fetch_all(db))
     .await?
     .into_iter()
-    .map(|r| Rule {
-        group: r.group_name,
-        role_id: r.role_id,
-        departments: r.departments,
+    .map(|(group, role_id, departments)| Rule {
+        group,
+        role_id,
+        departments,
     })
     .collect();
     Ok(Some(Mapping {
@@ -130,17 +138,18 @@ pub async fn apply(
 ) -> sqlx::Result<()> {
     for g in &outcome.grants {
         crate::timing::db(
-            sqlx::query!(
-            "INSERT INTO principal_role (principal_id, role_id, source, provider_id, departments)
-             VALUES ($1, $2, 'sso', $3, $4)
-             ON CONFLICT (principal_id, role_id) DO UPDATE
+            sqlx::query(
+                "INSERT INTO principal_role (principal_id, role_id, source, provider_id, departments, site_id)
+             VALUES ($1, $2, 'sso', $3, $4, COALESCE($5, site_only()))
+             ON CONFLICT (principal_id, role_id, site_id) DO UPDATE
                SET departments = EXCLUDED.departments, provider_id = EXCLUDED.provider_id
                WHERE principal_role.source = 'sso'",
-            principal_id,
-            g.role_id,
-            provider_id,
-            &g.departments
-        )
+            )
+            .bind(principal_id)
+            .bind(g.role_id)
+            .bind(provider_id)
+            .bind(&g.departments)
+            .bind(crate::sites::current())
             .execute(&mut *conn),
         )
         .await?;
@@ -148,15 +157,17 @@ pub async fn apply(
     if remove_stale {
         let keep: Vec<Uuid> = outcome.grants.iter().map(|g| g.role_id).collect();
         crate::timing::db(
-            sqlx::query!(
+            sqlx::query(
                 "DELETE FROM principal_role
              WHERE principal_id = $1 AND source = 'sso'
                AND (provider_id = $2 OR provider_id IS NULL)
-               AND NOT (role_id = ANY($3))",
-                principal_id,
-                provider_id,
-                &keep
+               AND NOT (role_id = ANY($3))
+               AND site_id IS NOT DISTINCT FROM COALESCE($4, site_only())",
             )
+            .bind(principal_id)
+            .bind(provider_id)
+            .bind(&keep)
+            .bind(crate::sites::current())
             .execute(&mut *conn),
         )
         .await?;

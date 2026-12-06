@@ -1,8 +1,10 @@
 //! Custom workflows (S17, S18): named states, each with one of the five status shapes
 //! (`content::workflow::Status`), and the moves between them, with who may make each.
 //!
-//! - The built-in workflow, [`BUILT_IN`] ("Standard"), is the v1 workflow exactly. Every content
+//! - The built-in workflow ("Standard", [`built_in`]) is the v1 workflow exactly. Every content
 //!   type uses it until another is chosen (S02), and it cannot be deleted.
+//! - Workflows belong to a site (`crate::sites`), like the content types that use them. Every
+//!   query here is for the request's site; a new site starts with copies (migration 0880).
 //! - `content_item.status` keeps holding the shape, so "is it public?" is the same cheap check
 //!   it was before workflows; `content_item.state_id` names the state when a workflow has more
 //!   than one of a shape (migration 0840).
@@ -30,8 +32,23 @@ use sqlx::PgConnection;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-/// "Standard": the v1 workflow, seeded by migration 0840.
+/// "Standard": the v1 workflow, seeded by migration 0840, on the install's first site. Other
+/// sites have their own copy: use [`built_in`].
 pub const BUILT_IN: Uuid = Uuid::from_u128(0x01938a00_0000_7000_8000_0000000f0001);
+
+/// This site's "Standard" workflow.
+pub async fn built_in(conn: &mut PgConnection) -> Result<Uuid> {
+    crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT id FROM workflow
+              WHERE built_in AND site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())",
+        )
+        .bind(crate::sites::current())
+        .fetch_optional(conn),
+    )
+    .await?
+    .ok_or_else(|| Problem::not_found("Workflow"))
+}
 
 /// Longest state and move names.
 const NAME_MAX: usize = 60;
@@ -103,19 +120,23 @@ pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Workflow> {
 async fn load(conn: &mut PgConnection, only: Option<Uuid>) -> Result<Vec<Workflow>> {
     let heads: Vec<(Uuid, String, bool)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT id, name, built_in FROM workflow WHERE $1::uuid IS NULL OR id = $1
+            "SELECT id, name, built_in FROM workflow
+              WHERE ($1::uuid IS NULL OR id = $1)
+                AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())
               ORDER BY built_in DESC, lower(name), id",
         )
         .bind(only)
+        .bind(crate::sites::current())
         .fetch_all(&mut *conn),
     )
     .await?;
+    let ids: Vec<Uuid> = heads.iter().map(|h| h.0).collect();
     let states: Vec<StateRow> = crate::timing::db(
         sqlx::query_as(
             "SELECT id, workflow_id, name, shape FROM workflow_state
-              WHERE $1::uuid IS NULL OR workflow_id = $1 ORDER BY workflow_id, position, id",
+              WHERE workflow_id = ANY($1) ORDER BY workflow_id, position, id",
         )
-        .bind(only)
+        .bind(&ids)
         .fetch_all(&mut *conn),
     )
     .await?;
@@ -123,18 +144,18 @@ async fn load(conn: &mut PgConnection, only: Option<Uuid>) -> Result<Vec<Workflo
         sqlx::query_as(
             "SELECT id, workflow_id, name, from_state, to_state, roles, agents
                FROM workflow_transition
-              WHERE $1::uuid IS NULL OR workflow_id = $1 ORDER BY workflow_id, position, id",
+              WHERE workflow_id = ANY($1) ORDER BY workflow_id, position, id",
         )
-        .bind(only)
+        .bind(&ids)
         .fetch_all(&mut *conn),
     )
     .await?;
     let types: Vec<(Uuid, String, String)> = crate::timing::db(
         sqlx::query_as(
             "SELECT workflow_id, machine_name, label FROM content_type
-              WHERE $1::uuid IS NULL OR workflow_id = $1 ORDER BY label",
+              WHERE workflow_id = ANY($1) ORDER BY label",
         )
-        .bind(only)
+        .bind(&ids)
         .fetch_all(&mut *conn),
     )
     .await?;
@@ -182,9 +203,13 @@ async fn load(conn: &mut PgConnection, only: Option<Uuid>) -> Result<Vec<Workflo
 /// The workflow a content type uses (its id).
 pub async fn of_type(conn: &mut PgConnection, type_name: &str) -> Result<Uuid> {
     crate::timing::db(
-        sqlx::query_scalar("SELECT workflow_id FROM content_type WHERE machine_name = $1")
-            .bind(type_name)
-            .fetch_optional(conn),
+        sqlx::query_scalar(
+            "SELECT workflow_id FROM content_type
+              WHERE machine_name = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+        )
+        .bind(type_name)
+        .bind(crate::sites::current())
+        .fetch_optional(conn),
     )
     .await?
     .ok_or_else(|| Problem::not_found("Content type"))
@@ -250,7 +275,7 @@ pub async fn position(
     let rows: Vec<PositionRow> = crate::timing::db(
         sqlx::query_as(
             "WITH cur AS (SELECT s.id, s.name FROM workflow_state s
-                           WHERE s.id = workflow_item_state($1, $2, $3))
+                           WHERE s.id = workflow_item_state(COALESCE($4::uuid, site_only()), $1, $2, $3))
              SELECT cur.id, cur.name, t.id, t.name, ts.id, ts.name, ts.shape, t.roles, t.agents
                FROM cur
                LEFT JOIN workflow_transition t ON t.from_state = cur.id
@@ -260,6 +285,7 @@ pub async fn position(
         .bind(type_name)
         .bind(status.as_str())
         .bind(state_id)
+        .bind(crate::sites::current())
         .fetch_all(&mut *conn),
     )
     .await?;
@@ -297,9 +323,12 @@ pub async fn position(
         sqlx::query_as(
             "SELECT s.id, s.name, s.shape FROM content_type ct
                JOIN workflow_state s ON s.workflow_id = ct.workflow_id
-              WHERE ct.machine_name = $1 ORDER BY s.position",
+              WHERE ct.machine_name = $1
+                AND ct.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())
+              ORDER BY s.position",
         )
         .bind(type_name)
+        .bind(crate::sites::current())
         .fetch_all(&mut *conn),
     )
     .await?;
@@ -401,10 +430,13 @@ pub async fn check_move(conn: &mut PgConnection, actor: &Actor, m: &Move) -> Res
     }
     let who: Option<(String, Vec<Uuid>)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT p.kind, ARRAY(SELECT role_id FROM principal_role WHERE principal_id = p.id)
+            "SELECT p.kind, ARRAY(SELECT role_id FROM principal_role
+                                   WHERE principal_id = p.id
+                                     AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only()))
                FROM principal p WHERE p.id = $1",
         )
         .bind(actor.id)
+        .bind(crate::sites::current())
         .fetch_optional(conn),
     )
     .await?;
@@ -495,10 +527,12 @@ async fn name_taken(conn: &mut PgConnection, name: &str, not: Option<Uuid>) -> R
     Ok(crate::timing::db(
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM workflow WHERE lower(name) = lower($1)
-                              AND ($2::uuid IS NULL OR id <> $2))",
+                              AND ($2::uuid IS NULL OR id <> $2)
+                              AND site_id IS NOT DISTINCT FROM COALESCE($3::uuid, site_only()))",
         )
         .bind(name)
         .bind(not)
+        .bind(crate::sites::current())
         .fetch_one(conn),
     )
     .await?)
@@ -521,13 +555,20 @@ pub async fn create(
         ));
     }
     Problem::from_errors(errors)?;
-    let from = get(conn, input.copy_of.unwrap_or(BUILT_IN)).await?;
+    let from = match input.copy_of {
+        Some(w) => w,
+        None => built_in(conn).await?,
+    };
+    let from = get(conn, from).await?;
     let id = Uuid::now_v7();
     crate::timing::db(
-        sqlx::query("INSERT INTO workflow (id, name) VALUES ($1, $2)")
-            .bind(id)
-            .bind(&name)
-            .execute(&mut *conn),
+        sqlx::query(
+            "INSERT INTO workflow (id, name, site_id) VALUES ($1, $2, COALESCE($3::uuid, site_only()))",
+        )
+        .bind(id)
+        .bind(&name)
+        .bind(crate::sites::current())
+        .execute(&mut *conn),
     )
     .await?;
     let mut new_ids = HashMap::new();
@@ -795,10 +836,14 @@ pub async fn update(
     Problem::from_errors(errors)?;
 
     crate::timing::db(
-        sqlx::query("UPDATE workflow SET name = $2, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .bind(&name)
-            .execute(&mut *conn),
+        sqlx::query(
+            "UPDATE workflow SET name = $2, updated_at = now()
+              WHERE id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($3::uuid, site_only())",
+        )
+        .bind(id)
+        .bind(&name)
+        .bind(crate::sites::current())
+        .execute(&mut *conn),
     )
     .await?;
     if input.states.is_some() {
@@ -918,9 +963,13 @@ pub async fn delete(conn: &mut PgConnection, actor: &Actor, id: Uuid) -> Result<
         )));
     }
     crate::timing::db(
-        sqlx::query("DELETE FROM workflow WHERE id = $1")
-            .bind(id)
-            .execute(&mut *conn),
+        sqlx::query(
+            "DELETE FROM workflow
+              WHERE id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .execute(&mut *conn),
     )
     .await?;
     audit::record(
@@ -950,9 +999,13 @@ pub async fn set_type_workflow(
         return Ok(());
     }
     let exists: bool = crate::timing::db(
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM workflow WHERE id = $1)")
-            .bind(workflow_id)
-            .fetch_one(&mut *conn),
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workflow
+                             WHERE id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only()))",
+        )
+        .bind(workflow_id)
+        .bind(crate::sites::current())
+        .fetch_one(&mut *conn),
     )
     .await?;
     if !exists {
@@ -964,18 +1017,22 @@ pub async fn set_type_workflow(
     }
     crate::timing::db(
         sqlx::query(
-            "UPDATE content_type SET workflow_id = $2, updated_at = now() WHERE machine_name = $1",
+            "UPDATE content_type SET workflow_id = $2, updated_at = now()
+              WHERE machine_name = $1 AND site_id IS NOT DISTINCT FROM COALESCE($3::uuid, site_only())",
         )
         .bind(type_name)
         .bind(workflow_id)
+        .bind(crate::sites::current())
         .execute(&mut *conn),
     )
     .await?;
     crate::timing::db(
         sqlx::query(
-            "UPDATE content_item SET state_id = NULL WHERE type = $1 AND state_id IS NOT NULL",
+            "UPDATE content_item SET state_id = NULL
+              WHERE type = $1 AND state_id IS NOT NULL AND site_id = COALESCE($2::uuid, site_only())",
         )
         .bind(type_name)
+        .bind(crate::sites::current())
         .execute(&mut *conn),
     )
     .await?;

@@ -161,9 +161,10 @@ const AGENT_COLUMNS: &str = "a.id, a.name, a.status, a.policy, a.content_types, 
     a.actions_per_hour,
     COALESCE((SELECT array_agg(DISTINCT perm) FROM principal_role pr
               JOIN role r ON r.id = pr.role_id CROSS JOIN LATERAL unnest(r.permissions) AS perm
-              WHERE pr.principal_id = a.id), '{}') AS permissions,
+              WHERE pr.principal_id = a.id AND pr.site_id IS NOT DISTINCT FROM a.site_id), '{}') AS permissions,
     COALESCE((SELECT array_agg(r.name ORDER BY r.name) FROM principal_role pr
-              JOIN role r ON r.id = pr.role_id WHERE pr.principal_id = a.id), '{}') AS roles";
+              JOIN role r ON r.id = pr.role_id
+              WHERE pr.principal_id = a.id AND pr.site_id IS NOT DISTINCT FROM a.site_id), '{}') AS roles";
 
 fn build(r: AgentRow, token_id: Option<Uuid>) -> (CurrentPrincipal, AgentCtx) {
     let p = CurrentPrincipal {

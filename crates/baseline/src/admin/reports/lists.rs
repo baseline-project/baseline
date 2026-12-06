@@ -1023,7 +1023,7 @@ async fn page_rows(
                      WHERE a.item_id = i.id ORDER BY a.title, a.n) x), ''),
                 coalesce(v.visits_30d, 0)
            FROM c JOIN content_item i ON i.id = c.item_id
-           LEFT JOIN content_type t ON t.machine_name = i.type
+           LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
            LEFT JOIN page_visits v ON v.path = i.path
           WHERE i.trashed_at IS NULL AND i.published_revision_id IS NOT NULL {filter} AND $2::uuid IS NOT NULL
           ORDER BY c.blocks DESC, c.problems * ln(coalesce(v.visits_30d, 0) + 2.718) DESC, i.title, i.id
@@ -1039,8 +1039,9 @@ async fn page_rows(
                                AND (li.created_by = $1 OR li.updated_by = $1)),
                         (SELECT count(*) FROM axe_scan)
                    {}",
-                crate::admin::content::checks::LIVE
+                crate::admin::content::checks::live(2)
             );
+    let published_sql = crate::admin::content::checks::published(1);
     tokio::try_join!(
         crate::timing::db(
             sqlx::query_as::<_, PageDbRow>(&sql)
@@ -1052,10 +1053,13 @@ async fn page_rows(
         crate::timing::db(
             sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(&totals_sql)
                 .bind(me)
+                .bind(crate::sites::current())
                 .fetch_one(&s.db)
         ),
         crate::timing::db(
-            sqlx::query_scalar::<_, i64>(crate::admin::content::checks::PUBLISHED).fetch_one(&s.db)
+            sqlx::query_scalar::<_, i64>(&published_sql)
+                .bind(crate::sites::current())
+                .fetch_one(&s.db)
         ),
     )
 }

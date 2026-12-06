@@ -165,19 +165,39 @@ pub fn add_server(method: &Method, route: &str, us: u64) {
     }
 }
 
-/// Adds one visitor TTFB for a public path.
-pub fn add_ttfb(path: &str, us: u64) {
-    TTFB.add(path, us);
-    TTFB.add(ALL, us);
+/// Visitors' numbers are kept per site: `<site>\t<path>` (see [`split_site`]).
+fn site_key(site: uuid::Uuid, path: &str) -> String {
+    format!("{site}\t{path}")
 }
 
-/// Counts a 404 for a public path.
+/// `(site, path)` from a [`site_key`]; a key without a site (the overflow key) is the install's.
+fn split_site(key: &str) -> (uuid::Uuid, &str) {
+    match key.split_once('\t') {
+        Some((site, path)) => (site.parse().unwrap_or(crate::sites::INSTALL), path),
+        None => (crate::sites::INSTALL, key),
+    }
+}
+
+/// Adds one visitor TTFB for a public path on this request's site.
+pub fn add_ttfb(path: &str, us: u64) {
+    let Some(site) = crate::sites::current() else {
+        return;
+    };
+    TTFB.add(&site_key(site, path), us);
+    TTFB.add(&site_key(site, ALL), us);
+}
+
+/// Counts a 404 for a public path on this request's site.
 pub fn add_not_found(path: &str, referrer: &str) {
+    let Some(site) = crate::sites::current() else {
+        return;
+    };
+    let key = site_key(site, path);
     let Ok(mut m) = NOT_FOUND.lock() else { return };
-    if m.len() >= MAX_KEYS && !m.contains_key(path) {
+    if m.len() >= MAX_KEYS && !m.contains_key(&key) {
         return;
     }
-    let e = m.entry(path.to_string()).or_default();
+    let e = m.entry(key).or_default();
     e.0 += 1;
     if e.1.len() < 8 || e.1.contains_key(referrer) {
         *e.1.entry(referrer.to_string()).or_default() += 1;
@@ -347,15 +367,27 @@ pub async fn beacon(body: axum::body::Bytes) -> Response {
 /// Writes the counts so far to `traffic_hour`, `page_visit_day` and `not_found_day`, in one
 /// transaction. Called once a minute; on failure the counts are lost, never the request.
 pub async fn flush(db: &PgPool) -> sqlx::Result<usize> {
-    let mut rows: Vec<(&str, String, Snapshot)> = Vec::new();
+    let mut rows: Vec<(&str, uuid::Uuid, String, Snapshot)> = Vec::new();
     for (i, t) in SERVER.iter().enumerate() {
         for (route, s) in t.take() {
-            rows.push(("server", format!("{} {route}", METHODS[i]), s));
+            rows.push((
+                "server",
+                crate::sites::INSTALL,
+                format!("{} {route}", METHODS[i]),
+                s,
+            ));
         }
     }
-    let ttfb = TTFB.take();
-    for (path, s) in &ttfb {
-        rows.push(("ttfb", path.clone(), s.clone()));
+    let ttfb: Vec<(uuid::Uuid, String, Snapshot)> = TTFB
+        .take()
+        .into_iter()
+        .map(|(k, s)| {
+            let (site, path) = split_site(&k);
+            (site, path.to_owned(), s)
+        })
+        .collect();
+    for (site, path, s) in &ttfb {
+        rows.push(("ttfb", *site, path.clone(), s.clone()));
     }
     let nf: NotFound = NOT_FOUND
         .lock()
@@ -365,11 +397,11 @@ pub async fn flush(db: &PgPool) -> sqlx::Result<usize> {
         return Ok(0);
     }
     let mut tx = db.begin().await?;
-    for (kind, key, s) in &rows {
+    for (kind, site, key, s) in &rows {
         sqlx::query(
-            "INSERT INTO traffic_hour (kind, hour, key, n, total_us, buckets)
-             VALUES ($1, date_trunc('hour', now()), $2, $3, $4, $5)
-             ON CONFLICT (kind, hour, key) DO UPDATE SET
+            "INSERT INTO traffic_hour (kind, hour, key, n, total_us, buckets, site_id)
+             VALUES ($1, date_trunc('hour', now()), $2, $3, $4, $5, $6)
+             ON CONFLICT (kind, site_id, hour, key) DO UPDATE SET
                 n = traffic_hour.n + excluded.n,
                 total_us = traffic_hour.total_us + excluded.total_us,
                 buckets = ARRAY(SELECT coalesce(a, 0) + coalesce(b, 0)
@@ -380,29 +412,40 @@ pub async fn flush(db: &PgPool) -> sqlx::Result<usize> {
         .bind(s.n)
         .bind(s.total_us)
         .bind(&s.buckets)
+        .bind(site)
         .execute(&mut *tx)
         .await?;
     }
     if !ttfb.is_empty() {
-        let pages = ttfb.iter().filter(|(p, _)| p != ALL && p != OTHER);
-        let paths: Vec<&str> = pages.clone().map(|(p, _)| p.as_str()).collect();
-        let visits: Vec<i64> = pages.map(|(_, s)| s.n).collect();
+        let pages = ttfb
+            .iter()
+            .filter(|(site, p, _)| *site != crate::sites::INSTALL && p != ALL && p != OTHER);
+        let sites: Vec<uuid::Uuid> = pages.clone().map(|(site, _, _)| *site).collect();
+        let paths: Vec<&str> = pages.clone().map(|(_, p, _)| p.as_str()).collect();
+        let visits: Vec<i64> = pages.map(|(_, _, s)| s.n).collect();
+        // A site deleted since the visit is skipped.
         sqlx::query(
-            "INSERT INTO page_visit_day (path, day, visits)
-             SELECT p, current_date, v FROM unnest($1::text[], $2::bigint[]) AS u(p, v)
-             ON CONFLICT (path, day) DO UPDATE SET visits = page_visit_day.visits + excluded.visits",
+            "INSERT INTO page_visit_day (site_id, path, day, visits)
+             SELECT u.s, u.p, current_date, u.v
+               FROM unnest($3::uuid[], $1::text[], $2::bigint[]) AS u(s, p, v)
+              WHERE EXISTS (SELECT 1 FROM site WHERE id = u.s)
+             ON CONFLICT (site_id, path, day) DO UPDATE SET visits = page_visit_day.visits + excluded.visits",
         )
         .bind(&paths)
         .bind(&visits)
+        .bind(&sites)
         .execute(&mut *tx)
         .await?;
     }
     if !nf.is_empty() {
+        let mut sites = Vec::with_capacity(nf.len());
         let mut paths = Vec::with_capacity(nf.len());
         let mut hits = Vec::with_capacity(nf.len());
         let mut refs = Vec::with_capacity(nf.len());
-        for (p, (n, r)) in &nf {
-            paths.push(p.as_str());
+        for (k, (n, r)) in &nf {
+            let (site, p) = split_site(k);
+            sites.push(site);
+            paths.push(p);
             hits.push(*n);
             refs.push(
                 r.iter()
@@ -413,15 +456,18 @@ pub async fn flush(db: &PgPool) -> sqlx::Result<usize> {
             );
         }
         sqlx::query(
-            "INSERT INTO not_found_day (path, day, hits, referrer)
-             SELECT p, current_date, h, r FROM unnest($1::text[], $2::bigint[], $3::text[]) AS u(p, h, r)
-             ON CONFLICT (path, day) DO UPDATE SET hits = not_found_day.hits + excluded.hits,
+            "INSERT INTO not_found_day (site_id, path, day, hits, referrer)
+             SELECT u.s, u.p, current_date, u.h, u.r
+               FROM unnest($4::uuid[], $1::text[], $2::bigint[], $3::text[]) AS u(s, p, h, r)
+              WHERE EXISTS (SELECT 1 FROM site WHERE id = u.s)
+             ON CONFLICT (site_id, path, day) DO UPDATE SET hits = not_found_day.hits + excluded.hits,
                 referrer = CASE WHEN excluded.referrer = '' THEN not_found_day.referrer
                                 ELSE excluded.referrer END",
         )
         .bind(&paths)
         .bind(&hits)
         .bind(&refs)
+        .bind(&sites)
         .execute(&mut *tx)
         .await?;
     }
@@ -446,24 +492,26 @@ pub async fn rollup(db: &PgPool) -> sqlx::Result<()> {
     let mut tx = db.begin().await?;
     for sql in [
         "DELETE FROM page_visits",
-        "INSERT INTO page_visits (path, visits_30d)
-         SELECT path, sum(visits)::bigint FROM page_visit_day WHERE day > current_date - 30 GROUP BY path",
+        "INSERT INTO page_visits (site_id, path, visits_30d)
+         SELECT site_id, path, sum(visits)::bigint FROM page_visit_day WHERE day > current_date - 30
+          GROUP BY site_id, path",
         "DELETE FROM traffic_24h",
-        "INSERT INTO traffic_24h (kind, key, n, total_us, mean_us, buckets)
-         SELECT t.kind, t.key, sum(t.n)::bigint, sum(t.total_us)::bigint,
+        "INSERT INTO traffic_24h (kind, site_id, key, n, total_us, mean_us, buckets)
+         SELECT t.kind, t.site_id, t.key, sum(t.n)::bigint, sum(t.total_us)::bigint,
                 (sum(t.total_us) / greatest(sum(t.n), 1))::bigint,
                 (SELECT array_agg(s ORDER BY i) FROM (
                     SELECT u.i, sum(u.v)::bigint AS s FROM traffic_hour t2,
                            unnest(t2.buckets) WITH ORDINALITY AS u(v, i)
-                     WHERE t2.kind = t.kind AND t2.key = t.key AND t2.hour > now() - interval '24 hours'
+                     WHERE t2.kind = t.kind AND t2.site_id = t.site_id AND t2.key = t.key
+                       AND t2.hour > now() - interval '24 hours'
                      GROUP BY u.i) b)
            FROM traffic_hour t WHERE t.hour > now() - interval '24 hours'
-          GROUP BY t.kind, t.key",
+          GROUP BY t.kind, t.site_id, t.key",
         "DELETE FROM not_found_30d",
-        "INSERT INTO not_found_30d (path, hits, referrer)
-         SELECT n.path, sum(n.hits)::bigint,
+        "INSERT INTO not_found_30d (site_id, path, hits, referrer)
+         SELECT n.site_id, n.path, sum(n.hits)::bigint,
                 coalesce((array_agg(n.referrer ORDER BY n.day DESC) FILTER (WHERE n.referrer <> ''))[1], '')
-           FROM not_found_day n WHERE n.day > current_date - 30 GROUP BY n.path",
+           FROM not_found_day n WHERE n.day > current_date - 30 GROUP BY n.site_id, n.path",
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
@@ -508,18 +556,24 @@ pub struct Line {
     pub p99: f64,
 }
 
+/// Whose numbers `kind` reads: the install's server timings, or this site's visitors.
+const WHOSE: &str = "CASE WHEN $1 = 'server' THEN '00000000-0000-0000-0000-000000000000'::uuid
+                          ELSE COALESCE($9::uuid, site_only()) END";
+
 /// The `limit` slowest keys of `kind` over the last 24 hours (as of the last roll-up), by
 /// mean, with their p50, p95 and p99, slowest p95 first.
 pub async fn slowest(db: &PgPool, kind: &str, limit: i64, min_n: i64) -> sqlx::Result<Vec<Line>> {
     let rows: Vec<(String, i64, Vec<i64>)> = crate::timing::db(
-        sqlx::query_as(
+        sqlx::query_as(&format!(
             "SELECT key, n, buckets FROM traffic_24h
-              WHERE kind = $1 AND key NOT IN ('(other)', '(all)') AND n >= $3
+              WHERE kind = $1 AND site_id = {} AND key NOT IN ('(other)', '(all)') AND n >= $3
               ORDER BY mean_us DESC, key LIMIT $2",
-        )
+            WHOSE.replace("$9", "$4")
+        ))
         .bind(kind)
         .bind(limit)
         .bind(min_n)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?;
@@ -541,9 +595,13 @@ fn line(key: String, n: i64, b: &[i64]) -> Line {
 /// Every public page together over the last 24 hours (the `(all)` key).
 pub async fn overall(db: &PgPool, kind: &str) -> sqlx::Result<Option<Line>> {
     let row: Option<(i64, Vec<i64>)> = crate::timing::db(
-        sqlx::query_as("SELECT n, buckets FROM traffic_24h WHERE kind = $1 AND key = '(all)'")
-            .bind(kind)
-            .fetch_optional(db),
+        sqlx::query_as(&format!(
+            "SELECT n, buckets FROM traffic_24h WHERE kind = $1 AND site_id = {} AND key = '(all)'",
+            WHOSE.replace("$9", "$2")
+        ))
+        .bind(kind)
+        .bind(crate::sites::current())
+        .fetch_optional(db),
     )
     .await?;
     Ok(row

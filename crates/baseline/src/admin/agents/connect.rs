@@ -194,7 +194,8 @@ async fn render(
         Err(e) => return gate::internal(e),
     };
     let types: Vec<(String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT machine_name, label FROM content_type ORDER BY label")
+        sqlx::query_as("SELECT machine_name, label FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label")
+            .bind(crate::sites::current())
             .fetch_all(&state.db),
     )
     .await

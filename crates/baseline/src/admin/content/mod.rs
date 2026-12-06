@@ -303,7 +303,7 @@ pub fn see_other(to: &str) -> Response {
 
 // --- The shell -----------------------------------------------------------------------------
 
-/// The install's site, for the band. TODO(sites): one site per install for now.
+/// The request's site (`crate::sites`), for the band.
 pub struct Site {
     pub name: String,
     /// `portalder.gov`
@@ -315,8 +315,11 @@ pub struct Site {
 
 pub async fn site(db: &sqlx::PgPool) -> AdminResult<Site> {
     let row: Option<(String, String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT name, origin, time_zone FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_optional(db),
+        sqlx::query_as(
+            "SELECT name, origin, time_zone FROM site WHERE id = COALESCE($1::uuid, site_only())",
+        )
+        .bind(crate::sites::current())
+        .fetch_optional(db),
     )
     .await?;
     let (name, origin, time_zone) = row.ok_or_else(|| {

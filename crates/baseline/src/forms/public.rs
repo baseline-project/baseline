@@ -380,12 +380,14 @@ fn splice(page: &str, id: Uuid, section: &str, title_prefix: &str) -> Option<Str
 
 /// The stored page at `path` (rendering it if it was dropped).
 async fn page_html(db: &sqlx::PgPool, path: &str) -> Result<Option<String>> {
+    let site = crate::sites::id(db).await?;
     let hit: Option<String> = timing::db(
         sqlx::query_scalar(
             "SELECT html FROM rendered_page
-              WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) AND path = $1",
+              WHERE site_id = $2 AND path = $1",
         )
         .bind(path)
+        .bind(site)
         .fetch_optional(db),
     )
     .await?;
@@ -396,10 +398,11 @@ async fn page_html(db: &sqlx::PgPool, path: &str) -> Result<Option<String>> {
     let item: Option<Uuid> = timing::db(
         sqlx::query_scalar(
             "SELECT id FROM content_item
-              WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) AND path = $1
+              WHERE site_id = $2 AND path = $1
                 AND published_revision_id IS NOT NULL AND trashed_at IS NULL",
         )
         .bind(path)
+        .bind(site)
         .fetch_optional(&mut *tx),
     )
     .await?;
@@ -412,8 +415,10 @@ async fn page_html(db: &sqlx::PgPool, path: &str) -> Result<Option<String>> {
 /// A page for the form alone, in the site's frame (when the page it came from is gone).
 async fn bare_page(db: &sqlx::PgPool, f: &Form, section: &str) -> Result<String> {
     let mut c = db.acquire().await?;
+    let site_id = crate::sites::id(&mut *c).await?;
     let site: (Uuid, String, String) = timing::db(
-        sqlx::query_as("SELECT id, name, origin FROM site ORDER BY created_at, id LIMIT 1")
+        sqlx::query_as("SELECT id, name, origin FROM site WHERE id = $1")
+            .bind(site_id)
             .fetch_one(&mut *c),
     )
     .await?;

@@ -48,8 +48,8 @@ pub async fn notify<'e>(db: impl PgExecutor<'e>, to: &[Uuid], n: &New<'_>) -> sq
     }
     let ids: Vec<Uuid> = to.iter().map(|_| Uuid::now_v7()).collect();
     let r = sqlx::query(
-        "INSERT INTO notification (id, principal_id, kind, title, body, href, action, actor_id, source_key)
-         SELECT i, p, $3, $4, $5, $6, $7, $8, $9 FROM unnest($1::uuid[], $2::uuid[]) AS u(i, p)
+        "INSERT INTO notification (id, principal_id, kind, title, body, href, action, actor_id, source_key, site_id)
+         SELECT i, p, $3, $4, $5, $6, $7, $8, $9, $10 FROM unnest($1::uuid[], $2::uuid[]) AS u(i, p)
          ON CONFLICT (principal_id, source_key) DO NOTHING",
     )
     .bind(&ids)
@@ -61,23 +61,25 @@ pub async fn notify<'e>(db: impl PgExecutor<'e>, to: &[Uuid], n: &New<'_>) -> sq
     .bind(n.action)
     .bind(n.actor)
     .bind(&n.source_key)
+    .bind(crate::sites::current())
     .execute(db)
     .await?;
     Ok(r.rows_affected())
 }
 
-/// Active people whose roles include `permission` (or everything).
+/// Active people whose roles on this site include `permission` (or everything).
 pub async fn people_with<'e>(db: impl PgExecutor<'e>, permission: &str) -> sqlx::Result<Vec<Uuid>> {
     let area = format!("{}.*", permission.split('.').next().unwrap_or(""));
     sqlx::query_scalar(
         "SELECT DISTINCT pe.id FROM person pe
            JOIN principal_role pr ON pr.principal_id = pe.id
            JOIN role r ON r.id = pr.role_id
-          WHERE pe.status = 'active'
+          WHERE pe.status = 'active' AND pr.site_id = COALESCE($3, site_only())
             AND ($1 = ANY (r.permissions) OR '*' = ANY (r.permissions) OR $2 = ANY (r.permissions))",
     )
     .bind(permission)
     .bind(area)
+    .bind(crate::sites::current())
     .fetch_all(db)
     .await
 }
@@ -177,7 +179,7 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
                 coalesce(NULLIF(pe.name, ''), pe.email, a.name, 'Someone')
            FROM audit_event e
            LEFT JOIN content_item i ON e.target_type = 'content_item' AND i.id::text = e.target_id
-           LEFT JOIN content_type t ON t.machine_name = i.type
+           LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
            LEFT JOIN person pe ON pe.id = e.actor_id
            LEFT JOIN agent a ON a.id = e.actor_id
           WHERE e.id > $1 AND e.action IN ('content.submit', 'content.return', 'content.publish')

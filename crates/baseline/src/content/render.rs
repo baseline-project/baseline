@@ -1067,14 +1067,14 @@ async fn serve_listing_page(
 }
 
 async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> Result<Response> {
-    // Hot path: one indexed lookup.
-    // TODO(sites): resolve the site from the Host header once there is more than one.
+    // Hot path: one indexed lookup, on the request's site (`crate::sites`).
     let hit: Option<(String, String)> = timing::db(
         sqlx::query_as(
             "SELECT html, etag FROM rendered_page
-              WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) AND path = $1",
+              WHERE site_id = COALESCE($2::uuid, site_only()) AND path = $1",
         )
         .bind(req_path)
+        .bind(crate::sites::current())
         .fetch_optional(&state.db),
     )
     .await?;
@@ -1084,7 +1084,8 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
     // Slow path: render on demand, then redirects, then the canonical form of the address.
     let mut tx = state.db.begin().await?;
     let site: Option<Uuid> = timing::db(
-        sqlx::query_scalar("SELECT id FROM site ORDER BY created_at, id LIMIT 1")
+        sqlx::query_scalar("SELECT id FROM site WHERE id = COALESCE($1::uuid, site_only())")
+            .bind(crate::sites::current())
             .fetch_optional(&mut *tx),
     )
     .await?;

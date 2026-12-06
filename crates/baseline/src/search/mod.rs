@@ -221,7 +221,7 @@ async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec
          SELECT i.id, i.title, coalesce(ct.label, i.type), i.status, i.path,
                 i.id = ANY($4), c.s, count(*) OVER ()
            FROM c JOIN content_item i ON i.id = c.id
-           LEFT JOIN content_type ct ON ct.machine_name = i.type
+           LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
           WHERE i.trashed_at IS NULL AND (NOT $5 OR i.published_revision_id IS NOT NULL)
             AND $3 <> ''
           ORDER BY c.s DESC, length(i.title), i.title, i.id
@@ -531,8 +531,9 @@ pub async fn everything(db: &PgPool, q: &str, me: &CurrentPrincipal) -> sqlx::Re
         async {
             crate::timing::db(
                 sqlx::query_as::<_, (String, String)>(
-                    "SELECT machine_name, label FROM content_type ORDER BY label",
+                    "SELECT machine_name, label FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label",
                 )
+                .bind(crate::sites::current())
                 .fetch_all(db),
             )
             .await

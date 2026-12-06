@@ -446,10 +446,14 @@ impl Labels {
         let rows: Vec<(String, String, String)> = crate::timing::db(
             sqlx::query_as(
                 "SELECT 'ct', machine_name, label FROM content_type
+                  WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
                  UNION ALL SELECT 'st', machine_name, label FROM section_type
                  UNION ALL SELECT 'v', machine_name, label FROM vocabulary
-                 UNION ALL SELECT 'm', machine_name, label FROM menu",
+                  WHERE site_id = COALESCE($1::uuid, site_only())
+                 UNION ALL SELECT 'm', machine_name, label FROM menu
+                  WHERE site_id = COALESCE($1::uuid, site_only())",
             )
+            .bind(crate::sites::current())
             .fetch_all(db),
         )
         .await?;

@@ -17,16 +17,27 @@ pub struct Clock {
     pub offset: FixedOffset,
 }
 
-/// SQL for the site's zone name, for `AT TIME ZONE`.
-pub const ZONE_SQL: &str =
-    "COALESCE((SELECT time_zone FROM site ORDER BY created_at, id LIMIT 1), 'UTC')";
+/// SQL for this site's zone name, for `AT TIME ZONE`: a quoted literal (IANA names only).
+pub fn zone_sql() -> String {
+    let z = crate::admin::content::fmt::site_zone_name();
+    if !z.is_empty()
+        && z.len() <= 64
+        && z.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
+    {
+        format!("'{z}'")
+    } else {
+        "'UTC'".into()
+    }
+}
 
 impl Clock {
     pub async fn load(db: &sqlx::PgPool) -> Result<Clock, sqlx::Error> {
         let (zone, secs): (String, f64) = crate::timing::db(
             sqlx::query_as(&format!(
                 "SELECT z, EXTRACT(EPOCH FROM (now() AT TIME ZONE z) - (now() AT TIME ZONE 'UTC'))::float8
-                   FROM (SELECT {ZONE_SQL} AS z) s"
+                   FROM (SELECT {} AS z) s",
+                zone_sql()
             ))
             .fetch_one(db),
         )

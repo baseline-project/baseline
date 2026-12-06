@@ -93,11 +93,11 @@ pub async fn fresh(db: &PgPool) -> sqlx::Result<Vec<Check>> {
                     AND p.email NOT LIKE '%.invalid'
                     AND NOT EXISTS (SELECT 1 FROM passkey k WHERE k.person_id = p.id)
                     AND NOT EXISTS (SELECT 1 FROM totp t WHERE t.person_id = p.id)) AS weak_sign_in,
-                (SELECT origin FROM site ORDER BY created_at, id LIMIT 1) AS origin,
+                (SELECT origin FROM site WHERE id = COALESCE($1::uuid, site_only())) AS origin,
                 (SELECT NULLIF(last_run_at, '-infinity') FROM ops_schedule WHERE task = 'links.check') AS links_ran,
                 (SELECT count(*) FROM axe_scan) AS axe_scanned",
             )
-            .fetch_one(db),
+            .bind(crate::sites::current()).fetch_one(db),
         ),
         async { Ok(store::get::<SearchSettings>(db).await) },
         async { Ok(store::get::<EmailSettings>(db).await) },

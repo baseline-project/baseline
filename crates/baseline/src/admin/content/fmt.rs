@@ -72,23 +72,15 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-static SITE_ZONE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
-
-/// Sets the zone every admin time is shown in (the site's, from Site basics). Called at start-up,
-/// once a minute and when Site basics saves.
+/// Sets the zone every admin time is shown in (the site's, from Site basics), for this request's
+/// site. Called at start-up, once a minute and when Site basics saves.
 pub fn set_site_zone(name: &str) {
-    if let Ok(mut z) = SITE_ZONE.write() {
-        *z = Some(name.to_string());
-    }
+    crate::admin::settings::runtime::set_zone(name);
 }
 
 /// The site's time zone name (`UTC` until set).
 pub fn site_zone_name() -> String {
-    SITE_ZONE
-        .read()
-        .ok()
-        .and_then(|z| z.clone())
-        .unwrap_or_else(|| "UTC".into())
+    crate::admin::settings::runtime::zone().unwrap_or_else(|| "UTC".into())
 }
 
 /// `at` on the site's clock.

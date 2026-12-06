@@ -208,8 +208,9 @@ async fn conflicts(c: &mut PgConnection, site: Uuid) -> Result<Vec<ConflictRow>,
 async fn patterns(c: &mut PgConnection) -> Result<Vec<PatternRow>, Problem> {
     let rows: Vec<(String, String, String, Option<String>)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT machine_name, label, icon, url_pattern FROM content_type ORDER BY label",
+            "SELECT machine_name, label, icon, url_pattern FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label",
         )
+        .bind(crate::sites::current())
         .fetch_all(&mut *c),
     )
     .await?;
@@ -440,7 +441,8 @@ async fn list(State(s): State<AppState>, ed: Editor, Query(q): Query) -> PageRes
 async fn save_patterns(State(s): State<AppState>, ed: Editor, form: Form) -> PageResult {
     let mut tx = s.db.begin().await?;
     let names: Vec<String> = crate::timing::db(
-        sqlx::query_scalar("SELECT machine_name FROM content_type ORDER BY label")
+        sqlx::query_scalar("SELECT machine_name FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label")
+            .bind(crate::sites::current())
             .fetch_all(&mut *tx),
     )
     .await?;

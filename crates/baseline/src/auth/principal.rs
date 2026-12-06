@@ -63,6 +63,18 @@ pub fn require(principal: &CurrentPrincipal, permission: &str) -> ApiResult<()> 
     }
 }
 
+#[derive(sqlx::FromRow)]
+struct SessionRow {
+    session_id: Uuid,
+    principal_id: Uuid,
+    kind: String,
+    stale: bool,
+    name: String,
+    email: Option<String>,
+    status: String,
+    permissions: Vec<String>,
+}
+
 async fn lookup(parts: &mut Parts, app: &AppState) -> ApiResult<Option<CurrentPrincipal>> {
     if let Some(p) = parts.extensions.get::<CurrentPrincipal>() {
         return Ok(Some(p.clone()));
@@ -78,28 +90,34 @@ async fn lookup(parts: &mut Parts, app: &AppState) -> ApiResult<Option<CurrentPr
             .map(|(p, _)| p));
     }
     let idle = app.auth.config.session_idle.num_seconds() as f64;
-    let row = crate::timing::db(sqlx::query!(
-        r#"SELECT s.id AS session_id, s.principal_id, p.kind,
-                  (s.last_seen_at < now() - interval '60 seconds') AS "stale!",
-                  COALESCE(pe.name, a.name) AS "name!",
-                  pe.email AS "email?",
-                  COALESCE(pe.status, a.status) AS "status!",
-                  COALESCE((SELECT array_agg(DISTINCT perm)
-                            FROM principal_role pr
-                            JOIN role r ON r.id = pr.role_id
-                            CROSS JOIN LATERAL unnest(r.permissions) AS perm
-                            WHERE pr.principal_id = s.principal_id), '{}') AS "permissions!: Vec<String>"
-           FROM auth_session s
-           JOIN principal p ON p.id = s.principal_id
-           LEFT JOIN person pe ON pe.id = s.principal_id
-           LEFT JOIN agent a ON a.id = s.principal_id
-           WHERE s.token_hash = $1
-             AND s.expires_at > now()
-             AND s.last_seen_at > now() - make_interval(secs => $2)"#,
-        crypto::hash_token(&token),
-        idle
+    // Permissions are the roles held on this request's site (`crate::sites`).
+    let row: Option<SessionRow> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT s.id AS session_id, s.principal_id, p.kind,
+                    (s.last_seen_at < now() - interval '60 seconds') AS stale,
+                    COALESCE(pe.name, a.name) AS name,
+                    pe.email AS email,
+                    COALESCE(pe.status, a.status) AS status,
+                    COALESCE((SELECT array_agg(DISTINCT perm)
+                              FROM principal_role pr
+                              JOIN role r ON r.id = pr.role_id
+                              CROSS JOIN LATERAL unnest(r.permissions) AS perm
+                              WHERE pr.principal_id = s.principal_id
+                                AND pr.site_id IS NOT DISTINCT FROM COALESCE($3, site_only())),
+                             '{}') AS permissions
+             FROM auth_session s
+             JOIN principal p ON p.id = s.principal_id
+             LEFT JOIN person pe ON pe.id = s.principal_id
+             LEFT JOIN agent a ON a.id = s.principal_id
+             WHERE s.token_hash = $1
+               AND s.expires_at > now()
+               AND s.last_seen_at > now() - make_interval(secs => $2)",
+        )
+        .bind(crypto::hash_token(&token))
+        .bind(idle)
+        .bind(crate::sites::current())
+        .fetch_optional(&app.db),
     )
-    .fetch_optional(&app.db))
     .await?;
     let Some(r) = row else { return Ok(None) };
     if r.status != "active" {
@@ -108,11 +126,9 @@ async fn lookup(parts: &mut Parts, app: &AppState) -> ApiResult<Option<CurrentPr
     if r.stale {
         // Idle expiry is measured from here. Written at most once a minute.
         crate::timing::db(
-            sqlx::query!(
-                "UPDATE auth_session SET last_seen_at = now() WHERE id = $1",
-                r.session_id
-            )
-            .execute(&app.db),
+            sqlx::query("UPDATE auth_session SET last_seen_at = now() WHERE id = $1")
+                .bind(r.session_id)
+                .execute(&app.db),
         )
         .await?;
     }

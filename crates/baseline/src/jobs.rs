@@ -38,6 +38,7 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 /// A job to queue.
 #[derive(Clone, Debug)]
@@ -48,6 +49,9 @@ pub struct Job {
     pub delay: Duration,
     pub max_attempts: i32,
     pub dedupe_key: Option<String>,
+    /// The site the job is for: by default the site of the request (or scope) that queues it.
+    /// The handler runs in that site's scope (`crate::sites`).
+    pub site: Option<Uuid>,
 }
 
 impl Job {
@@ -58,7 +62,13 @@ impl Job {
             delay: Duration::ZERO,
             max_attempts: 5,
             dedupe_key: None,
+            site: crate::sites::current(),
         }
+    }
+    /// For `site` (scheduled work queued once per site), or the install (`None`).
+    pub fn site(mut self, site: Option<Uuid>) -> Self {
+        self.site = site;
+        self
     }
     pub fn dedupe(mut self, key: impl Into<String>) -> Self {
         self.dedupe_key = Some(key.into());
@@ -78,9 +88,14 @@ static WAKE: LazyLock<Arc<Notify>> = LazyLock::new(|| Arc::new(Notify::new()));
 
 /// Queue a job. Returns its id, or `None` when a job with the same dedupe key is already waiting.
 pub async fn enqueue<'e>(db: impl PgExecutor<'e>, job: Job) -> sqlx::Result<Option<i64>> {
+    // The same work on two sites is two jobs.
+    let dedupe = match (&job.dedupe_key, job.site) {
+        (Some(k), Some(site)) => Some(format!("{k}@{site}")),
+        (k, _) => k.clone(),
+    };
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO job (kind, payload, run_at, max_attempts, dedupe_key)
-         VALUES ($1, $2, now() + make_interval(secs => $3), $4, $5)
+        "INSERT INTO job (kind, payload, run_at, max_attempts, dedupe_key, site_id)
+         VALUES ($1, $2, now() + make_interval(secs => $3), $4, $5, $6)
          ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND locked_at IS NULL AND failed_at IS NULL
          DO NOTHING
          RETURNING id",
@@ -89,7 +104,8 @@ pub async fn enqueue<'e>(db: impl PgExecutor<'e>, job: Job) -> sqlx::Result<Opti
     .bind(&job.payload)
     .bind(job.delay.as_secs_f64())
     .bind(job.max_attempts)
-    .bind(&job.dedupe_key)
+    .bind(&dedupe)
+    .bind(job.site)
     .fetch_optional(db)
     .await?;
     WAKE.notify_one();
@@ -105,6 +121,8 @@ pub struct Claimed {
     /// 1 on the first run.
     pub attempt: i32,
     pub max_attempts: i32,
+    /// The site it runs for; `None`: the install.
+    pub site: Option<Uuid>,
 }
 
 pub type HandlerFuture = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
@@ -158,7 +176,7 @@ pub async fn claim(
     kinds: &[String],
     cfg: &WorkerConfig,
 ) -> sqlx::Result<Option<Claimed>> {
-    let row: Option<(i64, String, Value, i32, i32)> = sqlx::query_as(
+    let row: Option<(i64, String, Value, i32, i32, Option<Uuid>)> = sqlx::query_as(
         "UPDATE job SET locked_at = now(), locked_by = $3, attempts = attempts + 1
           WHERE id = (
                 SELECT id FROM job
@@ -167,7 +185,7 @@ pub async fn claim(
                  ORDER BY run_at, id
                  FOR UPDATE SKIP LOCKED
                  LIMIT 1)
-         RETURNING id, kind, payload, attempts, max_attempts",
+         RETURNING id, kind, payload, attempts, max_attempts, site_id",
     )
     .bind(kinds)
     .bind(cfg.stale.as_secs_f64())
@@ -175,12 +193,13 @@ pub async fn claim(
     .fetch_optional(db)
     .await?;
     Ok(
-        row.map(|(id, kind, payload, attempt, max_attempts)| Claimed {
+        row.map(|(id, kind, payload, attempt, max_attempts, site)| Claimed {
             id,
             kind,
             payload,
             attempt,
             max_attempts,
+            site,
         }),
     )
 }
@@ -245,7 +264,13 @@ pub async fn run_one(db: &PgPool, handlers: &Handlers, cfg: &WorkerConfig) -> sq
     let result = match handlers.0.get(&job.kind) {
         Some(h) => {
             // A panicking handler is a failed attempt, not a dead worker.
-            match tokio::spawn(h(db.clone(), job.payload.clone())).await {
+            // In the scope of the job's site; install-wide jobs run unscoped.
+            let run = h(db.clone(), job.payload.clone());
+            let run: HandlerFuture = match job.site {
+                Some(site) => Box::pin(crate::sites::scope(site, run)),
+                None => run,
+            };
+            match tokio::spawn(run).await {
                 Ok(r) => r,
                 Err(e) => Err(anyhow::anyhow!("job panicked: {e}")),
             }

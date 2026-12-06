@@ -543,10 +543,14 @@ async fn set_role(conn: &mut sqlx::PgConnection, agent: Uuid, role_id: Uuid) -> 
     )
     .await?;
     crate::timing::db(
-        sqlx::query("INSERT INTO principal_role (principal_id, role_id) VALUES ($1, $2)")
-            .bind(agent)
-            .bind(role_id)
-            .execute(&mut *conn),
+        // On the agent's own site.
+        sqlx::query(
+            "INSERT INTO principal_role (principal_id, role_id, site_id)
+             SELECT $1, $2, site_id FROM agent WHERE id = $1",
+        )
+        .bind(agent)
+        .bind(role_id)
+        .execute(&mut *conn),
     )
     .await?;
     Ok(())
@@ -569,6 +573,7 @@ pub async fn insert_agent(
         ));
     }
     let id = Uuid::now_v7();
+    let site = crate::sites::id(&mut *conn).await?;
     crate::timing::db(
         sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'agent')")
             .bind(id)
@@ -578,8 +583,8 @@ pub async fn insert_agent(
     crate::timing::db(
         sqlx::query(
             "INSERT INTO agent (id, name, description, connects_as, policy, departments,
-                                content_types, actions_per_hour, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                                content_types, actions_per_hour, created_by, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(id)
         .bind(name)
@@ -590,6 +595,7 @@ pub async fn insert_agent(
         .bind(clean(input.content_types.clone()).unwrap_or_default())
         .bind(input.actions_per_hour.unwrap_or(0).max(0))
         .bind(by)
+        .bind(site)
         .execute(&mut *conn),
     )
     .await?;
@@ -637,10 +643,10 @@ const AGENT_SELECT: &str = "SELECT a.id, a.name, a.description, a.connects_as, a
        COALESCE((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'name', r.name,
                                   'departments', pr.departments) ORDER BY r.name)
                    FROM principal_role pr JOIN role r ON r.id = pr.role_id
-                  WHERE pr.principal_id = a.id), '[]') AS roles,
+                  WHERE pr.principal_id = a.id AND pr.site_id IS NOT DISTINCT FROM a.site_id), '[]') AS roles,
        COALESCE((SELECT array_agg(DISTINCT perm) FROM principal_role pr
                    JOIN role r ON r.id = pr.role_id CROSS JOIN LATERAL unnest(r.permissions) perm
-                  WHERE pr.principal_id = a.id), '{}') AS permissions,
+                  WHERE pr.principal_id = a.id AND pr.site_id IS NOT DISTINCT FROM a.site_id), '{}') AS permissions,
        (SELECT count(*) FROM agent_token t WHERE t.agent_id = a.id AND t.revoked_at IS NULL
            AND t.expires_at > now()) AS live_tokens,
        (SELECT count(*) FROM agent_token t WHERE t.agent_id = a.id) AS any_tokens,

@@ -161,9 +161,10 @@ pub async fn choices(conn: &mut PgConnection) -> Result<Vec<(String, String)>> {
     Ok(timing::db(
         sqlx::query_as(
             "SELECT machine_name, label FROM vocabulary
-              WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+              WHERE site_id = COALESCE($1::uuid, site_only())
               ORDER BY label",
         )
+        .bind(crate::sites::current())
         .fetch_all(conn),
     )
     .await?)
@@ -173,7 +174,9 @@ pub async fn choices(conn: &mut PgConnection) -> Result<Vec<(String, String)>> {
 /// allows (empty: any). A type with several term fields appears once, with them all merged.
 async fn term_fields(conn: &mut PgConnection) -> Result<Vec<(String, Vec<String>)>> {
     let rows: Vec<(String, serde_json::Value)> = timing::db(
-        sqlx::query_as("SELECT label, fields FROM content_type ORDER BY label").fetch_all(conn),
+        sqlx::query_as("SELECT label, fields FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label")
+            .bind(crate::sites::current())
+            .fetch_all(conn),
     )
     .await?;
     let mut out = Vec::new();

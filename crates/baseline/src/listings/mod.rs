@@ -365,8 +365,11 @@ pub struct Context {
 impl Context {
     pub async fn load(conn: &mut PgConnection, site: Uuid) -> Result<Context> {
         let rows: Vec<(String, String, Value)> = timing::db(
-            sqlx::query_as("SELECT machine_name, label, fields FROM content_type ORDER BY label")
-                .fetch_all(&mut *conn),
+            sqlx::query_as(
+                "SELECT machine_name, label, fields FROM content_type WHERE site_id = $1 ORDER BY label",
+            )
+            .bind(site)
+            .fetch_all(&mut *conn),
         )
         .await?;
         let types = rows
@@ -1055,8 +1058,11 @@ async fn rows_to_results(
     total: i64,
 ) -> Result<Results> {
     let ctx_types: Vec<(String, String, Value)> = timing::db(
-        sqlx::query_as("SELECT machine_name, label, fields FROM content_type")
-            .fetch_all(&mut *conn),
+        sqlx::query_as(
+            "SELECT machine_name, label, fields FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())",
+        )
+        .bind(crate::sites::current())
+        .fetch_all(&mut *conn),
     )
     .await?;
     let types: HashMap<String, (String, Vec<FieldDef>)> = ctx_types

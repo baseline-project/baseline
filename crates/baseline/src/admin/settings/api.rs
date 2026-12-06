@@ -136,8 +136,11 @@ pub const OPS: &[Op] = &[
 async fn read(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<Value>, ApiError> {
     me.require(permissions::SETTINGS_CHANGE)?;
     let site: Option<(String, String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT name, origin, time_zone FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_optional(&s.db),
+        sqlx::query_as(
+            "SELECT name, origin, time_zone FROM site WHERE id = COALESCE($1::uuid, site_only())",
+        )
+        .bind(crate::sites::current())
+        .fetch_optional(&s.db),
     )
     .await?;
     let (name, origin, tz) = site.unwrap_or_default();

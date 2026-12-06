@@ -65,8 +65,6 @@ type ApprovalRow = (Uuid, String, String, String, String, DateTime<Utc>);
 type DraftRow = (Uuid, String, String, DateTime<Utc>);
 type AuditRow = (Uuid, String, String, String, Option<String>, DateTime<Utc>);
 
-const SITE: &str = "(SELECT id FROM site ORDER BY created_at, id LIMIT 1)";
-
 fn verb(action: &str) -> &'static str {
     match action {
         "content.create" => "created",
@@ -94,34 +92,37 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
     let can_content = me.can(permissions::CONTENT_VIEW);
     let can_reports = me.can(permissions::REPORTS_VIEW);
     let db = &s.db;
+    let site = crate::sites::current();
     let reviews = async {
         if !can_review {
             return Ok::<_, sqlx::Error>((Vec::new(), 0));
         }
         let rows: Vec<ReviewRow> = crate::timing::db(
-            sqlx::query_as(&format!(
+            sqlx::query_as(
                 "SELECT i.id, i.title, coalesce(t.label, i.type), coalesce(e.actor_id, i.updated_by),
                         coalesce(e.at, i.updated_at)
                    FROM content_item i
-                   LEFT JOIN content_type t ON t.machine_name = i.type
+                   LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
                    LEFT JOIN LATERAL (
                         SELECT actor_id, at FROM audit_event
                          WHERE target_type = 'content_item' AND target_id = i.id::text
                            AND action = 'content.submit'
                          ORDER BY at DESC LIMIT 1) e ON true
-                  WHERE i.site_id = {SITE} AND i.status = 'in_review' AND i.trashed_at IS NULL
-                    AND e.actor_id IS DISTINCT FROM $1
+                  WHERE i.site_id = COALESCE($2::uuid, site_only()) AND i.status = 'in_review'
+                    AND i.trashed_at IS NULL AND e.actor_id IS DISTINCT FROM $1
                   ORDER BY i.updated_at DESC, i.id DESC LIMIT 5"
-            ))
+            )
             .bind(me.id)
+            .bind(site)
             .fetch_all(db),
         )
         .await?;
         let n: i64 = crate::timing::db(
-            sqlx::query_scalar(&format!(
+            sqlx::query_scalar(
                 "SELECT coalesce(sum(n), 0)::bigint FROM content_status_count
-                  WHERE site_id = {SITE} AND bucket = 'in_review'"
-            ))
+                  WHERE site_id = COALESCE($1::uuid, site_only()) AND bucket = 'in_review'",
+            )
+            .bind(site)
             .fetch_one(db),
         )
         .await?;
@@ -135,14 +136,20 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
             sqlx::query_as(
                 "SELECT ap.id, a.name, ap.verb, ap.target_label, ap.summary, ap.created_at
                    FROM agent_approval ap JOIN agent a ON a.id = ap.agent_id
-                  WHERE ap.status = 'pending' ORDER BY ap.created_at DESC LIMIT 5",
+                  WHERE ap.status = 'pending' AND ap.site_id = COALESCE($1::uuid, site_only())
+                  ORDER BY ap.created_at DESC LIMIT 5",
             )
+            .bind(site)
             .fetch_all(db),
         )
         .await?;
         let n: i64 = crate::timing::db(
-            sqlx::query_scalar("SELECT count(*) FROM agent_approval WHERE status = 'pending'")
-                .fetch_one(db),
+            sqlx::query_scalar(
+                "SELECT count(*) FROM agent_approval
+                  WHERE status = 'pending' AND site_id = COALESCE($1::uuid, site_only())",
+            )
+            .bind(site)
+            .fetch_one(db),
         )
         .await?;
         Ok((rows, n))
@@ -152,23 +159,26 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
             return Ok::<_, sqlx::Error>((Vec::new(), 0));
         }
         let rows: Vec<DraftRow> = crate::timing::db(
-            sqlx::query_as(&format!(
+            sqlx::query_as(
                 "SELECT i.id, i.title, coalesce(t.label, i.type), i.updated_at
-                   FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type
-                  WHERE i.site_id = {SITE} AND i.created_by = $1 AND i.status = 'draft'
-                    AND i.trashed_at IS NULL
+                   FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
+                  WHERE i.site_id = COALESCE($2::uuid, site_only()) AND i.created_by = $1
+                    AND i.status = 'draft' AND i.trashed_at IS NULL
                   ORDER BY i.updated_at DESC, i.id DESC LIMIT 5"
-            ))
+            )
             .bind(me.id)
+            .bind(site)
             .fetch_all(db),
         )
         .await?;
         let n: i64 = crate::timing::db(
-            sqlx::query_scalar(&format!(
+            sqlx::query_scalar(
                 "SELECT count(*) FROM content_item
-                  WHERE site_id = {SITE} AND created_by = $1 AND status = 'draft' AND trashed_at IS NULL"
-            ))
+                  WHERE site_id = COALESCE($2::uuid, site_only()) AND created_by = $1
+                    AND status = 'draft' AND trashed_at IS NULL",
+            )
             .bind(me.id)
+            .bind(site)
             .fetch_one(db),
         )
         .await?;
@@ -184,8 +194,10 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
                    FROM audit_event e
                    LEFT JOIN content_item i ON e.target_type = 'content_item' AND i.id::text = e.target_id
                   WHERE e.action LIKE 'content.%' AND e.action <> 'content.save'
+                    AND e.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
                   ORDER BY e.id DESC LIMIT 6",
             )
+            .bind(site)
             .fetch_all(db),
         )
         .await

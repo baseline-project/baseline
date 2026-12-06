@@ -83,13 +83,14 @@ pub async fn ensure_agent(db: &PgPool) -> sqlx::Result<()> {
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "INSERT INTO agent (id, name, connects_as, description, policy)
+        "INSERT INTO agent (id, name, connects_as, description, policy, site_id)
          VALUES ($1, 'Migration importer', 'Drupal import, background job',
                  'Brings pages, files, people, menus and redirects across from a Drupal site (Content › Import).',
-                 'act_alone')
+                 'act_alone', COALESCE($2, site_only()))
          ON CONFLICT DO NOTHING",
     )
     .bind(AGENT_ID)
+    .bind(crate::sites::current())
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -103,10 +104,12 @@ pub async fn ensure_agent(db: &PgPool) -> sqlx::Result<()> {
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO principal_role (principal_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        "INSERT INTO principal_role (principal_id, role_id, site_id)
+         VALUES ($1, $2, COALESCE($3, site_only())) ON CONFLICT DO NOTHING",
     )
     .bind(AGENT_ID)
     .bind(AGENT_ROLE_ID)
+    .bind(crate::sites::current())
     .execute(&mut *tx)
     .await?;
     tx.commit().await
@@ -195,9 +198,10 @@ pub async fn status(db: &PgPool, actor: &Actor) -> Result<Status> {
             "SELECT s.id, s.base_url, s.auth_kind, s.username, s.secret_hint, s.created_at,
                     s.keep_secret, s.secret_enc IS NOT NULL AS has_secret
                FROM import_source s
-              WHERE s.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+              WHERE s.site_id = COALESCE($1::uuid, site_only())
               ORDER BY s.created_at DESC LIMIT 1",
         )
+        .bind(crate::sites::current())
         .fetch_optional(db),
     )
     .await?;
@@ -567,13 +571,14 @@ pub async fn save_source(
         timing::db(
             sqlx::query_as(
                 "SELECT secret_enc, secret_hint FROM import_source
-                  WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+                  WHERE site_id = COALESCE($3::uuid, site_only())
                     AND base_url = $1 AND auth_kind = 'basic' AND username = $2
                     AND keep_secret AND secret_enc IS NOT NULL
                   ORDER BY created_at DESC LIMIT 1",
             )
             .bind(&base)
             .bind(input.username.trim())
+            .bind(crate::sites::current())
             .fetch_optional(db),
         )
         .await?
@@ -590,9 +595,10 @@ pub async fn save_source(
                                                           AND r.status IN ('queued', 'running'))
                                           THEN secret_enc END
                   WHERE base_url = $1
-                    AND site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)",
+                    AND site_id = COALESCE($2::uuid, site_only())",
             )
             .bind(&base)
+            .bind(crate::sites::current())
             .execute(db),
         )
         .await?;
@@ -868,8 +874,9 @@ pub async fn cancel(db: &PgPool, actor: &Actor) -> Result<bool> {
                     error = 'Stopped by a person.'
               WHERE status IN ('queued', 'running')
                 AND source_id IN (SELECT id FROM import_source
-                                   WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1))",
+                                   WHERE site_id = COALESCE($1::uuid, site_only()))",
         )
+        .bind(crate::sites::current())
         .execute(db),
     )
     .await?;

@@ -40,6 +40,9 @@ pub struct Task {
     pub name: &'static str,
     pub job: &'static str,
     pub when: When,
+    /// Queued once for each site, and run in that site's scope (`crate::sites`). Otherwise
+    /// once for the install.
+    pub per_site: bool,
 }
 
 /// Every scheduled task.
@@ -48,51 +51,61 @@ pub const TASKS: &[Task] = &[
         name: "search.sync",
         job: crate::search::SYNC_JOB,
         when: When::Every(Duration::from_secs(60)),
+        per_site: true,
     },
     Task {
         name: "notifications.sweep",
         job: crate::notifications::SWEEP_JOB,
         when: When::Every(Duration::from_secs(20)),
+        per_site: false,
     },
     Task {
         name: "traffic.rollup",
         job: traffic::ROLLUP_JOB,
         when: When::Every(Duration::from_secs(300)),
+        per_site: false,
     },
     Task {
         name: "listings.new_day",
         job: crate::listings::NEW_DAY_JOB,
         when: When::Daily(0, 0),
+        per_site: true,
     },
     Task {
         name: "links.check",
         job: links::JOB_ALL,
         when: When::Daily(2, 0),
+        per_site: true,
     },
     Task {
         name: "pdf.check",
         job: pdf::JOB_ALL,
         when: When::Daily(2, 30),
+        per_site: true,
     },
     Task {
         name: "axe.scan",
         job: axe::JOB_ALL,
         when: When::Daily(3, 0),
+        per_site: true,
     },
     Task {
         name: "retention",
         job: retention::JOB,
         when: When::Daily(4, 0),
+        per_site: false,
     },
     Task {
         name: "forms.retention",
         job: crate::forms::work::RETENTION_JOB,
         when: When::Daily(4, 15),
+        per_site: false,
     },
     Task {
         name: "forms.refresh",
         job: crate::forms::work::REFRESH_JOB,
         when: When::Daily(4, 30),
+        per_site: false,
     },
 ];
 
@@ -162,11 +175,25 @@ pub async fn tick(db: &PgPool) -> sqlx::Result<Vec<&'static str>> {
         .fetch_one(&mut *tx)
         .await?;
         if due(t.when, last, Utc::now()) {
-            jobs::enqueue(
-                &mut *tx,
-                Job::new(t.job, serde_json::json!({})).dedupe(t.job),
-            )
-            .await?;
+            let sites: Vec<Option<uuid::Uuid>> = if t.per_site {
+                sqlx::query_scalar("SELECT id FROM site ORDER BY created_at, id")
+                    .fetch_all(&mut *tx)
+                    .await?
+                    .into_iter()
+                    .map(Some)
+                    .collect()
+            } else {
+                vec![None]
+            };
+            for site in sites {
+                jobs::enqueue(
+                    &mut *tx,
+                    Job::new(t.job, serde_json::json!({}))
+                        .dedupe(t.job)
+                        .site(site),
+                )
+                .await?;
+            }
             sqlx::query("UPDATE ops_schedule SET last_run_at = now() WHERE task = $1")
                 .bind(t.name)
                 .execute(&mut *tx)

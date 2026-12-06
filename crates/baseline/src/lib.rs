@@ -31,6 +31,7 @@
 //! 0620–0639 import from Drupal (`import`, `admin::import`).
 //! 0720–0749 the items owed before release: the alert bar (`theme::alert`), email templates
 //! (`auth::templates`), page settings and moves (`content::page`).
+//! 0880–0899 more than one site per install (`sites`, H05).
 
 pub mod admin;
 pub mod agents;
@@ -50,6 +51,7 @@ pub mod menus;
 pub mod notifications;
 pub mod routes;
 pub mod search;
+pub mod sites;
 pub mod taxonomy;
 pub mod theme;
 pub mod timing;

@@ -1217,10 +1217,12 @@ pub async fn sign_in_person(
     )
     .await?;
     let roles = crate::timing::db(
-        sqlx::query_scalar!(
-            r#"SELECT count(*) AS "n!" FROM principal_role WHERE principal_id = $1"#,
-            person_id
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM principal_role
+              WHERE principal_id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2, site_only())",
         )
+        .bind(person_id)
+        .bind(crate::sites::current())
         .fetch_one(&mut *tx),
     )
     .await?;
@@ -1264,7 +1266,7 @@ pub async fn sign_in_person(
 
 // ---- Role mapping endpoints (P12) ------------------------------------------
 
-#[derive(Serialize)]
+#[derive(Serialize, sqlx::FromRow)]
 pub struct RuleView {
     pub group: String,
     pub role_id: Uuid,
@@ -1283,16 +1285,19 @@ pub async fn get_mapping(
     let m = mapping::load(&state.db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("That sign-in provider"))?;
-    let rules = crate::timing::db(sqlx::query_as!(
-        RuleView,
-        r#"SELECT r.group_name AS "group", r.role_id, ro.name AS role_name, r.departments,
+    let rules = crate::timing::db(
+        sqlx::query_as::<_, RuleView>(
+            r#"SELECT r.group_name AS "group", r.role_id, ro.name AS role_name, r.departments,
                   (SELECT count(*) FROM person pe
-                   WHERE pe.sso_provider_id = r.provider_id AND r.group_name = ANY(pe.sso_groups)) AS "people!"
+                   WHERE pe.sso_provider_id = r.provider_id AND r.group_name = ANY(pe.sso_groups)) AS people
            FROM oidc_role_rule r JOIN role ro ON ro.id = r.role_id
-           WHERE r.provider_id = $1 ORDER BY r.position"#,
-        id
+           WHERE r.provider_id = $1 AND r.site_id IS NOT DISTINCT FROM COALESCE($2, site_only())
+           ORDER BY r.position"#,
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_all(&state.db),
     )
-    .fetch_all(&state.db))
     .await?;
     Ok(Json(json!({
         "provider_id": id,
@@ -1339,7 +1344,13 @@ pub async fn put_mapping(
     )
     .await?;
     crate::timing::db(
-        sqlx::query!("DELETE FROM oidc_role_rule WHERE provider_id = $1", id).execute(&mut *tx),
+        sqlx::query(
+            "DELETE FROM oidc_role_rule
+              WHERE provider_id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2, site_only())",
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .execute(&mut *tx),
     )
     .await?;
     for (i, r) in input.rules.iter().enumerate() {
@@ -1356,17 +1367,20 @@ pub async fn put_mapping(
             .map(|d| d.trim().to_string())
             .filter(|d| !d.is_empty())
             .collect();
-        crate::timing::db(sqlx::query!(
-            "INSERT INTO oidc_role_rule (id, provider_id, position, group_name, role_id, departments)
-             VALUES ($1, $2, $3, $4, $5, $6)",
-            Uuid::now_v7(),
-            id,
-            i as i32,
-            group,
-            r.role_id,
-            &departments
+        crate::timing::db(
+            sqlx::query(
+                "INSERT INTO oidc_role_rule (id, provider_id, position, group_name, role_id, departments, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, site_only()))",
+            )
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(i as i32)
+            .bind(group)
+            .bind(r.role_id)
+            .bind(&departments)
+            .bind(crate::sites::current())
+            .execute(&mut *tx),
         )
-        .execute(&mut *tx))
         .await?;
     }
     super::audit::record(
