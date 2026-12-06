@@ -8,12 +8,15 @@
 //! | M02 upload: a queue with alt text asked up front | `GET, POST /admin/media/upload`, `POST /admin/media/upload/finish`, `POST …/remove` |
 //! | M03 media item: alt text, focal point, crops, where it is used | `GET, POST /admin/media/{id}` |
 //! | M04 replace file, over M03 | `GET, POST /admin/media/{id}/replace` |
+//! | M05 collections: new, rename, delete in place | `GET, POST /admin/media/collections`, `POST …/{id}`, `POST …/{id}/delete` |
+//! | Files in and out of collections: M01's selection bar, M03's panel | `POST /admin/media/collections/items`, `POST /admin/media/{id}/collections` |
 //! | X04 delete, over M03 | `GET, POST /admin/media/{id}/delete` |
 //! | M06 media picker, for content fields (`?return_to&field`) | `GET, POST /admin/media/picker` |
 //!
-//! Every read and write goes through `media::service`, the same functions as the JSON API.
-//! M05 (collections) is not built yet.
+//! Every read and write goes through `media::service` and `media::collections`, the same
+//! functions as the JSON API.
 
+mod collections;
 mod item;
 mod library;
 mod picker;
@@ -60,6 +63,11 @@ const T_ITEM: &[&str] = &[
     KIT[0],
     KIT[1],
 ];
+const T_COLLECTIONS: &[&str] = &[
+    "crates/baseline/templates/admin/media/collections.html",
+    KIT[0],
+    KIT[1],
+];
 const T_PICKER: &[&str] = &[
     "crates/baseline/templates/admin/media/picker.html",
     "crates/baseline/templates/admin/media/_tile.html",
@@ -69,6 +77,7 @@ const T_PICKER: &[&str] = &[
 
 /// `baseline-loadtest id media 0`: `harbor-ferry-dock.jpg`, used on three pages.
 const ITEM: (&str, &str) = media::api::SAMPLE;
+const NO_COLLECTION: &[(&str, &str)] = &[media::api::NO_COLLECTION];
 
 const SCREEN: Route = Route {
     auth: Auth::Editor,
@@ -122,6 +131,52 @@ pub fn routes(r: Routes) -> Routes {
     .add(
         post("/admin/media/upload/finish", FORM),
         axum::routing::post(upload::finish),
+    )
+    .add(
+        Route {
+            path: collections::BASE,
+            templates: T_COLLECTIONS,
+            ..SCREEN
+        },
+        page_get(collections::page),
+    )
+    .add(
+        Route {
+            kind: crate::manifest::Kind::Html,
+            expect_status: 422,
+            templates: T_COLLECTIONS,
+            ..post(collections::BASE, FORM)
+        },
+        axum::routing::post(collections::create),
+    )
+    .add(
+        post("/admin/media/collections/items", FORM),
+        axum::routing::post(collections::items),
+    )
+    .add(
+        Route {
+            params: NO_COLLECTION,
+            kind: crate::manifest::Kind::Html,
+            expect_status: 404,
+            ..post("/admin/media/collections/{id}", FORM)
+        },
+        axum::routing::post(collections::rename),
+    )
+    .add(
+        Route {
+            params: NO_COLLECTION,
+            kind: crate::manifest::Kind::Html,
+            expect_status: 404,
+            ..post("/admin/media/collections/{id}/delete", FORM)
+        },
+        axum::routing::post(collections::delete),
+    )
+    .add(
+        Route {
+            params: item,
+            ..post("/admin/media/{id}/collections", FORM)
+        },
+        axum::routing::post(collections::of_item),
     )
     .add(
         Route {

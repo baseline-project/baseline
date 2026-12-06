@@ -490,3 +490,295 @@ async fn json_api_round_trip() {
     let (s, _) = call("DELETE", &format!("/api/v1/media/{id}"), Value::Null).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 }
+
+// --- M05 collections ------------------------------------------------------------------------
+
+/// A person with a role, as `principal_role` has it (for "who can add").
+async fn person_with_role(db: &PgPool, role_name: &str) -> (Actor, Uuid) {
+    let id = Uuid::now_v7();
+    let role = Uuid::now_v7();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'person')")
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO person (id, name, email, status) VALUES ($1, 'Priya Raman', $2, 'active')",
+    )
+    .bind(id)
+    .bind(format!("{id}@example.org"))
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO role (id, slug, name, permissions) VALUES ($1, $2, $3, '{media.view,media.edit,media.delete}')")
+        .bind(role)
+        .bind(format!("r{}", role.simple()))
+        .bind(role_name)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO principal_role (principal_id, role_id) VALUES ($1, $2)")
+        .bind(id)
+        .bind(role)
+        .execute(db)
+        .await
+        .unwrap();
+    let actor = Actor::new(
+        id,
+        vec![
+            "media.view".into(),
+            "media.edit".into(),
+            "media.delete".into(),
+        ],
+    );
+    (actor, role)
+}
+
+#[tokio::test]
+async fn collections_group_files_and_filter_the_library() {
+    use super::collections::{self as coll, CreateInput, Grant, ItemsInput, UpdateInput};
+    let db = test_db().await;
+    seed::ensure_site(&db).await.unwrap();
+    let admin = Actor::system(Uuid::now_v7());
+    let dock = upload_png(&db, &admin, "Ferry tied up at the dock").await;
+    let hall = upload_png(&db, &admin, "Front steps of Town Hall").await;
+
+    let harbor = coll::create(
+        &db,
+        &admin,
+        CreateInput {
+            name: "  Harbor ".into(),
+            can_add: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(harbor.name, "Harbor");
+    assert_eq!(harbor.can_add_words, "Admins only", "an admin's collection");
+    let dup = coll::create(
+        &db,
+        &admin,
+        CreateInput {
+            name: "harbor".into(),
+            can_add: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(dup.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(dup.errors[0].code, "taken");
+    let empty = coll::create(&db, &admin, CreateInput::default())
+        .await
+        .unwrap_err();
+    assert_eq!(empty.errors[0].code, "required");
+
+    let ch = coll::add_items(
+        &db,
+        &admin,
+        harbor.id,
+        ItemsInput {
+            media_ids: vec![dock.id, dock.id],
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((ch.changed, ch.collection.item_count), (1, 1));
+    let again = coll::add_items(
+        &db,
+        &admin,
+        harbor.id,
+        ItemsInput {
+            media_ids: vec![dock.id],
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.changed, 0, "already in it");
+    let missing = coll::add_items(
+        &db,
+        &admin,
+        harbor.id,
+        ItemsInput {
+            media_ids: vec![Uuid::now_v7()],
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // The library, one collection's worth; its counts are the collection's.
+    let in_harbor = list(
+        &db,
+        &admin,
+        &ListQuery {
+            collection: Some(harbor.id),
+            ..ListQuery::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(in_harbor.total, 1);
+    assert_eq!(in_harbor.items[0].id, dock.id);
+    assert_eq!(in_harbor.counts.all, 1);
+    let with_words = list(
+        &db,
+        &admin,
+        &ListQuery {
+            collection: Some(harbor.id),
+            q: "town".into(),
+            ..ListQuery::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(with_words.total, 0);
+    assert_eq!(
+        list(&db, &admin, &ListQuery::default())
+            .await
+            .unwrap()
+            .total,
+        2
+    );
+    assert_eq!(
+        coll::of_media(&db, &admin, dock.id).await.unwrap()[0].name,
+        "Harbor"
+    );
+    assert!(
+        coll::of_media(&db, &admin, hall.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Who can add: an editor outside the list cannot; one with the role can.
+    let (priya, parks) = person_with_role(&db, "Parks staff").await;
+    let no = coll::add_items(
+        &db,
+        &priya,
+        harbor.id,
+        ItemsInput {
+            media_ids: vec![hall.id],
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(no.status, StatusCode::FORBIDDEN);
+    assert!(!coll::get(&db, &priya, harbor.id).await.unwrap().you_can_add);
+    let refused = coll::update(
+        &db,
+        &priya,
+        harbor.id,
+        UpdateInput {
+            can_add: Some(vec![]),
+            ..UpdateInput::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused.status,
+        StatusCode::FORBIDDEN,
+        "access needs settings.change"
+    );
+    let opened = coll::update(
+        &db,
+        &admin,
+        harbor.id,
+        UpdateInput {
+            can_add: Some(vec![Grant::Role {
+                id: parks,
+                name: String::new(),
+            }]),
+            ..UpdateInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(opened.can_add_words, "Parks staff");
+    assert!(coll::get(&db, &priya, harbor.id).await.unwrap().you_can_add);
+    coll::add_items(
+        &db,
+        &priya,
+        harbor.id,
+        ItemsInput {
+            media_ids: vec![hall.id],
+        },
+    )
+    .await
+    .unwrap();
+    let after = coll::get(&db, &admin, harbor.id).await.unwrap();
+    assert_eq!(after.item_count, 2);
+    assert_eq!(after.updated_by, Some(priya.id));
+    assert_eq!(after.updated_by_name, "Priya Raman");
+
+    // An editor's own collection lets them add.
+    let mine = coll::create(
+        &db,
+        &priya,
+        CreateInput {
+            name: "Parks and recreation".into(),
+            can_add: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(mine.can_add_words, "Priya Raman");
+    assert!(mine.you_can_add);
+
+    // Rename, take out, delete: the files stay.
+    let renamed = coll::update(
+        &db,
+        &priya,
+        harbor.id,
+        UpdateInput {
+            name: Some("Harbor and ferries".into()),
+            ..UpdateInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed.name, "Harbor and ferries");
+    let out = coll::remove_items(
+        &db,
+        &priya,
+        harbor.id,
+        ItemsInput {
+            media_ids: vec![hall.id],
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(out.collection.item_count, 1);
+    coll::delete(&db, &priya, harbor.id).await.unwrap();
+    assert_eq!(
+        coll::get(&db, &admin, harbor.id).await.unwrap_err().status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        list(&db, &admin, &ListQuery::default())
+            .await
+            .unwrap()
+            .total,
+        2
+    );
+    let names: Vec<String> = coll::list(&db, &admin)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(names, vec!["Parks and recreation"]);
+    // Deleting a file takes it out of its collections.
+    coll::add_items(
+        &db,
+        &priya,
+        mine.id,
+        ItemsInput {
+            media_ids: vec![dock.id],
+        },
+    )
+    .await
+    .unwrap();
+    delete(&db, &admin, dock.id, true).await.unwrap();
+    assert_eq!(coll::get(&db, &admin, mine.id).await.unwrap().item_count, 0);
+}

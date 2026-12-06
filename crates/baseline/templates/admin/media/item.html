@@ -76,6 +76,27 @@
     </ul>
     {% call ui::panel_close() %}
     {%- endif %}
+    <section class="panel" id="collections" aria-labelledby="m03-coll-title">
+      <h2 class="panel-title" id="m03-coll-title">Collections</h2>
+      {%- if in_collections.is_empty() %}
+      <p class="help md-unused">Not in a collection.</p>
+      {%- else %}
+      <ul class="md-used md-colls">
+        {%- for c in in_collections %}
+        <li><a href="{{ c.href }}">{{ c.name }}</a>{% if c.can_remove %}<button class="linkbtn" type="submit" form="m03-coll" name="remove" value="{{ c.id }}">Remove<span class="sr-only"> from {{ c.name }}</span></button>{% endif %}</li>
+        {%- endfor %}
+      </ul>
+      {%- endif %}
+      {%- if !add_to.is_empty() %}
+      <div class="md-coll-add">
+        <label class="sr-only" for="m03-coll-add">Add to a collection</label>
+        <select class="sel" id="m03-coll-add" name="add" form="m03-coll">
+          {%- for o in add_to %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
+        </select>
+        <button class="btn btn-s btn-outline" type="submit" form="m03-coll">{{ baseline_ui::icon_stroke("folder-plus", 18, "2.4") }}<span class="btn-label">Add</span><span class="sr-only"> to this collection</span></button>
+      </div>
+      {%- endif %}
+    </section>
     {% call ui::panel_open("Used on") %}
     {%- if used.is_empty() %}
     <p class="help md-unused">Not used anywhere yet.</p>
@@ -93,6 +114,7 @@
   </div>
 </div>
 </form>
+{%- if can_edit %}<form id="m03-coll" method="post" action="/admin/media/{{ id }}/collections"></form>{% endif %}
 {%- if can_edit %}<script src="{{ baseline_ui::assets::url("media.js") }}" defer></script>{% endif %}
 {% endblock %}
 {% block after %}

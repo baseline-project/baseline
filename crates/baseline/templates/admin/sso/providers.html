@@ -45,6 +45,14 @@
       <div>{% call ui::sbtn("Add a provider", icon = "plus", href = crate::admin::sso::BASE.to_string() + "?new=1#edit") %}</div>
     </section>
 
+    <section class="au-sec" aria-labelledby="pw-title">
+      <h3 id="pw-title">Password accounts</h3>
+      <form id="pw-form" class="au-stack" method="post" action="{{ crate::admin::sso::BASE }}/passwords">
+        {% call switch_for("pw-form", "require_second_step", "Require a second step for all password accounts", "require_second_step", require_second_step, "On: people who sign in with a password must add an authenticator app before they get in. Off: they may choose Set up later. Passkeys and single sign-on are not affected.") %}
+        <div>{% call ui::sbtn("Save", variant = "fill") %}</div>
+      </form>
+    </section>
+
     {%- match confirm_remove %}
     {%- when Some with ((id, name)) %}
     <section class="confirm" id="remove" aria-labelledby="remove-title" tabindex="-1">

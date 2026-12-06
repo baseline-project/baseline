@@ -332,6 +332,7 @@ pub fn words(action: &str, after: Option<&Value>) -> String {
         "totp.add" => "Set up an authenticator app",
         "totp.remove" => "Removed their authenticator app",
         "recovery_codes.replace" => "Made new recovery codes",
+        "second_step.later" => "Chose to set up a second step later",
         "agent.create" => "Connected the agent",
         "agent.update" => match s("status") {
             Some("suspended") => "Paused the agent",

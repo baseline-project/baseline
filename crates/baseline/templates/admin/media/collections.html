@@ -1,0 +1,76 @@
+{#- M05 Collections: group media by topic or department. New, Rename and Delete work in place. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Collections{% endblock %}
+{%- macro name_form(action, button, cancel, id, typed, error) %}
+<form class="mc-form" method="post" action="{{ action }}" novalidate>
+  <label class="lbl mc-lbl" for="{{ id }}"><span class="lbl-text">Collection name</span></label>
+  <div class="mc-fields">
+    <input class="inp mc-inp" id="{{ id }}" name="name" type="text" value="{{ typed }}" maxlength="80" required autocomplete="off"{% if !error.is_empty() %} aria-invalid="true" aria-describedby="{{ id }}-error"{% endif %} autofocus>
+    {% call ui::sbtn(button, variant = "fill") %}
+    <a class="btn btn-s btn-outline" href="{{ cancel }}"><span class="btn-label">Cancel</span></a>
+  </div>
+  {%- if !error.is_empty() %}<p class="fld-error" id="{{ id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
+</form>
+{%- endmacro %}
+{% block main %}
+<p class="md-back"><a href="/admin/media">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}Media</a></p>
+{% call ui::header_open("Collections", "folder") %}
+  {%- if can_create && !adding %}{% call ui::btn("New collection", icon = "plus", href = "/admin/media/collections?new=1#new") %}{% endif %}
+{% call ui::header_close() %}
+{%- if !notice.is_empty() %}
+<div class="md-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>
+{%- endif %}
+{%- if rows.is_empty() && !adding %}
+<div class="md-empty">
+  <h2 class="h2">Collections group files by topic or department, like Harbor or Town Hall.</h2>
+  <p class="help">Make one, then add files to it from the library or from a file's page. A file can be in more than one.</p>
+</div>
+{%- else %}
+<table class="tbl mc-tbl">
+  <caption class="sr-only">Collections</caption>
+  <thead><tr><th scope="col">Collection</th><th scope="col" class="mc-items">Items</th><th scope="col" class="mc-who">Who can add</th><th scope="col" class="mc-when">Last changed</th><th scope="col" class="mc-act"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>
+    {%- if adding %}
+    <tr class="row-soft mc-edit" id="new">
+      <td class="cell-main mc-edit-cell" colspan="5">{% call name_form("/admin/media/collections", "Create collection", "/admin/media/collections", "mc-new", typed, error) %}</td>
+    </tr>
+    {%- endif %}
+    {%- for r in rows %}
+    {%- if r.editing %}
+    <tr class="row-soft mc-edit" id="c-{{ r.id }}">
+      <td class="cell-main mc-edit-cell">{% call name_form("/admin/media/collections/" ~ r.id, "Save name", "/admin/media/collections", "mc-name", typed, error) %}</td>
+      <td class="mc-items hide-m">{{ r.items }}</td>
+      <td class="mc-who hide-m">{{ r.who }}</td>
+      <td class="mc-when hide-m">{{ r.changed }}</td>
+      <td class="mc-act hide-m"></td>
+    </tr>
+    {%- else if r.deleting %}
+    <tr class="row-soft mc-edit" id="c-{{ r.id }}">
+      <td class="cell-main mc-edit-cell" colspan="5">
+        <form class="mc-confirm" method="post" action="/admin/media/collections/{{ r.id }}/delete">
+          <p class="mc-q"><strong>Delete {{ r.name }}?</strong> Its {{ r.items_m }} stay in the library and on every page that uses them.</p>
+          <div class="mc-fields">
+            {% call ui::sbtn("Delete collection", icon = "trash-2", variant = "fill", danger = true) %}
+            <a class="btn btn-s btn-outline" href="/admin/media/collections" autofocus><span class="btn-label">Cancel</span></a>
+          </div>
+        </form>
+      </td>
+    </tr>
+    {%- else %}
+    <tr id="c-{{ r.id }}">
+      <td class="cell-main"><a class="row-title" href="{{ r.href }}">{{ r.name }}</a></td>
+      <td class="cell-end mc-items"><span class="hide-m">{{ r.items }}</span><span class="hide-d">{{ r.items_m }}</span></td>
+      <td class="cell-block mc-who"><span class="hide-d">Can add: </span>{{ r.who }}</td>
+      <td class="cell-block mc-when"><span class="hide-d">Changed </span>{{ r.changed }}</td>
+      <td class="cell-block mc-act">
+        {%- if r.can_rename %}<a class="link" href="/admin/media/collections?rename={{ r.id }}#c-{{ r.id }}">Rename<span class="sr-only"> {{ r.name }}</span></a>{% endif %}
+        {%- if r.can_delete %}<a class="link" href="/admin/media/collections?delete={{ r.id }}#c-{{ r.id }}">Delete<span class="sr-only"> {{ r.name }}</span></a>{% endif %}
+      </td>
+    </tr>
+    {%- endif %}
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endblock %}

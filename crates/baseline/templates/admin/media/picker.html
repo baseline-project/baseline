@@ -15,6 +15,9 @@
     <div class="inp-wrap md-q">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="m06-q">Search media</label><input class="inp" id="m06-q" name="q" type="search" value="{{ q }}" placeholder="Search media"></div>
     <div class="md-pick-row">
       {% call ui::sel("m06-kind", "kind", kinds, label = "Kind of file") %}
+      {%- if !collections.is_empty() %}
+      {% call ui::sel("m06-coll", "collection", collections, label = "Collection") %}
+      {%- endif %}
       {% call ui::btn("Search", variant = "outline") %}
       {% call ui::btn("Upload", icon = "upload", href = upload_href, variant = "outline") %}
     </div>

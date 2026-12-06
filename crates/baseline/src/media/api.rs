@@ -4,7 +4,7 @@
 //!
 //! | Method and path | Operation |
 //! |---|---|
-//! | `GET /api/v1/media?kind&use&q&page&per_page` | `media.list` |
+//! | `GET /api/v1/media?kind&use&q&collection&page&per_page` | `media.list` |
 //! | `POST /api/v1/media` | `media.upload`: multipart (`file`, `alt_text`, `decorative`, `caption`, `credit`) or JSON with `data` in base64 |
 //! | `GET /api/v1/media/sizes` | `media.sizes` |
 //! | `GET /api/v1/media/{id}` | `media.get`, with where it is used |
@@ -13,7 +13,15 @@
 //! | `DELETE /api/v1/media/{id}?confirm=true` | `media.delete` |
 //! | `GET /api/v1/media/{id}/usage` | `media.usage` |
 //! | `POST /api/v1/media/{id}/derive` | `media.derive` |
+//! | `GET /api/v1/media/collections` | `media.collections.list` |
+//! | `POST /api/v1/media/collections` | `media.collections.create` |
+//! | `GET /api/v1/media/collections/{id}` | `media.collections.get` |
+//! | `PATCH /api/v1/media/collections/{id}` | `media.collections.update`: rename, who can add |
+//! | `DELETE /api/v1/media/collections/{id}` | `media.collections.delete` (the files stay) |
+//! | `POST /api/v1/media/collections/{id}/items` | `media.collections.add_items` |
+//! | `POST /api/v1/media/collections/{id}/items/remove` | `media.collections.remove_items` |
 
+use super::collections as coll;
 use super::service::{self as svc, ListQuery, ReplaceInput, UpdateInput, UploadInput, Usage};
 use super::{Actor, Kind, Media, html};
 use crate::AppState;
@@ -35,6 +43,12 @@ type ApiResult<T = Response> = Result<T, Problem>;
 
 /// `baseline-loadtest id media 0`: `harbor-ferry-dock.jpg`, used on three pages.
 pub const SAMPLE: (&str, &str) = ("id", "364d5d8d-600b-8c0b-b65c-b0f8e42a26c5");
+
+/// `baseline-loadtest id media_collection 0`: Harbor.
+pub const SAMPLE_COLLECTION: (&str, &str) = ("id", "e74bb304-c95c-8b2e-ac62-840896a8b752");
+
+/// No such collection: the write routes' sample (404), so the route check changes nothing.
+pub const NO_COLLECTION: (&str, &str) = ("id", "01938a00-0000-7000-8000-0000000000ff");
 
 const JSON_BODY: &str = "application/json";
 
@@ -71,6 +85,7 @@ pub fn upload_limit() -> usize {
 
 pub fn routes(r: Routes) -> Routes {
     let id = &[SAMPLE][..];
+    let none = &[NO_COLLECTION][..];
     r.add(read("/api/v1/media"), get(list))
         .add(
             write(Method::Post, "/api/v1/media", "{}"),
@@ -120,6 +135,58 @@ pub fn routes(r: Routes) -> Routes {
             },
             post(rederive),
         )
+        .add(read("/api/v1/media/collections"), get(collections))
+        .add(
+            Route {
+                expect_status: 422,
+                ..write(Method::Post, "/api/v1/media/collections", "{}")
+            },
+            post(create_collection),
+        )
+        .add(
+            Route {
+                params: &[SAMPLE_COLLECTION],
+                ..read("/api/v1/media/collections/{id}")
+            },
+            get(one_collection),
+        )
+        .add(
+            Route {
+                params: none,
+                expect_status: 404,
+                ..write(Method::Patch, "/api/v1/media/collections/{id}", "{}")
+            },
+            patch(update_collection),
+        )
+        .add(
+            Route {
+                params: none,
+                body: None,
+                expect_status: 404,
+                ..write(Method::Delete, "/api/v1/media/collections/{id}", "")
+            },
+            delete(delete_collection),
+        )
+        .add(
+            Route {
+                params: none,
+                expect_status: 422,
+                ..write(Method::Post, "/api/v1/media/collections/{id}/items", "{}")
+            },
+            post(add_items),
+        )
+        .add(
+            Route {
+                params: none,
+                expect_status: 422,
+                ..write(
+                    Method::Post,
+                    "/api/v1/media/collections/{id}/items/remove",
+                    "{}",
+                )
+            },
+            post(remove_items),
+        )
 }
 
 /// A file as the API shows it: the row, its URLs and ready derivatives.
@@ -157,6 +224,7 @@ struct ListParams {
     #[serde(rename = "use")]
     usage: String,
     q: String,
+    collection: String,
     page: u32,
     per_page: u32,
 }
@@ -182,10 +250,21 @@ fn list_query(p: &ListParams) -> Result<ListQuery, Problem> {
             )])
         })?),
     };
+    let collection = match p.collection.as_str() {
+        "" | "all" => None,
+        c => Some(Uuid::parse_str(c).map_err(|_| {
+            Problem::validation(vec![FieldError::new(
+                "collection",
+                "uuid",
+                "collection is a collection's id.",
+            )])
+        })?),
+    };
     Ok(ListQuery {
         kind,
         usage,
         q: p.q.clone(),
+        collection,
         page: p.page,
         per_page: p.per_page,
     })
@@ -211,7 +290,73 @@ async fn one(State(s): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> A
     let mut v = view(&m);
     v["usage"] = json!(used);
     v["uploaded_by_name"] = json!(svc::principal_name(&s.db, m.uploaded_by).await?);
+    let colls = coll::of_media(&s.db, &actor, id).await?;
+    v["collections"] = json!(
+        colls
+            .iter()
+            .map(|c| json!({"id": c.id, "name": c.name}))
+            .collect::<Vec<_>>()
+    );
     Ok(Json(v).into_response())
+}
+
+// --- Collections (M05) ----------------------------------------------------------------------
+
+async fn collections(State(s): State<AppState>, actor: Actor) -> ApiResult {
+    Ok(Json(json!({ "collections": coll::list(&s.db, &actor).await? })).into_response())
+}
+
+async fn one_collection(
+    State(s): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+) -> ApiResult {
+    Ok(Json(coll::get(&s.db, &actor, id).await?).into_response())
+}
+
+async fn create_collection(State(s): State<AppState>, actor: Actor, body: Bytes) -> ApiResult {
+    let input: coll::CreateInput = parse_json(&body)?;
+    let c = coll::create(&s.db, &actor, input).await?;
+    Ok((StatusCode::CREATED, Json(c)).into_response())
+}
+
+async fn update_collection(
+    State(s): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> ApiResult {
+    let input: coll::UpdateInput = parse_json(&body)?;
+    Ok(Json(coll::update(&s.db, &actor, id, input).await?).into_response())
+}
+
+async fn delete_collection(
+    State(s): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+) -> ApiResult {
+    coll::delete(&s.db, &actor, id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn add_items(
+    State(s): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> ApiResult {
+    let input: coll::ItemsInput = parse_json(&body)?;
+    Ok(Json(coll::add_items(&s.db, &actor, id, input).await?).into_response())
+}
+
+async fn remove_items(
+    State(s): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> ApiResult {
+    let input: coll::ItemsInput = parse_json(&body)?;
+    Ok(Json(coll::remove_items(&s.db, &actor, id, input).await?).into_response())
 }
 
 async fn usage(State(s): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult {

@@ -11,7 +11,7 @@ align-left archive arrow-down arrow-left arrow-right arrow-up arrow-up-right at-
 building-2 calendar calendar-check calendar-clock chart-column check chevron-down chevron-right chevron-up
 chevrons-up-down clipboard-check clipboard-list clock columns-2 contact copy corner-down-left
 corner-down-right database database-backup download ellipsis eye eye-off file file-down file-plus
-file-symlink file-text files fingerprint folder folder-input folder-open gavel globe grip grip-vertical
+file-symlink file-text files fingerprint folder folder-input folder-minus folder-open folder-plus gavel globe grip grip-vertical
 hand-helping hash heart history house image info key-round landmark languages laptop layers layout-grid
 layout-list layout-template link link-2 list list-checks list-filter list-ordered lock log-in log-out mail
 mail-open map map-pin megaphone menu message-square-text monitor move network newspaper pencil phone

@@ -1212,3 +1212,250 @@ async fn auth_events_are_audited() {
             .unwrap();
     assert_eq!(actions, vec!["role.create", "auth.sign_out"]);
 }
+
+/// G02 "Set up later": a password account may skip the second step unless the site requires
+/// it; turning the app off asks for the password again and is refused while required; wrong
+/// codes are rate-limited.
+#[tokio::test]
+async fn second_step_later_required_and_turned_off() {
+    let db = baseline::db::test_database().await;
+    let app = app(db.clone());
+    let admin = app.admin().await;
+    let r = app
+        .post(
+            "/api/v1/people/invitations",
+            Some(&admin),
+            json!({ "email": "priya@portalder.gov" }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let token = app.last_link("/invite/");
+    let pw = "priya's long password";
+    let r = app
+        .post(
+            &format!("/api/v1/auth/invitations/{token}/accept"),
+            None,
+            json!({ "name": "Priya Raman", "method": "password", "password": pw }),
+        )
+        .await;
+    assert_eq!(r.body["next"], "totp_setup", "{:?}", r.body);
+    assert_eq!(r.body["optional"], true, "off by default: set up later");
+    let ch = r.body["challenge"].as_str().unwrap().to_string();
+    let later = app
+        .post(
+            "/api/v1/auth/second-step/later",
+            None,
+            json!({ "challenge": ch }),
+        )
+        .await;
+    assert_eq!(later.status, StatusCode::OK, "{:?}", later.body);
+    let cookie = later.cookie("baseline_session").expect("signed in");
+    let me = app.get("/api/v1/auth/me", Some(&cookie)).await;
+    assert_eq!(me.body["sign_in"]["totp"], false);
+    // The challenge is spent.
+    let again = app
+        .post(
+            "/api/v1/auth/second-step/later",
+            None,
+            json!({ "challenge": ch }),
+        )
+        .await;
+    assert_ne!(again.status, StatusCode::OK);
+
+    // The admin requires it.
+    let s = app
+        .call(
+            Method::PATCH,
+            "/api/v1/settings/sign_in",
+            Some(&admin),
+            Some(json!({ "require_second_step": true })),
+        )
+        .await;
+    assert_eq!(s.status, StatusCode::OK, "{:?}", s.body);
+    assert_eq!(s.body["require_second_step"], true);
+    let got = app.get("/api/v1/settings", Some(&admin)).await;
+    assert_eq!(got.body["sign_in"]["require_second_step"], true);
+    let r = app
+        .post(
+            "/api/v1/auth/password",
+            None,
+            json!({ "email": "priya@portalder.gov", "password": pw }),
+        )
+        .await;
+    assert_eq!(r.body["optional"], false);
+    let ch = r.body["challenge"].as_str().unwrap().to_string();
+    let refused = app
+        .post(
+            "/api/v1/auth/second-step/later",
+            None,
+            json!({ "challenge": ch }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "second_step_required");
+
+    // Add the app: a wrong first code is refused, the right one signs in.
+    let setup = app
+        .post("/api/v1/auth/totp/setup", None, json!({ "challenge": ch }))
+        .await;
+    assert_eq!(setup.status, StatusCode::OK, "{:?}", setup.body);
+    let uri = setup.body["otpauth_uri"].as_str().unwrap();
+    assert!(uri.contains("algorithm=SHA1&digits=6&period=30"), "{uri}");
+    let secret = base32_decode(setup.body["secret"].as_str().unwrap());
+    let good = totp::code_at(&secret, now());
+    let bad = if good == "000000" { "111111" } else { "000000" };
+    let wrong = app
+        .post(
+            "/api/v1/auth/totp/confirm",
+            None,
+            json!({ "setup_id": setup.body["setup_id"], "code": bad, "challenge": ch }),
+        )
+        .await;
+    assert_eq!(wrong.code(), "wrong_code");
+    let done = app
+        .post(
+            "/api/v1/auth/totp/confirm",
+            None,
+            json!({ "setup_id": setup.body["setup_id"], "code": good, "challenge": ch }),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.body);
+    let cookie = done.cookie("baseline_session").unwrap();
+    // Recovery codes are stored hashed, never as typed.
+    let codes: Vec<String> = serde_json::from_value(done.body["recovery_codes"].clone()).unwrap();
+    let stored: Vec<Vec<u8>> = sqlx::query_scalar("SELECT code_hash FROM recovery_code")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 10);
+    assert!(
+        stored
+            .iter()
+            .all(|h| codes.iter().all(|c| h.as_slice() != c.as_bytes()))
+    );
+    // The secret is encrypted at rest.
+    let enc: Vec<u8> = sqlx::query_scalar("SELECT secret_enc FROM totp")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(!enc.windows(secret.len()).any(|w| w == secret.as_slice()));
+
+    // Required: it cannot be turned off.
+    let off = app
+        .call(
+            Method::DELETE,
+            "/api/v1/auth/me/totp",
+            Some(&cookie),
+            Some(json!({ "password": pw })),
+        )
+        .await;
+    assert_eq!(off.code(), "second_step_required");
+
+    // Not required: the password again, then it is off.
+    app.call(
+        Method::PATCH,
+        "/api/v1/settings/sign_in",
+        Some(&admin),
+        Some(json!({ "require_second_step": false })),
+    )
+    .await;
+    let off = app
+        .call(Method::DELETE, "/api/v1/auth/me/totp", Some(&cookie), None)
+        .await;
+    assert_eq!(off.code(), "password_required");
+    let off = app
+        .call(
+            Method::DELETE,
+            "/api/v1/auth/me/totp",
+            Some(&cookie),
+            Some(json!({ "password": "not my password" })),
+        )
+        .await;
+    assert_eq!(off.code(), "wrong_password");
+    let off = app
+        .call(
+            Method::DELETE,
+            "/api/v1/auth/me/totp",
+            Some(&cookie),
+            Some(json!({ "password": pw })),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT, "{:?}", off.body);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM recovery_code")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(
+        app.get("/api/v1/auth/me", Some(&cookie)).await.body["sign_in"]["totp"],
+        false
+    );
+}
+
+/// Guessing second-step codes stops at the account's limit (429).
+#[tokio::test]
+async fn second_step_codes_are_rate_limited() {
+    let db = baseline::db::test_database().await;
+    let app = app(db);
+    let admin = app.admin().await;
+    app.post(
+        "/api/v1/people/invitations",
+        Some(&admin),
+        json!({ "email": "luis@portalder.gov" }),
+    )
+    .await;
+    let token = app.last_link("/invite/");
+    let pw = "luis's long password";
+    let r = app
+        .post(
+            &format!("/api/v1/auth/invitations/{token}/accept"),
+            None,
+            json!({ "name": "Luis Ferreira", "method": "password", "password": pw }),
+        )
+        .await;
+    let ch = r.body["challenge"].as_str().unwrap().to_string();
+    let setup = app
+        .post("/api/v1/auth/totp/setup", None, json!({ "challenge": ch }))
+        .await;
+    let secret = base32_decode(setup.body["secret"].as_str().unwrap());
+    app.post(
+        "/api/v1/auth/totp/confirm",
+        None,
+        json!({ "setup_id": setup.body["setup_id"], "code": totp::code_at(&secret, now()), "challenge": ch }),
+    )
+    .await;
+    let r = app
+        .post(
+            "/api/v1/auth/password",
+            None,
+            json!({ "email": "luis@portalder.gov", "password": pw }),
+        )
+        .await;
+    assert_eq!(r.body["next"], "totp");
+    let ch = r.body["challenge"].as_str().unwrap().to_string();
+    let mut limited = false;
+    for _ in 0..15 {
+        let g = app
+            .post(
+                "/api/v1/auth/second-step",
+                None,
+                json!({ "challenge": ch, "recovery_code": "AAAA-BBBB" }),
+            )
+            .await;
+        if g.status == StatusCode::TOO_MANY_REQUESTS {
+            limited = true;
+            break;
+        }
+        assert_eq!(g.code(), "wrong_code");
+    }
+    assert!(limited, "wrong codes hit the limit");
+    // Even the right code waits now.
+    let g = app
+        .post(
+            "/api/v1/auth/second-step",
+            None,
+            json!({ "challenge": ch, "code": totp::code_at(&secret, now() + 30) }),
+        )
+        .await;
+    assert_eq!(g.status, StatusCode::TOO_MANY_REQUESTS);
+}
