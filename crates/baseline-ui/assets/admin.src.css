@@ -3252,5 +3252,5 @@ a.row-title.wf-link:hover { text-decoration-thickness: 3px; }
 .ts-sec > .cs-download { margin-top: -6px; }
 .sq-h { margin-bottom: 8px; }
 .sq-term { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
-.sq-no { font-size: var(--text-sm); font-weight: 400; color: var(--color-ink-2); white-space: nowrap; }
+.sq-no { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--color-ink-2); }
 .bk-dl { display: flex; align-items: center; width: fit-content; min-height: var(--target); margin-bottom: -8px; }
