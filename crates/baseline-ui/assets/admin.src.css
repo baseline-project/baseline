@@ -1592,6 +1592,54 @@ audio.md-media { background: none; margin: 24px; }
 .st-narrow{max-width:45rem;display:flex;flex-direction:column;gap:28px}
 .st-radios{display:flex;flex-direction:column;border:0;margin:0;padding:0;min-width:0}
 .st-radios legend{padding:0;margin-bottom:6px;font-weight:800}
+
+/* ---------- Workflows (S17, S18) ---------- */
+.wf-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0;padding:0;list-style:none}
+.wf-line li{display:inline-flex;align-items:center;gap:12px}
+.wf-line .icon{color:var(--color-ink-2)}
+.wf-used-m{margin-top:6px}
+.wf{display:flex;flex-direction:column;gap:40px}
+.wf-used{margin:-8px 0 0;font-size:var(--text-md)}
+.wf-panel{display:flex;flex-direction:column;gap:20px;border-top:var(--rule);padding-top:12px}
+.wf-panel-head h2{margin:0;font-size:var(--text-base);font-weight:800;line-height:1.25}
+.wf-panel-head .help{margin:3px 0 0}
+.wf-svg{display:block;max-width:100%;height:auto;font-family:inherit}
+.wf-svg-name{font-size:18px;font-weight:500;fill:var(--color-black)}
+.wf-svg-back{font-size:15px;font-weight:700;fill:var(--color-black)}
+.wf-stack{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
+.wf-box{display:flex;align-items:center;justify-content:center;min-height:64px;border:var(--border);font-size:var(--text-lg)}
+.wf-down{display:flex;justify-content:center;padding:6px 0}
+.wf-back{display:flex;align-items:center;gap:12px;margin:12px 0 0;padding:10px 14px;border:var(--border);font-weight:700;line-height:1.3}
+.wf-back .icon{flex-shrink:0}
+.wf-sec{display:flex;flex-direction:column;gap:16px}
+.wf-h2{margin:0;font-size:1.75rem;line-height:1.2;font-weight:800;letter-spacing:var(--tracking-title)}
+.wf-name{max-width:30rem}
+.wf-move{display:block;font-size:var(--text-lg);font-weight:700;line-height:1.3}
+.wf-check{display:inline-flex;align-items:center;gap:10px;min-height:var(--target);min-width:var(--target);cursor:pointer}
+.wf-lbl-m{display:block;font-size:var(--text-sm);font-weight:700;margin-bottom:4px}
+.wf-states .sel,.wf-states .inp{width:100%}
+.tbl.wf-states tr,.tbl.wf-moves tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 16px;align-items:end}
+.tbl.wf-states .cell-main,.tbl.wf-moves .cell-main{grid-column:1/-1}
+.tbl.wf-states .wf-rm,.tbl.wf-moves .wf-rm{grid-column:1/-1}
+.wf-foot{margin:-4px 0 0}
+.wf-add{margin:8px 0 0;padding:16px 0 0;border:0;border-top:var(--divider);min-width:0}
+.wf-add legend{padding:0;margin:0 0 12px;font-weight:800}
+.wf-add-grid{display:grid;gap:16px}
+.wf-add .sel,.wf-add .inp{width:100%}
+@media (width >= 48rem){
+  .wf-lbl-m,.wf-role{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .tbl.wf-states tr,.tbl.wf-moves tr{display:table-row}
+  .tbl.wf-states td{height:72px}
+  .tbl.wf-states th:nth-child(2),.tbl.wf-states th:nth-child(3){width:13rem}
+  .tbl.wf-moves td{height:68px}
+  .tbl.wf-moves .wf-c{width:8rem}
+  .tbl .wf-rm{width:8rem}
+  .wf-add-grid{grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;align-items:end}
+  .wf-add-move .wf-add-grid{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto}
+  .wf-add .help{min-height:0}
+  .tbl.wf-moves th:first-child{min-width:13rem}
+  .tbl td.wf-name-cell{width:13.75rem}
+}
 @media (width >= 48rem){
   .st-grid2{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
   .st-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}

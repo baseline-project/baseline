@@ -73,6 +73,29 @@
   </div>
 </div>
 </form>
+{%- when Dialog::Name with (n) %}
+<form method="post" action="{{ n.action }}" novalidate>
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="st-dialog-title">
+  <div class="dialog-head"><h2 id="st-dialog-title">{{ n.title }}</h2></div>
+  <div class="dialog-body">
+    <div class="fld">
+      <label class="lbl" for="st-name"><span class="lbl-text">Name</span>{% if !n.help.is_empty() %}<span class="help" id="st-name-help">{{ n.help }}</span>{% endif %}</label>
+      <input class="inp" id="st-name" name="name" value="{{ n.value }}" autocomplete="off" autofocus aria-describedby="st-name-help{% if !n.error.is_empty() %} st-name-error{% endif %}"{% if !n.error.is_empty() %} aria-invalid="true"{% endif %}>
+      {%- if !n.error.is_empty() %}<p class="fld-error" id="st-name-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ n.error }}</p>{% endif %}
+    </div>
+    {%- if !n.choices.is_empty() %}
+    <div class="fld">
+      <label class="lbl" for="st-copy"><span class="lbl-text">{{ n.choices_label }}</span><span class="help" id="st-copy-help">Its states and moves. You can change them next.</span></label>
+      {% call ui::sel("st-copy", "copy_of", n.choices.as_slice(), described = "st-copy-help") %}
+    </div>
+    {%- endif %}
+  </div>
+  <div class="dialog-foot">
+    <a class="btn btn-outline" href="{{ n.cancel }}"><span class="btn-label">Cancel</span></a>
+    <button class="btn" type="submit">{{ baseline_ui::icon_stroke("check", 18, "2.4") }}<span class="btn-label">{{ n.button }}</span></button>
+  </div>
+</div>
+</form>
 {%- endmatch %}
 {% call ui::overlay_close() %}
 {%- endif %}

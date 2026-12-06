@@ -59,6 +59,15 @@ fn classify_transition(args: &Map<String, Value>) -> Class {
         .get("action")
         .and_then(|a| serde_json::from_value(a.clone()).ok());
     let Some(action) = action else {
+        // A move to a named state: the content service checks the move's own permission and
+        // the workflow's roles; until then it counts as changing what visitors see.
+        if args.get("to").is_some_and(|t| t.is_string()) {
+            return Class {
+                effect: Effect::Publish,
+                verb: "publish",
+                permission: Some(EDIT),
+            };
+        }
         return Class {
             effect: Effect::Publish,
             verb: "publish",
@@ -312,7 +321,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.transition",
         title: "Move through the workflow",
-        description: "Submit for review, return, schedule (with publish_at), publish, unpublish, archive or unarchive. `content.get` lists the actions allowed now.",
+        description: "Moves an item through its content type's workflow: an action (submit for review, return, schedule with publish_at, publish, unpublish, archive, unarchive), or `to`, a state id from the item's `moves` in `content.get`. The workflow decides which moves exist and which roles, and whether agents, may make them.",
         path: "/api/v1/content/{id}/transitions",
         permission: Some(PUBLISH),
         classify: Some(classify_transition),
@@ -321,10 +330,11 @@ pub const OPS: &[Op] = &[
                 json!({
                     "id": item_id(),
                     "action": one_of("The workflow action", ACTIONS),
+                    "to": uuid("Or the state to move to (from the item's moves)"),
                     "publish_at": string("For schedule: when it goes live, RFC 3339"),
                     "message": string("A note for the audit log"),
                 }),
-                &["id", "action"],
+                &["id"],
             )
         },
         ..Op::write(Effect::Publish, "publish")
