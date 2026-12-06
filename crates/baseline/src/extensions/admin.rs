@@ -82,6 +82,16 @@ pub fn routes(r: Routes) -> Routes {
     )
     .add(
         Route {
+            path: "/admin/extend/{name}/jobs/{job}/run",
+            params: &[("name", "nosuch"), ("job", "nothing")],
+            body: form(""),
+            expect_status: 404,
+            ..POST
+        },
+        post(run_job),
+    )
+    .add(
+        Route {
             path: "/admin/extend/{name}/off",
             params: &[("name", "nosuch")],
             query: "back=list",
@@ -332,7 +342,9 @@ struct OnePage {
 
 /// A scheduled job on E02.
 pub struct JobRow {
+    pub name: String,
     pub title: String,
+    /// In words: "Every day at 3:00 am".
     pub schedule: String,
     /// A status kind for the mark: passed, failed, working or off.
     pub kind: &'static str,
@@ -351,19 +363,20 @@ fn job_rows(v: &View) -> Vec<JobRow> {
         .map(|j| {
             let when = j.last_finished_at.or(j.last_started_at);
             let (kind, status, detail) = match (j.last_status.as_str(), when) {
-                ("ok", Some(t)) => ("passed", format!("Ran {}", at(t)), j.last_note.clone()),
-                ("failed", Some(t)) => (
-                    "failed",
-                    if j.failures > 1 {
-                        format!("Failed {}, {} times in a row", at(t), j.failures)
-                    } else {
-                        format!("Failed {}", at(t))
-                    },
-                    j.last_error.clone(),
-                ),
                 ("running", Some(t)) => {
                     ("working", format!("Running since {}", at(t)), String::new())
                 }
+                _ if j.queued => ("working", "Waiting to run".to_owned(), String::new()),
+                ("ok", Some(t)) => ("passed", format!("Ran {}", at(t)), j.last_note.clone()),
+                ("failed", Some(t)) => (
+                    "failed",
+                    format!("Failed {}: {}", at(t), j.last_error),
+                    if j.failures > 1 {
+                        format!("It has failed {} times in a row.", j.failures)
+                    } else {
+                        String::new()
+                    },
+                ),
                 _ => ("off", "Not run yet".to_owned(), String::new()),
             };
             let next = match (v.enabled, j.next_at) {
@@ -372,8 +385,9 @@ fn job_rows(v: &View) -> Vec<JobRow> {
                 (true, None) => String::new(),
             };
             JobRow {
+                name: j.name.clone(),
                 title: j.title.clone(),
-                schedule: j.schedule.clone(),
+                schedule: baseline_ext::cron::describe(&j.schedule),
                 kind,
                 status,
                 detail,
@@ -485,6 +499,8 @@ async fn page(
     let done = match done_of(q).as_str() {
         "on" => format!("{} is on.", v.title),
         "off" => format!("{} is off. Nothing was removed.", v.title),
+        "queued" => "The job will run in a moment.".to_owned(),
+        "waiting" => "The job is already waiting to run.".to_owned(),
         _ => String::new(),
     };
     let mut remove_lines = Vec::new();
@@ -823,4 +839,30 @@ async fn save_settings(
         errors: errors.finish(),
     };
     page(&state, &me, &name, &None, false, None, Some(form)).await
+}
+
+/// `POST /admin/extend/{name}/jobs/{job}/run`: E02's Run now. Queues the job once.
+async fn run_job(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+    Path((name, job)): Path<(String, String)>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    let site = match crate::sites::id(&state.db).await {
+        Ok(s) => s,
+        Err(e) => return gate::internal(e),
+    };
+    match super::cron::run_now(&state.db, site, &name, &job).await {
+        Ok(queued) => gate::see_other(&format!(
+            "/admin/extend/{name}?done={}#jobs",
+            if queued { "queued" } else { "waiting" }
+        )),
+        Err(e) => gate::api_problem(e),
+    }
 }

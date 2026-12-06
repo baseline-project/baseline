@@ -45,18 +45,24 @@
       </ul>
     {% call ui::panel_close() %}
     {%- if !jobs.is_empty() %}
-    {% call ui::panel_open("Scheduled jobs") %}
+    <section class="panel" id="jobs" aria-labelledby="jobs-h"><h2 class="panel-title" id="jobs-h">Scheduled jobs</h2>
+      <p class="zone-note ex-zone">{{ crate::admin::content::fmt::zone_line() }}</p>
       <ul class="ex-jobs">
       {%- for j in jobs %}
         <li>
-          <p class="ex-job-title"><strong>{{ j.title }}</strong> <code>{{ j.schedule }}</code></p>
+          <div class="ex-job-head">
+            <p class="ex-job-title"><strong>{{ j.title }}</strong><span class="ex-job-when">{{ j.schedule }}</span></p>
+            <form method="post" action="/admin/extend/{{ v.name }}/jobs/{{ j.name }}/run">
+              <button class="btn btn-s btn-outline" type="submit"{% if !v.enabled %} disabled{% endif %}><span class="btn-label">Run now<span class="sr-only">: {{ j.title }}</span></span></button>
+            </form>
+          </div>
           <p class="ex-state">{% call ui::status(j.kind, label = j.status.clone()) %}</p>
           {%- if !j.detail.is_empty() %}<p class="ex-why">{{ j.detail }}</p>{% endif %}
           {%- if !j.next.is_empty() %}<p class="ex-why">{{ j.next }}</p>{% endif %}
         </li>
       {%- endfor %}
       </ul>
-    {% call ui::panel_close() %}
+    </section>
     {%- endif %}
     {%- if !settings.is_empty() %}
     {% call ui::panel_open("Settings") %}
@@ -110,7 +116,7 @@
   {%- if !remove_blocked %}
   <h3 class="ex-dlg-h">What happens to your content</h3>
   {%- endif %}
-  <ul class="ex-dlg-lines">
+  <ul class="ex-dlg-lines{% if remove_blocked %} ex-dlg-plain{% endif %}">
   {%- for l in remove_lines %}<li>{{ l }}</li>{% endfor %}
   </ul>
   {%- for l in remove_links %}

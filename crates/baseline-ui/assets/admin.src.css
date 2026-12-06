@@ -3359,3 +3359,11 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 /* v11-ext-c: E01 "Sends … to <host>" */
 .ex-sends { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; font-size: var(--text-sm); color: var(--color-ink-2); overflow-wrap: anywhere; }
 .ex-sends .icon { flex: none; margin-top: 2px; }
+/* v11-ext-d: Scheduled jobs in words, Run now; the blocked Remove dialog's first line */
+.ex-zone { margin: -4px 0 0; }
+.ex-job-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.ex-job-head form { margin: 0; }
+.ex-job-title { display: flex; flex-direction: column; gap: 2px; }
+.ex-job-when { color: var(--color-ink-2); }
+.dialog-body ul.ex-dlg-plain { border-top: 0; }
+.ex-dlg-plain li:last-child { border-bottom: 0; }

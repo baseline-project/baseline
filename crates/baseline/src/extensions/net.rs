@@ -233,11 +233,16 @@ pub async fn fetch(
         if !body.is_empty() {
             rb = rb.body(body.clone());
         }
+        // In words for the extension's page; the technical reason goes to the log.
         let mut res = rb.send().await.map_err(|e| {
-            if e.is_timeout() {
-                "The request took too long.".to_owned()
+            tracing::info!(host, error = %without_url(&e), "extensions: request failed");
+            if e.is_connect() {
+                // Nothing came back at all, refused or timed out connecting.
+                format!("{host} did not answer")
+            } else if e.is_timeout() {
+                format!("{host} did not answer in time")
             } else {
-                format!("The request to {host} failed: {}", without_url(&e))
+                format!("{host} did not answer properly")
             }
         })?;
         let status = res.status().as_u16();
@@ -269,11 +274,16 @@ pub async fn fetch(
             .collect();
         let mut out = Vec::new();
         loop {
-            let chunk =
-                tokio::time::timeout(net.timeout.saturating_sub(started.elapsed()), res.chunk())
-                    .await
-                    .map_err(|_| "The request took too long.".to_owned())?
-                    .map_err(|e| format!("Reading from {host} failed: {}", without_url(&e)))?;
+            let chunk = tokio::time::timeout(
+                net.timeout.saturating_sub(started.elapsed()),
+                res.chunk(),
+            )
+            .await
+            .map_err(|_| format!("{host} did not answer in time"))?
+            .map_err(|e| {
+                tracing::info!(host, error = %without_url(&e), "extensions: reading failed");
+                format!("{host} stopped answering part way through")
+            })?;
             let Some(chunk) = chunk else { break };
             if out.len() + chunk.len() > net.max_body {
                 return Err(format!(
@@ -586,7 +596,7 @@ mod tests {
         let e = get(format!("http://api.example.org:{port}/slow"))
             .await
             .unwrap_err();
-        assert!(e.contains("took too long"), "{e}");
+        assert!(e.contains("did not answer in time"), "{e}");
         // No cookies come back to the extension.
         let ok = get(format!("http://api.example.org:{port}/cookie"))
             .await

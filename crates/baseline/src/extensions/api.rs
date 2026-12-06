@@ -8,6 +8,7 @@
 //! | `POST /api/v1/extensions/{name}/enable` | `extensions.enable`: turn it on |
 //! | `POST /api/v1/extensions/{name}/disable` | `extensions.disable`: turn it off |
 //! | `DELETE /api/v1/extensions/{name}` | `extensions.remove`: remove it |
+//! | `POST /api/v1/extensions/{name}/jobs/{job}/run` | `extensions.jobs.run`: run a scheduled job now |
 use crate::AppState;
 use crate::auth::{ApiError, CurrentPrincipal, permissions};
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
@@ -86,6 +87,18 @@ pub fn routes(r: Routes) -> Routes {
     )
     .add(
         Route {
+            params: &[("name", "nosuch"), ("job", "nothing")],
+            ..write_route(
+                Method::Post,
+                "/api/v1/extensions/{name}/jobs/{job}/run",
+                "{}",
+                404,
+            )
+        },
+        post(run_job),
+    )
+    .add(
+        Route {
             params: NO_SUCH,
             body: None,
             ..write_route(Method::Delete, "/api/v1/extensions/{name}", "", 404)
@@ -101,6 +114,21 @@ fn name_arg() -> Value {
 }
 
 pub const OPS: &[Op] = &[
+    Op {
+        name: "extensions.jobs.run",
+        title: "Run an extension's job now",
+        description: "Queues one of an extension's scheduled jobs to run now, once (asking again while it waits does nothing). extensions.get shows how it went: when it last ran, its note, or why it failed.",
+        method: Method::Post,
+        path: "/api/v1/extensions/{name}/jobs/{job}/run",
+        permission: P,
+        input: || {
+            obj(
+                json!({"name": name_arg(), "job": string("The job's name, e.g. holidays")}),
+                &["name", "job"],
+            )
+        },
+        ..Op::write(Effect::Admin, "change")
+    },
     Op {
         name: "extensions.list",
         title: "List extensions",
@@ -241,4 +269,17 @@ async fn remove(
     me.require(permissions::SETTINGS_CHANGE)?;
     super::remove(&s.db, me.id, &name).await?;
     Ok(Json(json!({ "removed": name })))
+}
+
+async fn run_job(
+    State(s): State<AppState>,
+    me: CurrentPrincipal,
+    Path((name, job)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    me.require(permissions::SETTINGS_CHANGE)?;
+    let site = crate::sites::id(&s.db).await?;
+    let queued = super::cron::run_now(&s.db, site, &name, &job).await?;
+    Ok(Json(
+        json!({ "job": job, "queued": queued, "already_waiting": !queued }),
+    ))
 }

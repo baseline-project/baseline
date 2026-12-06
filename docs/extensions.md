@@ -204,6 +204,7 @@ curl -X POST https://example.org/api/v1/extensions \
 | `DELETE /api/v1/extensions/{name}` | `extensions.remove` | Remove it. Its sections stay in pages and come back if it is installed again. Refused while items of its content types exist |
 | `GET`, `PUT /api/v1/extensions/{name}/settings` | `extensions.settings.get`, `extensions.settings.set` | Its settings form and values |
 | `POST /api/v1/x/{ext}/{tool}` | `extensions.call` (and each tool as `<ext>.<tool>`) | Run one of its tools |
+| `POST /api/v1/extensions/{name}/jobs/{job}/run` | `extensions.jobs.run` | Run one of its scheduled jobs now, once |
 
 All of them need the `settings.change` permission. Extensions are installed **per site**. One
 installed on `parks.portalder.gov` doesn't exist on `portalder.gov`.
@@ -391,8 +392,15 @@ schedule = "0 3 * * *"                 # cron on the site's clock, or @hourly, @
 - Each run has fuel for about thirty seconds, 64 MB, and a thirty-second deadline. It can reach
   the network and the store, and makes drafts as the person who installed the extension.
 - A run isn't retried. The next slot is the retry.
-- E02 lists each job under "Scheduled jobs": when it last ran and its note, or when and why it
-  failed (and how many times in a row), and when it runs next.
+- E02 lists each job under "Scheduled jobs":
+  - its schedule in words ("Every day at 3:00 am"; unusual ones read "On a custom schedule");
+  - when it last ran and its note, or when and why it failed ("Failed Dec 6, 3:00 am:
+    date.nager.at did not answer"), and how many times in a row;
+  - when it runs next.
+- "Run now" on each job queues it once; pressing again while it waits does nothing. The same is
+  `POST /api/v1/extensions/{name}/jobs/{job}/run` and the MCP tool `extensions.jobs.run`.
+- Network failures are reported in plain words ("did not answer", "did not answer in time"). The
+  technical reason goes to the server log.
 
 ## How a section gets onto a page
 

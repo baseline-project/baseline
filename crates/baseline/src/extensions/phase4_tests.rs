@@ -310,3 +310,82 @@ async fn e01_and_e02_say_where_data_goes() {
     assert_eq!(v["hosts"], json!(["date.nager.at"]));
     assert_eq!(v["jobs"][0]["name"], "holidays");
 }
+
+#[tokio::test]
+async fn jobs_read_in_words_and_run_now_queues_once() {
+    let t = two().await;
+    t.admin_of(t.b).await;
+    install(&t, A, "hello.bext").await;
+    let (_, e02) = t.get(A, "/admin/extend/hello").await;
+    assert!(e02.contains("Every day at 3:00 am"), "{e02}");
+    assert!(!e02.contains("0 3 * * *"));
+    assert!(e02.contains("Times are "), "the zone, once");
+    // Run now, without JavaScript: queued once.
+    let (s, _) = t
+        .send_form(A, "/admin/extend/hello/jobs/holidays/run", "")
+        .await;
+    assert_eq!(s, axum::http::StatusCode::SEE_OTHER);
+    let (_, e02) = t.get(A, "/admin/extend/hello?done=queued").await;
+    assert!(e02.contains("The job will run in a moment."), "done");
+    assert!(
+        e02.contains("Waiting to run"),
+        "{}",
+        &e02[e02.find("Scheduled jobs").unwrap_or(0)..]
+    );
+    // Again, through the API (and so MCP): already waiting.
+    let (s, body) = t
+        .send(
+            "POST",
+            A,
+            "/api/v1/extensions/hello/jobs/holidays/run",
+            Some(json!({})),
+        )
+        .await;
+    assert!(s.is_success(), "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["already_waiting"],
+        true
+    );
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM job WHERE kind = 'extensions.job'")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+    // Not on another site, and not for a job that isn't there.
+    let (s, _) = t
+        .send(
+            "POST",
+            B,
+            "/api/v1/extensions/hello/jobs/holidays/run",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, axum::http::StatusCode::NOT_FOUND);
+    let (s, _) = t
+        .send(
+            "POST",
+            A,
+            "/api/v1/extensions/hello/jobs/nothing/run",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, axum::http::StatusCode::NOT_FOUND);
+    // Off: it can't be run.
+    t.send(
+        "POST",
+        A,
+        "/api/v1/extensions/hello/disable",
+        Some(json!({})),
+    )
+    .await;
+    sqlx::query("DELETE FROM job").execute(&t.db).await.unwrap();
+    let (s, _) = t
+        .send(
+            "POST",
+            A,
+            "/api/v1/extensions/hello/jobs/holidays/run",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, axum::http::StatusCode::CONFLICT);
+}

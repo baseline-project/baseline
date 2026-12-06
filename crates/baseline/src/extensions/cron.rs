@@ -75,14 +75,21 @@ pub struct JobView {
     pub last_note: String,
     pub last_error: String,
     pub failures: i32,
+    /// Waiting in the job queue to run (its slot came, or someone pressed Run now).
+    pub queued: bool,
 }
 
 pub async fn list(db: &PgPool, site: Uuid, ext: &str) -> sqlx::Result<Vec<JobView>> {
     timing::db(
         sqlx::query_as(
-            "SELECT name, title, schedule, next_at, last_started_at, last_finished_at,
-                    last_status, last_note, last_error, failures
-               FROM extension_job WHERE site_id = $1 AND extension = $2 ORDER BY name",
+            "SELECT j.name, j.title, j.schedule, j.next_at, j.last_started_at, j.last_finished_at,
+                    j.last_status, j.last_note, j.last_error, j.failures,
+                    EXISTS (SELECT 1 FROM job q
+                             WHERE q.kind = 'extensions.job' AND q.failed_at IS NULL
+                               AND q.locked_at IS NULL
+                               AND q.dedupe_key = 'extensions.job:' || j.extension || ':'
+                                                  || j.name || '@' || j.site_id) AS queued
+               FROM extension_job j WHERE j.site_id = $1 AND j.extension = $2 ORDER BY j.name",
         )
         .bind(site)
         .bind(ext)
@@ -102,6 +109,52 @@ pub fn handlers(h: Handlers) -> Handlers {
             run(&db, &ext, &job).await
         })
     })
+}
+
+/// The queue's dedupe key for a job (the queue adds `@<site>` itself).
+fn queued_key(ext: &str, name: &str) -> String {
+    format!("{RUN_JOB}:{ext}:{name}")
+}
+
+/// Queues one job now (E02's Run now, `extensions.jobs.run`), once: pressing again while it
+/// waits does nothing. `Ok(false)` when it was already waiting.
+pub async fn run_now(
+    db: &PgPool,
+    site: Uuid,
+    ext: &str,
+    name: &str,
+) -> Result<bool, crate::auth::ApiError> {
+    use crate::auth::ApiError;
+    let row: Option<bool> = timing::db(
+        sqlx::query_scalar(
+            "SELECT e.enabled FROM extension_job j
+               JOIN extension e ON e.site_id = j.site_id AND e.name = j.extension
+              WHERE j.site_id = $1 AND j.extension = $2 AND j.name = $3",
+        )
+        .bind(site)
+        .bind(ext)
+        .bind(name)
+        .fetch_optional(db),
+    )
+    .await?;
+    match row {
+        None => Err(ApiError::not_found("Job")),
+        Some(false) => Err(ApiError::conflict(
+            "extension_off",
+            "The extension is off. Turn it on to run its jobs.",
+        )),
+        Some(true) => {
+            let id = jobs::enqueue(
+                db,
+                Job::new(RUN_JOB, json!({"extension": ext, "job": name}))
+                    .site(Some(site))
+                    .attempts(1)
+                    .dedupe(queued_key(ext, name)),
+            )
+            .await?;
+            Ok(id.is_some())
+        }
+    }
 }
 
 /// Queues the jobs that are due on this site. Returns how many.
@@ -125,7 +178,7 @@ pub async fn tick(db: &PgPool) -> anyhow::Result<usize> {
             Job::new(RUN_JOB, json!({"extension": ext, "job": name}))
                 .site(Some(site))
                 .attempts(1)
-                .dedupe(format!("{RUN_JOB}:{site}:{ext}:{name}")),
+                .dedupe(queued_key(ext, name)),
         )
         .await?;
         sqlx::query(
@@ -223,7 +276,17 @@ pub async fn run(db: &PgPool, ext: &str, job: &str) -> anyhow::Result<()> {
             .bind(site)
             .bind(ext)
             .bind(job)
-            .bind(e.to_string().chars().take(300).collect::<String>())
+            // The extension's own words when it gave a reason; ours otherwise.
+            .bind(
+                match e {
+                    baseline_ext::ExtError::Guest(why) => why.clone(),
+                    other => other.to_string(),
+                }
+                .trim_end_matches('.')
+                .chars()
+                .take(300)
+                .collect::<String>(),
+            )
             .execute(&mut *conn)
             .await?;
             if e.is_trap() {
@@ -304,7 +367,9 @@ mod tests {
                 .unwrap();
         assert!(next > Utc::now());
 
-        // This build of Hello has no jobs: the run fails, and E02 says so.
+        // Hello has no job called refresh: the run fails, and E02 says so (the queue's copy
+        // is taken, as a worker would).
+        sqlx::query("DELETE FROM job").execute(&t.db).await.unwrap();
         scope(t.a, super::run(&t.db, "hello", "refresh"))
             .await
             .unwrap();
@@ -313,7 +378,7 @@ mod tests {
             e02.contains("Scheduled jobs") && e02.contains("Failed "),
             "{e02}"
         );
-        assert!(e02.contains("Hello has no job called refresh."), "{e02}");
+        assert!(e02.contains("Hello has no job called refresh"), "{e02}");
         let (_, b02) = t.get("parks.portalder.gov", "/admin/extend/hello").await;
         assert!(b02.contains("Not run yet"), "B's job is B's own");
 
