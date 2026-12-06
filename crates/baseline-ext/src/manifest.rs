@@ -95,6 +95,8 @@ pub struct Manifest {
     /// The settings form, in Baseline's field shape.
     #[serde(default, rename = "setting")]
     pub settings: Vec<serde_json::Value>,
+    #[serde(default, rename = "job")]
+    pub jobs: Vec<JobDef>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -218,11 +220,25 @@ pub struct Access {
     /// Content types it may make drafts of (`content-write`, API 1.1): its own or the site's.
     #[serde(default)]
     pub write: Vec<String>,
-    /// Hosts it may send data to. Not in API 1.0: must be empty.
+    /// Hosts it may send requests to (`http`, API 1.2): exact host names, like `date.nager.at`.
     #[serde(default)]
     pub http: Vec<String>,
+    /// What it sends there, in a sentence for E01 and E02 ("Asks date.nager.at for public
+    /// holidays; sends nothing about the site.").
     #[serde(default)]
     pub http_purpose: String,
+}
+
+/// A scheduled job (API 1.2).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct JobDef {
+    pub name: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// Five-field cron on the site's clock, or `@hourly`, `@daily`, `@weekly` ([`crate::cron`]).
+    pub schedule: String,
 }
 
 fn puzzle() -> String {
@@ -347,7 +363,7 @@ impl Manifest {
                 "Content types, listings, field types, tools, hooks, settings and writing need api = \"1.1\".",
             );
         }
-        if self.sections.is_empty() && !v11 {
+        if self.sections.is_empty() && !v11 && self.jobs.is_empty() {
             return err("The extension adds nothing this Baseline can use: add a [[section]].");
         }
         if self.sections.len() > 32 {
@@ -395,16 +411,76 @@ impl Manifest {
             }
         }
         self.check_v11()?;
-        if !self.access.http.is_empty() || !self.access.http_purpose.is_empty() {
-            return err(
-                "This extension asks to send data off the site (http), which needs a newer Baseline.",
-            );
-        }
+        self.check_v12()?;
         Ok(())
     }
 }
 
+/// A host name as `http = [...]` takes it: lower case, with a dot, not an IP address.
+fn host_name(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() <= 253
+        && h.contains('.')
+        && h.parse::<std::net::IpAddr>().is_err()
+        && h.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        && !h.ends_with(".local")
+        && !h.ends_with(".internal")
+        && h != "localhost"
+}
+
 impl Manifest {
+    fn check_v12(&self) -> Result<(), ManifestError> {
+        let v12 = !self.access.http.is_empty() || !self.jobs.is_empty();
+        if v12 && self.api_version().is_some_and(|(_, minor)| minor < 2) {
+            return err("The network (http) and scheduled jobs need api = \"1.2\".");
+        }
+        if !self.access.http_purpose.is_empty() && self.access.http.is_empty() {
+            return err("http_purpose describes requests, but http names no hosts.");
+        }
+        if self.access.http.len() > 10 {
+            return err("An extension can name at most 10 hosts.");
+        }
+        for h in &self.access.http {
+            if !host_name(h) {
+                return err(format!(
+                    "http lists {h:?}: name a public host, like api.example.org (no addresses, ports or local names)."
+                ));
+            }
+        }
+        if self.access.http_purpose.chars().count() > 200 {
+            return err("http_purpose is longer than 200 characters.");
+        }
+        let mut seen = std::collections::HashSet::new();
+        for j in &self.jobs {
+            if !machine(&j.name, 48) || !seen.insert(&j.name) {
+                return err(format!(
+                    "The job name {:?} is not usable or is used twice.",
+                    j.name
+                ));
+            }
+            if j.title.trim().is_empty() || j.title.chars().count() > 80 {
+                return err(format!(
+                    "The job {} needs a title of at most 80 characters.",
+                    j.name
+                ));
+            }
+            if let Err(why) = crate::cron::Schedule::parse(&j.schedule) {
+                return err(format!("The job {}'s schedule: {why}", j.name));
+            }
+        }
+        if self.jobs.len() > 10 {
+            return err("An extension can have at most 10 jobs.");
+        }
+        Ok(())
+    }
+
     fn check_v11(&self) -> Result<(), ManifestError> {
         let room = 63 - self.extension.name.len().min(62);
         let mut seen = std::collections::HashSet::new();
@@ -586,7 +662,30 @@ read = ["page"]
             Manifest::parse(&http)
                 .unwrap_err()
                 .0
-                .contains("off the site")
+                .contains("api = \"1.2\"")
+        );
+        let http12 = http.replace("api = \"1.0\"", "api = \"1.2\"");
+        assert!(Manifest::parse(&http12).is_ok());
+        for bad in [
+            "127.0.0.1",
+            "localhost",
+            "Example.org",
+            "metadata.internal",
+            "a.b:8080",
+            "x",
+        ] {
+            let t = http12.replace("example.org", bad);
+            assert!(Manifest::parse(&t).is_err(), "{bad}");
+        }
+        let job = format!(
+            "{}\n[[job]]\nname = \"j\"\ntitle = \"J\"\nschedule = \"* * * * *\"\n",
+            OK.replace("api = \"1.0\"", "api = \"1.2\"")
+        );
+        assert!(
+            Manifest::parse(&job)
+                .unwrap_err()
+                .0
+                .contains("five minutes")
         );
         let api = OK.replace("api = \"1.0\"", "api = \"1.3\"");
         assert!(Manifest::parse(&api).unwrap_err().0.contains("API 1.3"));

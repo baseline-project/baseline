@@ -38,11 +38,13 @@ fn input(section_type: &str, values: &str) -> RenderInput {
 const READ: Grants = Grants {
     content_read: true,
     content_write: false,
+    http: false,
 };
 /// What hello asks for: reading pages and events, making drafts.
 const HELLO: Grants = Grants {
     content_read: true,
     content_write: true,
+    http: false,
 };
 
 #[tokio::test]

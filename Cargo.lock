@@ -560,6 +560,7 @@ dependencies = [
 name = "baseline-ext"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "ego-tree",
  "scraper",
  "serde",

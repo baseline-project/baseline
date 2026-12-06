@@ -14,6 +14,7 @@
 //!
 //! The server (`baseline::extensions`) stores packages, decides who may install them, gives the
 //! guest its content reads and puts the output in the page store. See docs/extensions.md.
+pub mod cron;
 pub mod manifest;
 pub mod package;
 pub mod runtime;
@@ -22,12 +23,13 @@ pub mod sanitize;
 pub use manifest::{Access, Manifest, ManifestError, SectionDef};
 pub use package::{Package, PackageError};
 pub use runtime::{
-    ContentRead, ExtError, Grants, Item, Limits, Loaded, NoContent, RenderInput, Runtime,
+    ContentRead, ExtError, Grants, HttpRequest, HttpResponse, Item, Limits, Loaded, NoContent,
+    RenderInput, Runtime,
 };
 
-/// The extension API this host runs: `baseline:ext@1.1`.
+/// The extension API this host runs: `baseline:ext@1.2`.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 1;
+pub const API_MINOR: u32 = 2;
 
 /// The WIT for `baseline:ext@1`, as extension authors get it.
 pub const WIT: &str = include_str!("../../baseline-ext-sdk/wit/baseline-ext.wit");

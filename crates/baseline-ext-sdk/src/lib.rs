@@ -38,6 +38,8 @@ pub use baseline::ext::types::{Item, Problem};
 pub use exports::baseline::ext::fields::Guest as Fields;
 /// Hooks on its content types: check a save, act after a publish (API 1.1).
 pub use exports::baseline::ext::hooks::{Guest as Hooks, SaveInput};
+/// Its scheduled jobs (API 1.2).
+pub use exports::baseline::ext::jobs::Guest as Jobs;
 /// What to implement: draw one section.
 pub use exports::baseline::ext::section::Guest as Section;
 /// What a section asks to draw.
@@ -53,12 +55,35 @@ pub mod content {
     pub use crate::baseline::ext::content_write::create_draft;
 }
 
+/// Requests to the hosts its manifest names (API 1.2), in tools, hooks and jobs only:
+/// `http::fetch(&http::Request { .. })`.
+pub mod http {
+    pub use crate::baseline::ext::http::{Request, Response, fetch};
+
+    /// A GET with no headers or body.
+    pub fn get(url: &str) -> Result<Response, String> {
+        fetch(&Request {
+            method: "GET".into(),
+            url: url.into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        })
+    }
+}
+
+/// Its own key-value store on this site (API 1.2): read anywhere, written in tools, hooks and
+/// jobs.
+pub mod kv {
+    pub use crate::baseline::ext::kv::{delete, get, keys, set};
+}
+
 /// The extension's settings on this site (API 1.1): `settings::get()` is a JSON object.
 pub mod settings {
     pub use crate::baseline::ext::settings::get;
 }
 
-/// For an extension with no tools, hooks or field types: implements those interfaces as empty.
+/// For an extension with no tools, hooks, field types or jobs: implements those interfaces as
+/// empty.
 /// `baseline_ext_sdk::only_sections!(Hello);` before `baseline_ext_sdk::export!(Hello);`.
 #[macro_export]
 macro_rules! only_sections {
@@ -86,6 +111,11 @@ macro_rules! only_sections {
                 _lang: String,
             ) -> Result<String, String> {
                 Err(format!("no field type called {field_type}"))
+            }
+        }
+        impl $crate::Jobs for $t {
+            fn run(name: String) -> Result<String, String> {
+                Err(format!("no job called {name}"))
             }
         }
     };

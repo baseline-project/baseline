@@ -32,8 +32,8 @@ mod bindings {
     });
 }
 
-use bindings::baseline::ext::{content_read, content_write, settings, types};
-use bindings::exports::baseline::ext::{fields, hooks, section, tools};
+use bindings::baseline::ext::{content_read, content_write, http, kv, settings, types};
+use bindings::exports::baseline::ext::{fields, hooks, jobs, section, tools};
 
 /// What one call may use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +97,23 @@ pub struct Item {
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// An outbound request (`baseline:ext/http`, API 1.2).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// Its response.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
 /// The host's side of the imports: the server answers from the site's published content,
 /// makes drafts where a call may write, and records what was read.
 pub trait ContentRead: Send {
@@ -114,6 +131,32 @@ pub trait ContentRead: Send {
     /// `settings.get`: the extension's settings on this site, a JSON object.
     fn settings(&mut self) -> BoxFuture<'_, String> {
         Box::pin(async { "{}".to_owned() })
+    }
+    /// `http.fetch` (API 1.2). Refused unless the call may reach the network.
+    fn fetch(&mut self, _req: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, String>> {
+        Box::pin(async {
+            Err("The network can't be reached here: only tools, hooks and jobs may.".to_owned())
+        })
+    }
+    /// `kv.get` (API 1.2).
+    fn kv_get(&mut self, _key: String) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { None })
+    }
+    /// `kv.set`. Refused unless the call may write.
+    fn kv_set(&mut self, _key: String, _value: String) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async {
+            Err("Nothing can be stored here: only tools, hooks and jobs may.".to_owned())
+        })
+    }
+    /// `kv.delete`. Refused unless the call may write.
+    fn kv_delete(&mut self, _key: String) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async {
+            Err("Nothing can be stored here: only tools, hooks and jobs may.".to_owned())
+        })
+    }
+    /// `kv.keys`.
+    fn kv_keys(&mut self, _prefix: String) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
     }
 }
 
@@ -134,6 +177,19 @@ impl ContentRead for NoContent {
 pub struct Grants {
     pub content_read: bool,
     pub content_write: bool,
+    /// `http = [...]` (API 1.2).
+    pub http: bool,
+}
+
+impl Grants {
+    /// What a manifest's `[access]` grants.
+    pub fn of(m: &crate::Manifest) -> Grants {
+        Grants {
+            content_read: !m.access.read.is_empty(),
+            content_write: !m.access.write.is_empty(),
+            http: !m.access.http.is_empty(),
+        }
+    }
 }
 
 /// What a section asks to draw.
@@ -222,6 +278,48 @@ impl content_write::Host for Ctx {
     }
 }
 
+impl http::Host for Ctx {
+    async fn fetch(
+        &mut self,
+        req: http::Request,
+    ) -> wasmtime::Result<Result<http::Response, String>> {
+        self.count()?;
+        let out = self
+            .reader
+            .fetch(HttpRequest {
+                method: req.method,
+                url: req.url,
+                headers: req.headers,
+                body: req.body,
+            })
+            .await;
+        Ok(out.map(|r| http::Response {
+            status: r.status,
+            headers: r.headers,
+            body: r.body,
+        }))
+    }
+}
+
+impl kv::Host for Ctx {
+    async fn get(&mut self, key: String) -> wasmtime::Result<Option<String>> {
+        self.count()?;
+        Ok(self.reader.kv_get(key).await)
+    }
+    async fn set(&mut self, key: String, value: String) -> wasmtime::Result<Result<(), String>> {
+        self.count()?;
+        Ok(self.reader.kv_set(key, value).await)
+    }
+    async fn delete(&mut self, key: String) -> wasmtime::Result<Result<(), String>> {
+        self.count()?;
+        Ok(self.reader.kv_delete(key).await)
+    }
+    async fn keys(&mut self, prefix: String) -> wasmtime::Result<Vec<String>> {
+        self.count()?;
+        Ok(self.reader.kv_keys(prefix).await)
+    }
+}
+
 impl settings::Host for Ctx {
     async fn get(&mut self) -> wasmtime::Result<String> {
         Ok(self.reader.settings().await)
@@ -250,6 +348,7 @@ pub struct Loaded {
     tools: Option<tools::GuestIndices>,
     hooks: Option<hooks::GuestIndices>,
     fields: Option<fields::GuestIndices>,
+    jobs: Option<jobs::GuestIndices>,
 }
 
 impl Loaded {
@@ -267,6 +366,9 @@ impl Loaded {
         }
         if self.fields.is_some() {
             v.push("fields");
+        }
+        if self.jobs.is_some() {
+            v.push("jobs");
         }
         v
     }
@@ -332,6 +434,12 @@ impl Runtime {
         let mut linker: Linker<Ctx> = Linker::new(&self.engine);
         settings::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(&mut linker, |c| c)
             .map_err(|e| ExtError::Invalid(e.to_string()))?;
+        kv::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(&mut linker, |c| c)
+            .map_err(|e| ExtError::Invalid(e.to_string()))?;
+        if grants.http {
+            http::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(&mut linker, |c| c)
+                .map_err(|e| ExtError::Invalid(e.to_string()))?;
+        }
         if grants.content_write {
             content_write::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(
                 &mut linker,
@@ -354,6 +462,10 @@ impl Runtime {
                 ExtError::Link(
                     "It reads content, but its manifest does not ask to: add read = [...] under [access].".into(),
                 )
+            } else if msg.contains("baseline:ext/http") {
+                ExtError::Link(
+                    "It reaches the network, but its manifest names no hosts: add http = [...] under [access].".into(),
+                )
             } else if msg.contains("content-write") {
                 ExtError::Link(
                     "It makes content, but its manifest does not ask to: add write = [...] under [access].".into(),
@@ -369,7 +481,13 @@ impl Runtime {
         let tools = tools::GuestIndices::new(&pre).ok();
         let hooks = hooks::GuestIndices::new(&pre).ok();
         let fields = fields::GuestIndices::new(&pre).ok();
-        if section.is_none() && tools.is_none() && hooks.is_none() && fields.is_none() {
+        let jobs = jobs::GuestIndices::new(&pre).ok();
+        if section.is_none()
+            && tools.is_none()
+            && hooks.is_none()
+            && fields.is_none()
+            && jobs.is_none()
+        {
             return Err(ExtError::Invalid(
                 "It is not a Baseline extension: it exports none of baseline:ext@1's interfaces."
                     .into(),
@@ -383,6 +501,7 @@ impl Runtime {
             tools,
             hooks,
             fields,
+            jobs,
         });
         if let Ok(mut m) = self.loaded.lock() {
             m.insert((sha256.to_owned(), grants), loaded.clone());
@@ -606,6 +725,26 @@ impl Runtime {
         let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
         let out = g
             .call_display(&mut store, field_type, &value, &lang)
+            .await
+            .map_err(|e| trap(&e, &limits))?;
+        sized(out, &limits)
+    }
+}
+
+impl Runtime {
+    /// Runs a scheduled job (API 1.2): a short note for the extension's page, or why it failed.
+    pub async fn run_job(
+        &self,
+        loaded: &Loaded,
+        name: &str,
+        host: Box<dyn ContentRead>,
+        limits: Limits,
+    ) -> Result<String, ExtError> {
+        let idx = loaded.jobs.as_ref().ok_or(ExtError::Missing("jobs"))?;
+        let (mut store, inst) = self.start(loaded, host, &limits).await?;
+        let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
+        let out = g
+            .call_run(&mut store, name)
             .await
             .map_err(|e| trap(&e, &limits))?;
         sized(out, &limits)

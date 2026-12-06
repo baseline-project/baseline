@@ -685,10 +685,7 @@ pub async fn install(
             ));
         }
     }
-    let grants = Grants {
-        content_read: !m.access.read.is_empty(),
-        content_write: !m.access.write.is_empty(),
-    };
+    let grants = Grants::of(m);
     let loaded = Runtime::global()
         .load(&pkg.sha256, &pkg.wasm, grants)
         .map_err(|e| bad("invalid_component", format!("It can't be installed. {e}")))?;
@@ -1193,10 +1190,7 @@ pub(crate) struct Live {
 
 impl Live {
     pub fn grants(&self) -> Grants {
-        Grants {
-            content_read: !self.manifest.access.read.is_empty(),
-            content_write: !self.manifest.access.write.is_empty(),
-        }
+        Grants::of(&self.manifest)
     }
 
     /// What it may read and write, with its own content types' full names.

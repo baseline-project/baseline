@@ -5,7 +5,7 @@
 // MIT OR Apache-2.0, not Baseline's own licence, because they are compiled into every extension.
 //
 // Version 1.x only grows: new functions arrive with `@since`, and nothing in 1.0 changes shape.
-package baseline:ext@1.1.0;
+package baseline:ext@1.2.0;
 
 /// Types shared by the interfaces below.
 interface types {
@@ -90,6 +90,49 @@ interface section {
     render: func(input: render-input) -> result<string, string>;
 }
 
+/// Requests to the hosts the manifest names (`http = [...]` under `[access]`).
+///
+/// Only in tools, hooks and jobs: drawing a section never reaches the network. Baseline
+/// resolves the host itself and refuses private, loopback, link-local and cloud-metadata
+/// addresses, connects to the address it checked, follows at most five redirects (each checked
+/// again, and only to declared hosts), and caps time and size.
+@since(version = 1.2.0)
+interface http {
+    record request {
+        /// GET, POST, PUT, PATCH, DELETE or HEAD.
+        method: string,
+        /// An https:// address on a declared host.
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    record response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    /// The response (any status), or why there is none: an undeclared host, a refused address,
+    /// a timeout, too large.
+    fetch: func(req: request) -> result<response, string>;
+}
+
+/// A small key-value store, the extension's own on this site.
+///
+/// Readable everywhere (a section that reads a key is drawn again when the key changes); writable
+/// in tools, hooks and jobs. Keys are at most 200 characters, values 64 KB, and each extension has
+/// 1 MB and 10,000 keys per site.
+@since(version = 1.2.0)
+interface kv {
+    get: func(key: string) -> option<string>;
+    /// Stores a value, or says why not (over the quota, or not allowed here).
+    set: func(key: string, value: string) -> result<_, string>;
+    delete: func(key: string) -> result<_, string>;
+    /// Keys starting with `prefix`, in order (at most 1,000).
+    keys: func(prefix: string) -> list<string>;
+}
+
 /// Tools for AI agents and the API (`[[tool]]` in extension.toml).
 ///
 /// Each tool is an MCP tool and `POST /api/v1/x/<extension>/<tool>`. Baseline checks the
@@ -135,14 +178,26 @@ interface fields {
     display: func(field-type: string, value: string, lang: string) -> result<string, string>;
 }
 
-/// What an extension is. In 1.0 it read content and drew sections; 1.1 adds the rest. A 1.0
-/// extension keeps working: Baseline uses only what a component exports.
+/// Scheduled jobs (`[[job]]` in extension.toml), run by Baseline's job queue in the background.
+@since(version = 1.2.0)
+interface jobs {
+    /// Runs the job `name`. Returns a short note for the extension's page, or why it failed.
+    run: func(name: string) -> result<string, string>;
+}
+
+/// What an extension is. In 1.0 it read content and drew sections; 1.1 added content types,
+/// tools, hooks, field types and settings; 1.2 adds the network, a store and scheduled jobs.
+/// Older extensions keep working: Baseline uses only what a component imports and exports.
 world extension {
     import content-read;
     @since(version = 1.1.0)
     import content-write;
     @since(version = 1.1.0)
     import settings;
+    @since(version = 1.2.0)
+    import http;
+    @since(version = 1.2.0)
+    import kv;
     export section;
     @since(version = 1.1.0)
     export tools;
@@ -150,4 +205,6 @@ world extension {
     export hooks;
     @since(version = 1.1.0)
     export fields;
+    @since(version = 1.2.0)
+    export jobs;
 }

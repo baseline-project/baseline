@@ -168,4 +168,10 @@ impl Fields for Hello {
     }
 }
 
+impl baseline_ext_sdk::Jobs for Hello {
+    fn run(name: String) -> Result<String, String> {
+        Err(format!("Hello has no job called {name}."))
+    }
+}
+
 baseline_ext_sdk::export!(Hello);
