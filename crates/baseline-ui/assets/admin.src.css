@@ -1477,6 +1477,47 @@ audio.md-media { background: none; margin: 24px; }
   .md-cols { grid-template-columns: minmax(0, 1fr) 372px; gap: 64px; align-items: start; }
   .md-stage { min-height: 560px; }
 }
+/* M05 collections (`mc-`), and the collection controls on M01 and M03. Phone first. */
+.mc-tbl .cell-main { flex: 1 1 auto; flex-basis: auto; min-width: 0; }
+.mc-tbl .mc-items { white-space: nowrap; }
+.mc-tbl td.mc-who, .mc-tbl td.mc-when { font-size: var(--text-sm); color: var(--color-ink-2); }
+.mc-tbl td.mc-act { display: flex; flex-wrap: wrap; gap: 0 24px; }
+@media (width < 48rem) { .mc-tbl td.mc-act:empty { display: none; } }
+.mc-tbl .mc-act .link { min-height: var(--target); }
+.mc-tbl tr.mc-edit { padding: 16px; margin: 0 -16px; }
+.mc-tbl .mc-edit-cell { flex-basis: 100%; }
+.mc-form, .mc-confirm { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.mc-lbl .lbl-text { font-weight: 800; }
+.mc-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mc-inp { flex: 1 1 100%; }
+.mc-q { margin: 0; line-height: 1.45; }
+.mc-form .fld-error { margin: 0; }
+.md-coll { width: auto; }
+.md-colls li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.md-colls a { flex: 1; min-width: 0; }
+.md-coll-add { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+.md-coll-add .sel { flex: 1; min-width: 0; }
+.md-targets { margin: 0; padding: 0; border: 0; min-width: 0; }
+@media (width >= 48rem) {
+  .mc-tbl td.mc-items, .mc-tbl th.mc-items { width: 100px; }
+  .mc-tbl td.mc-who, .mc-tbl th.mc-who { width: 340px; }
+  .mc-tbl td.mc-when, .mc-tbl th.mc-when { width: 280px; }
+  .mc-tbl td.mc-act, .mc-tbl th.mc-act { width: 170px; }
+  .mc-tbl td { height: 64px; }
+  .mc-tbl .cell-main .row-title { font-size: var(--text-lg); }
+  .mc-tbl td.mc-who, .mc-tbl td.mc-when { font-size: var(--text-base); color: var(--color-black); }
+  .mc-tbl td.mc-act { display: table-cell; }
+  .mc-tbl .mc-act .link + .link { margin-left: 20px; }
+  .mc-tbl tr.mc-edit { margin: 0; padding: 0; }
+  .mc-tbl .mc-edit-cell { padding: 12px 16px 12px 0; height: 76px; }
+  .mc-tbl tr.mc-edit > td:first-child { padding-left: 0; }
+  .mc-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .mc-fields { flex-wrap: nowrap; }
+  .mc-inp { flex: 0 0 220px; width: 220px; }
+  .mc-confirm { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+  .md-coll { width: 240px; }
+}
+
 .ed-pick { min-height: var(--target); align-self: flex-start; }
 
 /* A chosen file in a form (C09, C07 rail): thumbnail, name, alt text, Change and Remove. */

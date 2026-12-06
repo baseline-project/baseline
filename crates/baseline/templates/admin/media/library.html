@@ -1,7 +1,8 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {%- import "admin/media/_tile.html" as m -%}
-{% block title %}Media{% endblock %}
+{% block title %}{% if collection_name.is_empty() %}Media{% else %}{{ collection_name }}: Media{% endif %}{% endblock %}
+{% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
 {% call ui::header_open("Media", "image") %}
   {%- if can_upload && !empty_library %}{% call ui::btn("Upload", icon = "upload", href = "/admin/media/upload", extra = "md-upload") %}{% endif %}
@@ -24,6 +25,9 @@
   {%- if list_view %}<input type="hidden" name="view" value="list">{% endif %}
   <div class="inp-wrap md-q">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="md-q">Search file names and alt text</label><input class="inp" id="md-q" name="q" type="search" value="{{ q }}" placeholder="Search file names and alt text"></div>
   <div class="md-use">{% call ui::sel("md-use", "use", use_options, label = "Use") %}</div>
+  {%- if coll_options.len() > 1 %}
+  <div class="md-use md-coll">{% call ui::sel("md-coll", "collection", coll_options, label = "Collection") %}</div>
+  {%- endif %}
   {% call ui::btn("Search", variant = "outline", extra = "md-go") %}
   <ul class="md-views" aria-label="View">
     <li><a class="md-view" href="{{ grid_href }}"{% if !list_view %} aria-current="true"{% endif %} aria-label="Grid view">{{ baseline_ui::icon_stroke("layout-grid", 20, "2.2") }}</a></li>
@@ -34,6 +38,7 @@
   <form class="md-q-m" method="get" action="/admin/media" role="search">
     {%- if !kind.is_empty() %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
     {%- if !usage.is_empty() %}<input type="hidden" name="use" value="{{ usage }}">{% endif %}
+    {%- if !collection.is_empty() %}<input type="hidden" name="collection" value="{{ collection }}">{% endif %}
     {%- if list_view %}<input type="hidden" name="view" value="list">{% endif %}
     <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<label class="sr-only" for="md-q-m">Search media</label><input class="inp" id="md-q-m" name="q" type="search" value="{{ q }}" placeholder="Search media"></div>
   </form>
@@ -47,12 +52,33 @@
 </div>
 {%- else if list_view %}
 <div class="md-list">
-{% call ui::table_open("Media, newest first") %}
+{%- if can_bulk %}
+<form class="bulk" method="get" action="/admin/media">
+  {%- if !collection.is_empty() %}<input type="hidden" name="collection" value="{{ collection }}">{% endif %}
+  {%- if !kind.is_empty() %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+  {%- if !usage.is_empty() %}<input type="hidden" name="use" value="{{ usage }}">{% endif %}
+  {%- if !q.is_empty() %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+  <input type="hidden" name="view" value="list">
+  <div class="bulk-bar on-black" role="group" aria-labelledby="bulk-label">
+    <span class="sr-only" id="bulk-label">Selected files</span>
+    <span class="bulk-slot" aria-hidden="true"></span>
+    <div class="bulk-ops">
+      <button class="bulk-op" type="submit" name="confirm" value="add">{{ baseline_ui::icon_stroke("folder-plus", 18, "2.2") }}<span>Add to a collection</span></button>
+      {%- if !collection.is_empty() %}
+      <button class="bulk-op" type="submit" name="confirm" value="remove">{{ baseline_ui::icon_stroke("folder-minus", 18, "2.2") }}<span>Take out of {{ collection_name }}</span></button>
+      {%- endif %}
+    </div>
+    <button class="bulk-clear" type="reset">{{ baseline_ui::icon_stroke("x", 18, "2.4") }}<span>Clear</span><span class="sr-only"> selection</span></button>
+  </div>
+{%- endif %}
+{% call ui::table_open("Media, newest first", select = can_bulk) %}
 {% call ui::thead_open() %}
+  {%- if can_bulk %}{% call ui::th("Select", class = "cell-sel", hidden = true) %}{% endif %}
   {% call ui::th("Preview", class = "md-col-thumb", hidden = true) %}{% call ui::th("Name") %}{% call ui::th("Kind", class = "hide-m") %}{% call ui::th("Size", class = "hide-m") %}{% call ui::th("Used on", class = "hide-m") %}{% call ui::th("Uploaded", class = "cell-end hide-m") %}
 {% call ui::thead_close() %}
   {%- for t in tiles %}
   <tr>
+    {%- if can_bulk %}<td class="cell-sel">{% call ui::row_check("sel-" ~ t.id, "ids", t.id, t.filename, checked = t.selected) %}</td>{% endif %}
     <td class="md-col-thumb"><span class="md-thumb md-thumb-s">{% if t.thumb.is_empty() %}{{ baseline_ui::icon(t.icon, 18) }}{% else %}<img src="{{ t.thumb }}" width="{{ t.thumb_w }}" height="{{ t.thumb_h }}" alt="" loading="lazy" decoding="async">{% endif %}</span></td>
     <td class="cell-main">{% call ui::row_title(t.filename, href = t.href) %}<span class="row-sub hide-d">{{ t.line }}</span>{% if t.no_alt %}<span class="md-noalt"><span class="mark mark-triangle mark-black" aria-hidden="true"></span>No alt text</span>{% endif %}</td>
     <td class="hide-m">{{ t.kind }}</td>
@@ -62,6 +88,10 @@
   </tr>
   {%- endfor %}
 {% call ui::table_close() %}
+{%- if can_bulk %}
+  <span class="bulk-count" aria-hidden="true"></span>
+</form>
+{%- endif %}
 </div>
 {%- else %}
 <ul class="md-grid" aria-label="Media, newest first">
@@ -79,5 +109,36 @@
   {%- if list_view %}<input type="hidden" name="view" value="list">{% endif %}
   {% call ui::group_open("Kind") %}{% call ui::radio_rows("kind", kind_choices) %}{% call ui::group_close() %}
   {% call ui::group_open("Use") %}{% call ui::radio_rows("use", use_choices) %}{% call ui::group_close() %}
+  {%- if coll_choices.len() > 1 %}
+  {% call ui::group_open("Collection") %}{% call ui::radio_rows("collection", coll_choices) %}{% call ui::group_close() %}
+  {%- endif %}
 {% call ui::filter_sheet_close("Show files", clear_href) %}
+{% endblock %}
+{% block after %}
+{%- if let Some(c) = confirm %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/media/collections/items">
+  <input type="hidden" name="op" value="{% if c.add %}add{% else %}remove{% endif %}">
+  <input type="hidden" name="back" value="{{ c.back }}">
+  {%- for id in c.ids %}<input type="hidden" name="ids" value="{{ id }}">{% endfor %}
+  {%- if !c.add %}<input type="hidden" name="collection" value="{{ c.collection }}">{% endif %}
+{% call ui::dialog_open("m05-items", c.title) %}
+  {%- if !c.error.is_empty() %}{% call ui::alert(c.error, kind = "failed", live = true) %}{% endif %}
+  <p class="x04-p">{{ c.lead }}</p>
+  {%- if c.add %}
+  {%- if c.targets.is_empty() %}
+  <p class="help">There is no other collection you can add to.</p>
+  {%- else %}
+  <fieldset class="md-targets"><legend class="lbl"><span class="lbl-text">Collection</span></legend>
+  {% call ui::radio_rows("collection", c.targets.as_slice()) %}
+  </fieldset>
+  {%- endif %}
+  {%- endif %}
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ c.cancel }}"{% if !c.add %} autofocus{% endif %}><span class="btn-label">Cancel</span></a>
+  {%- if c.add %}{% if !c.targets.is_empty() %}{% call ui::btn("Add files", icon = "folder-plus") %}{% endif %}{% else %}{% call ui::btn("Take them out", icon = "folder-minus") %}{% endif %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
 {% endblock %}

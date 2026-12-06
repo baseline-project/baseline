@@ -8,7 +8,11 @@
 use super::{carry_cookies, form, setup::CodesPage, with_status};
 use crate::AppState;
 use crate::admin::gate::{self, SignedIn};
-use crate::auth::{ApiError, ApiJson, CurrentPrincipal, passkey, password, people, session, totp};
+use crate::auth::{
+    ApiError, ApiJson, CurrentPrincipal, passkey, password, people,
+    session::{self, ClientInfo},
+    totp,
+};
 use crate::manifest::{Auth, Kind, Route, Routes};
 use askama::Template;
 use axum::{
@@ -71,7 +75,7 @@ pub fn routes(r: Routes) -> Routes {
     .add(
         Route {
             path: "/admin/account/totp/remove",
-            body: form(""),
+            body: form("totp_off_password=not+the+password"),
             load_test: false, // removes a sign-in method
             ..POST
         },
@@ -157,6 +161,10 @@ struct AccountPage {
     email_checks: bool,
     notice: Notice,
     open_password: bool,
+    /// The "Turn off" form for the authenticator app is open (after a wrong password).
+    open_totp_off: bool,
+    /// The site requires a second step for password accounts.
+    required: bool,
 }
 
 impl AccountPage {
@@ -197,7 +205,7 @@ async fn render(
     state: &AppState,
     me: &CurrentPrincipal,
     notice: Notice,
-    open_password: bool,
+    open: &'static str,
 ) -> Response {
     let row = crate::timing::db(
         sqlx::query_as::<_, MeRow>(
@@ -311,7 +319,9 @@ async fn render(
         email_agent: row.email_agent,
         email_checks: row.email_checks,
         notice,
-        open_password,
+        open_password: open == "password",
+        open_totp_off: open == "totp",
+        required: password::second_step_required(state).await,
     };
     gate::render(&page)
 }
@@ -335,13 +345,13 @@ async fn page(
         Some("passkey-removed") => ok("methods", "Passkey removed."),
         Some("app-removed") => ok(
             "methods",
-            "Authenticator app and recovery codes removed. Password sign-in now asks you to set one up again.",
+            "Authenticator app turned off and recovery codes removed. Password sign-in no longer asks for a code.",
         ),
         Some("session") => ok("sessions", "That session is signed out."),
         Some("prefs") => ok("prefs", "Saved your preferences."),
         _ => Notice::default(),
     };
-    render(&state, &me, notice, false).await
+    render(&state, &me, notice, "").await
 }
 
 fn ok(panel: &'static str, text: &str) -> Notice {
@@ -357,7 +367,7 @@ async fn failed(
     me: &CurrentPrincipal,
     panel: &'static str,
     e: ApiError,
-    open_password: bool,
+    open: &'static str,
 ) -> Response {
     let status = e.status;
     if status.is_server_error() {
@@ -373,7 +383,7 @@ async fn failed(
                 ok: false,
                 text: e.message,
             },
-            open_password,
+            open,
         )
         .await,
     )
@@ -404,7 +414,7 @@ async fn profile(
     };
     match people::update_me(State(state.clone()), me.clone(), ApiJson(input)).await {
         Ok(_) => gate::see_other("/admin/account?done=profile"),
-        Err(e) => failed(&state, &me, "profile", e, false).await,
+        Err(e) => failed(&state, &me, "profile", e, "").await,
     }
 }
 
@@ -432,7 +442,7 @@ async fn change_password(
     };
     match password::change(State(state.clone()), client, me.clone(), ApiJson(input)).await {
         Ok(_) => gate::see_other("/admin/account?done=password"),
-        Err(e) => failed(&state, &me, "methods", e, true).await,
+        Err(e) => failed(&state, &me, "methods", e, "password").await,
     }
 }
 
@@ -447,21 +457,39 @@ async fn remove_passkey(
     }
     match passkey::delete_mine(State(state.clone()), me.clone(), Path(id)).await {
         Ok(_) => gate::see_other("/admin/account?done=passkey-removed"),
-        Err(e) => failed(&state, &me, "methods", e, false).await,
+        Err(e) => failed(&state, &me, "methods", e, "").await,
     }
 }
 
+#[derive(Deserialize, Default)]
+pub struct TotpOffForm {
+    #[serde(default)]
+    totp_off_password: String,
+    #[serde(default)]
+    code: String,
+}
+
+/// `POST /admin/account/totp/remove`: turn the app off, after the current password (or, without
+/// one, a code from the app).
 async fn remove_totp(
     State(state): State<AppState>,
     headers: HeaderMap,
+    client: ClientInfo,
     SignedIn(me): SignedIn,
+    Form(f): Form<TotpOffForm>,
 ) -> Response {
     if let Err(r) = gate::same_origin(&headers, &state) {
         return r;
     }
-    match totp::remove(State(state.clone()), me.clone()).await {
+    let filled = |s: String| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+    let body = serde_json::to_vec(&serde_json::json!({
+        "password": filled(f.totp_off_password),
+        "code": filled(f.code),
+    }))
+    .unwrap_or_default();
+    match totp::remove(State(state.clone()), client, me.clone(), body.into()).await {
         Ok(_) => gate::see_other("/admin/account?done=app-removed"),
-        Err(e) => failed(&state, &me, "methods", e, false).await,
+        Err(e) => failed(&state, &me, "methods", e, "totp").await,
     }
 }
 
@@ -495,7 +523,7 @@ async fn new_codes(
             );
             res
         }
-        Err(e) => failed(&state, &me, "methods", e, false).await,
+        Err(e) => failed(&state, &me, "methods", e, "").await,
     }
 }
 
@@ -521,7 +549,7 @@ async fn revoke_session(
     }
     match people::revoke_my_session(State(state.clone()), me.clone(), Path(id)).await {
         Ok(_) => gate::see_other("/admin/account?done=session"),
-        Err(e) => failed(&state, &me, "sessions", e, false).await,
+        Err(e) => failed(&state, &me, "sessions", e, "").await,
     }
 }
 

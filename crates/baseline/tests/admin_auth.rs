@@ -631,3 +631,122 @@ async fn reset_access_by_form() {
     assert_eq!(p.status, StatusCode::GONE);
     assert!(p.html.contains("Ask for a new link"));
 }
+
+/// G02 without script: "Set up later" at sign-in, the admin switch that removes it, and turning
+/// the app off from My account after the password again.
+#[tokio::test]
+async fn set_up_later_and_required_second_step() {
+    let db = baseline::db::test_database().await;
+    let id = dev::ensure_loadtest_admin(&db).await.unwrap();
+    let pw = "correct horse battery";
+    let hash =
+        baseline::auth::crypto::hash_password(&argon2::Params::new(8, 1, 1, None).unwrap(), pw)
+            .unwrap();
+    sqlx::query("UPDATE person SET password_hash = $2 WHERE id = $1")
+        .bind(id)
+        .bind(hash)
+        .execute(&db)
+        .await
+        .unwrap();
+    let email: String = sqlx::query_scalar("SELECT email FROM person WHERE id = $1")
+        .bind(id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+
+    let mut b = Browser::new(db.clone());
+    let p = b
+        .post(
+            "/sign-in/local",
+            &[
+                ("email", &email),
+                ("password", pw),
+                ("next", "/admin/account"),
+            ],
+        )
+        .await;
+    assert_eq!(p.location(), "/sign-in/set-up?next=%2Fadmin%2Faccount");
+    let p = b.get("/sign-in/set-up?next=%2Fadmin%2Faccount").await;
+    assert!(p.html.contains("Set up later"), "{}", p.html);
+    let p = b
+        .post("/sign-in/set-up/later?next=%2Fadmin%2Faccount", &[])
+        .await;
+    assert_eq!(p.location(), "/admin/account");
+    let p = b.get("/admin/account").await;
+    assert_eq!(p.status, StatusCode::OK, "signed in");
+    assert!(p.html.contains("Not set up."));
+
+    // Add the app from My account, then turn it off: the password is asked again.
+    let p = b.post("/admin/account/second-step/app", &[]).await;
+    assert_eq!(p.location(), "/admin/account/second-step/app");
+    let p = b.get("/admin/account/second-step/app").await;
+    let secret = base32_decode(
+        &between(
+            &p.html,
+            "<p class=\"secret\" aria-labelledby=\"secret-label\">",
+            "</p>",
+        )
+        .replace(' ', ""),
+    );
+    let p = b
+        .post(
+            "/admin/account/second-step/app/confirm",
+            &[("code", &totp::code_at(&secret, now()))],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::OK, "{}", p.html);
+    let p = b.get("/admin/account").await;
+    assert!(p.html.contains("Turn off the app"));
+    let p = b
+        .post(
+            "/admin/account/totp/remove",
+            &[("totp_off_password", "not my password")],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::BAD_REQUEST);
+    assert!(p.html.contains("current password is not right"));
+    assert!(p.html.contains("<details class=\"item-act wide\" open>"));
+    let p = b
+        .post("/admin/account/totp/remove", &[("totp_off_password", pw)])
+        .await;
+    assert_eq!(p.location(), "/admin/account?done=app-removed");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM totp")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+
+    // The admin switch: off by default; on removes "Set up later".
+    let p = b.get("/admin/settings/single-sign-on").await;
+    assert!(
+        p.html
+            .contains("Require a second step for all password accounts")
+    );
+    assert!(!between(&p.html, "id=\"require_second_step\"", ">").contains("checked"));
+    let p = b
+        .post(
+            "/admin/settings/single-sign-on/passwords",
+            &[("require_second_step", "on")],
+        )
+        .await;
+    assert_eq!(
+        p.location(),
+        "/admin/settings/single-sign-on?done=passwords-on"
+    );
+    let mut b2 = Browser::new(db.clone());
+    b2.post(
+        "/sign-in/local",
+        &[("email", &email), ("password", pw), ("next", "/admin")],
+    )
+    .await;
+    let p = b2.get("/sign-in/set-up").await;
+    assert!(p.html.contains("Secure your account"));
+    assert!(!p.html.contains("Set up later"));
+    let p = b2.post("/sign-in/set-up/later", &[]).await;
+    assert_eq!(p.location(), "/sign-in/set-up");
+    assert_eq!(
+        b2.get("/admin/account").await.status,
+        StatusCode::SEE_OTHER,
+        "still signed out"
+    );
+}

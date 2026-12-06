@@ -1,21 +1,24 @@
-//! M01 the library: a grid or a list, filtered by kind and use, searched by file name and alt
-//! text. Phones get one "Filters" button and the full-screen sheet (C02's pattern). X02 when
-//! the library is empty.
+//! M01 the library: a grid or a list, filtered by kind, use and collection, searched by file
+//! name and alt text. Phones get one "Filters" button and the full-screen sheet (C02's pattern).
+//! X02 when the library is empty.
+//!
+//! The list view has checkboxes and C03's selection bar: "Add to a collection" and, when the list
+//! is one collection's, "Take out of <collection>". Each submits the list back here with
+//! `confirm=add|remove`, which draws its dialog over the list; the dialog posts to
+//! `/admin/media/collections/items` (`super::collections::items`).
 
 use super::{Me, PageResult, count, enc, html, kind_words, shell, thousands, tile};
 use crate::AppState;
 use crate::media::{self, Kind, ListQuery, Usage};
 use askama::Template;
-use axum::extract::{Query, State};
+use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
 use baseline_ui::{Chip, Choice, PageLink, Shell};
-use serde::Deserialize;
+use uuid::Uuid;
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
+#[derive(Default)]
 pub struct Params {
     kind: String,
-    #[serde(rename = "use")]
     usage: String,
     q: String,
     view: String,
@@ -23,6 +26,53 @@ pub struct Params {
     done: String,
     n: String,
     name: String,
+    collection: String,
+    /// `add` or `remove`: the selection bar's dialog.
+    confirm: String,
+    ids: Vec<Uuid>,
+    /// A refused change, shown in the dialog.
+    error: String,
+}
+
+impl Params {
+    fn parse(raw: Option<&str>) -> Self {
+        let mut p = Params::default();
+        for (k, v) in url::form_urlencoded::parse(raw.unwrap_or("").as_bytes()) {
+            let v = v.into_owned();
+            match k.as_ref() {
+                "kind" => p.kind = v,
+                "use" => p.usage = v,
+                "q" => p.q = v,
+                "view" => p.view = v,
+                "page" => p.page = v.parse().unwrap_or(0),
+                "done" => p.done = v,
+                "n" => p.n = v,
+                "name" => p.name = v,
+                "collection" => p.collection = v,
+                "confirm" if v == "add" || v == "remove" => p.confirm = v,
+                "ids" => p.ids.extend(Uuid::parse_str(&v).ok()),
+                "error" => p.error = v,
+                _ => {}
+            }
+        }
+        p
+    }
+}
+
+/// The selection bar's dialog: add the chosen files to a collection, or take them out of the
+/// one the list shows.
+pub struct Confirm {
+    pub add: bool,
+    pub title: String,
+    pub lead: String,
+    pub ids: Vec<String>,
+    /// For "add": the collections this person can add to.
+    pub targets: Vec<Choice>,
+    /// For "remove": the collection.
+    pub collection: String,
+    pub back: String,
+    pub cancel: String,
+    pub error: String,
 }
 
 pub struct Notice {
@@ -56,11 +106,21 @@ struct LibraryPage {
     use_choices: Vec<Choice>,
     accepted: String,
     limit: String,
+    collection: String,
+    collection_name: String,
+    coll_options: Vec<Choice>,
+    coll_choices: Vec<Choice>,
+    /// The list view's checkboxes and selection bar.
+    can_bulk: bool,
+    confirm: Option<Confirm>,
 }
 
 /// `/admin/media?…` from the parts that are set.
-fn href(kind: &str, usage: &str, q: &str, view: &str, page: u32) -> String {
+fn href(coll: &str, kind: &str, usage: &str, q: &str, view: &str, page: u32) -> String {
     let mut parts = Vec::new();
+    if !coll.is_empty() {
+        parts.push(format!("collection={}", enc(coll)));
+    }
     if !kind.is_empty() {
         parts.push(format!("kind={}", enc(kind)));
     }
@@ -83,6 +143,11 @@ fn href(kind: &str, usage: &str, q: &str, view: &str, page: u32) -> String {
     }
 }
 
+/// For other screens: the library with these filters.
+pub fn library_href(coll: &str, kind: &str, usage: &str, q: &str, view: &str, page: u32) -> String {
+    href(coll, kind, usage, q, view, page)
+}
+
 fn use_label(u: Option<Usage>) -> &'static str {
     match u {
         None => "Any use",
@@ -92,17 +157,25 @@ fn use_label(u: Option<Usage>) -> &'static str {
     }
 }
 
-pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) -> PageResult {
+pub async fn page(State(s): State<AppState>, me: Me, RawQuery(raw): RawQuery) -> PageResult {
+    let p = Params::parse(raw.as_deref());
     let kind = Kind::parse(&p.kind);
     let usage = Usage::parse(&p.usage);
     let q = p.q.trim().to_string();
     let view = if p.view == "list" { "list" } else { "grid" };
     let kind_s = kind.map_or("", Kind::as_str);
     let use_s = usage.map_or("", Usage::as_str);
+    let collections = media::collections::list(&s.db, &me.actor).await?;
+    let current = Uuid::parse_str(&p.collection)
+        .ok()
+        .and_then(|id| collections.iter().find(|c| c.id == id));
+    let coll_s = current.map_or(String::new(), |c| c.id.to_string());
+    let coll_s = coll_s.as_str();
     let lq = ListQuery {
         kind,
         usage,
         q: q.clone(),
+        collection: current.map(|c| c.id),
         page: p.page.max(1),
         per_page: 18,
     };
@@ -111,6 +184,9 @@ pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) ->
         media::list(&s.db, &me.actor, &lq)
     );
     let page = page?;
+    let href = |kind: &str, usage: &str, q: &str, view: &str, page: u32| {
+        href(coll_s, kind, usage, q, view, page)
+    };
     let c = &page.counts;
 
     let mut chips = vec![Chip::new(
@@ -202,13 +278,17 @@ pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) ->
     } else {
         String::new()
     };
-    let active = usize::from(kind.is_some()) + usize::from(usage.is_some());
+    let active =
+        usize::from(kind.is_some()) + usize::from(usage.is_some()) + usize::from(current.is_some());
     let mut summary_m = match (kind, usage) {
         (None, None) => "All media".to_string(),
         (k, None) => kind_words(k).to_string(),
         (None, u) => use_label(u).to_string(),
         (k, u) => format!("{}, {}", kind_words(k), use_label(u).to_lowercase()),
     };
+    if let Some(c) = current {
+        summary_m.push_str(&format!(" in {}", c.name));
+    }
     summary_m.push_str(&format!(", {}", count(page.total, "file", "files")));
 
     let notice = match p.done.as_str() {
@@ -217,6 +297,17 @@ pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) ->
             Some(Notice {
                 kind: "saved",
                 text: format!("Added {}.", count(n, "file", "files")),
+            })
+        }
+        "added" | "removed" => {
+            let n: i64 = p.n.parse().unwrap_or(0);
+            Some(Notice {
+                kind: "saved",
+                text: if p.done == "added" {
+                    format!("Added {} to {}.", count(n, "file", "files"), p.name)
+                } else {
+                    format!("Took {} out of {}.", count(n, "file", "files"), p.name)
+                },
             })
         }
         "delete" => Some(Notice {
@@ -230,11 +321,85 @@ pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) ->
         _ => None,
     };
 
-    let tiles = page
+    let tiles: Vec<super::Tile> = page
         .items
         .iter()
-        .map(|m| tile(m, format!("/admin/media/{}", m.id)))
+        .map(|m| {
+            let mut t = tile(m, format!("/admin/media/{}", m.id));
+            t.selected = p.ids.contains(&m.id);
+            t
+        })
         .collect();
+    let mut coll_options = vec![Choice::new("", "All collections", "", current.is_none())];
+    coll_options.extend(collections.iter().map(|c| {
+        Choice::new(
+            &c.id.to_string(),
+            &c.name,
+            "",
+            current.is_some_and(|x| x.id == c.id),
+        )
+    }));
+    let mut coll_choices = vec![Choice::new("", "All collections", "", current.is_none())];
+    coll_choices.extend(collections.iter().map(|c| {
+        Choice::new(
+            &c.id.to_string(),
+            &c.name,
+            &thousands(c.item_count),
+            current.is_some_and(|x| x.id == c.id),
+        )
+    }));
+    let can_bulk =
+        me.can(media::MEDIA_EDIT) && collections.iter().any(|c| c.you_can_add) && view == "list";
+    let here = href(kind_s, use_s, &q, view, cur);
+    let confirm = (can_bulk && !p.confirm.is_empty() && !p.ids.is_empty())
+        .then(|| {
+            let n = p.ids.len() as i64;
+            let files = count(n, "file", "files");
+            let ids = p.ids.iter().map(Uuid::to_string).collect::<Vec<_>>();
+            let cancel = format!(
+                "{here}{}{}",
+                if here.contains('?') { "&" } else { "?" },
+                ids.iter()
+                    .map(|i| format!("ids={i}"))
+                    .collect::<Vec<_>>()
+                    .join("&")
+            );
+            if p.confirm == "add" {
+                let targets: Vec<Choice> = collections
+                    .iter()
+                    .filter(|c| c.you_can_add && Some(c.id) != current.map(|x| x.id))
+                    .enumerate()
+                    .map(|(i, c)| {
+                        Choice::new(&c.id.to_string(), &c.name, &thousands(c.item_count), i == 0)
+                    })
+                    .collect();
+                Some(Confirm {
+                    add: true,
+                    title: format!("Add {files} to a collection"),
+                    lead: "Choose the collection. Files already in it stay as they are.".into(),
+                    ids,
+                    targets,
+                    collection: String::new(),
+                    back: here.clone(),
+                    cancel,
+                    error: p.error.clone(),
+                })
+            } else {
+                let c = current?;
+                c.you_can_add.then(|| Confirm {
+                    add: false,
+                    title: format!("Take {files} out of {}?", c.name),
+                    lead: "They stay in the library and on every page that uses them.".into(),
+                    ids,
+                    targets: Vec::new(),
+                    collection: c.id.to_string(),
+                    back: here.clone(),
+                    cancel,
+                    error: p.error.clone(),
+                })
+            }
+        })
+        .flatten();
     let body = LibraryPage {
         shell,
         can_upload: me.can(media::MEDIA_UPLOAD),
@@ -252,13 +417,19 @@ pub async fn page(State(s): State<AppState>, me: Me, Query(p): Query<Params>) ->
         pages,
         next_href,
         empty_library: c.all == 0,
-        clear_href: href("", "", "", view, 1),
+        clear_href: library_href("", "", "", "", view, 1),
         summary_m,
         active,
         kind_choices,
         use_choices,
         accepted: media::accepted_words(),
         limit: media::human_size(media::max_bytes()),
+        collection: coll_s.into(),
+        collection_name: current.map_or(String::new(), |c| c.name.clone()),
+        coll_options,
+        coll_choices,
+        can_bulk,
+        confirm,
     };
     html(StatusCode::OK, crate::timing::render(&body))
 }

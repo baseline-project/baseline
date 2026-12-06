@@ -215,3 +215,16 @@ impl Default for Privacy {
 impl Setting for Privacy {
     const KEY: &'static str = "privacy";
 }
+
+/// T12 sign-in rules that are not about single sign-on.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SignIn {
+    /// Every password account must add an authenticator app at sign-in. Off: people may choose
+    /// "Set up later" (G02).
+    pub require_second_step: bool,
+}
+
+impl Setting for SignIn {
+    const KEY: &'static str = "sign_in";
+}

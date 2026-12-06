@@ -1,4 +1,6 @@
-//! Password sign-in (Argon2id), always followed by a second step.
+//! Password sign-in (Argon2id), followed by a second step: a code from an authenticator app, or a
+//! recovery code. Someone without an app is asked to add one; unless the site requires it
+//! (`sign_in.require_second_step`, off by default) they may choose "Set up later" and go in.
 use super::{
     ApiError, ApiJson, ApiResult, CurrentPrincipal, crypto, oidc,
     session::{self, ClientInfo, challenge},
@@ -46,7 +48,15 @@ pub async fn verify(state: &AppState, stored: Option<String>, pw: &str) -> ApiRe
         .map_err(ApiError::internal)
 }
 
-/// After a correct password: ask for the TOTP code, or to set one up.
+/// The site requires every password account to have a second step.
+pub async fn second_step_required(state: &AppState) -> bool {
+    crate::admin::settings::store::get::<crate::admin::settings::store::SignIn>(&state.db)
+        .await
+        .require_second_step
+}
+
+/// After a correct password: ask for the TOTP code, or to set one up. `optional` is true when
+/// the person may set it up later (`POST /api/v1/auth/second-step/later`).
 pub async fn next_step(state: &AppState, person_id: Uuid) -> ApiResult<Value> {
     let has_totp = crate::timing::db(
         sqlx::query_scalar!(
@@ -69,7 +79,45 @@ pub async fn next_step(state: &AppState, person_id: Uuid) -> ApiResult<Value> {
         chrono::Duration::minutes(10),
     )
     .await?;
-    Ok(json!({ "status": "second_step", "next": next, "challenge": token }))
+    let optional = !has_totp && !second_step_required(state).await;
+    Ok(json!({ "status": "second_step", "next": next, "challenge": token, "optional": optional }))
+}
+
+#[derive(Deserialize)]
+pub struct LaterInput {
+    pub challenge: String,
+}
+
+/// `POST /api/v1/auth/second-step/later {challenge}`: "Set up later". Finishes a password
+/// sign-in that answered `next: "totp_setup", optional: true` without adding an app. Refused
+/// with 403 `second_step_required` when the site requires one.
+pub async fn later(
+    State(state): State<AppState>,
+    client: ClientInfo,
+    ApiJson(input): ApiJson<LaterInput>,
+) -> ApiResult<Response> {
+    let (_, t) =
+        challenge::peek::<Value>(&state, &input.challenge, &[challenge::SECOND_STEP_SETUP]).await?;
+    let person_id = t
+        .principal_id
+        .ok_or_else(|| ApiError::internal("challenge without principal"))?;
+    if second_step_required(&state).await {
+        return Err(ApiError::forbidden(
+            "second_step_required",
+            "This site asks everyone who signs in with a password to add an authenticator app.",
+        ));
+    }
+    challenge::delete(&state, &input.challenge).await?;
+    super::audit::record(
+        &state.db,
+        person_id,
+        "second_step.later",
+        "person",
+        person_id,
+        None,
+    )
+    .await?;
+    session::signed_in(&state, person_id, "password", None, &client).await
 }
 
 #[derive(Deserialize)]

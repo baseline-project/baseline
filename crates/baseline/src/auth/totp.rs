@@ -3,6 +3,7 @@
 use super::{
     ApiError, ApiJson, ApiResult, CurrentPrincipal, crypto,
     session::{self, ClientInfo, challenge},
+    throttle,
 };
 use crate::AppState;
 use axum::{
@@ -263,7 +264,10 @@ pub async fn confirm(
         .decode(&setup.secret_enc)
         .map_err(ApiError::internal)?;
     let secret = sb.decrypt(&enc)?;
+    let email = email_of(&state, setup.person_id).await?;
+    throttle::check_both(&state, email.as_deref(), client.ip.as_deref()).await?;
     let Some(step) = matching_step(&secret, &input.code, now()) else {
+        throttle::fail_both(&state, email.as_deref(), client.ip.as_deref()).await?;
         return Err(ApiError::bad_request(
             "wrong_code",
             "That code is not right. Check the time on your phone and try the newest code.",
@@ -310,8 +314,83 @@ pub async fn confirm(
     Ok(Json(body).into_response())
 }
 
-/// `DELETE /api/v1/auth/me/totp`: remove the authenticator app and recovery codes.
-pub async fn remove(State(state): State<AppState>, me: CurrentPrincipal) -> ApiResult<StatusCode> {
+async fn email_of(state: &AppState, person_id: Uuid) -> ApiResult<Option<String>> {
+    Ok(crate::timing::db(
+        sqlx::query_scalar::<_, String>("SELECT email FROM person WHERE id = $1")
+            .bind(person_id)
+            .fetch_optional(&state.db),
+    )
+    .await?)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct RemoveInput {
+    /// The current password, for someone who has one.
+    pub password: Option<String>,
+    /// Otherwise a code from the app, or a recovery code.
+    pub code: Option<String>,
+}
+
+/// `DELETE /api/v1/auth/me/totp {password | code}`: turn the authenticator app off and remove
+/// the recovery codes. Asks again who you are first: your password if you have one, otherwise a
+/// code from the app (or a recovery code). Wrong answers count toward the sign-in rate limit.
+/// Refused with 403 `second_step_required` when the site requires a second step for password
+/// accounts and you have a password.
+pub async fn remove(
+    State(state): State<AppState>,
+    client: ClientInfo,
+    me: CurrentPrincipal,
+    body: axum::body::Bytes,
+) -> ApiResult<StatusCode> {
+    let input: RemoveInput = if body.iter().all(u8::is_ascii_whitespace) {
+        RemoveInput::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| ApiError::bad_request("invalid_json", e.to_string()))?
+    };
+    let row: Option<(String, Option<String>)> = crate::timing::db(
+        sqlx::query_as("SELECT email, password_hash FROM person WHERE id = $1")
+            .bind(me.id)
+            .fetch_optional(&state.db),
+    )
+    .await?;
+    let (email, hash) = row.ok_or_else(|| {
+        ApiError::forbidden("not_a_person", "Only people have an authenticator app.")
+    })?;
+    if hash.is_some() && super::password::second_step_required(&state).await {
+        return Err(ApiError::forbidden(
+            "second_step_required",
+            "This site asks everyone who signs in with a password to keep an authenticator app.",
+        ));
+    }
+    throttle::check_both(&state, Some(&email), client.ip.as_deref()).await?;
+    let ok = match (&hash, input.password.as_deref(), input.code.as_deref()) {
+        (Some(_), Some(pw), _) => super::password::verify(&state, hash.clone(), pw).await?,
+        (Some(_), None, _) => {
+            return Err(ApiError::bad_request(
+                "password_required",
+                "Enter your current password to turn the app off.",
+            ));
+        }
+        (None, _, Some(code)) => {
+            verify(&state, me.id, code).await? || use_recovery_code(&state, me.id, code).await?
+        }
+        (None, _, None) => {
+            return Err(ApiError::bad_request(
+                "code_required",
+                "Enter a code from your authenticator app to turn it off.",
+            ));
+        }
+    };
+    if !ok {
+        throttle::fail_both(&state, Some(&email), client.ip.as_deref()).await?;
+        return Err(if hash.is_some() {
+            ApiError::bad_request("wrong_password", "Your current password is not right.")
+        } else {
+            ApiError::bad_request("wrong_code", "That code is not right.")
+        });
+    }
     let mut tx = crate::timing::db(state.db.begin()).await?;
     crate::timing::db(
         sqlx::query!("DELETE FROM totp WHERE person_id = $1", me.id).execute(&mut *tx),
