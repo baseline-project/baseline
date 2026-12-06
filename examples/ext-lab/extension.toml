@@ -1,0 +1,44 @@
+[extension]
+name = "lab"
+title = "Lab"
+description = "Misbehaves on purpose, for Baseline's tests. Do not install it on a real site."
+version = "0.1.0"
+api = "1.0"
+publisher = "Baseline project"
+licence = "MIT OR Apache-2.0"
+icon = "puzzle"
+
+[[section]]
+name = "spin"
+label = "Spins forever"
+
+[[section]]
+name = "hog"
+label = "Asks for 64 MB"
+
+[[section]]
+name = "nasty"
+label = "Draws scripts, handlers and an image with no description"
+
+[[section]]
+name = "refuse"
+label = "Refuses to draw"
+
+[[section]]
+name = "huge"
+label = "Draws 300 KB"
+
+[[section]]
+name = "reader"
+label = "Reads content"
+[[section.field]]
+name = "id"
+label = "Item to read"
+kind = "text"
+[[section.field]]
+name = "many"
+label = "Read 300 times"
+kind = "boolean"
+
+[access]
+read = ["page"]

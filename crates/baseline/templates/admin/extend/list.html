@@ -1,0 +1,42 @@
+{#- E01 Extend › Extensions, phase 1: the Installed tab. Each row's switch is a one-button form,
+    so it works without JavaScript. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Extensions{% endblock %}
+{% block main %}
+{% call ui::header("Extensions", "puzzle") %}
+{%- if !done.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
+{% call ui::chips(tabs, label = "Extensions") %}
+<table class="tbl ex-tbl">
+  <caption class="sr-only">Installed extensions, with a switch to turn each on or off</caption>
+  <thead><tr>
+    <th scope="col" class="ex-ico"><span class="sr-only">Icon</span></th>
+    <th scope="col">Extension</th>
+    <th scope="col" class="ex-ver">Version</th>
+    <th scope="col" class="ex-status">Status</th>
+    <th scope="col" class="ex-tog">On or off</th>
+  </tr></thead>
+  <tbody>
+  {%- for r in rows %}
+    <tr id="ext-{{ r.v.name }}">
+      <td class="ex-ico"><span class="ex-tile">{{ baseline_ui::icon(r.v.icon, 22) }}</span></td>
+      <td class="ex-main">
+        <span class="ex-name"><a class="row-title" href="{{ r.href }}">{{ r.v.title }}</a>
+        {%- if r.v.unsigned %}<span class="ex-unsigned">{% call ui::mark("warning") %}Unsigned</span>{% endif %}</span>
+        <span class="ex-desc hide-m-any">{{ r.v.description }}</span>
+      </td>
+      <td class="ex-desc-m hide-d">{{ r.v.description }}</td>
+      <td class="ex-ver"><span class="hide-d">Version </span>{{ r.v.version }}</td>
+      <td class="ex-status">{% call ui::status(r.v.status()) %}</td>
+      <td class="ex-tog">
+        <form method="post" action="/admin/extend/{{ r.v.name }}/toggle">
+          <input type="hidden" name="on" value="{% if r.v.enabled %}0{% else %}1{% endif %}">
+          <input type="hidden" name="back" value="list">
+          <button class="ex-switch" type="submit" role="switch" aria-checked="{{ r.v.enabled }}" aria-label="{{ r.v.title }}"><span class="ex-knob" aria-hidden="true"></span></button>
+        </form>
+      </td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{% endblock %}

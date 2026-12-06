@@ -1,0 +1,54 @@
+[extension]
+name = "hello"
+title = "Hello"
+description = "A friendly greeting, and a short list of the newest pages."
+version = "1.0.0"
+api = "1.0"
+publisher = "Baseline project"
+licence = "MIT OR Apache-2.0"
+icon = "hand-helping"
+
+[[section]]
+name = "greeting"
+label = "Greeting"
+description = "A heading and a short welcome."
+icon = "message-square-text"
+
+[[section.field]]
+name = "heading"
+label = "Heading"
+kind = "text"
+required = true
+max_length = 80
+
+[[section.field]]
+name = "message"
+label = "Message"
+kind = "text"
+max_length = 300
+
+[[section]]
+name = "newest"
+label = "Newest pages"
+description = "Links to the pages published most recently."
+icon = "newspaper"
+
+[[section.field]]
+name = "heading"
+label = "Heading"
+kind = "text"
+required = true
+max_length = 80
+default = "New on this site"
+
+[[section.field]]
+name = "count"
+label = "How many"
+kind = "number"
+min = 1
+max = 10
+decimals = 0
+default = 3
+
+[access]
+read = ["page"]

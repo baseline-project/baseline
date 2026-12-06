@@ -30,6 +30,8 @@ struct Runtime {
     /// `None`: the content module's own default.
     page_cache: Option<HeaderValue>,
     zone: Option<String>,
+    /// First-party modules turned off in Extend › Extensions (`extensions::builtin::bit`).
+    builtins_off: u32,
 }
 
 impl Default for Runtime {
@@ -42,6 +44,7 @@ impl Default for Runtime {
             agent_policy: 0,
             page_cache: None,
             zone: None,
+            builtins_off: 0,
         }
     }
 }
@@ -120,6 +123,16 @@ pub fn format_refused(element: &str) -> Option<&'static str> {
 /// `Cache-Control` for public pages, or `None` for the content module's default.
 pub fn page_cache_control() -> Option<HeaderValue> {
     read().page_cache.clone()
+}
+
+/// Extend › Extensions: the first-party modules turned off (bits of `extensions::builtin::bit`).
+pub fn builtins_off() -> u32 {
+    read().builtins_off
+}
+
+pub fn apply_builtins(off: &crate::extensions::builtin::Off) {
+    let bits = off.bits();
+    write(|r| r.builtins_off = bits);
 }
 
 /// Settings › Site basics: "Only signed-in people".
@@ -254,6 +267,7 @@ async fn refresh_site(db: &PgPool, zone: &str) {
     apply_cache(&store::get::<Cache>(db).await, cache_saved);
     apply_basics(&store::get::<Basics>(db).await);
     apply_mcp(&store::get::<Mcp>(db).await);
+    apply_builtins(&store::get::<crate::extensions::builtin::Off>(db).await);
 }
 
 #[cfg(test)]

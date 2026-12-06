@@ -55,6 +55,8 @@ pub(crate) fn state(db: sqlx::PgPool) -> AppState {
             bind: "127.0.0.1:0".into(),
             database_url: String::new(),
             origin: ORIGIN.into(),
+            // Tests install the sample extensions from files.
+            allow_unsigned_extensions: true,
         }),
         auth: crate::auth::AuthState::for_tests(ORIGIN),
     }
@@ -111,6 +113,24 @@ impl Two {
 
     pub async fn get(&self, host: &str, uri: &str) -> (StatusCode, String) {
         self.send("GET", host, uri, None).await
+    }
+
+    /// An HTML form post (no `Origin`, as a script sends it).
+    pub async fn send_form(&self, host: &str, uri: &str, form: &str) -> (StatusCode, String) {
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, host)
+            .header(header::COOKIE, &self.cookie)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.to_owned()))
+            .unwrap();
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 24)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// Makes the load-test administrator an administrator of `site` too.

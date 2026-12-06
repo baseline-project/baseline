@@ -1,0 +1,89 @@
+{#- E02 one extension, phase 1: header with Turn off/on and Remove, the Unsigned notice, What it
+    adds (its sections), What it can access, About. Remove opens a dialog (GET …/remove). -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ v.title }} · Extensions{% endblock %}
+{% block inert %}{% if confirm_remove %} inert{% endif %}{% endblock %}
+{% block main %}
+{% call ui::header_open(v.title.as_str(), v.icon.as_str()) %}
+  <div class="hide-m-any">
+<div class="ex-actions">
+  <form method="post" action="/admin/extend/{{ v.name }}/toggle">
+    <input type="hidden" name="on" value="{% if v.enabled %}0{% else %}1{% endif %}">
+    {%- if v.enabled %}{% call ui::btn("Turn off", icon = "power", variant = "outline") %}{% else %}{% call ui::btn("Turn on", icon = "power", variant = "outline") %}{% endif %}
+  </form>
+  {%- if !v.built_in %}{% call ui::btn("Remove", icon = "trash-2", href = remove_href.as_str(), variant = "outline", danger = true) %}{% endif %}
+</div>
+  </div>
+{% call ui::header_close() %}
+{%- if !done.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
+<p class="ex-lead">{{ v.description }}</p>
+<div class="ex-cols">
+  <div class="ex-left">
+    {%- if v.unsigned %}
+    <div class="box ex-box">
+      {% call ui::mark("warning") %}
+      <div><p class="ex-box-title">Unsigned</p><p>Nobody has checked who made this extension or that its file is unchanged. It was installed from a file on this server.</p></div>
+    </div>
+    {%- endif %}
+    {% call ui::panel_open("What it adds") %}
+      <ul class="ex-lines">
+      {%- for a in adds %}
+        <li>{{ baseline_ui::icon_stroke("plus", 20, "2.2") }}<span>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}<strong>{{ n }}</strong>{% endfor %}</span></li>
+      {%- endfor %}
+      </ul>
+    {% call ui::panel_close() %}
+    {% call ui::panel_open("What it can access") %}
+      <ul class="ex-lines">
+      {%- for a in v.access %}
+        <li>{{ baseline_ui::icon_stroke(a.icon, 20, "2.2") }}<span>{{ a.words }}</span></li>
+      {%- endfor %}
+      </ul>
+    {% call ui::panel_close() %}
+  </div>
+  <div class="ex-right">
+    {% call ui::panel_open("About") %}
+      <p class="ex-state">{% call ui::status(v.status()) %}</p>
+      {%- if !v.off_reason.is_empty() %}<p class="ex-why">{{ v.off_reason }}</p>{% endif %}
+      {%- if v.unsigned %}<p class="ex-state">{% call ui::status("warning", label = "Unsigned") %}</p>{% endif %}
+      <dl class="ex-about">
+        <div><dt>Version</dt><dd>{{ v.version }}</dd></div>
+        <div><dt>Publisher</dt><dd>{% if v.unsigned %}Not verified{% else %}{{ v.publisher }}{% endif %}</dd></div>
+        {%- if !v.licence.is_empty() %}<div><dt>Licence</dt><dd>{{ v.licence }}</dd></div>{% endif %}
+        {%- if !installed.is_empty() %}<div><dt>Installed</dt><dd>{{ installed }}</dd></div>{% endif %}
+      </dl>
+    {% call ui::panel_close() %}
+  </div>
+</div>
+<div class="hide-d ex-foot">
+<div class="ex-actions">
+  <form method="post" action="/admin/extend/{{ v.name }}/toggle">
+    <input type="hidden" name="on" value="{% if v.enabled %}0{% else %}1{% endif %}">
+    {%- if v.enabled %}{% call ui::btn("Turn off", icon = "power", variant = "outline") %}{% else %}{% call ui::btn("Turn on", icon = "power", variant = "outline") %}{% endif %}
+  </form>
+  {%- if !v.built_in %}{% call ui::btn("Remove", icon = "trash-2", href = remove_href.as_str(), variant = "outline", danger = true) %}{% endif %}
+</div>
+</div>
+{% endblock %}
+{% block after %}
+{%- if confirm_remove %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/extend/{{ v.name }}/remove" id="rm-form" novalidate></form>
+{% call ui::dialog_open("rm", remove_title) %}
+  <h3 class="ex-dlg-h">What happens to your content</h3>
+  <ul class="ex-dlg-lines">
+  {%- for l in remove_lines %}<li>{{ l }}</li>{% endfor %}
+  </ul>
+  {%- if v.enabled %}
+  <form method="post" action="/admin/extend/{{ v.name }}/toggle" class="ex-instead">
+    <input type="hidden" name="on" value="0">
+    <button type="submit" class="ex-linkbtn">{{ baseline_ui::icon_stroke("power", 18, "2.4") }}<span>Turn it off instead: nothing is removed</span></button>
+  </form>
+  {%- endif %}
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="/admin/extend/{{ v.name }}" autofocus><span class="btn-label">Keep it</span></a>
+  {% call ui::btn(remove_label.as_str(), icon = "trash-2", danger = true, form = "rm-form") %}
+{% call ui::dialog_close() %}
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}
