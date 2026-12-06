@@ -6,7 +6,7 @@
 {% block inert %}{% if off.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
 <div class="header">
-  <div class="header-title">{{ baseline_ui::icon_stroke("puzzle", 38, "2.4") }}<h1>Extensions</h1><p class="ex-count">{{ count }}</p></div>
+  <div class="header-title ex-head">{{ baseline_ui::icon_stroke("puzzle", 38, "2.4") }}<h1>Extensions</h1><p class="ex-count">{{ count }}</p></div>
 </div>
 {%- if !done.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
 <table class="tbl ex-tbl">

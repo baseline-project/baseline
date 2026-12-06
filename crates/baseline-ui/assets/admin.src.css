@@ -3370,3 +3370,5 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .ex-job-when { color: var(--color-ink-2); }
 .dialog-body ul.ex-dlg-plain { border-top: 0; }
 .ex-dlg-plain li:last-child { border-bottom: 0; }
+/* v11-ext-e: "6 installed" drops under the title rather than pushing the page wide (320px) */
+.ex-head { flex-wrap: wrap; row-gap: 0; }
