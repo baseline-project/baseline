@@ -123,7 +123,9 @@ needed (`crate::auth::dev`); CI exports it before the load test.
 **Agent routes** (`auth: agent`, i.e. `POST /mcp`): the load test sends
 `Authorization: Bearer $BASELINE_AGENT_TOKEN`. `baseline agent-token` prints a
 one-day token for a fixed, read-only load-test agent, creating it if needed
-(`crate::agents::dev`); CI exports it next to the cookie. The `/mcp` sample is a
+(`crate::agents::dev`); CI exports it next to the cookie. Without it, `baseline-loadtest run`
+mints one itself when it has the database URL. The seed makes the agent too, since the agent
+screens and APIs use it as their sample id. The `/mcp` sample is a
 `tools/call` of `content.list`, so it measures the whole agent path: token,
 gate, dispatch, the query and the call log.
 

@@ -194,6 +194,9 @@ async fn mint_agent_token(database_url: &str) -> anyhow::Result<String> {
     Ok(token)
 }
 
+/// How long one request may take before it counts as an error (the budget is 15ms).
+const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+
 struct Sample {
     client_us: u32,
     app_us: u32,
@@ -282,7 +285,14 @@ async fn worker(
             }
         };
         let sent_at = Instant::now();
-        let answer = conn.as_mut().expect("connected").send(req).await;
+        // A stalled server must show up as errors, not as a route with no requests at all.
+        let answer =
+            match tokio::time::timeout(ANSWER_WITHIN, conn.as_mut().expect("connected").send(req))
+                .await
+            {
+                Ok(a) => a,
+                Err(_) => Err(anyhow::anyhow!("no answer within {ANSWER_WITHIN:?}")),
+            };
         let measured = sent_at >= measure_from;
         match answer {
             Err(e) => {
