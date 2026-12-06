@@ -24,7 +24,7 @@
 </section>
 <section class="sites-sec" aria-labelledby="who-h">
   <h3 class="ts-h" id="who-h">Who can reach it</h3>
-  <p class="help">People and agents with a role on this site, and the install's administrators, who reach every site.</p>
+  <p class="help">People and agents with a role on this site, and the install's administrators, who reach every site. Give someone a role on People, on that site.</p>
   {%- if people.is_empty() %}
   <p>Nobody yet.</p>
   {%- else %}
@@ -32,7 +32,7 @@
     {% call ui::thead_open() %}{% call ui::th("Name") %}{% call ui::th("Roles here") %}{% call ui::thead_close() %}
     {%- for p in people %}
       <tr>
-        <td class="cell-main"><span class="row-title">{{ p.name }}</span>{% if p.agent %}<span class="row-sub">Agent</span>{% endif %}</td>
+        <td class="cell-main"><a class="row-title" href="{{ p.href }}">{{ p.name }}</a>{% if p.agent %}<span class="row-sub">Agent</span>{% endif %}</td>
         <td class="cell-block">{{ p.roles }}</td>
       </tr>
     {%- endfor %}

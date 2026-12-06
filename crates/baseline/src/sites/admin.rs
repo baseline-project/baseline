@@ -509,13 +509,15 @@ pub struct Who {
     pub name: String,
     pub agent: bool,
     pub roles: String,
+    /// The person's or agent's page, on the site's own address when it is not this one.
+    pub href: String,
 }
 
-async fn who(db: &sqlx::PgPool, site: Uuid) -> sqlx::Result<Vec<Who>> {
-    let rows: Vec<(String, bool, String)> = crate::timing::db(
+async fn who(db: &sqlx::PgPool, site: Uuid, base: &str) -> sqlx::Result<Vec<Who>> {
+    let rows: Vec<(String, bool, String, Uuid)> = crate::timing::db(
         sqlx::query_as(
             "SELECT COALESCE(NULLIF(pe.name, ''), pe.email, a.name, 'Someone'), p.kind = 'agent',
-                    string_agg(r.name, ', ' ORDER BY r.name)
+                    string_agg(r.name, ', ' ORDER BY r.name), p.id
                FROM principal_role pr
                JOIN principal p ON p.id = pr.principal_id
                JOIN role r ON r.id = pr.role_id
@@ -524,7 +526,7 @@ async fn who(db: &sqlx::PgPool, site: Uuid) -> sqlx::Result<Vec<Who>> {
               WHERE pr.site_id = $1 AND COALESCE(pe.status, a.status) = 'active'
               GROUP BY p.id, pe.name, pe.email, a.name, p.kind
              UNION ALL
-             SELECT COALESCE(NULLIF(pe.name, ''), pe.email), false, 'Install administrator'
+             SELECT COALESCE(NULLIF(pe.name, ''), pe.email), false, 'Install administrator', pe.id
                FROM person pe
               WHERE pe.install_admin AND pe.status = 'active'
                 AND NOT EXISTS (SELECT 1 FROM principal_role pr
@@ -538,7 +540,16 @@ async fn who(db: &sqlx::PgPool, site: Uuid) -> sqlx::Result<Vec<Who>> {
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(name, agent, roles)| Who { name, agent, roles })
+        .map(|(name, agent, roles, id)| Who {
+            href: if agent {
+                format!("{base}/admin/people/agents/{id}")
+            } else {
+                format!("{base}/admin/people/{id}")
+            },
+            name,
+            agent,
+            roles,
+        })
         .collect())
 }
 
@@ -605,9 +616,15 @@ async fn render_site(
         Ok(None) => return gate::not_found(),
         Err(e) => return gate::internal(e),
     };
+    // People pages belong to a site, so another site's people link to that site's own address.
+    let base = if super::current() == Some(site.id) {
+        String::new()
+    } else {
+        format!("//{}", site.host)
+    };
     let (domains, people, several) = match tokio::try_join!(
         manage::domains(&state.db, id),
-        who(&state.db, id),
+        who(&state.db, id, &base),
         super::several(&state.db)
     ) {
         Ok(v) => v,
