@@ -153,13 +153,41 @@ impl App {
 async fn search_terms_are_counted_without_personal_data_and_reported() {
     let db = baseline::db::test_database().await;
     let a = app(db).await;
-    a.page("Building permits", "/building-permits").await;
+    let r = a
+        .api(
+            "POST",
+            "/api/v1/content",
+            json!({"type": "page", "path": "/building-permits",
+                   "values": {"title": "Building permits", "summary": "<p>Apply before you build.</p>"},
+                   "sections": []}),
+        )
+        .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    let p = a
+        .api(
+            "POST",
+            &format!("/api/v1/content/{id}/transitions"),
+            json!({"action": "publish"}),
+        )
+        .await;
+    assert!(p.status.is_success(), "{}", p.body);
     baseline::search::sync(&a.db).await.unwrap();
 
     // The public search page: published pages, in the site's frame.
     let r = a.get("/search?q=building+permit").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert!(r.body.contains("Building permits"), "{}", r.body);
+    // Each result shows the page's summary under its link.
+    assert!(
+        r.body.contains("<p>Apply before you build.</p>"),
+        "{}",
+        r.body
+    );
+    // A search that finds nothing says so and points to the contact details.
+    let none = a.get("/search?q=xyzzyplugh").await;
+    assert!(none.body.contains("Nothing found for"), "{}", none.body);
+    assert!(none.body.contains("contact details"), "{}", none.body);
     assert_eq!(r.headers["cache-control"], "no-store");
     for q in [
         "building permit",
@@ -185,7 +213,10 @@ async fn search_terms_are_counted_without_personal_data_and_reported() {
             .await
             .unwrap();
     let terms: Vec<&str> = kept.iter().map(|k| k.0.as_str()).collect();
-    assert_eq!(terms, ["building permit", "bulk waste", "permt"]);
+    assert_eq!(
+        terms,
+        ["building permit", "bulk waste", "permt", "xyzzyplugh"]
+    );
     assert_eq!(kept[0].1, 3, "case and spaces don't make a new term");
     assert_eq!(
         (kept[1].1, kept[1].2),
@@ -211,7 +242,7 @@ async fn search_terms_are_counted_without_personal_data_and_reported() {
     assert!(r.body.contains("Most searched") && r.body.contains("Searched, found nothing"));
     assert!(r.body.contains("building permit") && r.body.contains("Last 30 days"));
     assert!(
-        r.body.contains("Create a page"),
+        r.body.contains("Create a page") && r.body.contains(">No results<"),
         "no title is close to bulk waste: {}",
         r.body
     );
@@ -557,7 +588,9 @@ async fn backups_run_download_and_restore_on_a_test_database() {
 
     let r = a.get("/admin/settings/backups-and-environments").await;
     assert!(
-        r.body.contains("Complete") && r.body.contains(">Restore<"),
+        r.body.contains("Complete")
+            && r.body.contains(">Restore<")
+            && r.body.contains(">Download<"),
         "{}",
         r.body
     );

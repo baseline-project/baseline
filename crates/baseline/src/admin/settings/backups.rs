@@ -66,6 +66,8 @@ struct BackupsPage {
     edit_staging: bool,
     staging_url: String,
     errors: HashMap<&'static str, String>,
+    /// "Backups of Port Alder" on an install with several sites; empty otherwise.
+    of_site: String,
 }
 
 /// "Today, 2:00 am", "Yesterday, 2:00 am", "Dec 2, 2:00 am".
@@ -145,6 +147,7 @@ async fn render(s: &AppState, f: Frame, i: Inputs, status: StatusCode) -> Respon
         }
     });
     let page = BackupsPage {
+        of_site: super::sync::of_site(s, "Backups").await,
         shell: f.shell.clone(),
         f,
         schedules: schedule_choices(&sched.schedule),

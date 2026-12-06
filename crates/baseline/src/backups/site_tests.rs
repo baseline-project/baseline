@@ -280,4 +280,8 @@ async fn staging_targets_are_per_site() {
     assert!(!page.contains("staging.parks.example.org"));
     let (_, page) = t.get(B, "/admin/settings/backups-and-environments").await;
     assert!(page.contains("staging.parks.example.org"), "{page}");
+    // With several sites, the pages say which site they are about.
+    assert!(page.contains("Backups of Parks"), "{page}");
+    let (_, page) = t.get(A, "/admin/settings/configuration-sync").await;
+    assert!(page.contains("Configuration of Port Alder"), "{page}");
 }

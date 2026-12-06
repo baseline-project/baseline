@@ -90,6 +90,8 @@ pub struct Term {
     /// synonym"); otherwise the site may need a page ("Create a page"). Only for
     /// [`found_nothing`].
     pub near: bool,
+    /// Its latest search found nothing (R06 marks it "No results" under Most searched).
+    pub nothing: bool,
 }
 
 /// The most searched terms in the last `days` days, most first.
@@ -99,9 +101,10 @@ pub async fn most_searched(
     days: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Term>> {
-    let rows: Vec<(String, i64)> = timing::db(
+    let rows: Vec<(String, i64, bool)> = timing::db(
         sqlx::query_as(
-            "SELECT term, sum(searches)::bigint FROM search_term_day
+            "SELECT term, sum(searches)::bigint, (array_agg(results ORDER BY day DESC))[1] = 0
+               FROM search_term_day
               WHERE site_id = $3 AND day > current_date - $1::int
               GROUP BY term ORDER BY 2 DESC, term LIMIT $2",
         )
@@ -113,10 +116,11 @@ pub async fn most_searched(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(term, count)| Term {
+        .map(|(term, count, nothing)| Term {
             term,
             count,
             near: false,
+            nothing,
         })
         .collect())
 }
@@ -151,7 +155,12 @@ pub async fn found_nothing(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(term, count, near)| Term { term, count, near })
+        .map(|(term, count, near)| Term {
+            term,
+            count,
+            near,
+            nothing: true,
+        })
         .collect())
 }
 
@@ -248,11 +257,20 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         body.push_str(&format!(
             "<p class=\"site-search-count\" role=\"status\">{found}</p>\n"
         ));
-        if !hits.is_empty() {
+        if hits.is_empty() {
+            body.push_str(NOTHING_FOUND);
+        } else {
+            let ids: Vec<Uuid> = hits.iter().map(|h| h.id).collect();
+            let summaries = summaries(&s.db, &ids).await?;
             body.push_str("<ol class=\"site-search-results\">\n");
             for h in &hits {
+                let summary = summaries
+                    .get(&h.id)
+                    .filter(|t| !t.is_empty())
+                    .map(|t| format!("\n<p>{}</p>", escape(t)))
+                    .unwrap_or_default();
                 body.push_str(&format!(
-                    "<li><a href=\"{}\">{}</a></li>\n",
+                    "<li><a href=\"{}\">{}</a>{summary}</li>\n",
                     escape(&h.path),
                     escape(&h.title)
                 ));
@@ -325,6 +343,40 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     )
     .await
     .map_err(|p| anyhow::anyhow!("{}", p.title))
+}
+
+/// What a search that finds nothing says after the count.
+const NOTHING_FOUND: &str = "<p>Try fewer words, or other words for the same thing. If you still cannot find it, the contact details at the foot of this page will reach someone who can help.</p>\n";
+
+/// Each published page's summary as plain text, at most 240 characters, for the results list.
+async fn summaries(
+    db: &PgPool,
+    ids: &[Uuid],
+) -> sqlx::Result<std::collections::HashMap<Uuid, String>> {
+    let rows: Vec<(Uuid, Option<String>)> = timing::db(
+        sqlx::query_as(
+            "SELECT i.id, r.field_values->>'summary' FROM content_item i
+               JOIN content_revision r ON r.id = i.published_revision_id
+              WHERE i.id = ANY ($1)",
+        )
+        .bind(ids)
+        .fetch_all(db),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, html)| {
+            let text = crate::content::html::check(&html?).ok()?.text;
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short = if text.chars().count() > 240 {
+                let cut: String = text.chars().take(239).collect();
+                format!("{}…", cut.trim_end())
+            } else {
+                text
+            };
+            Some((id, short))
+        })
+        .collect())
 }
 
 #[cfg(test)]

@@ -35,6 +35,17 @@ struct SyncPage {
     export_words: String,
     import_words: String,
     notes: Vec<String>,
+    /// "Configuration of Port Alder" on an install with several sites; empty otherwise.
+    of_site: String,
+}
+
+/// "<what> of <site>" when the install runs more than one site, so the page says which one.
+pub(super) async fn of_site(s: &AppState, what: &str) -> String {
+    if crate::sites::several(&s.db).await.unwrap_or(false) {
+        format!("{what} of {}", gate::site(s).await.name)
+    } else {
+        String::new()
+    }
 }
 
 fn changes(n: usize) -> String {
@@ -89,6 +100,7 @@ async fn render(s: &AppState, f: Frame, notes: Vec<String>, status: StatusCode) 
                     shell: f.shell.clone(),
                     f,
                     has_files: false,
+                    of_site: of_site(s, "Configuration").await,
                     rows: Vec::new(),
                     summary: String::new(),
                     export_words: String::new(),
@@ -137,6 +149,7 @@ async fn render(s: &AppState, f: Frame, notes: Vec<String>, status: StatusCode) 
             shell: f.shell.clone(),
             f,
             has_files,
+            of_site: of_site(s, "Configuration").await,
             rows,
             summary,
             export_words,

@@ -116,6 +116,8 @@ pub struct Line {
     pub bar: i64,
     /// The fix: (words, address). Empty words for none.
     pub act: (String, String),
+    /// Under Most searched: its latest search found nothing ("No results").
+    pub no_results: bool,
 }
 
 #[derive(Template)]
@@ -123,7 +125,6 @@ pub struct Line {
 struct Page {
     shell: Shell,
     chips: Vec<Chip>,
-    period: &'static str,
     most: Vec<Line>,
     nothing: Vec<Line>,
 }
@@ -147,6 +148,7 @@ fn lines(terms: Vec<Term>, fixes: bool) -> Vec<Line> {
                 )
             };
             Line {
+                no_results: !fixes && t.nothing,
                 bar: ((t.count * 100) / top).clamp(2, 100),
                 count: fmt::num(t.count),
                 term: t.term,
@@ -171,7 +173,7 @@ pub async fn page(
         Ok(sh) => sh,
         Err(r) => return r,
     };
-    let (days, period) = terms::period(q.days.unwrap_or(30));
+    let (days, _) = terms::period(q.days.unwrap_or(30));
     let site = match crate::sites::id(&s.db).await {
         Ok(site) => site,
         Err(e) => return gate::internal(e),
@@ -197,7 +199,6 @@ pub async fn page(
                 )
             })
             .collect(),
-        period,
         most: lines(most, false),
         nothing: lines(nothing, true),
     })
