@@ -232,13 +232,13 @@ pub async fn run_after_publish(
     if let Some(short) = item.type_name.strip_prefix(&format!("{ext}.")) {
         item.type_name = short.to_owned();
     }
-    let host = DbHost {
-        db: db.clone(),
+    let host = DbHost::new(
+        db,
         site,
         scope,
-        actor: crate::content::actor::Actor::system(actor),
-        settings: live.settings.to_string(),
-    };
+        crate::content::actor::Actor::system(actor),
+        live.settings.to_string(),
+    );
     Runtime::global()
         .after_publish(&loaded, item, Box::new(host), Limits::JOB)
         .await

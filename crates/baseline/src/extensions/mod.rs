@@ -31,6 +31,7 @@ pub mod api;
 pub mod builtin;
 pub mod hooks;
 pub mod kv;
+pub mod net;
 #[cfg(test)]
 mod phase2_tests;
 pub mod settings;
@@ -1210,6 +1211,7 @@ impl Live {
                 .iter()
                 .map(|t| t.name.clone())
                 .collect(),
+            http: self.manifest.access.http.clone(),
         }
     }
 
@@ -1267,6 +1269,8 @@ pub struct Scope {
     pub write: Vec<String>,
     /// Its own content types' short names (`event`).
     pub own: Vec<String>,
+    /// Hosts it may send requests to (`http = [...]`).
+    pub http: Vec<String>,
 }
 
 impl Scope {
@@ -1727,6 +1731,30 @@ pub(crate) struct DbHost {
     pub scope: Scope,
     pub actor: crate::content::actor::Actor,
     pub settings: String,
+    /// Bytes sent and received over the network in this call, against [`OUTBOUND_CAP`].
+    pub net_bytes: usize,
+}
+
+/// The most one call (a tool, a hook, a job) may send and receive over the network.
+pub const OUTBOUND_CAP: usize = 8 << 20;
+
+impl DbHost {
+    pub fn new(
+        db: &PgPool,
+        site: Uuid,
+        scope: Scope,
+        actor: crate::content::actor::Actor,
+        settings: String,
+    ) -> DbHost {
+        DbHost {
+            db: db.clone(),
+            site,
+            scope,
+            actor,
+            settings,
+            net_bytes: 0,
+        }
+    }
 }
 
 impl ContentRead for DbHost {
@@ -1831,6 +1859,35 @@ impl ContentRead for DbHost {
     ) -> baseline_ext::runtime::BoxFuture<'_, Result<(), String>> {
         Box::pin(async move { kv::delete(&self.db, self.site, &self.scope.ext, &key).await })
     }
+    fn fetch(
+        &mut self,
+        req: baseline_ext::HttpRequest,
+    ) -> baseline_ext::runtime::BoxFuture<'_, Result<baseline_ext::HttpResponse, String>> {
+        Box::pin(async move {
+            if self.net_bytes + req.body.len() > OUTBOUND_CAP {
+                return Err(format!(
+                    "This call has already moved {} MB over the network, its limit.",
+                    OUTBOUND_CAP >> 20
+                ));
+            }
+            self.net_bytes += req.body.len();
+            let host = url::Url::parse(&req.url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_default();
+            let out = net::fetch(&net::current(), &self.scope.http, &self.scope.ext, req).await;
+            match &out {
+                Ok(r) => {
+                    self.net_bytes += r.body.len();
+                    tracing::info!(extension = %self.scope.ext, host, status = r.status, bytes = r.body.len(), "extensions: request");
+                }
+                Err(e) => {
+                    tracing::warn!(extension = %self.scope.ext, host, error = %e, "extensions: request refused or failed")
+                }
+            }
+            out
+        })
+    }
 }
 
 /// Runs an extension's tool for `me` on this request's site.
@@ -1870,13 +1927,13 @@ pub async fn run_tool(
         .await
         .map_err(api)?
         .map_err(tools::tool_error)?;
-    let host = DbHost {
-        db: db.clone(),
+    let host = DbHost::new(
+        db,
         site,
-        scope: live.scope(),
-        actor: crate::content::actor::Actor::from_principal(me),
-        settings: live.settings.to_string(),
-    };
+        live.scope(),
+        crate::content::actor::Actor::from_principal(me),
+        live.settings.to_string(),
+    );
     let out = Runtime::global()
         .call_tool(
             &loaded,
