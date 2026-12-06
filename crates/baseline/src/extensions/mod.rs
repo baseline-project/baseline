@@ -30,6 +30,7 @@ pub mod admin;
 pub mod api;
 pub mod builtin;
 pub mod hooks;
+pub mod kv;
 #[cfg(test)]
 mod phase2_tests;
 pub mod settings;
@@ -1061,7 +1062,11 @@ async fn changed(
     rerender(conn, site, &keys).await
 }
 
-async fn rerender(conn: &mut PgConnection, site: Uuid, keys: &[String]) -> sqlx::Result<Purge> {
+pub(crate) async fn rerender(
+    conn: &mut PgConnection,
+    site: Uuid,
+    keys: &[String],
+) -> sqlx::Result<Purge> {
     if keys.is_empty() {
         return Ok(Purge::default());
     }
@@ -1530,6 +1535,8 @@ async fn trapped(conn: &mut PgConnection, site: Uuid, name: &str, why: &str) -> 
 enum Req {
     Get(String, oneshot::Sender<Option<Item>>),
     List(String, u32, oneshot::Sender<Vec<Item>>),
+    KvGet(String, oneshot::Sender<Option<String>>),
+    KvKeys(String, oneshot::Sender<Vec<String>>),
 }
 
 /// The guest's reads while drawing, sent to [`draw`]'s loop, which answers them on the page's
@@ -1557,6 +1564,26 @@ impl ContentRead for Proxy {
         Box::pin(async move {
             let (r, rx) = oneshot::channel();
             if tx.send(Req::List(t, limit, r)).await.is_err() {
+                return Vec::new();
+            }
+            rx.await.unwrap_or_default()
+        })
+    }
+    fn kv_get(&mut self, key: String) -> baseline_ext::runtime::BoxFuture<'_, Option<String>> {
+        let tx = self.tx.clone();
+        Box::pin(async move {
+            let (r, rx) = oneshot::channel();
+            if tx.send(Req::KvGet(key, r)).await.is_err() {
+                return None;
+            }
+            rx.await.unwrap_or(None)
+        })
+    }
+    fn kv_keys(&mut self, prefix: String) -> baseline_ext::runtime::BoxFuture<'_, Vec<String>> {
+        let tx = self.tx.clone();
+        Box::pin(async move {
+            let (r, rx) = oneshot::channel();
+            if tx.send(Req::KvKeys(prefix, r)).await.is_err() {
                 return Vec::new();
             }
             rx.await.unwrap_or_default()
@@ -1680,6 +1707,14 @@ async fn answer(
             read.insert(format!("listing:{t}"));
             let _ = reply.send(read_list(conn, site, &t, limit).await);
         }
+        Req::KvGet(key, reply) => {
+            read.insert(kv::dep(&scope.ext, &key));
+            let _ = reply.send(kv::get(conn, site, &scope.ext, &key).await);
+        }
+        Req::KvKeys(prefix, reply) => {
+            read.insert(kv::any_dep(&scope.ext));
+            let _ = reply.send(kv::keys(conn, site, &scope.ext, &prefix).await);
+        }
     }
 }
 
@@ -1768,6 +1803,33 @@ impl ContentRead for DbHost {
     fn settings(&mut self) -> baseline_ext::runtime::BoxFuture<'_, String> {
         let s = self.settings.clone();
         Box::pin(async move { s })
+    }
+    fn kv_get(&mut self, key: String) -> baseline_ext::runtime::BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let mut c = self.db.acquire().await.ok()?;
+            kv::get(&mut c, self.site, &self.scope.ext, &key).await
+        })
+    }
+    fn kv_keys(&mut self, prefix: String) -> baseline_ext::runtime::BoxFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            match self.db.acquire().await {
+                Ok(mut c) => kv::keys(&mut c, self.site, &self.scope.ext, &prefix).await,
+                Err(_) => Vec::new(),
+            }
+        })
+    }
+    fn kv_set(
+        &mut self,
+        key: String,
+        value: String,
+    ) -> baseline_ext::runtime::BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { kv::set(&self.db, self.site, &self.scope.ext, &key, &value).await })
+    }
+    fn kv_delete(
+        &mut self,
+        key: String,
+    ) -> baseline_ext::runtime::BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { kv::delete(&self.db, self.site, &self.scope.ext, &key).await })
     }
 }
 
