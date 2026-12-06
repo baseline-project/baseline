@@ -73,7 +73,7 @@ impl Params {
         for (k, v) in pairs(q) {
             match k.as_str() {
                 "status" if STATUSES.iter().any(|(s, _)| *s == v) => p.status = v,
-                "type" if crate::content::schema::valid_machine_name(&v) => p.type_name = v,
+                "type" if crate::content::schema::valid_type_name(&v) => p.type_name = v,
                 "author" if v == "me" => p.author = v,
                 "updated" if UPDATED.iter().any(|(s, _, _)| *s == v) => p.updated = v,
                 "imported" if chrono::NaiveDate::parse_from_str(&v, "%Y-%m-%d").is_ok() => {

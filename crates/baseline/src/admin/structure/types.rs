@@ -552,6 +552,7 @@ fn blank() -> ContentType {
             help: String::new(),
             default: None,
             cardinality: 1,
+            group: None,
         }],
         default_sections: Vec::new(),
         allowed_section_types: Vec::new(),

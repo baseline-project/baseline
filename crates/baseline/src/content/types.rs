@@ -141,6 +141,37 @@ pub async fn section_types(conn: &mut PgConnection) -> Result<HashMap<String, Se
         .collect()
 }
 
+/// Refuses a change through Structure to a content type or listing an extension declared:
+/// they change with the extension (`crate::extensions`).
+pub(crate) async fn owned_by_extension(
+    conn: &mut PgConnection,
+    table: &str,
+    name: &str,
+) -> Result<()> {
+    if !name.contains('.') {
+        return Ok(());
+    }
+    let ext: Option<Option<String>> = timing::db(
+        sqlx::query_scalar(&format!(
+            "SELECT extension FROM {table}
+              WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) AND machine_name = $2"
+        ))
+        .bind(crate::sites::current())
+        .bind(name)
+        .fetch_optional(&mut *conn),
+    )
+    .await?;
+    match ext.flatten() {
+        Some(e) => Err(Problem::conflict(
+            "from_extension",
+            format!(
+                "This comes from the {e} extension, so it changes only when the extension does."
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Creates or replaces a content type. `existing` says which the caller expects.
 pub async fn save_content_type(
     conn: &mut PgConnection,
@@ -160,6 +191,7 @@ pub(crate) async fn store_content_type(
     existing: bool,
     kinds_fixed: bool,
 ) -> Result<(ContentType, render::Purge)> {
+    owned_by_extension(conn, "content_type", &ty.machine_name).await?;
     ty.check()?;
     let sections = section_types(conn).await?;
     let mut errors = Vec::new();
@@ -417,6 +449,7 @@ pub async fn delete_content_type(
     actor: Uuid,
     name: &str,
 ) -> Result<render::Purge> {
+    owned_by_extension(conn, "content_type", name).await?;
     let old = content_type(conn, name)
         .await?
         .ok_or_else(|| Problem::not_found("Content type"))?;

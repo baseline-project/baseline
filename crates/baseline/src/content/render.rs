@@ -460,7 +460,32 @@ async fn render_item_body(
             .filter(|f| values.get(&f.name).is_some_and(|v| !v.is_null()))
             .collect();
         let mut dl = String::new();
+        let mut groups_done: Vec<String> = Vec::new();
         for f in details {
+            // An extension's field type: its parts drawn together by the extension.
+            if let Some(g) = &f.group {
+                if groups_done.contains(&g.field) {
+                    continue;
+                }
+                groups_done.push(g.field.clone());
+                let (_, value, _) = crate::extensions::hooks::groups(&ct.fields, &values)
+                    .into_iter()
+                    .find(|(og, _, _)| og.field == g.field)
+                    .unwrap_or_default();
+                let v = crate::extensions::display_group(
+                    conn,
+                    row.site_id,
+                    item_id,
+                    g,
+                    &value,
+                    &mut deps,
+                )
+                .await?;
+                if !v.is_empty() {
+                    dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&g.label)));
+                }
+                continue;
+            }
             let v = render_value(conn, row.site_id, f, &values[&f.name], &mut deps).await?;
             if !v.is_empty() {
                 dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&f.label)));

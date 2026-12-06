@@ -630,6 +630,7 @@ pub async fn save(
     existing: bool,
 ) -> Result<(Listing, Purge)> {
     actor.require(PERMISSION)?;
+    crate::content::types::owned_by_extension(conn, "listing", &l.machine_name).await?;
     if !existing && l.machine_name.trim().is_empty() {
         l.machine_name = machine(&l.label);
     }
@@ -701,6 +702,7 @@ pub async fn delete(
     name: &str,
 ) -> Result<Purge> {
     actor.require(PERMISSION)?;
+    crate::content::types::owned_by_extension(conn, "listing", name).await?;
     let l = get(conn, site, name).await?;
     let frames: Vec<String> = timing::db(
         sqlx::query_scalar(

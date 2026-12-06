@@ -641,6 +641,7 @@ async fn new_field(
         help: String::new(),
         default: None,
         cardinality: 1,
+        group: None,
     };
     let page = field_page(of, &name, ctx, &f, true, None, Errors::default(), None);
     html(StatusCode::OK, crate::timing::render(&page))
@@ -706,6 +707,7 @@ fn blank_field(code: &str) -> FieldDef {
         help: String::new(),
         default: None,
         cardinality: 1,
+        group: None,
     }
 }
 
@@ -1059,6 +1061,7 @@ async fn change_kind(
         help: old.help.clone(),
         default: None,
         cardinality: old.cardinality,
+        group: None,
     };
     let (f, _, purge) = fields::change_kind(&mut tx, ed.id, &owner, &field, new, true).await?;
     tx.commit().await?;
