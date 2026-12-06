@@ -126,6 +126,8 @@ pub fn blocked(ip: IpAddr) -> bool {
                 || (seg[0] == 0x2001 && seg[1] == 0x0db8) // documentation
                 || (seg[0] == 0 && seg[1..6] == [0, 0, 0, 0, 0]) // IPv4-compatible, ::/96
                 || (seg[0] == 0x64 && seg[1] == 0xff9b && seg[2] == 1) // local-use NAT64
+                || seg[0] == 0x2002 // 6to4: carries an IPv4 address, which may be private
+                || (seg[0] == 0x2001 && seg[1] == 0) // Teredo: carries an obscured IPv4 address
         }
     }
 }
@@ -310,6 +312,9 @@ mod tests {
 
     #[test]
     fn private_and_reserved_addresses_are_blocked() {
+        for ip in ["2002:7f00:1::1", "2002:a9fe:a9fe::1", "2001:0:4136:e378::1"] {
+            assert!(blocked(ip.parse().unwrap()), "{ip}");
+        }
         for ip in [
             "127.0.0.1",
             "10.1.2.3",
