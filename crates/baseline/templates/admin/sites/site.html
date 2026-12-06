@@ -1,0 +1,27 @@
+{#- H05 A site and the addresses it answers at. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ site.name }}{% endblock %}
+{% block main %}
+{% call ui::header(site.name, "globe") %}
+{%- if !done.is_empty() %}{% call ui::alert(done.clone(), kind = "saved", live = true) %}{% endif %}
+<section class="page-narrow" aria-labelledby="addr-h">
+  <h2 class="ts-h" id="addr-h">Addresses</h2>
+  <p class="help">The site answers at each of these. Its own address is set in Settings › Site basics{% if !is_current %} on that site{% endif %}.</p>
+  {% call ui::table_open("Addresses this site answers at") %}
+    {% call ui::thead_open() %}{% call ui::th("Address") %}{% call ui::th("Actions", class = "cell-act", hidden = true) %}{% call ui::thead_close() %}
+    {%- for d in domains %}
+      <tr>
+        <td class="cell-main"><span class="row-title mono">{{ d.host }}</span>{% if d.is_primary %}<span class="row-sub">The site's own address</span>{% endif %}</td>
+        <td class="cell-act">{%- if !d.is_primary %}
+          <form method="post" action="/admin/sites/{{ site.id }}/domains/remove"><input type="hidden" name="host" value="{{ d.host }}">{% call ui::sbtn("Remove", icon = "trash-2", danger = true) %}</form>
+        {%- endif %}</td>
+      </tr>
+    {%- endfor %}
+  {% call ui::table_close() %}
+  <form method="post" action="/admin/sites/{{ site.id }}/domains" novalidate>
+    {% call ui::fld_inp("host", "Add an address", value = host, help = "Like www.parks.portalder.gov. Point it at this server first.", error = host_error, mono = true, autocomplete = "off") %}
+    {% call ui::btn("Add address", icon = "plus", variant = "outline") %}
+  </form>
+</section>
+{% endblock %}

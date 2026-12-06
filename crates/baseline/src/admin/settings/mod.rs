@@ -23,7 +23,7 @@
 //! | T11 retention | `checks::retention`, nightly |
 pub mod api;
 mod languages;
-mod pages;
+pub(crate) mod pages;
 pub mod runtime;
 #[cfg(test)]
 mod site_tests;

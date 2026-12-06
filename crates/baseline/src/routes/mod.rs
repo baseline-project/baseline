@@ -23,6 +23,8 @@ pub fn register(r: Routes) -> Routes {
     let r = crate::agents::api::routes(r);
     let r = crate::import::api::routes(r);
     let r = crate::checks::traffic::routes(r);
+    let r = crate::sites::admin::routes(r);
+    let r = crate::sites::api::routes(r);
     crate::mcp::routes(r)
 }
 

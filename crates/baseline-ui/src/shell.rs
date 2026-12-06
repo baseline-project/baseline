@@ -178,6 +178,17 @@ pub struct MenuPage {
     pub current: bool,
 }
 
+/// One site in the band's site switcher (H05).
+#[derive(Clone, Debug)]
+pub struct SiteChoice {
+    /// Sent to the switch form.
+    pub id: String,
+    pub name: String,
+    /// `parks.portalder.gov`.
+    pub host: String,
+    pub current: bool,
+}
+
 /// Everything the shell (band, menu, crumbs) needs. Pages that extend `kit/layout.html`
 /// have a field named `shell` of this type.
 #[derive(Clone, Debug)]
@@ -195,6 +206,12 @@ pub struct Shell {
     pub search_action: String,
     pub account_href: String,
     pub sign_out_action: String,
+    /// H05: the sites this person can reach, when the install runs more than one. Empty (as on
+    /// every one-site install) draws the band exactly as before, with no switcher.
+    pub sites: Vec<SiteChoice>,
+    /// H05 "Add a site", for install administrators.
+    pub add_site_href: Option<String>,
+    pub switch_action: String,
 }
 
 impl Shell {
@@ -213,7 +230,22 @@ impl Shell {
             search_action: format!("{ADMIN}/search"),
             account_href: format!("{ADMIN}/account"),
             sign_out_action: "/sign-out".into(),
+            sites: Vec::new(),
+            add_site_href: None,
+            switch_action: format!("{ADMIN}/sites/switch"),
         }
+    }
+
+    /// H05: the site switcher's sites (and "Add a site"). Drawn only with two or more sites.
+    pub fn sites(mut self, sites: Vec<SiteChoice>, add_site_href: Option<String>) -> Self {
+        self.sites = sites;
+        self.add_site_href = add_site_href;
+        self
+    }
+
+    /// Whether the band draws the site switcher.
+    pub fn switcher(&self) -> bool {
+        self.sites.len() > 1
     }
 
     /// The public site's address for the band, e.g. `("portalder.gov", "https://portalder.gov")`.

@@ -47,6 +47,8 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// Stores a new token for `agent_id`; returns its id, the token (shown once) and its expiry.
+/// A token is for one site, its claim (`agent_token.site_id`): the request's site, else the
+/// agent's. Used on another site's address it is refused like an unknown token.
 #[allow(clippy::too_many_arguments)]
 pub async fn mint<'e, E: sqlx::PgExecutor<'e>>(
     db: E,
@@ -62,9 +64,11 @@ pub async fn mint<'e, E: sqlx::PgExecutor<'e>>(
     let expires = Utc::now() + ttl;
     crate::timing::db(
         sqlx::query(
+            // The token's site claim: the request's site, else the agent's own.
             "INSERT INTO agent_token (id, agent_id, token_hash, hint, kind, oauth_client_id,
-                                      oauth_grant_id, created_by, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                                      oauth_grant_id, created_by, expires_at, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+                     COALESCE($10::uuid, (SELECT site_id FROM agent WHERE id = $2), site_only()))",
         )
         .bind(id)
         .bind(agent_id)
@@ -75,6 +79,7 @@ pub async fn mint<'e, E: sqlx::PgExecutor<'e>>(
         .bind(oauth_grant_id)
         .bind(created_by)
         .bind(expires)
+        .bind(crate::sites::current())
         .execute(db),
     )
     .await?;
@@ -214,7 +219,8 @@ pub async fn resolve(db: &PgPool, token: &str) -> Result<(CurrentPrincipal, Agen
                 (t.last_used_at IS NULL OR t.last_used_at < now() - interval '60 seconds') AS stale,
                 {AGENT_COLUMNS}
            FROM agent_token t JOIN agent a ON a.id = t.agent_id
-          WHERE t.token_hash = $1 AND {ON_THIS_SITE}"
+          WHERE t.token_hash = $1 AND {ON_THIS_SITE}
+            AND t.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())"
     );
     let row = crate::timing::db(
         sqlx::query_as::<_, TokenRow>(&sql)

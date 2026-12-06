@@ -17,6 +17,11 @@
 //! - Background work (jobs, the scheduler, nightly checks) runs in [`scope`] for the site it is
 //!   about. Outside any scope, [`id`] answers the only site, or refuses when there are several,
 //!   so nothing falls through to the wrong site.
+pub mod admin;
+pub mod api;
+pub mod handoff;
+pub mod manage;
+
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode, header},
@@ -36,6 +41,8 @@ pub const INSTALL: Uuid = Uuid::nil();
 struct Here {
     /// `None` in a request: no site answers at this host.
     site: Option<Uuid>,
+    /// Whether the install runs more than one site, when the request already found out.
+    several: Option<bool>,
 }
 
 tokio::task_local! {
@@ -55,12 +62,26 @@ pub fn scoped() -> bool {
 
 /// Runs `f` for `site`: what background work does for each site it touches.
 pub async fn scope<F: Future>(site: Uuid, f: F) -> F::Output {
-    HERE.scope(Here { site: Some(site) }, f).await
+    HERE.scope(
+        Here {
+            site: Some(site),
+            several: None,
+        },
+        f,
+    )
+    .await
 }
 
 /// Runs `f` with no site: a request whose host no site claims.
 pub async fn scope_none<F: Future>(f: F) -> F::Output {
-    HERE.scope(Here { site: None }, f).await
+    HERE.scope(
+        Here {
+            site: None,
+            several: Some(true),
+        },
+        f,
+    )
+    .await
 }
 
 /// Why there is no site to work on.
@@ -183,6 +204,10 @@ impl From<IdError> for crate::auth::ApiError {
 /// section types, sign-in, email, image sizes, privacy, people's accounts) is then the install
 /// administrators' to change; with one site, nothing changes from v1.
 pub async fn several<'e>(db: impl PgExecutor<'e>) -> sqlx::Result<bool> {
+    // The request's lookup already counted (`middleware`): no second query.
+    if let Ok(Some(known)) = HERE.try_with(|h| h.several) {
+        return Ok(known);
+    }
     crate::timing::db(
         sqlx::query_scalar("SELECT count(*) > 1 FROM (SELECT 1 FROM site LIMIT 2) s").fetch_one(db),
     )
@@ -243,6 +268,11 @@ pub enum Resolved {
 
 /// The site at `host`: its domain, else the only site.
 pub async fn resolve<'e>(db: impl PgExecutor<'e>, host: Option<&str>) -> sqlx::Result<Resolved> {
+    Ok(lookup(db, host).await?.0)
+}
+
+/// [`resolve`], and whether the install runs more than one site.
+async fn lookup<'e>(db: impl PgExecutor<'e>, host: Option<&str>) -> sqlx::Result<(Resolved, bool)> {
     let bare = host.map(|h| match h.rsplit_once(':') {
         Some((name, _)) => name,
         None => h,
@@ -259,11 +289,12 @@ pub async fn resolve<'e>(db: impl PgExecutor<'e>, host: Option<&str>) -> sqlx::R
         .fetch_one(db),
     )
     .await?;
-    Ok(match (by_host.or(only), any) {
+    let resolved = match (by_host.or(only), any) {
         (Some(s), _) => Resolved::Site(s),
         (None, true) => Resolved::Unknown,
         (None, false) => Resolved::NotInstalled,
-    })
+    };
+    Ok((resolved, any && only.is_none()))
 }
 
 /// Why a site could not be made.
@@ -349,12 +380,21 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
         return next.run(req).await;
     }
     let host = host_of(req.headers());
-    match resolve(&app.db, host.as_deref()).await {
-        Ok(Resolved::Site(site)) => scope(site, next.run(req)).await,
+    match lookup(&app.db, host.as_deref()).await {
+        Ok((Resolved::Site(site), several)) => {
+            HERE.scope(
+                Here {
+                    site: Some(site),
+                    several: Some(several),
+                },
+                next.run(req),
+            )
+            .await
+        }
         // No site here: pages that need one answer 404.
-        Ok(Resolved::Unknown) => scope_none(next.run(req)).await,
+        Ok((Resolved::Unknown, _)) => scope_none(next.run(req)).await,
         // Before install: as before, pages that need a site say Baseline is not installed.
-        Ok(Resolved::NotInstalled) => next.run(req).await,
+        Ok((Resolved::NotInstalled, _)) => next.run(req).await,
         Err(e) => {
             tracing::error!(error = %e, "site lookup failed");
             crate::admin::gate::internal(e)
@@ -362,5 +402,7 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
     }
 }
 
+#[cfg(test)]
+mod h05_tests;
 #[cfg(test)]
 pub(crate) mod tests;

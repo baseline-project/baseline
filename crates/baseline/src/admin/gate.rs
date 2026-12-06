@@ -197,7 +197,11 @@ pub fn band_host(origin: &str) -> String {
 /// The admin shell (band, menu, crumbs) for `me`. Set the section with `.at(…)`.
 pub async fn shell(state: &AppState, me: &CurrentPrincipal) -> Shell {
     let s = site(state).await;
-    Shell::new(s.name, me.name.clone()).site(s.host, s.origin)
+    // H05: the switcher, only when this person can reach more than one site.
+    let (sites, add) = crate::sites::admin::shell_sites(state, me).await;
+    Shell::new(s.name, me.name.clone())
+        .site(s.host, s.origin)
+        .sites(sites, add)
 }
 
 // ---- Rendering ----------------------------------------------------------------

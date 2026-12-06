@@ -264,23 +264,31 @@ async fn system_agents_act_on_any_site_with_that_sites_roles() {
         .execute(&t.db)
         .await
         .unwrap();
-    let (_, token, _) = super::tokens::mint(
-        &t.db,
-        id,
-        None,
-        chrono::Duration::days(1),
-        "api",
-        None,
-        None,
-    )
-    .await
-    .unwrap();
+    // A token is for one site (its claim): one for each.
+    let mint = |site| {
+        crate::sites::scope(
+            site,
+            super::tokens::mint(
+                &t.db,
+                id,
+                None,
+                chrono::Duration::days(1),
+                "api",
+                None,
+                None,
+            ),
+        )
+    };
+    let (_, token, _) = mint(t.a).await.unwrap();
+    let (_, b_token, _) = mint(t.b).await.unwrap();
     page(&t, A, "Harbor hours").await;
     let (s, body) = tool(&t, A, &token, "content.list", json!({})).await;
     assert_eq!(s, StatusCode::OK);
     assert!(body.contains("Harbor hours"), "{body}");
-    // On B it is let in, but holds no role there yet.
-    let (s, body) = tool(&t, B, &token, "content.list", json!({})).await;
+    // Port Alder's token is refused on Parks; Parks' own is let in, with no role there yet.
+    let (s, _) = tool(&t, B, &token, "content.list", json!({})).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, body) = tool(&t, B, &b_token, "content.list", json!({})).await;
     assert_eq!(s, StatusCode::OK);
     assert!(
         body.contains("missing_permission") || body.contains("content.view"),
@@ -293,7 +301,7 @@ async fn system_agents_act_on_any_site_with_that_sites_roles() {
         .execute(&t.db)
         .await
         .unwrap();
-    let (s, body) = tool(&t, B, &token, "content.list", json!({})).await;
+    let (s, body) = tool(&t, B, &b_token, "content.list", json!({})).await;
     assert_eq!(s, StatusCode::OK);
     assert!(!body.contains("\"isError\":true"), "{body}");
     assert!(!body.contains("Harbor hours"), "{body}");
