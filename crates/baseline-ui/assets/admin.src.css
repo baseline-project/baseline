@@ -3350,3 +3350,9 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .ex-saved { margin: 0; }
 .ex-see { margin: 0; }
 .ex-see a { display: inline-flex; align-items: center; min-height: var(--target); }
+/* v11-ext-c: E02 scheduled jobs */
+.ex-jobs { margin: 0; padding: 0; list-style: none; border-top: var(--divider); }
+.ex-jobs li { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-bottom: var(--divider); }
+.ex-jobs p { margin: 0; }
+.ex-job-title code { font-family: var(--font-mono); font-size: var(--text-sm); margin-left: 6px; }
+.ex-jobs .ex-why { overflow-wrap: anywhere; }

@@ -326,6 +326,61 @@ struct OnePage {
     settings_saved: bool,
     /// Blocked Remove: links to the items in the way ("See the 1 Event").
     remove_links: Vec<NameLink>,
+    /// Scheduled jobs and how they last went.
+    jobs: Vec<JobRow>,
+}
+
+/// A scheduled job on E02.
+pub struct JobRow {
+    pub title: String,
+    pub schedule: String,
+    /// A status kind for the mark: passed, failed, working or off.
+    pub kind: &'static str,
+    pub status: String,
+    /// Its note, or why it failed.
+    pub detail: String,
+    pub next: String,
+}
+
+fn job_rows(v: &View) -> Vec<JobRow> {
+    use crate::admin::content::fmt::{clock, day};
+    let now = chrono::Utc::now();
+    let at = |t: chrono::DateTime<chrono::Utc>| format!("{}, {}", day(t, now), clock(t));
+    v.jobs
+        .iter()
+        .map(|j| {
+            let when = j.last_finished_at.or(j.last_started_at);
+            let (kind, status, detail) = match (j.last_status.as_str(), when) {
+                ("ok", Some(t)) => ("passed", format!("Ran {}", at(t)), j.last_note.clone()),
+                ("failed", Some(t)) => (
+                    "failed",
+                    if j.failures > 1 {
+                        format!("Failed {}, {} times in a row", at(t), j.failures)
+                    } else {
+                        format!("Failed {}", at(t))
+                    },
+                    j.last_error.clone(),
+                ),
+                ("running", Some(t)) => {
+                    ("working", format!("Running since {}", at(t)), String::new())
+                }
+                _ => ("off", "Not run yet".to_owned(), String::new()),
+            };
+            let next = match (v.enabled, j.next_at) {
+                (false, _) => "Runs again when the extension is turned on.".to_owned(),
+                (true, Some(t)) => format!("Next run: {}", at(t)),
+                (true, None) => String::new(),
+            };
+            JobRow {
+                title: j.title.clone(),
+                schedule: j.schedule.clone(),
+                kind,
+                status,
+                detail,
+                next,
+            }
+        })
+        .collect()
 }
 
 /// One field of an extension's settings form (E02).
@@ -565,6 +620,7 @@ async fn page(
             settings_errors,
             settings_saved: done_of(q) == "settings",
             remove_links,
+            jobs: job_rows(&v),
             v,
         },
     )

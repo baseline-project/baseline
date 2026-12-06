@@ -110,6 +110,12 @@ pub const TASKS: &[Task] = &[
         per_site: true,
     },
     Task {
+        name: "extensions.cron",
+        job: crate::extensions::cron::TICK_JOB,
+        when: When::Every(Duration::from_secs(60)),
+        per_site: true,
+    },
+    Task {
         name: "forms.refresh",
         job: crate::forms::work::REFRESH_JOB,
         when: When::Daily(4, 30),

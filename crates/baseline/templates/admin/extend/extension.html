@@ -44,6 +44,20 @@
       {%- endfor %}
       </ul>
     {% call ui::panel_close() %}
+    {%- if !jobs.is_empty() %}
+    {% call ui::panel_open("Scheduled jobs") %}
+      <ul class="ex-jobs">
+      {%- for j in jobs %}
+        <li>
+          <p class="ex-job-title"><strong>{{ j.title }}</strong> <code>{{ j.schedule }}</code></p>
+          <p class="ex-state">{% call ui::status(j.kind, label = j.status.clone()) %}</p>
+          {%- if !j.detail.is_empty() %}<p class="ex-why">{{ j.detail }}</p>{% endif %}
+          {%- if !j.next.is_empty() %}<p class="ex-why">{{ j.next }}</p>{% endif %}
+        </li>
+      {%- endfor %}
+      </ul>
+    {% call ui::panel_close() %}
+    {%- endif %}
     {%- if !settings.is_empty() %}
     {% call ui::panel_open("Settings") %}
       {%- if settings_saved %}<p class="rp-notice ex-saved" role="status">{% call ui::status("saved", label = "Saved your settings.") %}</p>{% endif %}

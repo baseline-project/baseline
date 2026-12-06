@@ -29,6 +29,7 @@
 pub mod admin;
 pub mod api;
 pub mod builtin;
+pub mod cron;
 pub mod hooks;
 pub mod kv;
 pub mod net;
@@ -131,6 +132,9 @@ pub struct View {
     pub access: Vec<AccessLine>,
     /// Content types it may read (`content-read`); `*` for any.
     pub reads: Vec<String>,
+    /// Its scheduled jobs and how they last went (API 1.2). Filled by [`get`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<cron::JobView>,
 }
 
 impl View {
@@ -320,6 +324,7 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
         adds,
         access,
         reads,
+        jobs: Vec::new(),
     })
 }
 
@@ -364,6 +369,7 @@ fn builtin_view(b: &builtin::Builtin, off: &builtin::Off) -> View {
             })
             .collect(),
         reads: Vec::new(),
+        jobs: Vec::new(),
     }
 }
 
@@ -398,7 +404,11 @@ pub async fn get(db: &PgPool, site: Uuid, name: &str) -> sqlx::Result<Option<Vie
     )
     .await?;
     match row {
-        Some(r) => Ok(Some(view_of(db, site, r).await?)),
+        Some(r) => {
+            let mut v = view_of(db, site, r).await?;
+            v.jobs = cron::list(db, site, &v.name).await?;
+            Ok(Some(v))
+        }
         None => Ok(None),
     }
 }
@@ -835,6 +845,7 @@ pub async fn install(
         )
         .await?;
     }
+    cron::install(&mut tx, site, &name, &m.jobs).await?;
     crate::auth::audit::record(
         &mut *tx,
         actor,
@@ -1097,7 +1108,7 @@ pub(crate) async fn rerender(
 // ---- The re-render job --------------------------------------------------------------------
 
 pub fn handlers(h: Handlers) -> Handlers {
-    hooks::handlers(h).on(RENDER_JOB, |db, payload| {
+    cron::handlers(hooks::handlers(h)).on(RENDER_JOB, |db, payload| {
         Box::pin(async move {
             let pages: Vec<(Uuid, String)> =
                 serde_json::from_value(payload["pages"].clone()).unwrap_or_default();
@@ -1502,7 +1513,12 @@ pub async fn display_group(
 }
 
 /// Counts a crash; the third in a row turns the extension off.
-async fn trapped(conn: &mut PgConnection, site: Uuid, name: &str, why: &str) -> CResult<()> {
+pub(crate) async fn trapped(
+    conn: &mut PgConnection,
+    site: Uuid,
+    name: &str,
+    why: &str,
+) -> CResult<()> {
     let off: Option<bool> = timing::db(
         sqlx::query_scalar(
             "UPDATE extension SET traps = traps + 1,
