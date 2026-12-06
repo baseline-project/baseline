@@ -260,6 +260,8 @@ pub struct StateRow {
 pub struct MoveRow {
     pub index: usize,
     pub name: String,
+    /// The phone's closed summary: "Publish: Editor, Publisher and 4 more".
+    pub summary: String,
     pub from: String,
     pub to: String,
     pub from_name: String,
@@ -429,9 +431,22 @@ async fn render_one(
             let (from_name, fs) = state_name(*from)?;
             let (to_name, ts) = state_name(*to)?;
             let ticked = rs.clone().unwrap_or_else(|| by_permission(&roles, fs, ts));
+            let who: Vec<&str> = roles
+                .iter()
+                .filter(|r| ticked.contains(&r.id))
+                .map(|r| r.name.as_str())
+                .chain(agents.then_some("Agents"))
+                .collect();
+            let summary = match who.as_slice() {
+                [] => format!("{name}: nobody yet"),
+                [a] => format!("{name}: {a}"),
+                [a, b] => format!("{name}: {a} and {b}"),
+                [a, b, rest @ ..] => format!("{name}: {a}, {b} and {} more", rest.len()),
+            };
             Some(MoveRow {
                 index: i,
                 name: name.clone(),
+                summary,
                 from: from.to_string(),
                 to: to.to_string(),
                 from_name,
@@ -704,6 +719,7 @@ fn delete_dialog(w: &Workflow) -> Dialog {
             button: String::new(),
             cancel: base,
             blocked: true,
+            links: Vec::new(),
         }
     } else if !types.is_empty() {
         Confirm {
@@ -726,6 +742,16 @@ fn delete_dialog(w: &Workflow) -> Dialog {
             button: String::new(),
             cancel: base,
             blocked: true,
+            links: w
+                .content_types
+                .iter()
+                .map(|t| {
+                    (
+                        t.label.clone(),
+                        format!("/admin/structure/content-types/{}#workflow", t.name),
+                    )
+                })
+                .collect(),
         }
     } else {
         Confirm {
@@ -751,6 +777,7 @@ fn delete_dialog(w: &Workflow) -> Dialog {
             button: format!("Delete {}", w.name),
             cancel: base,
             blocked: false,
+            links: Vec::new(),
         }
     })
 }
@@ -935,7 +962,7 @@ fn diagram(w: &Workflow) -> Diagram {
             )
         })
         .collect();
-    let mut label = format!("States, left to right: {}.", names.join(", "));
+    let mut label = format!("States, in order: {}.", names.join(", "));
     if !back_words.is_empty() {
         label.push_str(&format!(" Moves back: {}.", back_words.join("; ")));
     }

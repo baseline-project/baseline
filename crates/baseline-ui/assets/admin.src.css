@@ -1495,7 +1495,8 @@ audio.md-media { background: none; margin: 24px; }
 .md-coll { width: auto; }
 .md-colls li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .md-colls a { flex: 1; min-width: 0; }
-.md-coll-add { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+.md-coll-lbl { margin-top: 12px; }
+.md-coll-add { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
 .md-coll-add .sel { flex: 1; min-width: 0; }
 .md-targets { margin: 0; padding: 0; border: 0; min-width: 0; }
 @media (width >= 48rem) {
@@ -1511,7 +1512,6 @@ audio.md-media { background: none; margin: 24px; }
   .mc-tbl tr.mc-edit { margin: 0; padding: 0; }
   .mc-tbl .mc-edit-cell { padding: 12px 16px 12px 0; height: 76px; }
   .mc-tbl tr.mc-edit > td:first-child { padding-left: 0; }
-  .mc-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .mc-fields { flex-wrap: nowrap; }
   .mc-inp { flex: 0 0 220px; width: 220px; }
   .mc-confirm { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
@@ -3072,3 +3072,32 @@ html:has(.sheet-open) { overflow: hidden; }
 /* C13: on the phone, Suggest above Save, as drawn. */
 .header-actions:has(.tr-ask) { flex-wrap: wrap; }
 .tr-area.tr-short { resize: none; field-sizing: content; }
+
+/* ---------- S17/S18 fixes ---------- */
+a.row-title.wf-link { color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a.row-title.wf-link:hover { text-decoration-thickness: 3px; }
+.wf-other { margin: 0; }
+.st-dialog-links { margin: 0; padding-left: 20px; line-height: 26px; }
+.st-dialog-links a { display: inline-flex; align-items: center; min-height: var(--target); }
+.wf-move-d > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--target); }
+.wf-move-text { display: flex; flex-direction: column; min-width: 0; }
+.wf-move-d[open] > summary .icon { transform: rotate(180deg); }
+@media (width < 48rem) {
+  /* Each move is closed until opened; its roles and "Remove this move" show under it. */
+  .tbl.wf-moves tr:has(.wf-move-d:not([open])) .wf-c { display: none; }
+  .tbl.wf-moves .wf-rm { border-top: var(--divider); padding-top: 8px; margin-top: 4px; }
+}
+
+/* M06: the search box keeps room for its words; the selects and buttons wrap after it. */
+@media (width >= 48rem) {
+  .md-pick-tools { flex-wrap: wrap; }
+  .md-pick-tools .md-q { flex: 1 1 18rem; min-width: 18rem; }
+}
+
+/* ---------- G02 fixes ---------- */
+.for-choice.for-only { display: flex; }
+.au-required { display: flex; align-items: flex-start; gap: 10px; margin: 0; font-weight: 700; line-height: 1.4; }
+.au-required .icon { flex-shrink: 0; }
+.au-later-form { display: flex; flex-direction: column; gap: 8px; padding-block: 0; margin-block: 0; }
+.au-later-form .help { margin: 0; }
+.au-col > p.au-link { padding-block: 0; margin-block: 0; }

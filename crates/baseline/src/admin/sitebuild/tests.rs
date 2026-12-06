@@ -1378,7 +1378,7 @@ async fn the_alert_bar_shows_on_every_page_on_time() {
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(r.body.contains("The alert bar was not saved. Fix these:"));
     assert!(r.body.contains("href=\"#ends_on\""), "{}", r.body);
-    // S18-error: the summary names the field; the message beside it does not repeat it.
+    // S19-error (alert bar): the summary names the field; the message beside it does not repeat it.
     assert!(
         r.body.contains(">Ends: Enter the day as year-month-day"),
         "{}",

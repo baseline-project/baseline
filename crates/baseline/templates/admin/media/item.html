@@ -83,13 +83,13 @@
       {%- else %}
       <ul class="md-used md-colls">
         {%- for c in in_collections %}
-        <li><a href="{{ c.href }}">{{ c.name }}</a>{% if c.can_remove %}<button class="linkbtn" type="submit" form="m03-coll" name="remove" value="{{ c.id }}">Remove<span class="sr-only"> from {{ c.name }}</span></button>{% endif %}</li>
+        <li><a href="{{ c.href }}">{{ c.name }}</a>{% if c.can_remove %}<button class="btn btn-s btn-outline btn-danger" type="submit" form="m03-coll" name="remove" value="{{ c.id }}"><span class="btn-label">Remove<span class="sr-only"> from {{ c.name }}</span></span></button>{% endif %}</li>
         {%- endfor %}
       </ul>
       {%- endif %}
       {%- if !add_to.is_empty() %}
+      <label class="lbl md-coll-lbl" for="m03-coll-add"><span class="lbl-text">Add to a collection</span></label>
       <div class="md-coll-add">
-        <label class="sr-only" for="m03-coll-add">Add to a collection</label>
         <select class="sel" id="m03-coll-add" name="add" form="m03-coll">
           {%- for o in add_to %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
         </select>

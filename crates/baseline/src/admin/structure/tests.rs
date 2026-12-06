@@ -770,6 +770,12 @@ async fn workflow_screens_list_create_edit_and_delete() {
         r.body.contains("Standard") && r.body.contains("In review"),
         "S17"
     );
+    // The name is a visible link; Edit is a 44px button.
+    assert!(r.body.contains("class=\"row-title wf-link\""));
+    assert!(
+        r.body
+            .contains("class=\"btn btn-s btn-outline\" href=\"/admin/structure/workflows/")
+    );
     let r = a.get("/admin/structure/workflows?new=1").await;
     assert!(r.body.contains("role=\"dialog\"") && r.body.contains("Create workflow"));
 
@@ -791,6 +797,12 @@ async fn workflow_screens_list_create_edit_and_delete() {
     assert!(r.body.contains("<svg class=\"wf-svg\""), "the diagram");
     assert!(r.body.contains("Who can move content"));
     assert!(r.body.contains("No content type uses it yet"));
+    assert!(r.body.contains("in this order") && !r.body.contains("left to right"));
+    assert!(r.body.contains("Other moves are in the table below."));
+    assert!(r.body.contains(">Counts as</th>") && r.body.contains(">State name</label>"));
+    // On a phone each move is a closed disclosure naming who can make it.
+    assert!(r.body.contains("class=\"wf-move-d hide-d\""));
+    assert!(r.body.contains("Remove this move"));
 
     // The form as S18 sends it: rename, drop Scheduled, rename a state, tick only Editor
     // for "Send for review", untick Agents for publishing, add a move.
@@ -903,6 +915,10 @@ async fn workflow_screens_list_create_edit_and_delete() {
         "{}",
         r.body
     );
+    assert!(
+        r.body
+            .contains("<a href=\"/admin/structure/content-types/news#workflow\">News</a>")
+    );
     let r = a.post(&format!("{edit}/delete"), "").await;
     assert_eq!(r.status, StatusCode::CONFLICT);
     let r = a.get("/admin/structure/workflows").await;
@@ -922,4 +938,8 @@ async fn workflow_screens_list_create_edit_and_delete() {
         .get(&format!("/admin/structure/workflows/{builtin}/delete"))
         .await;
     assert!(r.body.contains("cannot be deleted"));
+    let r = a
+        .get(&format!("/admin/structure/workflows/{builtin}"))
+        .await;
+    assert!(r.body.contains("The built-in workflow cannot be deleted."));
 }

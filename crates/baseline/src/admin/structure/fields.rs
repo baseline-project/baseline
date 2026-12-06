@@ -892,6 +892,7 @@ async fn confirm_delete(
         button: format!("Delete {}", i.label),
         cancel: base,
         blocked: title_field,
+        links: Vec::new(),
     };
     field_view(
         &mut c,
@@ -983,6 +984,7 @@ async fn change_kind_page(
                 button: format!("Change to {}", k.label),
                 cancel: base,
                 blocked,
+                links: Vec::new(),
             })
         }
     };

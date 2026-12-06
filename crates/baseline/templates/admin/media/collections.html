@@ -64,8 +64,7 @@
       <td class="cell-block mc-who"><span class="hide-d">Can add: </span>{{ r.who }}</td>
       <td class="cell-block mc-when"><span class="hide-d">Changed </span>{{ r.changed }}</td>
       <td class="cell-block mc-act">
-        {%- if r.can_rename %}<a class="link" href="/admin/media/collections?rename={{ r.id }}#c-{{ r.id }}">Rename<span class="sr-only"> {{ r.name }}</span></a>{% endif %}
-        {%- if r.can_delete %}<a class="link" href="/admin/media/collections?delete={{ r.id }}#c-{{ r.id }}">Delete<span class="sr-only"> {{ r.name }}</span></a>{% endif %}
+        {%- if !r.actions.is_empty() %}{% call ui::actions(r.actions.as_slice(), row = r.name) %}{% endif %}
       </td>
     </tr>
     {%- endif %}

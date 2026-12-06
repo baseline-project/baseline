@@ -62,11 +62,19 @@ pub enum Grant {
     },
 }
 
-impl Grant {
-    fn name(&self) -> &str {
-        match self {
-            Grant::Role { name, .. } | Grant::Principal { name, .. } => name,
-        }
+/// A role in words that can't be read as a person: "Editor" → "Editors".
+pub fn role_plural(name: &str) -> String {
+    let n = name.trim();
+    let last = n.rsplit(' ').next().unwrap_or(n).to_lowercase();
+    let uncounted = ["staff", "team", "people", "personnel", "council", "board"];
+    if n.is_empty() || n.ends_with('s') || uncounted.contains(&last.as_str()) {
+        return n.to_string();
+    }
+    let mut chars = n.chars().rev();
+    match (chars.next(), chars.next()) {
+        (Some('y'), Some(c)) if !"aeiou".contains(c) => format!("{}ies", &n[..n.len() - 1]),
+        (Some('h'), Some('c' | 's')) | (Some('x'), _) => format!("{n}es"),
+        _ => format!("{n}s"),
     }
 }
 
@@ -171,7 +179,10 @@ async fn assemble(
             } else {
                 can_add
                     .iter()
-                    .map(|g| g.name())
+                    .map(|g| match g {
+                        Grant::Role { name, .. } => role_plural(name),
+                        Grant::Principal { name, .. } => name.clone(),
+                    })
                     .filter(|n| !n.is_empty())
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -661,4 +672,17 @@ async fn change_items(
         changed: n,
         collection,
     })
+}
+
+#[cfg(test)]
+mod plural_tests {
+    #[test]
+    fn roles_read_as_groups() {
+        use super::role_plural;
+        assert_eq!(role_plural("Editor"), "Editors");
+        assert_eq!(role_plural("Site administrator"), "Site administrators");
+        assert_eq!(role_plural("Parks staff"), "Parks staff");
+        assert_eq!(role_plural("Publishers"), "Publishers");
+        assert_eq!(role_plural("Deputy"), "Deputies");
+    }
 }

@@ -731,6 +731,7 @@ async fn confirm_delete(State(s): State<AppState>, ed: Editor, Path(id): Path<Uu
         button: "Delete redirect".into(),
         cancel: base(),
         blocked: false,
+        links: Vec::new(),
     };
     let q = Form::parse("show=redirects");
     render(

@@ -16,7 +16,7 @@
   <section class="wf-panel" aria-labelledby="states-h">
     <div class="wf-panel-head">
       <h2 id="states-h">States</h2>
-      <p class="help">Content moves left to right. Visitors see content only while it is in a Published state.</p>
+      <p class="help">Content moves through the states in this order. Visitors see content only while it is in a Published state.</p>
     </div>
     <div class="wf-figure" role="img" aria-label="{{ diagram.label }}">
       <div class="hide-m-any wf-d">{{ diagram.svg|safe }}</div>
@@ -32,33 +32,34 @@
         {%- endfor %}
       </div>
     </div>
+    <p class="help wf-other">Other moves are in the table below.</p>
   </section>
 
   <section class="wf-sec" aria-labelledby="change-h" id="states">
     <h2 id="change-h" class="wf-h2">Name and states</h2>
     <div class="wf-name">{% call ui::fld_inp("name", "Name", value = name_value, error = self.err("name"), autocomplete = "off") %}</div>
     {%- if !self.err("states").is_empty() && states.is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("states") }}</p>{% endif %}
+    <p class="help" id="shape-help">“Counts as” decides what a state means: Published is on the site, Scheduled waits for its time, and the rest are not seen by visitors. Removing a state removes its moves; its content goes to the first state that counts as the same.</p>
     <table class="tbl wf-states">
-      <caption class="sr-only">States, left to right</caption>
-      <thead><tr><th scope="col">State</th><th scope="col">Shape</th><th scope="col">Order</th><th scope="col"><span class="sr-only">Remove</span></th></tr></thead>
+      <caption class="sr-only">States, in order</caption>
+      <thead><tr><th scope="col">State</th><th scope="col">Counts as</th><th scope="col">Order</th><th scope="col"><span class="sr-only">Remove</span></th></tr></thead>
       <tbody>
       {%- for s in states %}
       <tr>
-        <td class="cell-main"><input type="hidden" name="state_id" value="{{ s.id }}"><label class="sr-only" for="sn{{ s.index }}">Name of state {{ s.index + 1 }}</label><input class="inp" id="sn{{ s.index }}" name="state_name" value="{{ s.name }}" autocomplete="off"{% if !s.error.is_empty() %} aria-invalid="true" aria-describedby="se{{ s.index }}"{% endif %}>
+        <td class="cell-main"><input type="hidden" name="state_id" value="{{ s.id }}"><label class="wf-lbl-m" for="sn{{ s.index }}">State name</label><input class="inp" id="sn{{ s.index }}" name="state_name" value="{{ s.name }}" autocomplete="off"{% if !s.error.is_empty() %} aria-invalid="true" aria-describedby="se{{ s.index }}"{% endif %}>
           {%- if !s.error.is_empty() %}<p class="fld-error" id="se{{ s.index }}"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ s.error }}</p>{% endif %}</td>
-        <td class="wf-cell"><label class="wf-lbl-m" for="ss{{ s.index }}">Shape</label><select class="sel" id="ss{{ s.index }}" name="state_shape" aria-describedby="shape-help">{% for o in s.shapes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></td>
+        <td class="wf-cell"><label class="wf-lbl-m" for="ss{{ s.index }}">Counts as</label><select class="sel" id="ss{{ s.index }}" name="state_shape" aria-describedby="shape-help">{% for o in s.shapes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></td>
         <td class="wf-cell"><label class="wf-lbl-m" for="sp{{ s.index }}">Order</label><select class="sel" id="sp{{ s.index }}" name="state_pos">{% for o in s.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></td>
         <td class="wf-cell wf-rm">{% if !s.id.is_empty() %}<label class="wf-check" for="sr{{ s.index }}"><input class="checkbox" type="checkbox" id="sr{{ s.index }}" name="remove_state" value="{{ s.id }}"><span>Remove<span class="sr-only"> {{ s.name }}</span></span></label>{% endif %}</td>
       </tr>
       {%- endfor %}
       </tbody>
     </table>
-    <p class="help" id="shape-help">The shape decides what a state means: Published is on the site, Scheduled waits for its time, and the rest are not seen by visitors. Removing a state removes its moves; its content goes to the first state of the same shape.</p>
     <fieldset class="wf-add">
       <legend>Add a state</legend>
       <div class="wf-add-grid">
       <div class="fld"><label class="lbl" for="new_state_name"><span class="lbl-text">Name</span></label><input class="inp" id="new_state_name" name="new_state_name" autocomplete="off"></div>
-      <div class="fld"><label class="lbl" for="new_state_shape"><span class="lbl-text">Shape</span></label>{% call ui::sel("new_state_shape", "new_state_shape", new_shapes.as_slice()) %}</div>
+      <div class="fld"><label class="lbl" for="new_state_shape"><span class="lbl-text">Counts as</span></label>{% call ui::sel("new_state_shape", "new_state_shape", new_shapes.as_slice()) %}</div>
       <div class="wf-add-btn">{% call ui::sbtn("Add state", icon = "plus", name = "then", value = "add_state") %}</div>
       </div>
     </fieldset>
@@ -72,13 +73,14 @@
       <tbody>
       {%- for m in moves %}
       <tr>
-        <td class="cell-main"><input type="hidden" name="move_from" value="{{ m.from }}"><input type="hidden" name="move_to" value="{{ m.to }}"><input type="hidden" name="move_name" value="{{ m.name }}"><span class="wf-move">{{ m.name }}</span><span class="row-sub">{{ m.from_name }} to {{ m.to_name }}</span>
+        <td class="cell-main"><input type="hidden" name="move_from" value="{{ m.from }}"><input type="hidden" name="move_to" value="{{ m.to }}"><input type="hidden" name="move_name" value="{{ m.name }}"><span class="wf-move hide-m-any">{{ m.name }}</span><span class="row-sub hide-m-any">{{ m.from_name }} to {{ m.to_name }}</span>
+          <details class="wf-move-d hide-d"><summary><span class="wf-move-text"><span class="wf-move">{{ m.summary }}</span><span class="row-sub">{{ m.from_name }} to {{ m.to_name }}</span></span>{{ baseline_ui::icon_stroke("chevron-down", 20, "2.4") }}</summary></details>
           {%- if !m.error.is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ m.error }}</p>{% endif %}</td>
         {%- for c in m.cells %}
         <td class="wf-c"><label class="wf-check" for="{{ c.id }}"><input class="checkbox" type="checkbox" id="{{ c.id }}" name="m{{ m.index }}_role" value="{{ c.value }}"{% if c.checked %} checked{% endif %}><span class="wf-role">{{ c.label }}</span><span class="sr-only">: {{ m.name }}</span></label></td>
         {%- endfor %}
         <td class="wf-c"><label class="wf-check" for="m{{ m.index }}-agents"><input class="checkbox" type="checkbox" id="m{{ m.index }}-agents" name="m{{ m.index }}_agents" value="1"{% if m.agents %} checked{% endif %}><span class="wf-role">Agents</span><span class="sr-only">: {{ m.name }}</span></label></td>
-        <td class="wf-c wf-rm"><label class="wf-check" for="m{{ m.index }}-rm"><input class="checkbox" type="checkbox" id="m{{ m.index }}-rm" name="m{{ m.index }}_remove" value="1"><span>Remove<span class="sr-only"> {{ m.name }}</span></span></label></td>
+        <td class="wf-c wf-rm"><label class="wf-check" for="m{{ m.index }}-rm"><input class="checkbox" type="checkbox" id="m{{ m.index }}-rm" name="m{{ m.index }}_remove" value="1"><span><span class="hide-m-any">Remove</span><span class="hide-d">Remove this move</span><span class="sr-only"> {{ m.name }}</span></span></label></td>
       </tr>
       {%- endfor %}
       </tbody>
@@ -96,13 +98,15 @@
     </fieldset>
   </section>
 
-  {%- if !built_in %}
   <section class="st-danger" aria-labelledby="danger-h">
     <h2 id="danger-h">Delete</h2>
+    {%- if built_in %}
+    <p class="help" style="margin:0">The built-in workflow cannot be deleted. New content types use it; you can rename it and change its states and moves.</p>
+    {%- else %}
     <p class="help" style="margin:0">Only a workflow no content type uses can be deleted.</p>
     {% call ui::sbtn("Delete workflow", icon = "trash-2", href = delete_href, danger = true) %}
+    {%- endif %}
   </section>
-  {%- endif %}
 </div>
 </form>
 {% endblock %}

@@ -403,6 +403,12 @@ async fn collections_screens_and_api() {
     assert!(r.body.contains("Made Harbor."));
     assert!(r.body.contains("Admins only"));
     assert!(r.body.contains("Who can add"));
+    // One Actions menu per row, Delete in red.
+    assert!(
+        r.body
+            .contains("<summary class=\"\">Actions<span class=\"sr-only\"> for Harbor</span>")
+    );
+    assert!(r.body.contains("class=\"menu-row danger\""));
     let harbor: Uuid = sqlx::query_scalar("SELECT id FROM media_collection WHERE name = 'Harbor'")
         .fetch_one(&db)
         .await

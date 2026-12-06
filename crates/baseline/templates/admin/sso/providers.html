@@ -49,7 +49,7 @@
       <h3 id="pw-title">Password accounts</h3>
       <form id="pw-form" class="au-stack" method="post" action="{{ crate::admin::sso::BASE }}/passwords">
         {% call switch_for("pw-form", "require_second_step", "Require a second step for all password accounts", "require_second_step", require_second_step, "On: people who sign in with a password must add an authenticator app before they get in. Off: they may choose Set up later. Passkeys and single sign-on are not affected.") %}
-        <div>{% call ui::sbtn("Save", variant = "fill") %}</div>
+        <div>{% call ui::sbtn("Save password rules", variant = "fill") %}</div>
       </form>
     </section>
 

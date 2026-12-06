@@ -63,6 +63,9 @@
     <ul>{% for i in c.items %}<li>{{ i }}</li>{% endfor %}</ul>
     {%- endif %}
     {%- for p in c.paragraphs %}<p style="margin:0;line-height:26px">{{ p }}</p>{% endfor %}
+    {%- if !c.links.is_empty() %}
+    <ul class="st-dialog-links">{% for (l, h) in c.links %}<li><a href="{{ h }}">{{ l }}</a></li>{% endfor %}</ul>
+    {%- endif %}
     {%- for (n, v) in c.hidden %}<input type="hidden" name="{{ n }}" value="{{ v }}">{% endfor %}
   </div>
   <div class="dialog-foot">

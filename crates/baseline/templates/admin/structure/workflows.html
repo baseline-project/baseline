@@ -12,12 +12,12 @@
 {% call ui::thead_close() %}
 {%- for r in rows %}
   <tr>
-    <td class="cell-main wf-name-cell"><a class="row-title" href="{{ r.href }}">{{ r.name }}</a></td>
+    <td class="cell-main wf-name-cell"><a class="row-title wf-link" href="{{ r.href }}">{{ r.name }}</a></td>
     <td class="cell-block"><ol class="wf-line" aria-label="States of {{ r.name }}">
       {%- for s in r.states %}<li>{% if !loop.first %}{{ baseline_ui::icon_stroke("arrow-right", 16, "2") }}{% endif %}{% call ui::status(s.kind, s.name) %}</li>{% endfor -%}
     </ol><span class="row-sub hide-d wf-used-m">Used by {{ r.used_by }}</span></td>
     <td class="hide-m">{{ r.used_by }}</td>
-    <td class="hide-m cell-act"><a href="{{ r.href }}">Edit<span class="sr-only"> {{ r.name }}</span></a></td>
+    <td class="hide-m cell-act"><a class="btn btn-s btn-outline" href="{{ r.href }}"><span class="btn-label">Edit<span class="sr-only"> {{ r.name }}</span></span></a></td>
   </tr>
 {%- endfor %}
 {% call ui::table_close() %}

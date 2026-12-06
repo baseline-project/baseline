@@ -40,8 +40,8 @@ pub struct Row {
     pub who: String,
     /// "Dec 2, Dana Okafor"
     pub changed: String,
-    pub can_rename: bool,
-    pub can_delete: bool,
+    /// The row's one Actions menu: Rename, and Delete in red.
+    pub actions: Vec<baseline_ui::ActionItem>,
     pub editing: bool,
     pub deleting: bool,
 }
@@ -114,7 +114,26 @@ async fn draw(
             } else {
                 format!("{}, {}", day(c.updated_at, &clock), c.updated_by_name)
             };
+            let mut actions = Vec::new();
+            if can_edit && c.you_can_add {
+                actions.push(baseline_ui::ActionItem::link(
+                    "Rename",
+                    "pencil",
+                    &format!("/admin/media/collections?rename={}#c-{}", c.id, c.id),
+                ));
+            }
+            if can_delete && c.you_can_add {
+                actions.push(
+                    baseline_ui::ActionItem::link(
+                        "Delete",
+                        "trash-2",
+                        &format!("/admin/media/collections?delete={}#c-{}", c.id, c.id),
+                    )
+                    .danger(),
+                );
+            }
             Row {
+                actions,
                 id: c.id.to_string(),
                 name: c.name.clone(),
                 href: format!("/admin/media?collection={}&view=list", c.id),
@@ -122,8 +141,6 @@ async fn draw(
                 items_m: super::count(c.item_count, "item", "items"),
                 who: c.can_add_words.clone(),
                 changed,
-                can_rename: can_edit && c.you_can_add,
-                can_delete: can_delete && c.you_can_add,
                 editing: matches!(mode, Mode::Rename(id) if id == c.id)
                     && can_edit
                     && c.you_can_add,

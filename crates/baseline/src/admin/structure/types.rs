@@ -876,6 +876,7 @@ async fn confirm_delete(
             button: String::new(),
             cancel: base,
             blocked: true,
+            links: Vec::new(),
         }
     } else {
         Confirm {
@@ -909,6 +910,7 @@ async fn confirm_delete(
             button: format!("Delete {}", ty.label),
             cancel: base,
             blocked: false,
+            links: Vec::new(),
         }
     };
     render(

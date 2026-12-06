@@ -668,6 +668,13 @@ async fn set_up_later_and_required_second_step() {
     assert_eq!(p.location(), "/sign-in/set-up?next=%2Fadmin%2Faccount");
     let p = b.get("/sign-in/set-up?next=%2Fadmin%2Faccount").await;
     assert!(p.html.contains("Set up later"), "{}", p.html);
+    assert!(
+        p.html
+            .contains("You will be asked again next time you sign in.")
+    );
+    // One way at sign-in: no radio to choose it, straight to the steps.
+    assert!(!p.html.contains("type=\"radio\""));
+    assert!(p.html.contains("name=\"method\" value=\"totp\""));
     let p = b
         .post("/sign-in/set-up/later?next=%2Fadmin%2Faccount", &[])
         .await;
@@ -675,6 +682,15 @@ async fn set_up_later_and_required_second_step() {
     let p = b.get("/admin/account").await;
     assert_eq!(p.status, StatusCode::OK, "signed in");
     assert!(p.html.contains("Not set up."));
+
+    // From My account it is "Add a second step", and Cancel goes back.
+    let p = b.get("/admin/account/second-step").await;
+    assert!(p.html.contains("Add a second step") && !p.html.contains("Secure your account"));
+    assert!(
+        p.html
+            .contains("href=\"/admin/account\"><span class=\"btn-label\">Cancel")
+    );
+    assert!(!p.html.contains("Set up later"));
 
     // Add the app from My account, then turn it off: the password is asked again.
     let p = b.post("/admin/account/second-step/app", &[]).await;
@@ -742,6 +758,11 @@ async fn set_up_later_and_required_second_step() {
     let p = b2.get("/sign-in/set-up").await;
     assert!(p.html.contains("Secure your account"));
     assert!(!p.html.contains("Set up later"));
+    assert!(
+        p.html.contains(
+            "This site requires a second step for everyone who signs in with a password."
+        )
+    );
     let p = b2.post("/sign-in/set-up/later", &[]).await;
     assert_eq!(p.location(), "/sign-in/set-up");
     assert_eq!(

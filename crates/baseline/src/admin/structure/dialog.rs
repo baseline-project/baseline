@@ -69,4 +69,6 @@ pub struct Confirm {
     pub button: String,
     pub cancel: String,
     pub blocked: bool,
+    /// Pages to go to instead (label, href), under the lead: "News" for a type in the way.
+    pub links: Vec<(String, String)>,
 }

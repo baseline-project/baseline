@@ -1,22 +1,26 @@
 {#- G02 Secure your account: a passkey or an authenticator app. -#}
 {% extends "kit/bare.html" %}
 {%- import "kit/ui.html" as ui -%}
-{% block title %}Secure your account{% endblock %}
+{% block title %}{% if account %}Add a second step{% else %}Secure your account{% endif %}{% endblock %}
 {% block main %}
 <div class="au-col" data-passkey-scope>
-  {% call ui::header("Secure your account", "shield-check") %}
+  {%- if account %}{% call ui::header("Add a second step", "shield-check") %}{% else %}{% call ui::header("Secure your account", "shield-check") %}{% endif %}
   <p class="au-lead">{% if !first_name.is_empty() %}{{ first_name }}, add{% else %}Add{% endif %} a second step so only you can sign in.</p>
   {% include "admin/account/error.html" %}
   <form class="au-form" method="post" action="{{ action }}">
+    {#- From My account there are two ways; at sign-in only the app, so no choice is drawn. -#}
+    {%- if account %}
     <fieldset class="choices">
       <legend class="sr-only">How will you confirm it is you?</legend>
-      {%- if account %}
       <label class="choice" for="m-passkey"><input class="radio" type="radio" id="m-passkey" name="method" value="passkey" checked aria-describedby="m-passkey-help">{{ baseline_ui::icon_stroke("fingerprint", 24, "2") }}<span class="choice-text"><span class="choice-title">Passkey (recommended)</span><span class="choice-help" id="m-passkey-help">Use your fingerprint, face or device PIN. Fastest, and cannot be phished.</span></span></label>
-      {%- endif %}
-      <label class="choice" for="m-totp"><input class="radio" type="radio" id="m-totp" name="method" value="totp"{% if !account %} checked{% endif %} aria-describedby="m-totp-help">{{ baseline_ui::icon_stroke("smartphone", 24, "2") }}<span class="choice-text"><span class="choice-title">Authenticator app</span><span class="choice-help" id="m-totp-help">Use a six-digit code from an app such as Aegis or 1Password.</span></span></label>
+      <label class="choice" for="m-totp"><input class="radio" type="radio" id="m-totp" name="method" value="totp" aria-describedby="m-totp-help">{{ baseline_ui::icon_stroke("smartphone", 24, "2") }}<span class="choice-text"><span class="choice-title">Authenticator app</span><span class="choice-help" id="m-totp-help">Use a six-digit code from an app such as Aegis or 1Password.</span></span></label>
     </fieldset>
-    {%- if !account %}
-    <p class="au-muted">{% if later_action.is_empty() %}This site asks everyone who signs in with a password for a code from an app every time.{% else %}With an app, Baseline asks for a code after your password, so a stolen password is not enough.{% endif %} Once you are in, you can add a passkey from My account.</p>
+    {%- else %}
+    <input type="hidden" name="method" value="totp">
+    {%- if later_action.is_empty() %}
+    <p class="au-required">{{ baseline_ui::icon_stroke("shield-check", 22, "2.2") }}<span>This site requires a second step for everyone who signs in with a password.</span></p>
+    {%- endif %}
+    <p class="au-muted">With an authenticator app, Baseline asks for a code after your password, so a stolen password is not enough. Once you are in, you can add a passkey from My account.</p>
     {%- endif %}
     {%- if account %}
     <div class="for-choice for-passkey au-stack" style="gap:24px">
@@ -31,7 +35,7 @@
       <p class="au-note" data-no-passkeys>{{ baseline_ui::icon_stroke("info", 22, "2.2") }}<span>Passkeys need JavaScript, and a browser that supports them. Turn JavaScript on, or choose Authenticator app.</span></p>
     </div>
     {%- endif %}
-    <div class="for-choice for-totp au-stack" style="gap:24px">
+    <div class="for-choice for-totp au-stack{% if !account %} for-only{% endif %}" style="gap:24px">
       <ol class="au-steps">
         <li><span class="n">1</span><span class="t"><strong>Open your authenticator app</strong><span class="h">Aegis, 1Password, Google Authenticator or any app that shows 6-digit codes.</span></span></li>
         <li><span class="n">2</span><span class="t"><strong>Scan the code Baseline shows</strong><span class="h">Or type the key under it.</span></span></li>
@@ -41,9 +45,12 @@
     </div>
   </form>
   {%- if account %}
-  <a class="au-link" href="/admin/account">Set up later</a>
+  <p class="au-link">{% call ui::btn("Cancel", href = "/admin/account", variant = "outline") %}</p>
   {%- else if !later_action.is_empty() %}
-  <form class="au-link" method="post" action="{{ later_action }}"><button class="linkbtn au-later" type="submit">Set up later</button></form>
+  <form class="au-link au-later-form" method="post" action="{{ later_action }}">
+    {% call ui::btn("Set up later", variant = "outline") %}
+    <p class="help" id="later-help">You will be asked again next time you sign in.</p>
+  </form>
   {%- endif %}
 </div>
 {% include "admin/account/js.html" %}
