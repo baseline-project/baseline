@@ -4,7 +4,7 @@
    (indented when it would nest), and each move is said in a status line under the list.
    A list opts in with data-sort; its rows carry data-sort-id, data-sort-name and a .grip.
    - data-sort="form": a drop moves the row and renumbers the rows' [data-sort-pos] inputs. The
-     page's own Save keeps the order, as with the selects.
+     page's own Save keeps the order, as with the selects; the move line names that button.
    - data-sort="<api url>": a drop PUTs {placements: [{id, parent_id, position}]} to the JSON API,
      then redraws the list (and any [data-sort-also]) from the page. Nested lists give rows
      data-depth and the list data-sort-depth (the deepest level); drag sideways to nest.
@@ -24,6 +24,9 @@
     return m;
   };
   const say = (list, t) => { const m = msgOf(list); m.textContent = ""; setTimeout(() => { m.textContent = t; }, 60); };
+  // The page's own Save button, named in the move line of a list that waits for it.
+  const saveLabel = (list) => list.dataset.sortSave
+    || document.querySelector(".header-actions .btn:not(.btn-outline) .btn-label")?.textContent.trim() || "Save";
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const rowsOf = (list) => [...list.children].filter((r) => r.matches("[data-sort-id]"));
   const depth = (r) => +(r.dataset.depth || 0);
@@ -182,7 +185,7 @@
       rowsOf(list).forEach((r, i) => {
         for (const el of r.querySelectorAll("[data-sort-pos]")) el.value = String(i + 1);
       });
-      say(list, `${words}. Save to keep the new order.`);
+      say(list, `${words}. Not saved yet: press ${saveLabel(list)} to keep it.`);
       return;
     }
     list.classList.add("sort-busy");
