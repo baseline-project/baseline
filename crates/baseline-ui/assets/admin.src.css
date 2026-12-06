@@ -1093,8 +1093,8 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
 .ie-row-problem, .ie-row-busy { color: var(--color-black); font-weight: 800; }
 .ie-row-problem .mark { width: 12px; height: 11px; }
 .ie-dragging { opacity: 0.5; }
-.ie-drop-before { box-shadow: inset 0 3px 0 var(--color-black); }
-.ie-drop-after { box-shadow: inset 0 -3px 0 var(--color-black); }
+.ie-drop-before { box-shadow: inset 0 4px 0 var(--color-black); }
+.ie-drop-after { box-shadow: inset 0 -4px 0 var(--color-black); }
 .ie-help { margin: 4px 0 0; }
 .ie-back {
   display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 44px; padding: 0;
@@ -2718,7 +2718,7 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 /* Drag to reorder (sort.js). The grips show only when the script runs; the Position selects stay
    the keyboard and no-JS path. 44px grips in a left gutter, out of each row's grid. */
 .grip { display: none; }
-.sortable > [data-sort-id] { position: relative; padding-left: var(--target); }
+.sortable > [data-sort-id] { position: relative; padding-left: calc(var(--target) + 8px); }
 .sortable .grip {
   position: absolute; left: 0; top: var(--grip-top, 50%); translate: 0 -50%;
   display: inline-flex; align-items: center; justify-content: center;
@@ -2728,8 +2728,8 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .sortable .grip:hover { color: var(--color-black); }
 .sortable .grip .icon { width: 20px; height: 20px; }
 .sortable > .fm-q { --grip-top: 36px; }
-.sortable > .sb-link-row.sb-sub { padding-left: calc(var(--target) + 32px); }
-@media (width >= 48rem) { .sortable > .sb-link-row.sb-sub { padding-left: var(--target); } }
+.sortable > .sb-link-row.sb-sub { padding-left: calc(var(--target) + 40px); }
+@media (width >= 48rem) { .sortable > .sb-link-row.sb-sub { padding-left: calc(var(--target) + 8px); } }
 .sort-on, .sort-on * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .sort-lift { z-index: 2; background: var(--color-white); box-shadow: 0 0 0 2px var(--color-black), 0 8px 16px rgb(0 0 0 / .18); }
 .sort-busy { opacity: .6; pointer-events: none; }
@@ -2849,3 +2849,5 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .pv-saved { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 0 16px; font-size: var(--text-sm); font-weight: 700; white-space: nowrap; }
 .pv-saved-m { display: none; }
 @media (width < 48rem) { .edit-band .pv-saved { display: none; } .pv-saved-m { display: flex; margin: 0 0 8px; } }
+/* S13 at 320: the 8px grip gap leaves the position select 96px so Actions still fits. */
+@media (width < 48rem) { .sortable > .sb-block-row { grid-template-columns: 96px minmax(0,1fr); } }

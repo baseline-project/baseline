@@ -55,13 +55,13 @@
       <legend class="sr-only">Section types editors can add</legend>
       {%- for c in sections %}
       {%- if c.everywhere %}
-      {% call ui::check(c.id, c.label, "allowed", value = c.machine, checked = true, disabled = true) %}
+      {% call ui::check(c.id, c.label, "allowed", value = c.machine, checked = true, disabled = true, help = "On every content type") %}
       {%- else %}
       {% call ui::check(c.id, c.label, "allowed", value = c.machine, checked = c.checked) %}
       {%- endif %}
       {%- endfor %}
     </fieldset>
-    {%- if has_everywhere %}<p class="help" style="margin:4px 0 0">Greyed out: on every content type. Change that in Sections.</p>{% endif %}
+    {%- if has_everywhere %}<p class="help" style="margin:4px 0 0">Greyed out: on every content type, so not changed here. Change that in Sections.</p>{% endif %}
     {%- if !self.err("allowed_section_types").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("allowed_section_types") }}</p>{% endif %}
   </section>
 

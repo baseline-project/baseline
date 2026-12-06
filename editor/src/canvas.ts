@@ -55,11 +55,13 @@ bl-ui{display:block}
 [data-bl-selected]:focus-visible{outline:3px solid #0039a6;outline-offset:3px}
 [data-bl-selected] [contenteditable]{outline:none;cursor:text}
 [data-bl-selected] [contenteditable]:focus{outline:2px solid #0039a6;outline-offset:4px}
+[data-bl-selected] li[contenteditable]:focus{outline-offset:1px}
 [data-bl-placeholder]:empty::before{content:attr(data-bl-placeholder);color:#595959}
 del[data-bl-track]{text-decoration:line-through 2px}
 ins[data-bl-track]{text-decoration:underline 2px;text-underline-offset:3px;font-weight:700}
-[data-bl-lift]{z-index:5;background:#fff;box-shadow:0 10px 28px rgba(0,0,0,.28)}
-[data-bl-drop]::after{content:"";position:absolute;left:calc(var(--bl-inset,20px) * -1);right:calc(var(--bl-inset,20px) * -1);height:4px;background:#000;pointer-events:none}
+[data-bl-lift]{opacity:.5}
+html[data-bl-dragging] bl-ui[data-part=add]{visibility:hidden}
+[data-bl-drop]::after{content:"";position:absolute;left:calc(var(--bl-inset,20px) * -1);right:calc(var(--bl-inset,20px) * -1);height:4px;background:#000;pointer-events:none;z-index:6}
 [data-bl-drop=before]::after{top:-12px}
 [data-bl-drop=after]::after{bottom:-12px}
 html[data-bl-dragging],html[data-bl-dragging] *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
@@ -871,9 +873,10 @@ export function move(id: string, by: number) {
   moved(`${label(id)} moved to ${j + 1} of ${S.sections.length}.`);
 }
 
-/** Drags the selected section by the grip in its bar. The other sections stay put and a blue
- *  line shows where it will land; on release it moves there (moveTo announces it). Escape puts
- *  it back. Nothing glides, so there is no motion to reduce. */
+/** Drags the selected section by the grip in its bar. Nothing moves while dragging: the section
+ *  dims in place and a 4px black line shows where it will land, on the page and in the rail's
+ *  Sections list; on release it moves there (moveTo says so). Escape puts it back. Nothing
+ *  glides, so there is no motion to reduce, and nothing covers the page. */
 function dragSection(e: PointerEvent, id: string) {
   if (e.button !== 0) return;
   e.preventDefault();
@@ -882,17 +885,18 @@ function dragSection(e: PointerEvent, id: string) {
   const w = wrapperOf(id);
   if (!w) return;
   const from = S.sections.findIndex((s) => s.id === id);
-  const grab = e.clientY - w.getBoundingClientRect().top;
   let y = e.clientY;
   let to = from;
   let raf = 0;
   w.setAttribute("data-bl-lift", "");
   doc.documentElement.setAttribute("data-bl-dragging", "");
   const others = S.sections.filter((s) => s.id !== id).map((s) => wrapperOf(s.id)).filter((x): x is HTMLElement => !!x);
-  const clear = () => others.forEach((o) => o.removeAttribute("data-bl-drop"));
+  const rail = (sid: string) => document.querySelector<HTMLElement>(`#ie-rows li[data-section="${CSS.escape(sid)}"]`);
+  const clear = () => {
+    others.forEach((o) => o.removeAttribute("data-bl-drop"));
+    document.querySelectorAll("#ie-rows .ie-drop-before, #ie-rows .ie-drop-after").forEach((n) => n.classList.remove("ie-drop-before", "ie-drop-after"));
+  };
   const move = () => {
-    w.style.translate = "";
-    w.style.translate = `0 ${y - grab - w.getBoundingClientRect().top}px`;
     let i = others.findIndex((o) => {
       const r = o.getBoundingClientRect();
       return y < r.top + r.height / 2;
@@ -900,8 +904,11 @@ function dragSection(e: PointerEvent, id: string) {
     if (i < 0) i = others.length;
     to = i;
     clear();
-    if (i < others.length) others[i].setAttribute("data-bl-drop", "before");
-    else others[others.length - 1]?.setAttribute("data-bl-drop", "after");
+    const at = i < others.length ? others[i] : others[others.length - 1];
+    const where = i < others.length ? "before" : "after";
+    if (!at) return;
+    at.setAttribute("data-bl-drop", where);
+    rail(at.dataset.section!)?.classList.add(`ie-drop-${where}`);
   };
   // The admin page scrolls, not the frame: near its edges, scroll it and keep the pointer's place.
   const edge = () => {
@@ -928,7 +935,6 @@ function dragSection(e: PointerEvent, id: string) {
     document.removeEventListener("keydown", key, true);
     cancelAnimationFrame(raf);
     clear();
-    w.style.translate = "";
     w.removeAttribute("data-bl-lift");
     doc.documentElement.removeAttribute("data-bl-dragging");
     if (keep && to !== from) moveTo(id, to);
