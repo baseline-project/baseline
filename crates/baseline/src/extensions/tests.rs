@@ -662,9 +662,9 @@ async fn the_screens_work_without_javascript() {
     let (s, e02) = t.get(A, "/admin/extend/hello").await;
     assert_eq!(s, StatusCode::OK);
     for want in [
-        "Two sections: <strong>Greeting</strong> and <strong>Newest pages</strong>",
+        "Three sections: <strong>Greeting</strong>, <strong>Newest pages</strong> and <strong>Public holidays</strong>",
         "Reads Pages",
-        "Sends no data off the site",
+        "Sends the country code in its settings to date.nager.at.",
         "Not verified",
         "from a file, by",
         "Nobody has checked who made this extension",

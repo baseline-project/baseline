@@ -468,6 +468,7 @@ mod tests {
             "meta.example.org".into(),
             "rebind.example.org".into(),
             "loopback.example.org".into(),
+            "rebind-meta.example.org".into(),
         ]
     }
 
@@ -489,6 +490,11 @@ mod tests {
                 (
                     "rebind.example.org",
                     vec![vec![addr], vec![sa(&format!("127.0.0.1:{}", port + 1))]],
+                ),
+                // Rebinding to the metadata service.
+                (
+                    "rebind-meta.example.org",
+                    vec![vec![addr], vec![sa(&format!("169.254.169.254:{port}"))]],
                 ),
                 // Loopback on another port (not the test server's), and a mixed answer.
                 (
@@ -540,6 +546,16 @@ mod tests {
             .await
             .unwrap_err();
         assert!(e.contains("127.0.0.1"), "{e}");
+        // The same against the metadata service.
+        let ok = get(format!("http://rebind-meta.example.org:{port}/ok"))
+            .await
+            .unwrap();
+        assert_eq!(ok.status, 200);
+        let e = get(format!("http://rebind-meta.example.org:{port}/ok"))
+            .await
+            .unwrap_err();
+        assert!(e.contains("169.254.169.254"), "{e}");
+        assert_eq!(fake.asked.lock().unwrap()["rebind-meta.example.org"], 2);
         // Redirects are checked hop by hop.
         let e = get(format!("http://api.example.org:{port}/to-metadata"))
             .await

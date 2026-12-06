@@ -3,7 +3,7 @@ name = "lab"
 title = "Lab"
 description = "Misbehaves on purpose, for Baseline's tests. Do not install it on a real site."
 version = "0.1.0"
-api = "1.0"
+api = "1.2"
 publisher = "Baseline project"
 licence = "MIT OR Apache-2.0"
 icon = "puzzle"
@@ -40,5 +40,10 @@ name = "many"
 label = "Read 300 times"
 kind = "boolean"
 
+[[section]]
+name = "fetch"
+label = "Tries the network while drawing"
+
 [access]
 read = ["page"]
+http = ["example.org"]

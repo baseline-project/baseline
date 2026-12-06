@@ -2,7 +2,7 @@
 //! Lab: an extension that misbehaves on purpose, so the runtime's limits, the sanitiser and
 //! the accessibility checker can be tested against real WebAssembly. Each section type does one
 //! thing. Never install it on a real site.
-use baseline_ext_sdk::{RenderInput, Section, content, esc};
+use baseline_ext_sdk::{RenderInput, Section, content, esc, http};
 use serde_json::Value;
 
 struct Lab;
@@ -29,6 +29,10 @@ impl Section for Lab {
             )
             .to_owned()),
             "refuse" => Err("no values to draw".into()),
+            "fetch" => Ok(match http::get("https://example.org/") {
+                Ok(r) => format!("<p>Fetched {}</p>", r.status),
+                Err(e) => format!("<p>{}</p>", esc(&e)),
+            }),
             "huge" => Ok(format!("<p>{}</p>", "x".repeat(300 << 10))),
             "reader" => {
                 let many = v.get("many").and_then(Value::as_bool).unwrap_or(false);

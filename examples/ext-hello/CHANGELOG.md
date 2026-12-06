@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.0
+- Public holidays: a nightly job asks date.nager.at and keeps them in the store; a section shows them.
+
 ## 1.1.0
 - Events: a content type with a location field, an Upcoming events listing, two tools, a save check and an after-publish draft.
 - A sign-off setting under greetings.

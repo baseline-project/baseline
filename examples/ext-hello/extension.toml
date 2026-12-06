@@ -1,9 +1,9 @@
 [extension]
 name = "hello"
 title = "Hello"
-description = "A friendly greeting, the newest pages, and events with a place and a time."
-version = "1.1.0"
-api = "1.1"
+description = "A friendly greeting, the newest pages, events with a place and a time, and public holidays."
+version = "1.2.0"
+api = "1.2"
 publisher = "Baseline project"
 licence = "MIT OR Apache-2.0"
 icon = "hand-helping"
@@ -49,6 +49,20 @@ min = 1
 max = 10
 decimals = 0
 default = 3
+
+[[section]]
+name = "holidays"
+label = "Public holidays"
+description = "The next public holidays, fetched each night."
+icon = "calendar-check"
+
+[[section.field]]
+name = "heading"
+label = "Heading"
+kind = "text"
+required = true
+max_length = 80
+default = "Public holidays"
 
 [[content_type]]
 name = "event"
@@ -136,6 +150,30 @@ kind = "text"
 max_length = 120
 help = 'A line under every greeting, like "The Port Alder team".'
 
+[[setting]]
+name = "country"
+label = "Country"
+kind = "text"
+max_length = 2
+default = "US"
+help = "Two letters, like US or CA: whose public holidays to show."
+
+[[setting]]
+name = "source"
+label = "Holidays from"
+kind = "text"
+max_length = 200
+default = "https://date.nager.at"
+help = "Where to ask. It must be date.nager.at, the one host Hello may reach."
+
+[[job]]
+name = "holidays"
+title = "Fetch public holidays"
+description = "Asks date.nager.at for the next public holidays and keeps them for the Public holidays section."
+schedule = "0 3 * * *"
+
 [access]
 read = ["page", "event"]
 write = ["event", "page"]
+http = ["date.nager.at"]
+http_purpose = "Sends the country code in its settings to date.nager.at"

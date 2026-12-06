@@ -3356,3 +3356,6 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .ex-jobs p { margin: 0; }
 .ex-job-title code { font-family: var(--font-mono); font-size: var(--text-sm); margin-left: 6px; }
 .ex-jobs .ex-why { overflow-wrap: anywhere; }
+/* v11-ext-c: E01 "Sends … to <host>" */
+.ex-sends { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; font-size: var(--text-sm); color: var(--color-ink-2); overflow-wrap: anywhere; }
+.ex-sends .icon { flex: none; margin-top: 2px; }

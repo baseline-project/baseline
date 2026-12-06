@@ -313,7 +313,7 @@ mod tests {
             e02.contains("Scheduled jobs") && e02.contains("Failed "),
             "{e02}"
         );
-        assert!(e02.contains("This extension has no jobs."), "{e02}");
+        assert!(e02.contains("Hello has no job called refresh."), "{e02}");
         let (_, b02) = t.get("parks.portalder.gov", "/admin/extend/hello").await;
         assert!(b02.contains("Not run yet"), "B's job is B's own");
 

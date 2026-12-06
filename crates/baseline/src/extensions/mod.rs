@@ -35,6 +35,8 @@ pub mod kv;
 pub mod net;
 #[cfg(test)]
 mod phase2_tests;
+#[cfg(test)]
+mod phase4_tests;
 pub mod settings;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -132,6 +134,11 @@ pub struct View {
     pub access: Vec<AccessLine>,
     /// Content types it may read (`content-read`); `*` for any.
     pub reads: Vec<String>,
+    /// What it sends off the site, and where: "Sends … to date.nager.at" (E01, E02). Empty
+    /// when it names no hosts.
+    pub sends: String,
+    /// Hosts it may send requests to.
+    pub hosts: Vec<String>,
     /// Its scheduled jobs and how they last went (API 1.2). Filled by [`get`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<cron::JobView>,
@@ -302,10 +309,22 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
             words: format!("Makes drafts of {}", and_list(&labels)),
         });
     }
-    access.push(AccessLine {
-        icon: "shield-check",
-        words: "Sends no data off the site".into(),
-    });
+    let hosts = m
+        .as_ref()
+        .map(|m| m.access.http.clone())
+        .unwrap_or_default();
+    let sends = sends_words(m.as_ref());
+    if sends.is_empty() {
+        access.push(AccessLine {
+            icon: "shield-check",
+            words: "Sends no data off the site".into(),
+        });
+    } else {
+        access.push(AccessLine {
+            icon: "globe",
+            words: sends.clone(),
+        });
+    }
     Ok(View {
         name: r.name,
         title: r.title,
@@ -324,8 +343,26 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
         adds,
         access,
         reads,
+        sends,
+        hosts,
         jobs: Vec::new(),
     })
+}
+
+/// "Sends the country code in its settings to date.nager.at": the manifest's own sentence when
+/// it names its hosts, else "Sends data to" them.
+fn sends_words(m: Option<&Manifest>) -> String {
+    let Some(m) = m.filter(|m| !m.access.http.is_empty()) else {
+        return String::new();
+    };
+    let purpose = m.access.http_purpose.trim().trim_end_matches('.');
+    if !purpose.is_empty() && m.access.http.iter().all(|h| purpose.contains(h.as_str())) {
+        format!("{purpose}.")
+    } else if !purpose.is_empty() {
+        format!("{purpose}, to {}.", and_list(&m.access.http))
+    } else {
+        format!("Sends data to {}.", and_list(&m.access.http))
+    }
 }
 
 fn builtin_view(b: &builtin::Builtin, off: &builtin::Off) -> View {
@@ -369,6 +406,8 @@ fn builtin_view(b: &builtin::Builtin, off: &builtin::Off) -> View {
             })
             .collect(),
         reads: Vec::new(),
+        sends: String::new(),
+        hosts: Vec::new(),
         jobs: Vec::new(),
     }
 }

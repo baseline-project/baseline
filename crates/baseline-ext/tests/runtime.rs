@@ -44,7 +44,13 @@ const READ: Grants = Grants {
 const HELLO: Grants = Grants {
     content_read: true,
     content_write: true,
-    http: false,
+    http: true,
+};
+/// What lab asks for: reading pages, and example.org.
+const LAB: Grants = Grants {
+    content_read: true,
+    content_write: false,
+    http: true,
 };
 
 #[tokio::test]
@@ -122,7 +128,7 @@ fn an_import_the_manifest_does_not_grant_is_refused_at_link_time() {
     assert!(matches!(err, ExtError::Link(_)), "{err:?}");
     assert!(err.to_string().contains("read = [...]"), "{err}");
     assert!(matches!(
-        rt.load(&pkg.sha256, b"\0asm\x01\0\0\0junk", READ)
+        rt.load(&pkg.sha256, b"\0asm\x01\0\0\0junk", LAB)
             .err()
             .unwrap(),
         ExtError::Invalid(_)
@@ -136,7 +142,7 @@ async fn lab(
 ) -> Result<String, ExtError> {
     let pkg = Package::read(&fixture("lab.bext")).unwrap();
     let rt = Runtime::global();
-    let ext = rt.load(&pkg.sha256, &pkg.wasm, READ).unwrap();
+    let ext = rt.load(&pkg.sha256, &pkg.wasm, LAB).unwrap();
     rt.render(&ext, input(section, values), reader, Limits::RENDER)
         .await
 }
@@ -291,11 +297,14 @@ impl ContentRead for Writer {
 #[tokio::test]
 async fn hello_1_1_tools_hooks_fields_and_settings() {
     let pkg = Package::read(&fixture("hello.bext")).unwrap();
-    assert_eq!(pkg.manifest.extension.api, "1.1");
+    assert_eq!(pkg.manifest.extension.api, "1.2");
     assert_eq!(pkg.manifest.tools.len(), 2);
     let rt = Runtime::global();
     let ext = rt.load(&pkg.sha256, &pkg.wasm, HELLO).unwrap();
-    assert_eq!(ext.exports(), vec!["section", "tools", "hooks", "fields"]);
+    assert_eq!(
+        ext.exports(),
+        vec!["section", "tools", "hooks", "fields", "jobs"]
+    );
     let drafts = Arc::new(Mutex::new(Vec::new()));
     let host = || {
         Box::new(Writer {
@@ -376,4 +385,42 @@ async fn hello_1_1_tools_hooks_fields_and_settings() {
     .await
     .unwrap();
     assert_eq!(drafts.lock().unwrap()[1].1, "Coming up: Picnic");
+}
+
+#[tokio::test]
+async fn a_1_1_extension_still_runs_on_a_1_2_host() {
+    let pkg = Package::read(&fixture("hello-1.1.bext")).unwrap();
+    assert_eq!(pkg.manifest.extension.api, "1.1");
+    let rt = Runtime::new(None).unwrap();
+    let grants = Grants::of(&pkg.manifest);
+    assert!(!grants.http);
+    let ext = rt.load(&pkg.sha256, &pkg.wasm, grants).unwrap();
+    assert_eq!(ext.exports(), vec!["section", "tools", "hooks", "fields"]);
+    let err = rt
+        .run_job(&ext, "x", Box::new(NoContent), Limits::JOB)
+        .await
+        .unwrap_err();
+    assert_eq!(err, ExtError::Missing("jobs"));
+}
+
+#[tokio::test]
+async fn the_network_is_linked_only_when_hosts_are_named() {
+    let pkg = Package::read(&fixture("hello.bext")).unwrap();
+    let rt = Runtime::new(None).unwrap();
+    let no_http = Grants {
+        http: false,
+        ..HELLO
+    };
+    let err = rt.load(&pkg.sha256, &pkg.wasm, no_http).err().unwrap();
+    assert!(err.to_string().contains("http = [...]"), "{err}");
+    // Without a host that answers, a job's request is refused, never sent.
+    let ext = rt.load(&pkg.sha256, &pkg.wasm, HELLO).unwrap();
+    let err = rt
+        .run_job(&ext, "holidays", Box::new(NoContent), Limits::JOB)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("network can't be reached"),
+        "{err}"
+    );
 }

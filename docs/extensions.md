@@ -1,14 +1,17 @@
 # Extensions
 
 An extension adds section types, content types, listings, field types, tools for AI agents,
-hooks and a settings form to a Baseline site. It is a WebAssembly component, written in
+hooks, a settings form and scheduled jobs to a Baseline site. It can also call the hosts it names
+and keep data of its own. It is a WebAssembly component, written in
 any language that targets the component model (Rust is the easiest today), packed with a small
 manifest into a `.bext` file and installed on one site.
 
 Extensions run in a sandbox inside the server:
 
-- An extension can reach only what its manifest asks for and the site grants: reading published
-  content, and (API 1.1) making drafts of the types it names.
+- An extension can reach only what its manifest asks for and the site grants:
+  - reading published content;
+  - making drafts of the types it names (API 1.1);
+  - calling the hosts it names (API 1.2).
 - Its code runs when a page is published, never while a visitor waits. Visitors get the HTML it
   drew, from the page store.
 - Each call gets a fresh sandbox with limits on time, memory, output and reads. An extension that
@@ -17,9 +20,13 @@ Extensions run in a sandbox inside the server:
   checked for accessibility like any section.
 - Extensions can't add JavaScript or CSS to public pages.
 
-This covers phases 1 and 2 of Extend: API 1.0 (sections) and 1.1 (content types, listings,
-field types, tools, hooks, settings). The registry, signed packages, updates and network access
-come in later phases.
+This covers phases 1, 2 and 4 of Extend:
+
+- API 1.0: sections.
+- API 1.1: content types, listings, field types, tools, hooks and settings.
+- API 1.2: the network, a store and scheduled jobs.
+
+The registry, signed packages and updates (phase 3) and admin pages (phase 5) come later.
 
 - Runtime and packages: `crates/baseline-ext`.
 - The API (WIT) and the Rust guest SDK: `crates/baseline-ext-sdk`. Both are MIT OR Apache-2.0,
@@ -134,8 +141,7 @@ Rules:
   characters. It can't be the name of one of Baseline's own modules: `forms`, `search`,
   `redirects`, `link_checker` or `import`.
 - Unknown keys are refused, so a manifest that asks for something this Baseline can't do fails
-  at install instead of half-working. `http` must be empty (network access comes later), and
-  `write` needs API 1.1.
+  at install instead of half-working. `write` needs API 1.1; `http` and `[[job]]` need 1.2.
 - A component that imports `content-read` without `read = [...]` is refused at install. Its
   imports are checked against what the manifest grants.
 
@@ -328,6 +334,66 @@ A site administrator fills these in on the extension's page (E02), or uses
 a JSON object. A page whose section read them depends on `ext-settings:<name>`, so saving them
 draws those pages again.
 
+## API 1.2: the network, a store, scheduled jobs
+
+Set `api = "1.2"`. 1.0 and 1.1 extensions keep running unchanged. With the Rust SDK, implement
+`Jobs` too, or use `only_sections!`. The sample's Public holidays section uses all three parts.
+
+### The network
+
+```toml
+[access]
+http = ["date.nager.at"]               # exact host names; no addresses, ports or local names
+http_purpose = "Sends the country code in its settings to date.nager.at"
+```
+
+E01 and E02 show what is sent and where, from `http_purpose`; without one, they say "Sends data
+to date.nager.at". In tools, hooks and jobs, `http::fetch(&Request { method, url, headers, body })`
+(or `http::get(url)`) returns the response. Drawing a section or checking a save can't reach the
+network: the call fails at once.
+
+For every request, and again for every redirect, Baseline:
+
+- refuses any host the manifest doesn't name. An IP-address URL is always refused;
+- resolves the host itself. If any answer is private, loopback, link-local (the cloud metadata
+  address 169.254.169.254 included), carrier-grade NAT, multicast, reserved or documentation
+  space, it refuses. IPv4-mapped and NAT64 IPv6 addresses are unwrapped and checked too;
+- connects to the address it checked, so a changed DNS answer (rebinding) can't be used;
+- follows at most 5 redirects, each checked from the top.
+
+Requests must use `https://` and go out without a proxy. Each request has a 10-second deadline
+and a 1 MB response cap, each call (a tool, hook or job) 8 MB in all, and cookies are never
+handed back. Every request is logged with its host and status.
+
+### The store
+
+`kv::get(key)`, `kv::set(key, value)`, `kv::delete(key)`, `kv::keys(prefix)`: strings, the
+extension's own on each site.
+
+- Limits: keys up to 200 characters, values up to 64 KB, and 1 MB and 10,000 keys per extension
+  per site. A write over any limit is refused, with the reason.
+- Tools, hooks and jobs write. Sections read.
+- A page whose section read a key is drawn again when that key changes, the same way pages
+  follow what they read from content.
+- Removing the extension removes its store.
+
+### Scheduled jobs
+
+```toml
+[[job]]
+name = "holidays"
+title = "Fetch public holidays"
+schedule = "0 3 * * *"                 # cron on the site's clock, or @hourly, @daily, @weekly
+```
+
+- Each job is `jobs.run(name)` on Baseline's job queue, never while a visitor waits. It can't
+  run more often than every five minutes, and a slot missed while the server was down runs once.
+- Each run has fuel for about thirty seconds, 64 MB, and a thirty-second deadline. It can reach
+  the network and the store, and makes drafts as the person who installed the extension.
+- A run isn't retried. The next slot is the retry.
+- E02 lists each job under "Scheduled jobs": when it last ran and its note, or when and why it
+  failed (and how many times in a row), and when it runs next.
+
 ## How a section gets onto a page
 
 1. An editor adds a `hello.greeting` section. Its edit form comes from the manifest's fields, and
@@ -347,12 +413,13 @@ draws those pages again.
 
 ### Limits per call
 
-| | Section, field display | Save check, field check | Tool | After-publish job |
+| | Section, field display | Save check, field check | Tool | After-publish hook, scheduled job |
 |---|---|---|---|---|
 | Fuel | 200,000,000 (a normal section uses about 25,000) | 5,000,000 | 4,000,000,000 | 60,000,000,000 |
 | Memory | 32 MB | 16 MB | 64 MB | 64 MB |
 | Output | 256 KB | 64 KB | 1 MB | 1 MB |
-| Content reads and writes | 200 | none | 500 | 2,000 |
+| Host calls (content, store, network) | 200 | none | 500 | 2,000 |
+| Network | none | none | 8 MB | 8 MB; jobs also stop after 30 s |
 
 Running past a limit stops the call. The section draws nothing and the failure is logged. Three
 failures in a row turn the extension off, and E02 shows the reason.
@@ -382,9 +449,9 @@ write to that folder.
 The tests use prebuilt packages in `crates/baseline-ext/tests/fixtures`, so CI doesn't need the
 WebAssembly target:
 
-- `hello.bext` is the sample (`examples/ext-hello`), API 1.1.
-- `hello-1.0.bext` is the sample as built for API 1.0. It is kept to show that a 1.0 extension
-  still runs. Don't rebuild it.
+- `hello.bext` is the sample (`examples/ext-hello`), API 1.2.
+- `hello-1.0.bext` and `hello-1.1.bext` are the sample as built for API 1.0 and 1.1. They are
+  kept to show that older extensions still run. Don't rebuild them.
 - `lab.bext` misbehaves on purpose, to test the limits, the sanitiser and the checker
   (`examples/ext-lab`). Never install it on a real site.
 
@@ -396,7 +463,7 @@ scripts/build-ext-fixtures.sh
 
 Then commit the `.bext` files.
 
-## WIT reference: `baseline:ext@1.1.0`
+## WIT reference: `baseline:ext@1.2.0`
 
 The file is `crates/baseline-ext-sdk/wit/baseline-ext.wit`. It is the source of truth; what
 follows is a summary. Version 1.x only grows. New functions arrive marked `@since`, and nothing in
@@ -404,7 +471,7 @@ follows is a summary. Version 1.x only grows. New functions arrive marked `@sinc
 and the one before it for 12 months.
 
 ```wit
-package baseline:ext@1.1.0;
+package baseline:ext@1.2.0;
 
 interface types {
     record item {
@@ -441,6 +508,23 @@ interface settings {           // 1.1
     get: func() -> string;     // JSON object
 }
 
+interface http {               // 1.2, granted by [access] http; tools, hooks and jobs only
+    record request { method: string, url: string, headers: list<tuple<string, string>>, body: list<u8> }
+    record response { status: u16, headers: list<tuple<string, string>>, body: list<u8> }
+    fetch: func(req: request) -> result<response, string>;
+}
+
+interface kv {                 // 1.2: read anywhere; written in tools, hooks and jobs
+    get: func(key: string) -> option<string>;
+    set: func(key: string, value: string) -> result<_, string>;
+    delete: func(key: string) -> result<_, string>;
+    keys: func(prefix: string) -> list<string>;
+}
+
+interface jobs {               // 1.2
+    run: func(name: string) -> result<string, string>;   // a note for E02, or why it failed
+}
+
 interface tools {              // 1.1
     call: func(name: string, args: string) -> result<string, string>;   // JSON in and out
 }
@@ -461,10 +545,13 @@ world extension {
     import content-read;
     import content-write;      // 1.1
     import settings;           // 1.1
+    import http;               // 1.2
+    import kv;                 // 1.2
     export section;
     export tools;              // 1.1
     export hooks;              // 1.1
     export fields;             // 1.1
+    export jobs;               // 1.2
 }
 ```
 
@@ -479,3 +566,6 @@ world extension {
 | `hooks.check(input)` | Problems with a save of one of its types under `[hooks] check` |
 | `hooks.after-publish(item)` | After one of its types under `[hooks] after_publish` is published, in a job |
 | `fields.validate(type, value)` / `fields.display(type, value, lang)` | Its field types: problems in words; the value as visitors see it (sanitised) |
+| `http.fetch(req)` | A request to a declared host, through the SSRF guard. Refused while drawing or checking |
+| `kv.get` / `set` / `delete` / `keys` | Its store on this site. Reading `k` while drawing adds `ext-data:<name>:<k>` |
+| `jobs.run(name)` | One of its `[[job]]`s, on schedule. `ok(note)` and `err(reason)` show on E02 |

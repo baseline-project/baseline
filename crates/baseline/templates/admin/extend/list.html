@@ -26,8 +26,10 @@
         <span class="ex-name"><a class="row-title ex-link" href="{{ r.href }}">{{ r.v.title }}</a>
         {%- if r.v.unsigned %}<span class="ex-unsigned">{% call ui::mark("warning") %}Unsigned</span>{% endif %}</span>
         <span class="ex-desc hide-m-any">{{ r.v.description }}</span>
+        {%- if !r.v.sends.is_empty() %}<span class="ex-sends hide-m-any">{{ baseline_ui::icon_stroke("globe", 16, "2.2") }}{{ r.v.sends }}</span>{% endif %}
       </td>
-      <td class="ex-desc-m hide-d">{{ r.v.description }}</td>
+      <td class="ex-desc-m hide-d">{{ r.v.description }}
+        {%- if !r.v.sends.is_empty() %}<span class="ex-sends">{{ baseline_ui::icon_stroke("globe", 16, "2.2") }}{{ r.v.sends }}</span>{% endif %}</td>
       <td class="ex-ver"><span class="hide-d">Version </span>{{ r.v.version }}</td>
       <td class="ex-status">{% call ui::status(r.v.status()) %}</td>
       <td class="ex-tog">

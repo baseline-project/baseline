@@ -9,10 +9,14 @@
 //!   own field type, checked and drawn here. Saves are checked (`check`); publishing one makes a
 //!   draft announcement page (`after_publish`).
 //! - Two tools for agents: `count_events` and `draft_event`.
+//! - A nightly job (`holidays`) asks date.nager.at for the next public holidays (`http`) and keeps
+//!   them in the extension's store (`kv`); the `hello.holidays` section shows them. Writing the
+//!   key draws the pages that show them again.
 //!
 //! Build it with `./build.sh` (see docs/extensions.md).
 use baseline_ext_sdk::{
-    Fields, Hooks, Item, Problem, RenderInput, SaveInput, Section, Tools, content, esc, settings,
+    Fields, Hooks, Item, Problem, RenderInput, SaveInput, Section, Tools, content, esc, http, kv,
+    settings,
 };
 use serde_json::Value;
 
@@ -68,6 +72,31 @@ impl Section for Hello {
                             "<li><a href=\"{}\">{}</a></li>\n",
                             esc(&p.path),
                             esc(&p.title)
+                        ));
+                    }
+                    out.push_str("</ul>\n");
+                }
+                out.push_str("</section>\n");
+                Ok(out)
+            }
+            "holidays" => {
+                let mut out = String::from("<section aria-labelledby=\"heading\">\n");
+                out.push_str(&heading(&text("heading")));
+                // Reading the key makes the page depend on it.
+                let days: Vec<Value> = kv::get("holidays")
+                    .and_then(|v| serde_json::from_str(&v).ok())
+                    .unwrap_or_default();
+                if days.is_empty() {
+                    out.push_str("<p>No holidays fetched yet.</p>\n");
+                } else {
+                    out.push_str("<ul>\n");
+                    for d in days {
+                        let date = d["date"].as_str().unwrap_or("");
+                        out.push_str(&format!(
+                            "<li><time datetime=\"{}\">{}</time>: {}</li>\n",
+                            esc(date),
+                            esc(date),
+                            esc(d["name"].as_str().unwrap_or(""))
                         ));
                     }
                     out.push_str("</ul>\n");
@@ -170,7 +199,33 @@ impl Fields for Hello {
 
 impl baseline_ext_sdk::Jobs for Hello {
     fn run(name: String) -> Result<String, String> {
-        Err(format!("Hello has no job called {name}."))
+        if name != "holidays" {
+            return Err(format!("Hello has no job called {name}."));
+        }
+        let s: Value = serde_json::from_str(&settings::get()).unwrap_or(Value::Null);
+        let country = s["country"].as_str().unwrap_or("US").trim().to_uppercase();
+        if country.len() != 2 || !country.bytes().all(|b| b.is_ascii_uppercase()) {
+            return Err(format!("{country:?} is not a two-letter country code."));
+        }
+        let source = s["source"]
+            .as_str()
+            .unwrap_or("https://date.nager.at")
+            .trim_end_matches('/');
+        let res = http::get(&format!("{source}/api/v3/NextPublicHolidays/{country}"))?;
+        if res.status != 200 {
+            return Err(format!("date.nager.at answered {}.", res.status));
+        }
+        let all: Vec<Value> = serde_json::from_slice(&res.body).map_err(|e| e.to_string())?;
+        let keep: Vec<Value> = all
+            .iter()
+            .take(10)
+            .map(|d| serde_json::json!({"date": d["date"], "name": d["name"]}))
+            .collect();
+        kv::set("holidays", &Value::Array(keep.clone()).to_string())?;
+        Ok(format!(
+            "Kept the next {} public holidays for {country}.",
+            keep.len()
+        ))
     }
 }
 
