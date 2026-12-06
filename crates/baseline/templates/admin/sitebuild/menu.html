@@ -5,7 +5,7 @@
 {% include "admin/sitebuild/_style.html" %}
 {% call ui::header_open(title, "network") %}
   {% call ui::btn("Cancel", href = "/admin/structure/menus", variant = "outline") %}
-  {% call ui::btn("Save menu", icon = "check", form = "menu-settings") %}
+  {% call ui::btn("Save name and description", icon = "check", form = "menu-settings") %}
 {% call ui::header_close() %}
 {%- if saved %}<div class="sb-saved">{% call ui::alert("Saved. Pages showing this menu are up to date.", kind = "saved", live = true) %}</div>{% endif %}
 {%- if errors.any() %}<div class="sb-saved">{% call ui::alert(errors.summary, kind = "failed", live = true) %}</div>{% endif %}
@@ -59,6 +59,7 @@
     {%- endfor %}
   </ul>
   {%- endif %}
+  <p class="help sb-saves">Links save as you change them.</p>
   <p class="sort-msg" id="links-msg" role="status">{{ moved }}</p>
 </section>
 <div class="sb-rail">
