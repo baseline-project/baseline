@@ -162,6 +162,15 @@ const NOT_ATTRS: &[&str] = &[
     "password",
 ];
 
+/// "Sam Lee (sam.lee@portalder.gov)", or the email alone when there is no name.
+fn who_of(w: &Wanted) -> String {
+    if w.name.is_empty() {
+        w.email.clone()
+    } else {
+        format!("{} ({})", w.name, w.email)
+    }
+}
+
 pub fn normalize_email(e: &str) -> Option<String> {
     let e = e.trim().to_lowercase();
     let ok = e.split_once('@').is_some_and(|(l, d)| {
@@ -555,12 +564,8 @@ pub async fn list(
                 "id" => " AND su.id::text = lower($3)",
                 "emails" | "emails.value" => " AND lower(pe.email) = lower($3)",
                 _ => {
-                    return Err(ScimError::bad(
-                        "invalidFilter",
-                        format!(
-                            "Users can be filtered by userName, externalId, id or emails, not {}.",
-                            f.attr
-                        ),
+                    return Err(super::filter::filter_error(
+                        q.filter.as_deref().unwrap_or_default(),
                     ));
                 }
             },
@@ -636,22 +641,26 @@ pub async fn create(
     run(&state.clone(), &headers, "POST", &uri, |c| async move {
         let w = wanted(&super::body_json(&body)?)?;
         let mut tx = crate::timing::db(state.db.begin()).await?;
-        let taken: bool = crate::timing::db(
-            sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM scim_user WHERE provider_id = $1 AND site_id = $2
-                    AND lower(user_name) = lower($3) AND deleted_at IS NULL)",
+        // Named as Baseline knows them: the person already here.
+        let taken: Option<(String, String)> = crate::timing::db(
+            sqlx::query_as(
+                "SELECT pe.name, pe.email FROM scim_user su JOIN person pe ON pe.id = su.person_id
+                  WHERE su.provider_id = $1 AND su.site_id = $2
+                    AND lower(su.user_name) = lower($3) AND su.deleted_at IS NULL",
             )
             .bind(c.provider_id)
             .bind(c.site_id)
             .bind(&w.user_name)
-            .fetch_one(&mut *tx),
+            .fetch_optional(&mut *tx),
         )
         .await?;
-        if taken {
-            return Err(ScimError::conflict(format!(
-                "A user with the userName {} already exists here.",
-                w.user_name
-            )));
+        if let Some((name, email)) = taken {
+            let who = if name.is_empty() {
+                email
+            } else {
+                format!("{name} ({email})")
+            };
+            return Err(ScimError::conflict(format!("{who} is already here.")));
         }
         let m = load_mapping(&state, &c).await?;
         let existing: Option<Uuid> = crate::timing::db(
@@ -684,8 +693,8 @@ pub async fn create(
         let id = match prior {
             Some((_, false)) => {
                 return Err(ScimError::conflict(format!(
-                    "{} is already provisioned here as another user.",
-                    w.email
+                    "{} is already here, under another userName.",
+                    who_of(&w)
                 )));
             }
             Some((id, true)) => {

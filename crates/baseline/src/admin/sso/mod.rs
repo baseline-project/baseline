@@ -133,6 +133,16 @@ pub fn routes(r: Routes) -> Routes {
         )
         .add(
             Route {
+                path: "/admin/settings/single-sign-on/{id}/scim-stop",
+                params: PROVIDER,
+                body: form(""),
+                load_test: false, // stops provisioning
+                ..POST
+            },
+            post(stop_scim),
+        )
+        .add(
+            Route {
                 path: "/admin/settings/single-sign-on/{id}/remove",
                 params: NO_SUCH,
                 body: form(""),
@@ -232,6 +242,21 @@ pub struct ScimSection {
     pub errors: Vec<ScimErrorLine>,
     /// A token just made, shown once.
     pub new_token: String,
+    /// The status line: mark kind, words, and a link (the agent's page, when paused).
+    pub state_kind: &'static str,
+    pub state_label: String,
+    pub state_href: String,
+    /// "Changes are made by the agent …", once there is one.
+    pub agent_name: String,
+    pub agent_href: String,
+    /// The confirm dialog to show over the page: `new-token` or `stop`; empty for none.
+    pub confirm: &'static str,
+}
+
+impl ScimSection {
+    pub fn base(&self) -> String {
+        format!("{BASE}/provider?id={}", self.provider_id)
+    }
 }
 
 pub struct ScimErrorLine {
@@ -245,6 +270,7 @@ async fn scim_section(
     state: &AppState,
     provider: Uuid,
     new_token: String,
+    confirm: &'static str,
 ) -> Result<Option<ScimSection>, Response> {
     use crate::admin::content::fmt::{ago, when};
     if crate::sites::id(&state.db).await.is_err() {
@@ -254,11 +280,47 @@ async fn scim_section(
         .await
         .map_err(gate::api_problem)?;
     let now = chrono::Utc::now();
+    let agent_href = s
+        .agent_id
+        .map(|a| format!("/admin/people/agents/{a}"))
+        .unwrap_or_default();
+    let (state_kind, state_label, state_href) = if s.agent_status == "suspended" {
+        ("archived", "Paused".to_owned(), agent_href.clone())
+    } else if s.token_hint.is_none() {
+        ("off", "Not set up".to_owned(), String::new())
+    } else if s.errors_today > 0 {
+        let n = s.errors_today;
+        (
+            "failed",
+            format!("{n} {} today", if n == 1 { "error" } else { "errors" }),
+            String::new(),
+        )
+    } else {
+        ("working", "Working".to_owned(), String::new())
+    };
+    // A confirm only makes sense with a token to replace or stop.
+    let confirm = if s.token_hint.is_some() { confirm } else { "" };
     Ok(Some(ScimSection {
+        state_kind,
+        state_label,
+        state_href,
+        agent_name: s.agent_name.clone(),
+        agent_href,
+        confirm,
         provider_id: provider,
         endpoint: s.endpoint,
         token_hint: s.token_hint.unwrap_or_default(),
-        token_made: s.token_created_at.map(|t| when(t, now)).unwrap_or_default(),
+        // "today, 8:45 pm" inside a sentence.
+        token_made: s
+            .token_created_at
+            .map(|t| {
+                let w = when(t, now);
+                match w.strip_prefix("Today") {
+                    Some(rest) => format!("today{rest}"),
+                    None => w,
+                }
+            })
+            .unwrap_or_default(),
         last_sync: match s.last_sync_at {
             Some(t) => ago(t, now),
             None => "Never".into(),
@@ -277,7 +339,7 @@ async fn scim_section(
             .map(|e| ScimErrorLine {
                 when: when(e.at, now),
                 request: format!("{} {}", e.method, e.path),
-                problem: format!("{}: {}", e.status, e.detail),
+                problem: format!("{} ({})", e.detail, e.status),
             })
             .collect(),
         new_token,
@@ -457,6 +519,8 @@ struct Render {
     confirm_remove: Option<Uuid>,
     /// A provisioning token just made, shown once.
     scim_token: String,
+    /// The provisioning confirm dialog: `new-token` or `stop`.
+    scim_confirm: &'static str,
     notice: String,
     error: String,
     status: StatusCode,
@@ -468,6 +532,7 @@ impl Render {
             edit: None,
             confirm_remove: None,
             scim_token: String::new(),
+            scim_confirm: "",
             notice: String::new(),
             error: String::new(),
             status: StatusCode::OK,
@@ -496,7 +561,7 @@ async fn render(
             .map(|p| (p.id, p.name.clone()))
     });
     let scim = match r.edit.as_ref().and_then(|e| e.id) {
-        Some(id) => match scim_section(state, id, r.scim_token).await {
+        Some(id) => match scim_section(state, id, r.scim_token, r.scim_confirm).await {
             Ok(s) => s,
             Err(res) => return res,
         },
@@ -532,6 +597,9 @@ pub struct PageQuery {
     done: Option<String>,
     #[serde(default)]
     id: Option<Uuid>,
+    /// `new-token` or `stop`: the provisioning confirm dialog.
+    #[serde(default)]
+    scim: Option<String>,
 }
 
 async fn admin(state: &AppState, me: &CurrentPrincipal) -> Result<(), Response> {
@@ -592,9 +660,18 @@ async fn edit_page(
     };
     let mut r = Render::new();
     r.edit = Some(edit_form(&state, Some(v)));
-    if q.done.as_deref() == Some("tested") {
-        r.notice = String::new();
+    match q.done.as_deref() {
+        Some("scim-stopped") => {
+            r.notice =
+                "Provisioning stopped. The token no longer works; people already added stay.".into()
+        }
+        _ => r.notice = String::new(),
     }
+    r.scim_confirm = match q.scim.as_deref() {
+        Some("new-token") => "new-token",
+        Some("stop") => "stop",
+        _ => "",
+    };
     render(&state, &me, list, r).await
 }
 
@@ -969,6 +1046,25 @@ async fn make_scim_token(
     r.notice = "Provisioning token made. The one before no longer works.".into();
     r.status = StatusCode::CREATED;
     render(&state, &me, list, r).await
+}
+
+/// `POST …/{id}/scim-stop`: stops provisioning on this site (the token stops working).
+async fn stop_scim(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    match crate::scim::admin::stop(State(state.clone()), me, Path(id)).await {
+        Ok(_) => gate::see_other(&format!("{BASE}/provider?id={id}&done=scim-stopped#scim")),
+        Err(e) => gate::api_problem(e),
+    }
 }
 
 async fn remove(

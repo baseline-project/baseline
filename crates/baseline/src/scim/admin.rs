@@ -37,12 +37,20 @@ pub struct Status {
     pub last_change_at: Option<DateTime<Utc>>,
     /// The provider's actor on this site, once there is one.
     pub agent_id: Option<Uuid>,
+    pub agent_name: String,
+    /// `active` or `suspended` (paused on its agent page).
+    pub agent_status: String,
+    /// Errors since midnight UTC (of the newest kept).
+    pub errors_today: i64,
     pub errors: Vec<ErrorView>,
 }
 
 #[derive(sqlx::FromRow)]
 struct ClientRow {
     agent_id: Uuid,
+    agent_name: String,
+    agent_status: String,
+    errors_today: i64,
     last_sync_at: Option<DateTime<Utc>>,
     last_change: String,
     last_change_at: Option<DateTime<Utc>>,
@@ -59,9 +67,12 @@ pub async fn status(state: &AppState, provider: Uuid) -> ApiResult<Status> {
     };
     let row = crate::timing::db(
         sqlx::query_as::<_, ClientRow>(
-            "SELECT c.agent_id, c.last_sync_at, c.last_change, c.last_change_at,
+            "SELECT c.agent_id, a.name AS agent_name, a.status AS agent_status,
+                    (SELECT count(*) FROM scim_error e WHERE e.provider_id = c.provider_id
+                        AND e.site_id = c.site_id AND e.at >= date_trunc('day', now())) AS errors_today,
+                    c.last_sync_at, c.last_change, c.last_change_at,
                     t.hint AS token_hint, t.created_at AS token_created_at
-               FROM scim_client c
+               FROM scim_client c JOIN agent a ON a.id = c.agent_id
                LEFT JOIN LATERAL (SELECT hint, created_at FROM scim_token t
                                    WHERE t.provider_id = c.provider_id AND t.site_id = c.site_id
                                      AND t.revoked_at IS NULL
@@ -77,6 +88,9 @@ pub async fn status(state: &AppState, provider: Uuid) -> ApiResult<Status> {
         return Ok(s);
     };
     s.agent_id = Some(row.agent_id);
+    s.agent_name = row.agent_name;
+    s.agent_status = row.agent_status;
+    s.errors_today = row.errors_today;
     s.last_sync_at = row.last_sync_at;
     s.last_change = row.last_change;
     s.last_change_at = row.last_change_at;
@@ -143,6 +157,39 @@ pub async fn make_token(
     ))
 }
 
+/// `POST /api/v1/auth/providers/{id}/scim/stop`: stops provisioning on this site. The live
+/// token stops working; people already added, and their groups, stay. A new token starts it
+/// again.
+pub async fn stop(
+    State(state): State<AppState>,
+    me: CurrentPrincipal,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    me.require(permissions::SETTINGS_CHANGE)?;
+    if me.kind == PrincipalKind::Agent {
+        return Err(crate::agents::tokens::people_only());
+    }
+    oidc::load_provider(&state.db, id).await?;
+    let site = crate::sites::id(&state.db).await?;
+    let mut tx = crate::timing::db(state.db.begin()).await?;
+    let n = crate::timing::db(
+        sqlx::query(
+            "UPDATE scim_token SET revoked_at = now()
+              WHERE provider_id = $1 AND site_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(id)
+        .bind(site)
+        .execute(&mut *tx),
+    )
+    .await?
+    .rows_affected();
+    if n > 0 {
+        crate::auth::audit::record(&mut *tx, me.id, "scim.stop", "oidc_provider", id, None).await?;
+    }
+    crate::timing::db(tx.commit()).await?;
+    Ok(Json(json!({"stopped": n > 0})))
+}
+
 // ---- Routes and operations --------------------------------------------------------------------
 
 use crate::manifest::{Auth, Kind, Route, Routes};
@@ -173,6 +220,18 @@ pub fn routes(r: Routes) -> Routes {
             ..Route::POST
         },
         post(make_token),
+    )
+    .add(
+        Route {
+            path: "/api/v1/auth/providers/{id}/scim/stop",
+            params: PROVIDER,
+            auth: Auth::Admin,
+            kind: Kind::Json,
+            expect_status: 200,
+            load_test: false, // stops provisioning
+            ..Route::POST
+        },
+        post(stop),
     )
 }
 
@@ -205,5 +264,20 @@ pub const OPS: &[Op] = &[
             )
         },
         ..Op::write(Effect::Admin, "create")
+    },
+    Op {
+        name: "auth.providers.scim.stop",
+        title: "Stop provisioning",
+        description: "Stops SCIM provisioning on this site: the token stops working. People already added stay. Only a person can do this.",
+        path: "/api/v1/auth/providers/{id}/scim/stop",
+        permission: Some(permissions::SETTINGS_CHANGE),
+        people_only: true,
+        input: || {
+            obj(
+                json!({"id": uuid("The single sign-on provider's id")}),
+                &["id"],
+            )
+        },
+        ..Op::write(Effect::Admin, "change")
     },
 ];

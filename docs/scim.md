@@ -39,7 +39,13 @@ recent errors.
 1. Go to **Settings › Single sign-on** and choose **Edit** on the provider.
 2. Under **Provisioning (SCIM)**, copy the **Endpoint address**. It ends in `/scim/v2`.
 3. Choose **Make a token**. Copy it now: it is shown once, and only its last four characters
-   are kept. Making a new token stops the one before.
+   are kept. **Make a new token** asks first, because the one in use stops working at once.
+
+The line under the heading says how provisioning is doing: **Working**, **N errors today**,
+**Not set up** (no token), or **Paused** (its agent is paused; the link goes to it).
+
+**Stop provisioning** cancels the token. People already added, and their groups, stay; make a
+new token to start again.
 
 On an install with more than one site, do this on each site you want provisioned, from that
 site's own address: the endpoint address and the token are that site's.
@@ -125,5 +131,7 @@ The single sign-on page is built on two endpoints, for scripts:
   `auth.providers.scim.get`).
 - `POST /api/v1/auth/providers/{id}/scim/token`: a new token, shown once. People only: an agent
   cannot make one (`auth.providers.scim.token` refuses agents).
+- `POST /api/v1/auth/providers/{id}/scim/stop`: stops provisioning (the token stops working).
+  People only (`auth.providers.scim.stop`).
 
 `/scim/v2` itself is a protocol endpoint, like `/mcp` and `/oauth`, so it has no MCP tools.

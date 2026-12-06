@@ -1114,3 +1114,156 @@ async fn t12_makes_a_token_once() {
             .unwrap();
     assert_eq!(n, 1);
 }
+
+/// T12 after Bauhaus's check: the status line in each state, the agent named, the confirm
+/// dialog before a new token, Stop provisioning, errors in plain words.
+#[tokio::test]
+async fn t12_status_confirm_and_stop() {
+    let t = setup().await;
+    let edit = format!("/admin/settings/single-sign-on/provider?id={LOADTEST_PROVIDER_ID_STR}");
+    let (_, b) = t.get(A, &edit).await;
+    assert!(b.contains("Not set up"));
+    assert!(!b.contains("Changes are made by the agent"));
+    assert!(!b.contains("Stop provisioning"));
+    // No token, nothing to confirm: the dialog doesn't open.
+    let (_, b) = t.get(A, &format!("{edit}&scim=new-token")).await;
+    assert!(!b.contains("Make a new token?"));
+
+    let tok = token(&t, A).await;
+    let (_, b) = t.get(A, &edit).await;
+    assert!(b.contains("Working"), "a live token and no errors");
+    assert!(b.contains("Changes are made by the agent"));
+    assert!(b.contains("Load test provider provisioning"));
+    assert!(b.contains("/admin/people/agents/"));
+    assert!(
+        b.contains(", made today, "),
+        "lower-case today mid-sentence"
+    );
+    assert!(b.contains("Stop provisioning"));
+
+    // Errors today, in plain words with the code last.
+    scim(
+        &t,
+        A,
+        &tok,
+        "POST",
+        "/scim/v2/Users",
+        Some(ENTRA_CREATE_USER),
+    )
+    .await;
+    let r = scim(
+        &t,
+        A,
+        &tok,
+        "POST",
+        "/scim/v2/Users",
+        Some(ENTRA_CREATE_USER),
+    )
+    .await;
+    assert_eq!(
+        r.json["detail"],
+        "Sam Lee (sam.lee@portalder.gov) is already here."
+    );
+    let r = scim(
+        &t,
+        A,
+        &tok,
+        "GET",
+        "/scim/v2/Users?filter=title+eq+%22x%22",
+        None,
+    )
+    .await;
+    let unknown_attr = r.json["detail"].as_str().unwrap().to_owned();
+    let r = scim(
+        &t,
+        A,
+        &tok,
+        "GET",
+        "/scim/v2/Users?filter=userName+sw+%22s%22",
+        None,
+    )
+    .await;
+    let bad_op = r.json["detail"].as_str().unwrap().to_owned();
+    assert_eq!(
+        unknown_attr.split(" It could not").next(),
+        bad_op.split(" It could not").next(),
+        "one wording for a filter Baseline can't use"
+    );
+    assert!(!bad_op.contains('`'));
+    let (_, b) = t.get(A, &edit).await;
+    assert!(b.contains("3 errors today"), "{b}");
+    assert!(b.contains("Sam Lee (sam.lee@portalder.gov) is already here. (409)"));
+
+    // The confirm dialog over an inert page.
+    let (_, b) = t.get(A, &format!("{edit}&scim=new-token")).await;
+    assert!(b.contains("Make a new token?"));
+    assert!(b.contains("Provisioning fails until you paste the new one into your provider."));
+    assert!(b.contains(" inert"));
+    let (_, b) = t.get(A, &format!("{edit}&scim=stop")).await;
+    assert!(b.contains("Stop provisioning?"));
+
+    // Paused on its agent page: said here, with the link.
+    sqlx::query("UPDATE agent SET status = 'suspended' WHERE id = (SELECT agent_id FROM scim_client WHERE site_id = $1)")
+        .bind(t.a)
+        .execute(&t.db)
+        .await
+        .unwrap();
+    let (_, b) = t.get(A, &edit).await;
+    assert!(b.contains(">Paused</a>"), "{b}");
+    sqlx::query("UPDATE agent SET status = 'active'")
+        .execute(&t.db)
+        .await
+        .unwrap();
+
+    // Stop provisioning: the token stops, people stay.
+    let res = t
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/admin/settings/single-sign-on/{LOADTEST_PROVIDER_ID_STR}/scim-stop"
+                ))
+                .header(header::HOST, A)
+                .header(header::COOKIE, &t.cookie)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    let r = scim(&t, A, &tok, "GET", "/scim/v2/Users", None).await;
+    is_error(&r, 401, None);
+    assert_eq!(person(&t, "sam.lee@portalder.gov").await.2, "active");
+    let (_, b) = t.get(A, &format!("{edit}&done=scim-stopped")).await;
+    assert!(b.contains("Provisioning stopped."));
+    assert!(b.contains("Not set up"));
+    assert!(b.contains("Make a token"));
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_event WHERE action = 'scim.stop'")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    // The API says so too, and stopping again is harmless.
+    let (s, b) = t
+        .send(
+            "POST",
+            A,
+            &format!("/api/v1/auth/providers/{LOADTEST_PROVIDER_ID_STR}/scim/stop"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(b.contains("\"stopped\":false"));
+}
+
+/// Agents can neither make a provisioning token nor stop provisioning.
+#[tokio::test]
+async fn agents_cannot_make_or_stop_tokens() {
+    let reg = crate::mcp::registry::registry();
+    for name in ["auth.providers.scim.token", "auth.providers.scim.stop"] {
+        assert!(reg.get(name).unwrap().people_only, "{name}");
+    }
+}

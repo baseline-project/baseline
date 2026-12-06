@@ -239,7 +239,7 @@ fn mapped(m: &Mapping, name: &str) -> bool {
 fn name_taken(name: &str) -> impl FnOnce(ScimError) -> ScimError + '_ {
     move |e| {
         if e.status == StatusCode::CONFLICT {
-            ScimError::conflict(format!("A group named {name} already exists here."))
+            ScimError::conflict(format!("A group named {name} is already here."))
         } else {
             e
         }
@@ -266,12 +266,8 @@ pub async fn list(
                 "externalid" => " AND g.external_id = $3",
                 "id" => " AND g.id::text = lower($3)",
                 _ => {
-                    return Err(ScimError::bad(
-                        "invalidFilter",
-                        format!(
-                            "Groups can be filtered by displayName, externalId or id, not {}.",
-                            f.attr
-                        ),
+                    return Err(super::filter::filter_error(
+                        q.filter.as_deref().unwrap_or_default(),
                     ));
                 }
             },

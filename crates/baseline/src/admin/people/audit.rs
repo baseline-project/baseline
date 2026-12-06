@@ -362,6 +362,7 @@ pub fn words(action: &str, after: Option<&Value>) -> String {
         "person.provision" => "Provisioned",
         "person.deprovision" => "Took off provisioning, keeping the account of",
         "scim.token.create" => "Made a provisioning token for",
+        "scim.stop" => "Stopped provisioning from",
         "scim_group.create" => "Added the provisioned group",
         "scim_group.update" => "Changed the provisioned group",
         "scim_group.delete" => "Removed the provisioned group",

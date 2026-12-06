@@ -45,16 +45,20 @@ impl Eq {
     }
 }
 
+/// The one answer to a filter Baseline can't use, whatever is wrong with it.
+pub fn filter_error(s: &str) -> ScimError {
+    ScimError::bad(
+        "invalidFilter",
+        format!(
+            "Baseline can only look people up by userName, externalId or id, and groups by displayName, externalId or id, each with eq. It could not use the filter {}.",
+            s.trim()
+        ),
+    )
+}
+
 /// Parses a list filter. Only `<attr> eq <value>` is supported.
 pub fn parse_filter(s: &str) -> Result<Eq, ScimError> {
-    let bad = || {
-        ScimError::bad(
-            "invalidFilter",
-            format!(
-                "Baseline reads filters like userName eq \"…\", externalId eq \"…\" or id eq \"…\" (displayName eq \"…\" for groups). It could not read: {s}"
-            ),
-        )
-    };
+    let bad = || filter_error(s);
     let s = s.trim();
     let (attr, rest) = s.split_once(char::is_whitespace).ok_or_else(bad)?;
     let rest = rest.trim_start();
@@ -127,7 +131,7 @@ pub fn parse_path(s: &str) -> Result<Path, ScimError> {
     let bad = || {
         ScimError::bad(
             "invalidPath",
-            format!("Baseline could not read the path `{s}`."),
+            format!("Baseline could not read the path {s}."),
         )
     };
     let s = s.trim();
@@ -158,7 +162,7 @@ pub fn parse_path(s: &str) -> Result<Path, ScimError> {
             let f = parse_filter(&rest[open + 1..close]).map_err(|_| {
                 ScimError::bad(
                     "invalidPath",
-                    format!("Baseline could not read the filter in `{s}`."),
+                    format!("Baseline could not read the filter in {s}."),
                 )
             })?;
             (&rest[..open], Some(f), &rest[close + 1..])
