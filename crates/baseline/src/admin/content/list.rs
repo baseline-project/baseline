@@ -183,6 +183,37 @@ impl Params {
     }
 }
 
+/// A role named for its people, one of them: "Editor" (from "Editor" or "Editors").
+fn role_one(name: &str) -> String {
+    let n = name.trim();
+    match n.strip_suffix('s') {
+        Some(one) if !one.ends_with('s') && !one.is_empty() => one.to_owned(),
+        _ => n.to_owned(),
+    }
+}
+
+/// All of them: "Editors".
+fn role_many(name: &str) -> String {
+    let n = name.trim();
+    if n.ends_with('s') {
+        n.to_owned()
+    } else {
+        format!("{n}s")
+    }
+}
+
+/// "Lena Torres" → "Lena T."; one word stays as it is.
+fn short_name(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    match words.as_slice() {
+        [first, .., last] => format!(
+            "{first} {}.",
+            last.chars().next().map(String::from).unwrap_or_default()
+        ),
+        _ => name.to_owned(),
+    }
+}
+
 fn href(query: &str) -> String {
     if query.is_empty() {
         "/admin/content".into()
@@ -299,6 +330,8 @@ pub struct ActiveChip {
 
 /// The current saved view.
 pub struct CurrentView {
+    /// "Shared with Editors by Lena T.", for someone who can't change it.
+    pub shared_by: String,
     pub name: String,
     /// The one looking saved it (or may tidy it up): rename, share and delete are theirs.
     pub mine: bool,
@@ -359,6 +392,8 @@ struct ListPage {
     can_publish: bool,
     views: Vec<ViewChip>,
     active: Vec<ActiveChip>,
+    /// The current view is the viewer's own (Change view), else a copy is saved.
+    view_mine: bool,
     view_cur: Option<CurrentView>,
     /// The save (or change) panel: where it posts, its hidden filters and its fields.
     form: ViewForm,
@@ -431,6 +466,7 @@ async fn render(
         .and_then(|id| saved.iter().find(|v| v.id == id))
         .filter(|v| v.filters == p.view_filters());
     let mut ids: Vec<Uuid> = list.items.iter().map(|r| r.created_by).collect();
+    ids.extend(current.map(|v| v.owner_id));
     ids.sort();
     ids.dedup();
     let names = fmt::Names::load(&s.db, &ids).await?;
@@ -741,13 +777,23 @@ async fn render(
         mine: v.mine || me.can(crate::auth::permissions::PEOPLE_MANAGE),
         shared: v.role_name.as_ref().map_or_else(
             || "Only you see this view.".to_string(),
-            |r| format!("Everyone in {r} sees this view in their list."),
+            |r| format!("Every {} sees this view in their list.", role_one(r)),
         ),
+        shared_by: match (&v.role_name, v.mine) {
+            (Some(r), false) => format!(
+                "Shared with {} by {}",
+                role_many(r),
+                short_name(&names.name(v.owner_id))
+            ),
+            _ => String::new(),
+        },
         delete_href: format!("{here_href}&confirm_view=delete"),
     });
+    // Someone else's shared view: they can't change it, but can save their own copy.
+    let copy = view_cur.as_ref().is_some_and(|v| !v.mine);
     let (form_action, form_hidden) = match current {
-        Some(v) => (format!("/admin/content/views/{}", v.id), Vec::new()),
-        None => {
+        Some(v) if !copy => (format!("/admin/content/views/{}", v.id), Vec::new()),
+        _ => {
             let mut h: Vec<(&'static str, String)> = Vec::new();
             for (k, v) in [
                 ("status", &p.status),
@@ -765,13 +811,17 @@ async fn render(
     if !form.open
         && let Some(v) = current
     {
-        form.name = v.name.clone();
-        form.role = v.role_id.map(|r| r.to_string()).unwrap_or_default();
+        if copy {
+            form.name = format!("{} (my copy)", v.name);
+        } else {
+            form.name = v.name.clone();
+            form.role = v.role_id.map(|r| r.to_string()).unwrap_or_default();
+        }
     }
     let mut role_choices = vec![Choice::new("", "Only me", "", form.role.is_empty())];
     role_choices.extend(roles.iter().map(|(id, name)| {
         let id = id.to_string();
-        Choice::new(&id, name, "", form.role == id)
+        Choice::new(&id, &role_many(name), "", form.role == id)
     }));
     let mut view_choices = vec![Choice::new("", "None", "", current.is_none())];
     view_choices.extend(saved.iter().map(|v| {
@@ -786,7 +836,8 @@ async fn render(
         title: format!("Delete the view \u{201c}{}\u{201d}?", v.name),
         lead: match &v.role_name {
             Some(r) => format!(
-                "Everyone in {r} loses it too. The content stays as it is; only the view goes."
+                "Every {} loses it too. The content stays as it is; only the view goes.",
+                role_one(r)
             ),
             None => "The content stays as it is; only the view goes.".into(),
         },
@@ -797,7 +848,7 @@ async fn render(
     let notice = notice.or_else(|| view_notice(p));
     // "Save view" once there is something to keep; "Change view" on the viewer's own view.
     let show_save = match &view_cur {
-        Some(v) => v.mine,
+        Some(_) => true,
         None => p.in_use() > 0 || form.open,
     };
     // A name to start from; never over a box the person emptied.
@@ -834,6 +885,7 @@ async fn render(
             can_publish: me.can(crate::auth::permissions::CONTENT_PUBLISH),
             views: view_chips,
             active,
+            view_mine: view_cur.as_ref().is_some_and(|v| v.mine),
             view_cur,
             form,
             form_action,

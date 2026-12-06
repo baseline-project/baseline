@@ -304,18 +304,28 @@ async fn draw(
             .as_ref()
             .map_or(status_now.label().to_owned(), |s| s.name.clone())
     };
-    let mut then = vec![Choice::new(
-        "",
-        &format!("Keep as {}", here.to_lowercase()),
-        "",
-        true,
-    )];
+    // Named by what happens to the page visitors see.
+    let keep = if v.published_revision.is_some() {
+        "Keep the live page as it is".to_owned()
+    } else {
+        format!("Keep it as {}", here.to_lowercase())
+    };
+    let mut then = vec![Choice::new("", &keep, "", true)];
     then.extend(moves.iter().filter_map(|m| {
+        use crate::content::workflow::Action;
+        let label = match m.action {
+            Some(Action::Publish) if v.published_revision.is_some() => {
+                "Publish these changes".to_owned()
+            }
+            Some(Action::Publish) => format!("Publish it in {}", v.language),
+            Some(Action::Unpublish) => "Take it off the site".to_owned(),
+            _ => m.name.clone(),
+        };
         Some(Choice::new(
             &m.to
                 .map(|t| t.to_string())
                 .or(m.action.map(|a| a.as_str().to_owned()))?,
-            &m.name,
+            &label,
             "",
             false,
         ))

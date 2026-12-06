@@ -60,6 +60,8 @@ pub struct Link {
     pub href: String,
     /// A page link whose page is not live is not shown to visitors.
     pub live: bool,
+    /// Its title in other languages, by language code (T02): `{"es": "Servicios"}`.
+    pub translations: serde_json::Value,
 }
 
 /// A link in tree order.
@@ -90,6 +92,10 @@ pub struct LinkInput {
     pub url: Option<String>,
     #[serde(default)]
     pub parent_id: Option<Uuid>,
+    /// Its title in other languages, by code: `{"es": "Servicios"}`. Empty takes one out;
+    /// languages left out keep theirs. Leave out to change none.
+    #[serde(default)]
+    pub translations: Option<std::collections::BTreeMap<String, String>>,
 }
 
 const MENU_COLUMNS: &str = "id, machine_name, label, description, updated_at, updated_by";
@@ -278,6 +284,74 @@ async fn touch_if(
     render::invalidate(conn, Some(site), &[key(&menu.machine_name)]).await
 }
 
+/// Sets a link's titles in other languages: each must be one of the site's languages other
+/// than the default; an empty title takes that language's out.
+async fn set_translations(
+    conn: &mut PgConnection,
+    site: Uuid,
+    link: Uuid,
+    t: Option<&std::collections::BTreeMap<String, String>>,
+) -> Result<()> {
+    let Some(t) = t else { return Ok(()) };
+    if t.is_empty() {
+        return Ok(());
+    }
+    let langs = crate::content::languages::load(conn, site).await?;
+    let mut errors = Vec::new();
+    for (code, label) in t {
+        let path = format!("translations.{code}");
+        match langs.get(code) {
+            None => errors.push(FieldError::new(
+                &path,
+                "unknown_language",
+                format!("{code} is not one of the site's languages."),
+            )),
+            Some(l) if l.is_default => errors.push(FieldError::new(
+                &path,
+                "default_language",
+                format!(
+                    "{} is the default language: that is the link's own label.",
+                    l.name
+                ),
+            )),
+            Some(l) if label.trim().chars().count() > 80 => errors.push(FieldError::new(
+                &path,
+                "max_length",
+                format!("Keep the {} label to 80 characters or fewer.", l.name),
+            )),
+            Some(_) => {}
+        }
+    }
+    Problem::from_errors(errors)?;
+    for (code, label) in t {
+        let label = label.trim();
+        if label.is_empty() {
+            timing::db(
+                sqlx::query("DELETE FROM menu_link_translation WHERE link_id = $1 AND lang = $2")
+                    .bind(link)
+                    .bind(code)
+                    .execute(&mut *conn),
+            )
+            .await?;
+        } else {
+            timing::db(
+                sqlx::query(
+                    "INSERT INTO menu_link_translation (link_id, site_id, lang, label)
+                     VALUES ($1, $2, $3, $4)
+                     ON CONFLICT (link_id, lang) DO UPDATE SET label = excluded.label",
+                )
+                .bind(link)
+                .bind(site)
+                .bind(code)
+                .bind(label)
+                .execute(&mut *conn),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Visitors can see the link: an address, or a page that is live. (A link under a hidden
 /// parent is hidden too, but counting it as seen only rebuilds pages that did not need it.)
 async fn link_live(conn: &mut PgConnection, id: Uuid) -> Result<bool> {
@@ -385,7 +459,9 @@ pub async fn links(conn: &mut PgConnection, menu: Uuid) -> Result<Vec<TreeLink>>
             "SELECT l.id, l.parent_id, l.label, l.item_id, l.url, l.weight,
                     coalesce(r.title, i.title) AS title,
                     coalesce(i.path, l.url, '') AS href,
-                    (l.url IS NOT NULL OR (i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL)) AS live
+                    (l.url IS NOT NULL OR (i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL)) AS live,
+                    coalesce((SELECT jsonb_object_agg(t.lang, t.label) FROM menu_link_translation t
+                               WHERE t.link_id = l.id), '{}'::jsonb) AS translations
                FROM menu_link l
                LEFT JOIN content_item i ON i.id = l.item_id
                LEFT JOIN content_revision r ON r.id = i.published_revision_id
@@ -555,6 +631,7 @@ pub async fn add_link(
         ),
     )
     .await?;
+    set_translations(conn, site, id, input.translations.as_ref()).await?;
     let visible = link_live(conn, id).await?;
     let purge = touch_if(conn, &m, actor, visible).await?;
     let link = links(conn, m.id)
@@ -626,9 +703,10 @@ pub async fn update_link(
         "menu",
         &m.machine_name,
         None,
-        Some(serde_json::json!({"link": id, "label": input.label.trim()})),
+        Some(serde_json::json!({"link": id, "label": input.label.trim(), "translations": input.translations})),
     )
     .await?;
+    set_translations(conn, site, id, input.translations.as_ref()).await?;
     let visible = was_visible || link_live(conn, id).await?;
     touch_if(conn, &m, actor, visible).await
 }
@@ -900,6 +978,7 @@ pub async fn place_page(
         item_id: Some(item),
         url: None,
         parent_id: place.parent_id,
+        translations: None,
     };
     match current {
         Some(c) if c.menu == place.menu => {
@@ -991,6 +1070,9 @@ pub async fn search_pages(
 #[derive(Clone, Debug)]
 pub struct NavLink {
     pub label: String,
+    /// The label's language when it is not the page's (no title in the page's language, so the
+    /// link's own label): for `lang` (WCAG 3.1.2). Empty otherwise.
+    pub lang: String,
     pub href: String,
     pub current: bool,
     /// The current page is this link or one under it.
@@ -1026,11 +1108,29 @@ pub async fn nav(
     let all = links(conn, menu).await?;
     let mut top: Vec<NavLink> = Vec::new();
     let mut top_ids: Vec<Uuid> = Vec::new();
+    // The page's language (`theme::PAGE_LANG`): titles along its chain, addresses in it.
+    let lang = crate::theme::page_lang();
     for l in all.into_iter().filter(|l| l.link.live) {
         let current = l.link.href == current_path;
+        let (label, label_lang) = match &lang {
+            Some(pl) if pl.lang != pl.default => pl
+                .chain
+                .iter()
+                .find_map(|c| l.link.translations.get(c).and_then(|v| v.as_str()))
+                .map(|t| (t.to_owned(), String::new()))
+                .unwrap_or_else(|| (l.link.label.clone(), pl.default.clone())),
+            _ => (l.link.label.clone(), String::new()),
+        };
+        let href = match &lang {
+            Some(pl) if l.link.item_id.is_some() || l.link.href.starts_with('/') => {
+                pl.localize(&l.link.href)
+            }
+            _ => l.link.href.clone(),
+        };
         let nl = NavLink {
-            label: l.link.label.clone(),
-            href: l.link.href.clone(),
+            label,
+            lang: label_lang,
+            href,
             current,
             active: current,
             children: Vec::new(),

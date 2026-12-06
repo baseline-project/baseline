@@ -32,6 +32,7 @@
   </section>
   <section class="ts-sec tl-last" aria-labelledby="tl-missing">
     <h3 class="ts-h" id="tl-missing">When a page has no translation, show</h3>
+    <p class="help">Each language's own order (Edit) is tried first. This is what visitors see when none of those languages has the page.</p>
     <fieldset class="ts-radios"><legend class="sr-only">When a page has no translation, show</legend>
       {%- for (value, label, on) in missing %}
       {% call ui::check("missing-" ~ value, label, "missing", value = value, checked = *on, kind = "radio") %}

@@ -2078,7 +2078,7 @@ async fn saved_views_on_the_content_list() {
         list.body
     );
     assert!(list.body.contains("Change this view"));
-    assert!(list.body.contains("Everyone in Editors sees this view"));
+    assert!(list.body.contains("Every Editor sees this view"));
     // With views, the chips carry the values and the selects their labels only.
     assert!(list.body.contains("Type: <b>Page</b>"));
     assert!(!list.body.contains("Type: <strong>"));
@@ -2120,7 +2120,15 @@ async fn saved_views_on_the_content_list() {
         r.body.contains("aria-current=\"true\"><svg"),
         "current for them too"
     );
-    assert!(!r.body.contains("Change view") && !r.body.contains("Save view"));
+    // They can't change it, but are told whose it is and can save their own copy.
+    assert!(!r.body.contains("Change view"), "{}", r.body);
+    assert!(r.body.contains("Save view"));
+    assert!(
+        r.body
+            .contains("class=\"cl-shared-by\">Shared with Editors by ")
+    );
+    assert!(r.body.contains("(my copy)"));
+    assert!(!r.body.contains("cl-save-delete"));
     assert!(list.body.contains("<title>Draft pages: Content"));
     // Other filters: the view is no longer current.
     let list = a

@@ -238,7 +238,33 @@ async fn create(State(s): State<AppState>, ed: Editor, f: Form) -> PageResult {
 
 // --- S10 ------------------------------------------------------------------------------------
 
+/// The site's languages other than the default: (code, name).
+async fn other_languages(
+    c: &mut sqlx::PgConnection,
+    site: Uuid,
+) -> Result<Vec<(String, String)>, Problem> {
+    Ok(crate::content::languages::load(c, site)
+        .await?
+        .list
+        .into_iter()
+        .filter(|l| !l.is_default)
+        .map(|l| (l.code, l.name))
+        .collect())
+}
+
+/// A link's title in one other language, for S10's edit row.
+struct LinkTitle {
+    code: String,
+    /// Where a problem with it is reported (`translations.es`).
+    key: String,
+    name: String,
+    value: String,
+}
+
 struct LinkRow {
+    /// Its titles in other languages: the edit fields, and a line on the row.
+    titles: Vec<LinkTitle>,
+    titles_line: String,
     id: String,
     url_help: String,
     label: String,
@@ -345,6 +371,7 @@ async fn editor_page(
     )
     .await?;
     let base = href(name);
+    let others = other_languages(c, site).await?;
     let tops: Vec<&svc::TreeLink> = links.iter().filter(|l| l.depth == 0).collect();
     let rows = links
         .iter()
@@ -372,7 +399,30 @@ async fn editor_page(
                     }
                 }
             }
+            let titles: Vec<LinkTitle> = others
+                .iter()
+                .map(|(code, lname)| LinkTitle {
+                    key: format!("translations.{code}"),
+                    code: code.clone(),
+                    name: lname.clone(),
+                    value: l
+                        .link
+                        .translations
+                        .get(code)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
+                })
+                .collect();
+            let titles_line = titles
+                .iter()
+                .filter(|t| !t.value.is_empty())
+                .map(|t| format!("{}: {}", t.name, t.value))
+                .collect::<Vec<_>>()
+                .join(" · ");
             LinkRow {
+                titles,
+                titles_line,
                 id: l.link.id.to_string(),
                 url_help: match &l.link.title {
                     Some(t) => format!(
@@ -582,6 +632,7 @@ async fn add_link(
         item_id: item,
         url: (!url.is_empty()).then(|| url.clone()),
         parent_id: parent,
+        translations: None,
     };
     let result = if item.is_none() && url.is_empty() && !q.is_empty() {
         Err(Problem::validation(vec![
@@ -644,6 +695,18 @@ async fn save_link(
     let mut moved = false;
     let mut tx = s.db.begin().await?;
     let site = crate::theme::site_id(&mut tx).await?;
+    // Titles in the site's other languages, as typed (T02).
+    let others = other_languages(&mut tx, site).await?;
+    let typed: std::collections::BTreeMap<String, String> = others
+        .iter()
+        .filter(|(code, _)| f.has(&format!("link-label-{code}")))
+        .map(|(code, _)| {
+            (
+                code.clone(),
+                f.get(&format!("link-label-{code}")).trim().to_owned(),
+            )
+        })
+        .collect();
     let result = async {
         let m = svc::get(&mut tx, site, &name).await?;
         let all = svc::links(&mut tx, m.id).await?;
@@ -667,7 +730,15 @@ async fn save_link(
             (None, Some(url.clone()))
         };
         let mut purge = Default::default();
+        let translations_changed = typed.iter().any(|(code, v)| {
+            l.translations
+                .get(code)
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                != v
+        });
         if l.label != label
+            || translations_changed
             || l.url != url
             || l.item_id != item_id
             || (f.has("link-parent") && parent != l.parent_id)
@@ -686,6 +757,7 @@ async fn save_link(
                     } else {
                         l.parent_id
                     },
+                    translations: (!typed.is_empty()).then(|| typed.clone()),
                 },
             )
             .await?;

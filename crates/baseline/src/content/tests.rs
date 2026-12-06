@@ -2152,7 +2152,13 @@ async fn translated_pages_for_visitors() {
         html.contains("<div lang=\"en\">\n<section class=\"steps\""),
         "{html}"
     );
-    assert!(html.contains("<footer class=\"site-foot\" lang=\"en\">"));
+    // The theme's own words are in Spanish.
+    assert!(
+        html.contains("<a class=\"skip\" href=\"#main\">Ir al contenido principal</a>"),
+        "{html}"
+    );
+    assert!(html.contains("<nav class=\"crumbs\" aria-label=\"Ruta de navegación\">"));
+    assert!(html.contains("<li><a href=\"/es\">Inicio</a></li>"));
     // Alternates and the switcher, on both pages.
     for p in ["/es/permits", "/permits"] {
         let html = a.page(p, None).await.2;
@@ -2413,4 +2419,77 @@ async fn translations_follow_the_workflow() {
         .await;
     assert_eq!(list["items"][0]["lang"], "es");
     assert_eq!(list["items"][0]["published"], true);
+}
+
+#[tokio::test]
+async fn menus_follow_the_page_language() {
+    let db = crate::db::test_database().await;
+    let a = app(db.clone()).await;
+    spanish(&a).await;
+    let (iid, _) = translated_permit_page(&a).await;
+    a.act(&iid, "publish").await;
+    let base = format!("/api/v1/content/{iid}/translations/es");
+    a.ok("PUT", &base, Some(json!({"values": {"title": "Permisos"}})))
+        .await;
+    a.ok(
+        "POST",
+        &format!("{base}/transitions"),
+        Some(json!({"action": "publish"})),
+    )
+    .await;
+    let other = id(&a.create_page("Parking", json!({"path": "/parking"})).await);
+    a.act(&other, "publish").await;
+    let (s, v) = a
+        .call(
+            "POST",
+            "/api/v1/menus/main/links",
+            Some(json!({"label": "Permits", "item_id": iid, "translations": {"fr": "Permis"}})),
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "only the site's languages: {v}"
+    );
+    let l = a
+        .ok(
+            "POST",
+            "/api/v1/menus/main/links",
+            Some(json!({"label": "Permits", "item_id": iid, "translations": {"es": "Permisos"}})),
+        )
+        .await;
+    assert_eq!(l["translations"]["es"], "Permisos");
+    a.ok(
+        "POST",
+        "/api/v1/menus/main/links",
+        Some(json!({"label": "Parking", "item_id": other})),
+    )
+    .await;
+    let (_, _, html) = a.page("/es/permits", None).await;
+    assert!(
+        html.contains("<a href=\"/es/permits\" aria-current=\"page\">Permisos</a>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<a href=\"/es/parking\" lang=\"en\">Parking</a>"),
+        "an untranslated title keeps its language"
+    );
+    let html = a.page("/permits", None).await.2;
+    assert!(html.contains("<a href=\"/permits\" aria-current=\"page\">Permits</a>"));
+    // Changing a title drops the pages that show the menu.
+    a.page("/es/permits", None).await;
+    let lid = l["id"].as_str().unwrap();
+    a.ok(
+        "PUT",
+        &format!("/api/v1/menu-links/{lid}"),
+        Some(json!({"label": "Permits", "item_id": iid, "translations": {"es": "Licencias"}})),
+    )
+    .await;
+    assert!(stored_lang(&db, "/es/permits").await.is_none());
+    assert!(
+        a.page("/es/permits", None)
+            .await
+            .2
+            .contains(">Licencias</a>")
+    );
 }

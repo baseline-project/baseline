@@ -2543,6 +2543,7 @@ impl Ctx<'_> {
                 item_id: page,
                 url: address.clone(),
                 parent_id,
+                translations: None,
             };
             let row = self.maps.get("menu_link", &id).cloned();
             let mut tx = self.db.begin().await?;

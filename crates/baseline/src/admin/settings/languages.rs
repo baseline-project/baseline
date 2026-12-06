@@ -354,7 +354,12 @@ async fn language_page(
     let fallback = (0..slots)
         .map(|i| {
             let chosen = form.fallback.get(i).map(String::as_str).unwrap_or("");
-            let mut opts = vec![Choice::new("", "Nothing more", "", chosen.is_empty())];
+            let none = if i == 0 {
+                format!("{} only", langs.default_language().name)
+            } else {
+                "Nothing more".to_owned()
+            };
+            let mut opts = vec![Choice::new("", &none, "", chosen.is_empty())];
             opts.extend(others.iter().map(|l| {
                 Choice::new(
                     &l.code,

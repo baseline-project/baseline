@@ -29,6 +29,13 @@
           {% call ui::fld_inp("link-label", "Label", value = r.label, error = errors.get("label"), autocomplete = "off") %}
           {% call ui::fld_inp("link-url", "Address", value = r.url, help = r.url_help, error = errors.get("url"), mono = true, autocomplete = "off") %}
         </div>
+        {%- if !r.titles.is_empty() %}
+        <div class="sb-edit-row">
+          {%- for t in r.titles %}
+          <div class="fld"><label class="lbl" for="link-label-{{ t.code }}"><span class="lbl-text">Label in {{ t.name }}</span><span class="help" id="link-label-{{ t.code }}-help">Empty: the label above.</span></label><input class="inp" id="link-label-{{ t.code }}" name="link-label-{{ t.code }}" value="{{ t.value }}" lang="{{ t.code }}" autocomplete="off" aria-describedby="link-label-{{ t.code }}-help{% if !errors.get(t.key).is_empty() %} link-label-{{ t.code }}-error{% endif %}"{% if !errors.get(t.key).is_empty() %} aria-invalid="true"{% endif %}>{%- if !errors.get(t.key).is_empty() %}<p class="fld-error" id="link-label-{{ t.code }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get(t.key) }}</p>{% endif %}</div>
+          {%- endfor %}
+        </div>
+        {%- endif %}
         <div class="sb-edit-row">
           <div class="fld"><label class="lbl" for="link-parent"><span class="lbl-text">Place</span></label><select class="sel" id="link-parent" name="link-parent">{% for o in r.parents %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>{%- if !errors.get("parent_id").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get("parent_id") }}</p>{% endif %}</div>
           <div class="fld"><label class="lbl" for="link-position"><span class="lbl-text">Position</span></label><select class="sel" id="link-position" name="link-position">{% for o in r.positions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
@@ -43,7 +50,7 @@
     <li class="sb-link-row{% if r.sub %} sb-sub{% endif %}" id="l-{{ r.id }}" data-sort-id="{{ r.id }}" data-sort-name="{{ r.label }}" data-depth="{% if r.sub %}1{% else %}0{% endif %}">
       <span class="grip" aria-hidden="true">{{ baseline_ui::icon_stroke("grip-vertical", 20, "2.2") }}</span>
       <span class="sb-link-main sb-label-cell"><span class="sb-name top">{% if r.sub %}<span class="sb-arrow" aria-hidden="true">{{ baseline_ui::icon_stroke("corner-down-right", 18, "2") }}</span><span class="sr-only">Under the link above: </span>{% endif %}<span class="sb-link-label">{{ r.label }}</span></span></span>
-      <span class="sb-link-main"><span class="sb-target">{{ r.target }}{% if r.hidden %} <span class="sb-hidden">(not published, so hidden)</span>{% endif %}</span><span class="sb-mono">{{ r.path }}</span></span>
+      <span class="sb-link-main"><span class="sb-target">{{ r.target }}{% if r.hidden %} <span class="sb-hidden">(not published, so hidden)</span>{% endif %}</span><span class="sb-mono">{{ r.path }}</span>{% if !r.titles_line.is_empty() %}<span class="sb-target">{{ r.titles_line }}</span>{% endif %}</span>
       <span class="sb-link-acts">
       <form method="post" action="{{ base }}/links/{{ r.id }}/delete" id="del-{{ r.id }}"></form>
       <details class="actions dd" data-dd>

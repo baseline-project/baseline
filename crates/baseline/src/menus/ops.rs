@@ -1,7 +1,7 @@
 //! Menu operations (`super::api`), for agents. All need `structure.change`.
 use crate::auth::permissions::STRUCTURE_CHANGE as STRUCTURE;
 use crate::manifest::Method;
-use crate::mcp::registry::{Effect, Op, array, obj, string, uuid};
+use crate::mcp::registry::{Effect, Op, array, obj, object, string, uuid};
 use serde_json::{Value, json};
 
 fn named(extra: Value, required: &[&str]) -> Value {
@@ -22,6 +22,7 @@ fn link_props() -> Value {
         "item_id": uuid("A page to link to (follows its address); or give url"),
         "url": string("An address: https://…, mailto:…, tel:… or /path; or give item_id"),
         "parent_id": uuid("A top-level link to put this under (menus go one level deep)"),
+        "translations": object("Its title in the site's other languages, by code: {\"es\": \"Servicios\"}. Empty takes one out; languages left out keep theirs (languages.list has the codes)"),
     })
 }
 

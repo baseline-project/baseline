@@ -1384,27 +1384,44 @@ pub async fn public_html(
     if pages > 1 {
         // Relative to the page itself; page 1 is the stored page (`?page=1` serves it).
         let href = |n: i64| format!("?page={n}");
-        let what = if heading.is_empty() {
+        // In the page's language (`theme::words`).
+        let (w, page_lang) = crate::theme::words::current();
+        let what = if !heading.is_empty() {
+            heading
+        } else if w.lang == "en" {
             "this list"
         } else {
-            heading
+            ""
+        };
+        let fill = |t: &str| {
+            t.replace("{listing}", &escape(what))
+                .replace("{page}", &page.to_string())
+                .replace("{pages}", &pages.to_string())
+                .trim()
+                .to_owned()
         };
         let mut nav = format!(
-            "<nav class=\"pager\" aria-label=\"More of {}\"><p>Page {page} of {pages}</p><ul>",
-            escape(what)
+            "<nav class=\"pager\" aria-label=\"{}\"><p{}>{}</p><ul>",
+            fill(w.more_of),
+            w.attr(&page_lang),
+            fill(w.page_of)
         );
         if page > 1 {
             nav.push_str(&format!(
-                "<li><a href=\"{}\" rel=\"prev\">Previous<span class=\"sr-only\"> page of {}</span></a></li>",
+                "<li><a href=\"{}\" rel=\"prev\"{}>{}<span class=\"sr-only\"> {}</span></a></li>",
                 href(page - 1),
-                escape(what)
+                w.attr(&page_lang),
+                w.previous,
+                fill(w.page_of_listing)
             ));
         }
         if page < pages {
             nav.push_str(&format!(
-                "<li><a href=\"{}\" rel=\"next\">Next<span class=\"sr-only\"> page of {}</span></a></li>",
+                "<li><a href=\"{}\" rel=\"next\"{}>{}<span class=\"sr-only\"> {}</span></a></li>",
                 href(page + 1),
-                escape(what)
+                w.attr(&page_lang),
+                w.next,
+                fill(w.page_of_listing)
             ));
         }
         nav.push_str("</ul></nav>\n");

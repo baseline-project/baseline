@@ -32,14 +32,14 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%230f2350%27/%3E%3C/svg%3E">
 </head>
 <body>
-<a class="skip" href="#main"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>Skip to main content</a>
+<a class="skip" href="#main"{{ w_lang|safe }}>{{ w.skip }}</a>
 {%- if let Some(a) = alert %}
 {#- The alert bar (crate::theme::alert): plain text, first on the page. Static, so no role="alert". #}
-<section class="site-alert{% if a.urgent %} site-alert-urgent{% endif %}" aria-label="{% if a.urgent %}Urgent notice{% else %}Notice{% endif %}">
-  <p>{% if a.urgent %}<strong>Urgent: {{ a.message }}</strong>{% else %}<strong>Notice:</strong> {{ a.message }}{% endif %}{% if !a.link_url.is_empty() %} <a href="{{ a.link_url }}">{{ a.link_text }}</a>{% endif %}</p>
+<section class="site-alert{% if a.urgent %} site-alert-urgent{% endif %}" aria-label="{% if a.urgent %}{{ w.urgent_notice }}{% else %}{{ w.notice }}{% endif %}">
+  <p>{% if a.urgent %}<strong>{% if w_lang.is_empty() %}{{ w.urgent }}:{% else %}<span{{ w_lang|safe }}>{{ w.urgent }}:</span>{% endif %} {% if frame_lang.is_empty() %}{{ a.message }}{% else %}<span lang="{{ frame_lang }}">{{ a.message }}</span>{% endif %}</strong>{% else %}<strong{{ w_lang|safe }}>{{ w.notice }}:</strong> {% if frame_lang.is_empty() %}{{ a.message }}{% else %}<span lang="{{ frame_lang }}">{{ a.message }}</span>{% endif %}{% endif %}{% if !a.link_url.is_empty() %} <a href="{{ a.link_url }}"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{{ a.link_text }}</a>{% endif %}</p>
 </section>
 {%- endif %}
-<header class="site-head"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
+<header class="site-head">
   <div class="wrap head-row">
     <a class="site-name" href="/"{% if home %} aria-current="page"{% endif %}>{{ site_name }}</a>
     {%- for b in frame.header %}
@@ -47,17 +47,17 @@
     <nav class="head-nav" aria-label="{{ b.nav_label }}">
       <ul>
         {%- for l in nav.links %}
-        <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% else if l.active %} aria-current="true"{% endif %}>{{ l.label }}</a></li>
+        <li><a href="{{ l.href }}"{% if !l.lang.is_empty() %} lang="{{ l.lang }}"{% endif %}{% if l.current %} aria-current="page"{% else if l.active %} aria-current="true"{% endif %}>{{ l.label }}</a></li>
         {%- endfor %}
       </ul>
     </nav>
     {%- else %}
-    <div class="head-block">{% if !b.heading.is_empty() %}<p class="block-title">{{ b.heading }}</p>{% endif %}{{ b.html|safe }}</div>
+    <div class="head-block"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{% if !b.heading.is_empty() %}<p class="block-title">{{ b.heading }}</p>{% endif %}{{ b.html|safe }}</div>
     {%- endif %}
     {%- endfor %}
     {%- if !alternates.is_empty() %}
     {#- The language switcher: each language this page is in, named in itself. #}
-    <nav class="lang-switch" aria-label="Language">
+    <nav class="lang-switch" aria-label="{{ w.language }}">
       <ul>
         {%- for a in alternates %}
         <li><a href="{{ a.path }}" hreflang="{{ a.code }}" lang="{{ a.code }}"{% if a.current %} aria-current="page"{% endif %}>{{ a.name }}</a></li>
@@ -68,12 +68,12 @@
   </div>
 </header>
 {%- if let Some(s) = section %}
-<nav class="section-nav" aria-label="{{ s.label }}"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
+<nav class="section-nav" aria-label="{{ s.label }}">
   <div class="wrap">
     <ul>
-      <li><a href="{{ s.href }}"{% if s.current %} aria-current="page"{% endif %}>{{ s.label }}</a></li>
+      <li><a href="{{ s.href }}"{% if !s.lang.is_empty() %} lang="{{ s.lang }}"{% endif %}{% if s.current %} aria-current="page"{% endif %}>{{ s.label }}</a></li>
       {%- for l in s.links %}
-      <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
+      <li><a href="{{ l.href }}"{% if !l.lang.is_empty() %} lang="{{ l.lang }}"{% endif %}{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
       {%- endfor %}
     </ul>
   </div>
@@ -85,13 +85,13 @@
 <p class="lang-notice" lang="{{ lang }}">{{ words }}</p>
 {%- endif %}
 {%- if !crumbs.is_empty() %}
-<nav class="crumbs" aria-label="Breadcrumb"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
+<nav class="crumbs" aria-label="{{ w.breadcrumb }}">
   <ol>
     {%- for c in crumbs %}
     {%- if c.href.is_empty() %}
-    <li><span aria-current="page"{% if !frame_lang.is_empty() %} lang="{{ lang }}"{% endif %}>{{ c.label }}</span></li>
+    <li><span aria-current="page">{{ c.label }}</span></li>
     {%- else %}
-    <li><a href="{{ c.href }}">{{ c.label }}</a></li>
+    <li><a href="{{ c.href }}"{% if !c.lang.is_empty() %} lang="{{ c.lang }}"{% else if loop.first %}{{ w_lang|safe }}{% endif %}>{{ c.label }}</a></li>
     {%- endif %}
     {%- endfor %}
   </ol>
@@ -102,18 +102,18 @@
 </article>
 </main>
 {%- if !frame.side.is_empty() %}
-<aside class="side" aria-label="More on this site"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
+<aside class="side" aria-label="{{ w.more_on_site }}">
   {%- for b in frame.side %}
   {%- if let Some(nav) = b.nav %}
   <nav class="block" aria-labelledby="{{ b.heading_id }}">
-    <h2 id="{{ b.heading_id }}">{{ b.nav_label }}</h2>
+    <h2 id="{{ b.heading_id }}"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{{ b.nav_label }}</h2>
     <ul>
       {%- for l in nav.links %}
-      <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a>
+      <li><a href="{{ l.href }}"{% if !l.lang.is_empty() %} lang="{{ l.lang }}"{% endif %}{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a>
         {%- if !l.children.is_empty() %}
         <ul>
           {%- for c in l.children %}
-          <li><a href="{{ c.href }}"{% if c.current %} aria-current="page"{% endif %}>{{ c.label }}</a></li>
+          <li><a href="{{ c.href }}"{% if !c.lang.is_empty() %} lang="{{ c.lang }}"{% endif %}{% if c.current %} aria-current="page"{% endif %}>{{ c.label }}</a></li>
           {%- endfor %}
         </ul>
         {%- endif %}
@@ -122,9 +122,9 @@
     </ul>
   </nav>
   {%- else if b.kind == "listing" %}
-  <div class="block">{{ b.html|safe }}</div>
+  <div class="block"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{{ b.html|safe }}</div>
   {%- else %}
-  <div class="block">
+  <div class="block"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
     {%- if !b.heading.is_empty() %}<h2>{{ b.heading }}</h2>{% endif %}
     <div class="text">{{ b.html|safe }}</div>
   </div>
@@ -133,27 +133,27 @@
 </aside>
 {%- endif %}
 </div>
-<footer class="site-foot"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
+<footer class="site-foot">
   <div class="wrap foot-grid">
     {%- for b in frame.footer %}
     {%- if let Some(nav) = b.nav %}
     {#- The menu's own name is for people building the site; visitors see a heading only when
         the page frame gives the block one. -#}
     <nav class="block" aria-label="{{ b.nav_label }}">
-      {%- if !b.heading.is_empty() %}<h2>{{ b.heading }}</h2>{% endif %}
+      {%- if !b.heading.is_empty() %}<h2{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{{ b.heading }}</h2>{% endif %}
       <ul>
         {%- for l in nav.links %}
-        <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
+        <li><a href="{{ l.href }}"{% if !l.lang.is_empty() %} lang="{{ l.lang }}"{% endif %}{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
         {%- for c in l.children %}
-        <li><a href="{{ c.href }}"{% if c.current %} aria-current="page"{% endif %}>{{ c.label }}</a></li>
+        <li><a href="{{ c.href }}"{% if !c.lang.is_empty() %} lang="{{ c.lang }}"{% endif %}{% if c.current %} aria-current="page"{% endif %}>{{ c.label }}</a></li>
         {%- endfor %}
         {%- endfor %}
       </ul>
     </nav>
     {%- else if b.kind == "listing" %}
-    <div class="block">{{ b.html|safe }}</div>
+    <div class="block"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{{ b.html|safe }}</div>
     {%- else %}
-    <div class="block">
+    <div class="block"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>
       {%- if !b.heading.is_empty() %}<h2>{{ b.heading }}</h2>{% endif %}
       <div class="text">{{ b.html|safe }}</div>
     </div>

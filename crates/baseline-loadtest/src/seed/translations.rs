@@ -166,6 +166,7 @@ impl Seeder for Translations {
             "content_translation_revision",
             "translation_suggestion",
             "translation_request",
+            "menu_link_translation",
         ]
     }
 
@@ -319,7 +320,63 @@ impl Seeder for Translations {
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
-            Ok(Outcome::Seeded(n * 2 + 2))
+
+            // Menu titles in Spanish (the sitebuild seeder's links); "Accessibility" is left
+            // in English, so pages show a title marked lang="en".
+            let titles: &[(u64, &str)] = &[
+                (0, "Servicios"),
+                (1, "Permisos"),
+                (2, "Basura y reciclaje"),
+                (3, "Noticias"),
+                (4, "Acerca de"),
+                (5, "Contacto"),
+                (6, "Acerca de Port Alder"),
+                (7, "Contactar con el pueblo"),
+                (8, "Noticias"),
+            ];
+            if cx.table_exists("menu_link_translation").await? {
+                for (k, label) in titles {
+                    sqlx::query(
+                        "INSERT INTO menu_link_translation (link_id, site_id, lang, label)
+                         SELECT id, $2, 'es', $3 FROM menu_link WHERE id = $1
+                         ON CONFLICT DO NOTHING",
+                    )
+                    .bind(cx.id("menu_link", *k))
+                    .bind(site)
+                    .bind(*label)
+                    .execute(&cx.db)
+                    .await?;
+                }
+            }
+
+            // An agent's suggested translation of /about's contact (C13 shows it with Accept).
+            let contact: Option<(Uuid, Uuid)> = sqlx::query_as(
+                "SELECT r.id, (s->>'id')::uuid FROM content_item i
+                   JOIN content_revision r ON r.id = i.latest_revision_id,
+                        jsonb_array_elements(r.sections) s
+                  WHERE i.id = $1 AND s->>'type' = 'contact'",
+            )
+            .bind(about)
+            .fetch_optional(&cx.db)
+            .await?;
+            if let Some((rev, section)) = contact {
+                sqlx::query(
+                    "INSERT INTO translation_suggestion (id, item_id, lang, site_id, unit,
+                            proposed_values, source_revision_id, note, suggested_by)
+                     VALUES ($1, $2, 'es', $3, $4, $5, $6, 'From the town glossary', $7)",
+                )
+                .bind(cx.id("translation_suggestion", 0))
+                .bind(about)
+                .bind(site)
+                .bind(format!("section:{section}"))
+                .bind(serde_json::json!({"name": "Secretaría municipal",
+                                         "hours": "De lunes a viernes, de 9 a 5"}))
+                .bind(rev)
+                .bind(cx.id("agent", 0))
+                .execute(&cx.db)
+                .await?;
+            }
+            Ok(Outcome::Seeded(n * 2 + 2 + titles.len() as u64 + 1))
         })
     }
 }

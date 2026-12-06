@@ -246,7 +246,10 @@ async fn render(
     .ok()
     .flatten()
     .unwrap_or_else(|| "UTC".into());
-    let zone_words = crate::admin::content::fmt::tz_words(&zone_name);
+    let zone_words = match crate::admin::content::fmt::zone_place(&zone_name) {
+        p if p == zone_name => p,
+        p => format!("{p} time"),
+    };
     let sessions = match session::list(state, me.id, Some(me.session_id)).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e.message),

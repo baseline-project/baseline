@@ -47,26 +47,31 @@
       <h2 class="tr-h" id="{{ p.id }}-h">{{ p.label }}</h2>
       {% call ui::status(p.kind, label = p.state.clone()) %}
     </div>
+    {#- One grid row per field, so each original sits level with its translation on desktop;
+        on the phone the original comes first, then the translation. #}
     <div class="tr-cols">
       <div class="tr-col">
-        <p class="tr-lbl">{{ from_upper }} · <span class="tr-lbl-note">read only</span></p>
+        <p class="tr-lbl" style="grid-row: 1">{{ from_upper }} · <span class="tr-lbl-note">read only</span></p>
         {%- for f in p.fields %}
-        {%- if f.show_label %}<p class="tr-flbl">{{ f.label }}</p>{% endif %}
-        <div class="tr-orig{% if f.big %} tr-big{% endif %}" lang="{{ from }}">
-          {%- if f.list %}
-          <ol class="tr-list">{% for l in f.original_lines %}<li>{{ l }}</li>{% endfor %}</ol>
-          {%- else %}
-          {{ f.original_html|safe }}
-          {%- endif %}
+        <div class="tr-cell" style="grid-row: {{ loop.index + 1 }}">
+          {%- if f.show_label %}<p class="tr-flbl">{{ f.label }}</p>{% endif %}
+          <div class="tr-orig{% if f.big %} tr-big{% endif %}" lang="{{ from }}">
+            {%- if f.list %}
+            <ol class="tr-list">{% for l in f.original_lines %}<li>{{ l }}</li>{% endfor %}</ol>
+            {%- else %}
+            {{ f.original_html|safe }}
+            {%- endif %}
+          </div>
         </div>
         {%- endfor %}
       </div>
       <div class="tr-col">
-        {%- if p.fields.len() > 1 %}<p class="tr-lbl">{{ to_upper }} · <span class="tr-lbl-note">you can edit</span></p>{% endif %}
+        <p class="tr-lbl" style="grid-row: 1" aria-hidden="true">{{ to_upper }} · <span class="tr-lbl-note">you can edit</span></p>
         {%- for f in p.fields %}
+        <div class="tr-cell" style="grid-row: {{ loop.index + 1 }}">
         {%- if f.list %}
         <fieldset class="tr-fs"{% if !f.error.is_empty() %} aria-describedby="{{ f.id }}-error"{% endif %}>
-          <legend class="{% if f.show_label %}tr-flbl{% else %}tr-lbl{% endif %}">{% if f.show_label %}{{ f.label }}{% else %}{{ to_upper }} · <span class="tr-lbl-note">you can edit</span><span class="sr-only">: {{ p.label }}</span>{% endif %}</legend>
+          <legend class="{% if f.show_label %}tr-flbl{% else %}sr-only{% endif %}">{% if f.show_label %}{{ f.label }}<span class="sr-only"> in {{ language }}</span>{% else %}{{ p.label }}: {{ language }} · you can edit{% endif %}</legend>
           <ol class="tr-lines{% if !f.error.is_empty() %} is-invalid{% endif %}" id="{{ f.id }}">
             {%- for l in f.lines %}
             <li><span class="tr-n" aria-hidden="true">{{ l.n }}.</span><label class="sr-only" for="{{ l.id }}">{{ f.label }}, {{ l.n }}</label><input class="tr-line" id="{{ l.id }}" name="{{ f.name }}" value="{{ l.value }}" lang="{{ to }}" placeholder="{{ l.placeholder }}" autocomplete="off"></li>
@@ -74,10 +79,11 @@
           </ol>
         </fieldset>
         {%- else %}
-        <label class="{% if f.show_label %}tr-flbl{% else %}tr-lbl{% endif %}" for="{{ f.id }}">{% if f.show_label %}{{ f.label }}{% else %}{{ to_upper }} · <span class="tr-lbl-note">you can edit</span><span class="sr-only">: {{ p.label }}</span>{% endif %}</label>
+        <label class="{% if f.show_label %}tr-flbl{% else %}sr-only{% endif %}" for="{{ f.id }}">{% if f.show_label %}{{ f.label }}<span class="sr-only"> in {{ language }}</span>{% else %}{{ p.label }}: {{ language }} · you can edit{% endif %}</label>
         <textarea class="area tr-area{% if f.big %} tr-big{% endif %}{% if f.short %} tr-short{% endif %}" id="{{ f.id }}" name="{{ f.name }}" rows="{{ f.rows }}" lang="{{ to }}" placeholder="{{ f.placeholder }}"{% if !f.error.is_empty() %} aria-invalid="true" aria-describedby="{{ f.id }}-error"{% endif %}>{{ f.value }}</textarea>
         {%- endif %}
         {%- if !f.error.is_empty() %}<p class="fld-error" id="{{ f.id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ f.error }}</p>{% endif %}
+        </div>
         {%- endfor %}
       </div>
     </div>
@@ -99,7 +105,7 @@
   </section>
   {%- endfor %}
   <div class="tr-foot">
-    <div class="tr-then">{% call ui::fld_sel("then", "After saving", then) %}</div>
+    {%- if then.len() > 1 %}<div class="tr-then">{% call ui::fld_sel("then", "After saving", then) %}</div>{% endif %}
     {% call ui::btn("Save translation", icon = "check") %}
   </div>
 </form>

@@ -6,15 +6,16 @@
 <p class="ts-back"><a href="/admin/settings/languages">{{ baseline_ui::icon_stroke("arrow-left", 18, "2.4") }}All languages</a></p>
 <form class="ts-form" method="post" action="{{ action }}" novalidate>
   <section class="ts-sec" aria-labelledby="tl-lang">
-    <h3 class="ts-h" id="tl-lang">Language</h3>
     {%- if adding %}
+    <h3 class="sr-only" id="tl-lang">Language</h3>
     {% call ui::fld_sel("code", "Language", options, error = self.err("code")) %}
     {% call ui::fld_inp("name", "Name in English", value = name, help = "Leave empty to use the usual name.", error = self.err("name"), autocomplete = "off") %}
     {% call ui::fld_inp("native_name", "Name in the language itself", value = native_name, help = "Visitors see this in the language switcher. Leave empty to use the usual name.", error = self.err("native_name"), autocomplete = "off") %}
     {%- else %}
+    <h3 class="ts-h" id="tl-lang">Language</h3>
     <dl class="ts-kv">
       <div><dt>Code</dt><dd class="mono">{{ code }}</dd></div>
-      <div><dt>Address</dt><dd class="mono">{% if is_default %}/about{% else %}/{{ code }}/about{% endif %}</dd></div>
+      <div><dt>Addresses</dt><dd>{% if is_default %}Have no language code{% else %}Start with <span class="mono">/{{ code }}/</span>{% endif %}</dd></div>
       {%- if !is_default %}<div><dt>Translated</dt><dd>{{ translated }}</dd></div>{% endif %}
     </dl>
     {% call ui::fld_inp("name", "Name in English", value = name, error = self.err("name"), autocomplete = "off") %}

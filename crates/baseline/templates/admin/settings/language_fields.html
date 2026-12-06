@@ -6,16 +6,18 @@
 {%- if !type_on %}
 <div class="ts-error">{% call ui::alert("This type is not translated: its pages stay in the default language. Tick it under What gets translated to use these choices.", kind = "warning") %}</div>
 {%- endif %}
+<p class="help tl-fields-help">Unticked fields are the same in every language.</p>
 <form class="ts-form" method="post" action="/admin/settings/languages/types/{{ type_name }}" novalidate>
   {%- for g in groups %}
   <section class="ts-sec" aria-labelledby="tl-g{{ loop.index }}">
     <h3 class="ts-h" id="tl-g{{ loop.index }}">{{ g.title }}</h3>
-    {%- for fc in g.fields %}
-    <fieldset class="ts-radios tl-field"><legend class="lbl-text">{{ fc.label }}</legend>
-      {% call ui::check(fc.id ~ "-t", "Translate", "f." ~ fc.key, value = "translate", checked = fc.on, kind = "radio") %}
-      {% call ui::check(fc.id ~ "-s", "Same in every language", "f." ~ fc.key, value = "same", checked = !fc.on, kind = "radio") %}
+    <fieldset class="ts-checks"><legend class="sr-only">Translate these {{ g.title|lower }} fields</legend>
+      {%- for fc in g.fields %}
+      {#- Unticked boxes send nothing: the hidden value says "same", a tick overrides it. #}
+      <input type="hidden" name="f.{{ fc.key }}" value="same">
+      {% call ui::check(fc.id, fc.label, "f." ~ fc.key, value = "translate", checked = fc.on) %}
+      {%- endfor %}
     </fieldset>
-    {%- endfor %}
   </section>
   {%- endfor %}
   {%- if !fixed.is_empty() %}

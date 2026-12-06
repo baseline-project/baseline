@@ -331,200 +331,241 @@ async fn render_item_body(
             (asked, shown)
         }
     };
-    let public_path = super::languages::localized_path(&asked, &row.path);
-    let notice =
-        (asked.code != shown.code).then(|| super::languages::missing_notice(&asked, &shown));
-    let origin = row.origin.trim_end_matches('/').to_owned();
-    let mut alternates: Vec<crate::theme::Alternate> = Vec::new();
-    if langs.multilingual() && translated_type {
-        let live = super::translations::live_languages(conn, item_id).await?;
-        for l in langs
-            .list
-            .iter()
-            .filter(|l| l.is_default || (l.live && live.contains(&l.code)))
-        {
-            let p = super::languages::localized_path(l, &row.path);
-            alternates.push(crate::theme::Alternate {
-                code: l.code.clone(),
-                name: l.native_name.clone(),
-                href: format!("{origin}{p}"),
-                path: p,
-                current: l.code == asked.code,
-            });
+    // Menus, addresses and the theme's own words follow the page's language.
+    let ctx = std::sync::Arc::new(crate::theme::PageLangCtx {
+        lang: shown.code.clone(),
+        chain: langs
+            .chain(&shown.code)
+            .into_iter()
+            .filter(|l| !l.is_default)
+            .map(|l| l.code.clone())
+            .collect(),
+        default: default.code.clone(),
+        prefix: (!asked.is_default).then(|| asked.clone()),
+    });
+    crate::theme::PAGE_LANG
+        .scope(ctx, async {
+        let public_path = super::languages::localized_path(&asked, &row.path);
+        let notice =
+            (asked.code != shown.code).then(|| super::languages::missing_notice(&asked, &shown));
+        let origin = row.origin.trim_end_matches('/').to_owned();
+        let mut alternates: Vec<crate::theme::Alternate> = Vec::new();
+        if langs.multilingual() && translated_type {
+            let live = super::translations::live_languages(conn, item_id).await?;
+            for l in langs
+                .list
+                .iter()
+                .filter(|l| l.is_default || (l.live && live.contains(&l.code)))
+            {
+                let p = super::languages::localized_path(l, &row.path);
+                alternates.push(crate::theme::Alternate {
+                    code: l.code.clone(),
+                    name: l.native_name.clone(),
+                    href: format!("{origin}{p}"),
+                    path: p,
+                    current: l.code == asked.code,
+                });
+            }
         }
-    }
 
-    let summary = values.get("summary").and_then(Value::as_str).unwrap_or("");
-    let mut body = String::new();
-    let head = {
-        let mut h = format!(
-            "<header class=\"page-head\">\n<h1>{}</h1>\n",
-            escape(&title)
-        );
-        if !summary.is_empty() {
-            // Formatted text, validated on save. In the original's language when only the
-            // title is translated.
-            let lang = if !shown.is_default && in_shown.title && !in_shown.summary {
-                format!(" lang=\"{}\"", default.code)
-            } else {
-                String::new()
-            };
-            h.push_str(&format!("<div class=\"summary\"{lang}>{summary}</div>\n"));
-        }
-        h.push_str("</header>\n");
-        h
-    };
-    // Words left in the original's language on a translated page say so.
-    let other_lang = |html: String, translated: bool| {
-        if shown.is_default || translated || html.trim().is_empty() {
-            html
-        } else {
-            format!("<div lang=\"{}\">\n{html}</div>\n", default.code)
-        }
-    };
-    let head = other_lang(head, in_shown.title);
-    if !sections.iter().any(|s| s.section_type == "page_head") {
-        body.push_str(&head);
-    }
-    for s in &sections {
-        deps.insert(format!("section_type:{}", s.section_type));
-        if s.section_type == "page_head" {
-            body.push_str(&head);
-            continue;
-        }
-        let Some(st) = section_types.get(&s.section_type) else {
-            continue;
+        let summary = values.get("summary").and_then(Value::as_str).unwrap_or("");
+        let mut body = String::new();
+        let head = {
+            let mut h = format!(
+                "<header class=\"page-head\">\n<h1>{}</h1>\n",
+                escape(&title)
+            );
+            if !summary.is_empty() {
+                // Formatted text, validated on save. In the original's language when only the
+                // title is translated.
+                let lang = if !shown.is_default && in_shown.title && !in_shown.summary {
+                    format!(" lang=\"{}\"", default.code)
+                } else {
+                    String::new()
+                };
+                h.push_str(&format!("<div class=\"summary\"{lang}>{summary}</div>\n"));
+            }
+            h.push_str("</header>\n");
+            h
         };
-        let html = render_section(conn, row.site_id, s, &st.fields, &mut deps).await?;
-        body.push_str(&other_lang(html, in_shown.sections.contains(&s.id)));
-    }
-    // Item fields with no place in a section: shown as a short list of details.
-    let details: Vec<&FieldDef> = ct
-        .fields
-        .iter()
-        .filter(|f| f.name != "title" && f.name != "summary")
-        // Terms are for finding pages (listings); there are no term pages to link them to.
-        .filter(|f| {
-            !matches!(
-                f.kind,
-                FieldKind::Reference {
-                    target: RefTarget::Term,
-                    ..
-                }
-            )
-        })
-        .filter(|f| values.get(&f.name).is_some_and(|v| !v.is_null()))
-        .collect();
-    let mut dl = String::new();
-    for f in details {
-        let v = render_value(conn, f, &values[&f.name], &mut deps).await?;
-        if !v.is_empty() {
-            dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&f.label)));
+        // Words left in the original's language on a translated page say so.
+        let other_lang = |html: String, translated: bool| {
+            if shown.is_default || translated || html.trim().is_empty() {
+                html
+            } else {
+                format!("<div lang=\"{}\">\n{html}</div>\n", default.code)
+            }
+        };
+        let head = other_lang(head, in_shown.title);
+        if !sections.iter().any(|s| s.section_type == "page_head") {
+            body.push_str(&head);
         }
-    }
-    if !dl.is_empty() {
-        body.push_str(&format!(
-            "<section class=\"details\" aria-label=\"Details\">\n<dl>\n{dl}</dl>\n</section>\n"
-        ));
-    }
+        for s in &sections {
+            deps.insert(format!("section_type:{}", s.section_type));
+            if s.section_type == "page_head" {
+                body.push_str(&head);
+                continue;
+            }
+            let Some(st) = section_types.get(&s.section_type) else {
+                continue;
+            };
+            let untranslated = !shown.is_default && !in_shown.sections.contains(&s.id);
+            let html = if untranslated {
+                // Its words are the original's: so are the theme's words around them.
+                let original = std::sync::Arc::new(crate::theme::PageLangCtx {
+                    lang: default.code.clone(),
+                    chain: Vec::new(),
+                    default: default.code.clone(),
+                    prefix: (!asked.is_default).then(|| asked.clone()),
+                });
+                crate::theme::PAGE_LANG
+                    .scope(
+                        original,
+                        render_section(conn, row.site_id, s, &st.fields, &mut deps),
+                    )
+                    .await?
+            } else {
+                render_section(conn, row.site_id, s, &st.fields, &mut deps).await?
+            };
+            body.push_str(&other_lang(html, in_shown.sections.contains(&s.id)));
+        }
+        // Item fields with no place in a section: shown as a short list of details.
+        let details: Vec<&FieldDef> = ct
+            .fields
+            .iter()
+            .filter(|f| f.name != "title" && f.name != "summary")
+            // Terms are for finding pages (listings); there are no term pages to link them to.
+            .filter(|f| {
+                !matches!(
+                    f.kind,
+                    FieldKind::Reference {
+                        target: RefTarget::Term,
+                        ..
+                    }
+                )
+            })
+            .filter(|f| values.get(&f.name).is_some_and(|v| !v.is_null()))
+            .collect();
+        let mut dl = String::new();
+        for f in details {
+            let v = render_value(conn, f, &values[&f.name], &mut deps).await?;
+            if !v.is_empty() {
+                dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&f.label)));
+            }
+        }
+        if !dl.is_empty() {
+            // Field names are the site's own words, in its default language.
+            let (w, _) = crate::theme::words::current();
+            let dl_lang = if shown.is_default {
+                String::new()
+            } else {
+                format!(" lang=\"{}\"", default.code)
+            };
+            body.push_str(&format!(
+                "<section class=\"details\" aria-label=\"{}\">\n<dl{dl_lang}>\n{dl}</dl>\n</section>\n",
+                escape(w.details)
+            ));
+        }
 
-    let body = crate::forms::public::fill_page(&body, &public_path);
-    let summary_text = super::html::check(summary)
-        .map(|c| c.text)
-        .unwrap_or_default();
-    let description = crate::theme::description(&summary_text, &body, &title);
-    // The title for search is the original's; a translation shows its own title instead.
-    let search_title = if shown.is_default {
-        row.search_title.as_str()
-    } else {
-        ""
-    };
-    let html = crate::theme::render_page(
-        conn,
-        &crate::theme::PageParts {
-            site_id: row.site_id,
-            site_name: &row.site_name,
-            origin: &row.origin,
-            lang: &shown.code,
-            type_name: &row.type_name,
-            title: &title,
-            description: &description,
-            path: &row.path,
-            body: &body,
-            search_title,
-            share_image: row.share_image,
-            i18n: Some(crate::theme::PageLang {
-                alternates: &alternates,
-                frame_lang: (!shown.is_default).then_some(default.code.as_str()),
-                notice: notice.as_ref().map(|(w, l)| (w.as_str(), *l)),
-                public_path: &public_path,
-            }),
-        },
-        &mut deps,
-    )
-    .await?;
-    let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
-    let deps: Vec<String> = deps.into_iter().collect();
-    if !store {
-        return Ok(Outcome::Page(Rendered {
+        let body = crate::forms::public::fill_page(&body, &public_path);
+        let summary_text = super::html::check(summary)
+            .map(|c| c.text)
+            .unwrap_or_default();
+        let description = crate::theme::description(&summary_text, &body, &title);
+        // The title for search is the original's; a translation shows its own title instead.
+        let search_title = if shown.is_default {
+            row.search_title.as_str()
+        } else {
+            ""
+        };
+        let html = crate::theme::render_page(
+            conn,
+            &crate::theme::PageParts {
+                site_id: row.site_id,
+                site_name: &row.site_name,
+                origin: &row.origin,
+                lang: &shown.code,
+                type_name: &row.type_name,
+                title: &title,
+                description: &description,
+                path: &row.path,
+                body: &body,
+                search_title,
+                share_image: row.share_image,
+                i18n: Some(crate::theme::PageLang {
+                    alternates: &alternates,
+                    frame_lang: (!shown.is_default).then_some(default.code.as_str()),
+                    notice: notice.as_ref().map(|(w, l)| (w.as_str(), *l)),
+                    public_path: &public_path,
+                }),
+            },
+            &mut deps,
+        )
+        .await?;
+        let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
+        let deps: Vec<String> = deps.into_iter().collect();
+        if !store {
+            return Ok(Outcome::Page(Rendered {
+                path: public_path,
+                html,
+                etag,
+                dependencies: deps,
+            }));
+        }
+        // The stored page's language: '' for the default address.
+        let page_lang = if asked.is_default {
+            String::new()
+        } else {
+            asked.code.clone()
+        };
+        timing::db(
+            sqlx::query("DELETE FROM rendered_page WHERE item_id = $1 AND lang = $3 AND path <> $2")
+                .bind(item_id)
+                .bind(&public_path)
+                .bind(&page_lang)
+                .execute(&mut *conn),
+        )
+        .await?;
+        timing::db(
+            sqlx::query(
+                "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 ON CONFLICT (site_id, path) DO UPDATE SET
+                    item_id = excluded.item_id, revision_id = excluded.revision_id, html = excluded.html,
+                    etag = excluded.etag, dependencies = excluded.dependencies, lang = excluded.lang,
+                    rendered_at = now()",
+            )
+            .bind(row.site_id)
+            .bind(&public_path)
+            .bind(item_id)
+            .bind(row.revision_id)
+            .bind(&html)
+            .bind(&etag)
+            .bind(&deps)
+            .bind(&page_lang)
+            .execute(&mut *conn),
+        )
+        .await?;
+        if asked.is_default {
+            // The accessibility report (R04) keeps one result per page: its original.
+            crate::admin::content::record_checks(
+                conn,
+                row.site_id,
+                item_id,
+                row.revision_id,
+                &html,
+                &default.code,
+            )
+            .await?;
+        }
+        Ok(Outcome::Page(Rendered {
             path: public_path,
             html,
             etag,
             dependencies: deps,
-        }));
-    }
-    // The stored page's language: '' for the default address.
-    let page_lang = if asked.is_default {
-        String::new()
-    } else {
-        asked.code.clone()
-    };
-    timing::db(
-        sqlx::query("DELETE FROM rendered_page WHERE item_id = $1 AND lang = $3 AND path <> $2")
-            .bind(item_id)
-            .bind(&public_path)
-            .bind(&page_lang)
-            .execute(&mut *conn),
-    )
-    .await?;
-    timing::db(
-        sqlx::query(
-            "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             ON CONFLICT (site_id, path) DO UPDATE SET
-                item_id = excluded.item_id, revision_id = excluded.revision_id, html = excluded.html,
-                etag = excluded.etag, dependencies = excluded.dependencies, lang = excluded.lang,
-                rendered_at = now()",
-        )
-        .bind(row.site_id)
-        .bind(&public_path)
-        .bind(item_id)
-        .bind(row.revision_id)
-        .bind(&html)
-        .bind(&etag)
-        .bind(&deps)
-        .bind(&page_lang)
-        .execute(&mut *conn),
-    )
-    .await?;
-    if asked.is_default {
-        // The accessibility report (R04) keeps one result per page: its original.
-        crate::admin::content::record_checks(
-            conn,
-            row.site_id,
-            item_id,
-            row.revision_id,
-            &html,
-            &default.code,
-        )
-        .await?;
-    }
-    Ok(Outcome::Page(Rendered {
-        path: public_path,
-        html,
-        etag,
-        dependencies: deps,
-    }))
+        }))
+        })
+        .await
 }
 
 /// Which parts of a translated page are in its language.
@@ -575,6 +616,15 @@ fn same_page(url: &str, path: &str, origin: &str) -> bool {
     local.starts_with('/') && trim(local) == trim(path)
 }
 
+/// A heading in the theme's own words: marked with their language when it is not the page's.
+fn heading_lang(id: Uuid, text: &str, lang_attr: &str) -> (String, String) {
+    let hid = format!("s-{}", &id.simple().to_string()[20..]);
+    (
+        format!(" aria-labelledby=\"{hid}\""),
+        format!("<h2 id=\"{hid}\"{lang_attr}>{}</h2>\n", escape(text)),
+    )
+}
+
 fn heading(id: Uuid, text: &str) -> (String, String) {
     let hid = format!("s-{}", &id.simple().to_string()[20..]);
     (
@@ -599,6 +649,7 @@ pub async fn render_section(
     } else {
         heading(s.id, head)
     };
+    let (w, page_lang) = crate::theme::words::current();
     Ok(match s.section_type.as_str() {
         "text" => format!("<div class=\"text\">{}</div>\n", str_of(v, "body")),
         "steps" => {
@@ -618,9 +669,15 @@ pub async fn render_section(
         "callout" => {
             let tone = str_of(v, "tone");
             let tone_words = match tone {
-                "warning" => "<p class=\"tone\"><strong>Warning</strong></p>\n",
-                "good_news" => "<p class=\"tone\"><strong>Good news</strong></p>\n",
-                _ => "",
+                "warning" => format!(
+                    "<p class=\"tone\"><strong>{}</strong></p>\n",
+                    w.html(w.warning, &page_lang)
+                ),
+                "good_news" => format!(
+                    "<p class=\"tone\"><strong>{}</strong></p>\n",
+                    w.html(w.good_news, &page_lang)
+                ),
+                _ => String::new(),
             };
             let link = v
                 .get("link")
@@ -634,7 +691,7 @@ pub async fn render_section(
             )
         }
         "contact" => {
-            let (labelled, h2) = heading(s.id, "Contact");
+            let (labelled, h2) = heading_lang(s.id, w.contact, &w.attr(&page_lang));
             let mut lines = format!(
                 "<p><strong>{}</strong></p>\n<ul>\n",
                 escape(str_of(v, "name"))
@@ -642,8 +699,9 @@ pub async fn render_section(
             let email = str_of(v, "email");
             if !email.is_empty() {
                 lines.push_str(&format!(
-                    "<li>Email: <a href=\"mailto:{0}\">{0}</a></li>\n",
-                    escape(email)
+                    "<li>{1}: <a href=\"mailto:{0}\">{0}</a></li>\n",
+                    escape(email),
+                    w.html(w.email, &page_lang)
                 ));
             }
             let phone = str_of(v, "phone");
@@ -653,14 +711,19 @@ pub async fn render_section(
                     .filter(|c| c.is_ascii_digit() || *c == '+')
                     .collect();
                 lines.push_str(&format!(
-                    "<li>Phone: <a href=\"tel:{}\">{}</a></li>\n",
+                    "<li>{}: <a href=\"tel:{}\">{}</a></li>\n",
+                    w.html(w.phone, &page_lang),
                     escape(&digits),
                     escape(phone)
                 ));
             }
             let hours = str_of(v, "hours");
             if !hours.is_empty() {
-                lines.push_str(&format!("<li>Hours: {}</li>\n", escape(hours)));
+                lines.push_str(&format!(
+                    "<li>{}: {}</li>\n",
+                    w.html(w.hours, &page_lang),
+                    escape(hours)
+                ));
             }
             lines.push_str("</ul>\n");
             format!("<section class=\"contact\"{labelled}>\n{h2}{lines}</section>\n")
@@ -753,7 +816,11 @@ pub async fn render_section(
             if li.is_empty() {
                 return Ok(String::new());
             }
-            let (labelled, h2) = heading(s.id, if head.is_empty() { "Related" } else { head });
+            let (labelled, h2) = if head.is_empty() {
+                heading_lang(s.id, w.related, &w.attr(&page_lang))
+            } else {
+                heading(s.id, head)
+            };
             format!("<nav class=\"related-links\"{labelled}>\n{h2}<ul>\n{li}</ul>\n</nav>\n")
         }
         _ => {

@@ -24,6 +24,7 @@ pub mod alert;
 pub mod api;
 pub mod frame;
 pub mod ops;
+pub mod words;
 
 use crate::content::error::{Problem, Result};
 use crate::content::html::escape;
@@ -47,6 +48,41 @@ tokio::task_local! {
 tokio::task_local! {
     /// The content item whose page is being drawn (related-content listings use its terms).
     pub static CURRENT_ITEM: Uuid;
+}
+
+/// The language a public page is drawn in (T02): its menus' titles, its addresses and the
+/// theme's own words follow it.
+#[derive(Clone, Debug)]
+pub struct PageLangCtx {
+    /// The page's language (`<html lang>`).
+    pub lang: String,
+    /// Languages to take menu titles from, in order (the page's, then its fallbacks; never the
+    /// default, whose titles are the links' own labels).
+    pub chain: Vec<String>,
+    /// The site's default language.
+    pub default: String,
+    /// The address prefix of the page (`es` for `/es/about`); `None` for a default address.
+    pub prefix: Option<crate::content::languages::Language>,
+}
+
+impl PageLangCtx {
+    /// A site address as this page links to it: `/services` → `/es/services`.
+    pub fn localize(&self, path: &str) -> String {
+        match &self.prefix {
+            Some(l) => crate::content::languages::localized_path(l, path),
+            None => path.to_owned(),
+        }
+    }
+}
+
+tokio::task_local! {
+    /// The page's language while a public page is drawn.
+    pub static PAGE_LANG: std::sync::Arc<PageLangCtx>;
+}
+
+/// The language of the public page being drawn, if one is.
+pub fn page_lang() -> Option<std::sync::Arc<PageLangCtx>> {
+    PAGE_LANG.try_with(|p| p.clone()).ok()
 }
 
 /// The content item whose page is being drawn, if any.
@@ -207,11 +243,14 @@ pub struct ShareImage {
 pub struct Crumb {
     pub label: String,
     pub href: String,
+    /// The label's language when it is not the page's.
+    pub lang: String,
 }
 
 /// The section menu: a top-level link and the links under it, on the pages it covers.
 pub struct SectionNav {
     pub label: String,
+    pub lang: String,
     pub href: String,
     pub current: bool,
     pub links: Vec<NavLink>,
@@ -234,6 +273,9 @@ pub struct DefaultPage<'a> {
     pub frame: &'a FrameView,
     pub crumbs: Vec<Crumb>,
     pub section: Option<SectionNav>,
+    /// The theme's own words in the page's language, and ` lang="en"` when they are not.
+    pub w: &'static words::Words,
+    pub w_lang: String,
     /// `hreflang` links and the language switcher (two or more, else empty).
     pub alternates: &'a [Alternate],
     /// The frame's language when it is not the page's: `lang` on the header, menus and footer.
@@ -247,9 +289,12 @@ fn crumbs(nav: Option<&Nav>, path: &str, title: &str) -> Vec<Crumb> {
     if path == "/" {
         return Vec::new();
     }
+    let (w, _) = words::current();
+    let home = page_lang().map_or("/".to_owned(), |p| p.localize("/"));
     let mut out = vec![Crumb {
-        label: "Home".into(),
-        href: "/".into(),
+        label: w.home.into(),
+        href: home,
+        lang: String::new(),
     }];
     if let Some(nav) = nav {
         for top in &nav.links {
@@ -260,6 +305,7 @@ fn crumbs(nav: Option<&Nav>, path: &str, title: &str) -> Vec<Crumb> {
                 out.push(Crumb {
                     label: top.label.clone(),
                     href: top.href.clone(),
+                    lang: top.lang.clone(),
                 });
                 break;
             }
@@ -268,6 +314,7 @@ fn crumbs(nav: Option<&Nav>, path: &str, title: &str) -> Vec<Crumb> {
     out.push(Crumb {
         label: title.to_owned(),
         href: String::new(),
+        lang: String::new(),
     });
     out
 }
@@ -279,6 +326,7 @@ fn section_nav(nav: Option<&Nav>) -> Option<SectionNav> {
         .find(|l| l.active && !l.children.is_empty())?;
     Some(SectionNav {
         label: top.label.clone(),
+        lang: top.lang.clone(),
         href: top.href.clone(),
         current: top.current,
         links: top.children.clone(),
@@ -351,7 +399,10 @@ pub fn draw(
         Some(l) if l.alternates.len() > 1 => l.alternates,
         _ => &[],
     };
+    let (w, _) = words::current();
     let page = DefaultPage {
+        w,
+        w_lang: w.attr(parts.lang),
         alternates,
         frame_lang: parts.i18n.as_ref().and_then(|l| l.frame_lang).unwrap_or(""),
         notice: parts.i18n.as_ref().and_then(|l| l.notice),

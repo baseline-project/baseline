@@ -40,6 +40,7 @@
 {% call ui::filters_m("c02-sheet", active = in_use, summary = summary_m) %}
 {%- if !views.is_empty() || !active.is_empty() || view_cur.is_some() || form.open %}
 <div class="cl-inuse{% if view_cur.is_some() && show_save %} cl-inuse-view{% endif %}">
+  {%- if let Some(v) = view_cur %}{% if !v.shared_by.is_empty() %}<p class="cl-shared-by">{{ v.shared_by }}</p>{% endif %}{% endif %}
   <ul class="cl-active-d" aria-label="Filters in use">
     {%- for a in active %}
     <li><a class="chip chip-remove" href="{{ a.href }}"><span class="chip-label">{{ a.label }}: <b>{{ a.value }}</b></span>{{ baseline_ui::icon_stroke("x", 16, "2.6") }}<span class="sr-only">: remove this filter</span></a></li>
@@ -49,11 +50,11 @@
   {%- if !views.is_empty() %}{% call dds(filters, false) %}{% endif %}
   {%- if show_save %}
   <details class="dd cl-save"{% if form.open %} open{% endif %}>
-    <summary class="btn btn-s btn-outline">{% if view_cur.is_some() %}{{ baseline_ui::icon_stroke("pencil", 18, "2.4") }}<span class="btn-label">Change view</span>{% else %}{{ baseline_ui::icon_stroke("bookmark", 18, "2.4") }}<span class="btn-label">Save view</span>{% endif %}</summary>
+    <summary class="btn btn-s btn-outline">{% if view_mine %}{{ baseline_ui::icon_stroke("pencil", 18, "2.4") }}<span class="btn-label">Change view</span>{% else %}{{ baseline_ui::icon_stroke("bookmark", 18, "2.4") }}<span class="btn-label">Save view</span>{% endif %}</summary>
     <form class="cl-save-box" method="post" action="{{ form_action }}" novalidate>
       {%- for (k, v) in form_hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-      <h2 class="cl-save-title">{% if view_cur.is_some() %}Change this view{% else %}Save this view{% endif %}</h2>
-      {%- if let Some(v) = view_cur %}<p class="help">{{ v.shared }}</p>{% endif %}
+      <h2 class="cl-save-title">{% if view_mine %}Change this view{% else %}Save this view{% endif %}</h2>
+      {%- if let Some(v) = view_cur %}{% if view_mine %}<p class="help">{{ v.shared }}</p>{% else %}<p class="help">Your own copy: you can change it, and the shared view stays as it is.</p>{% endif %}{% endif %}
       {% call ui::fld_inp("name", "Name", value = form.name, error = form.name_error, autocomplete = "off") %}
       <div class="fld">
         <label class="lbl" for="role"><span class="lbl-text">Share with role</span><span class="help" id="role-help">Everyone in this role sees the view in their list.</span></label>
@@ -63,7 +64,7 @@
         {%- if !form.role_error.is_empty() %}<p class="fld-error" id="role-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ form.role_error }}</p>{% endif %}
       </div>
       <div class="cl-save-foot">
-        {%- if let Some(v) = view_cur %}<a class="btn btn-outline btn-danger cl-save-delete" href="{{ v.delete_href }}"><span class="btn-label">Delete<span class="sr-only"> the view {{ v.name }}</span></span></a>{% endif %}
+        {%- if let Some(v) = view_cur %}{% if view_mine %}<a class="btn btn-outline btn-danger cl-save-delete" href="{{ v.delete_href }}"><span class="btn-label">Delete<span class="sr-only"> the view {{ v.name }}</span></span></a>{% endif %}{% endif %}
         <a class="btn btn-outline" href="{{ here_href }}"><span class="btn-label">Cancel</span></a>
         {% call ui::btn("Save") %}
       </div>
@@ -130,7 +131,11 @@
 {% call ui::filter_sheet_open("c02-sheet", "/admin/content/filters", method = "post", open = sheet_open, close_href = here_href) %}
   <input type="hidden" name="was_view" value="{{ was_view }}">
   {%- if sheet_open && !form.name_error.is_empty() %}
+  {%- if form.name.trim().is_empty() %}
   {% call ui::alert("The view was not saved. Name it under Keep these filters.", kind = "error", action = "Go to the name", href = "#c02-name", live = true) %}
+  {%- else %}
+  {% call ui::alert(form.name_error.clone(), kind = "error", action = "Go to the name", href = "#c02-name", live = true) %}
+  {%- endif %}
   {%- endif %}
   {%- if view_choices.len() > 1 %}
   {% call ui::group_open("Saved view") %}{% call ui::sel("c02-view", "view", view_choices, label = "Saved view") %}{% call ui::group_close() %}
