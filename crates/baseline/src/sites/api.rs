@@ -91,6 +91,18 @@ pub fn routes(r: Routes) -> Routes {
         },
         delete(remove_domain),
     )
+    .add(
+        Route {
+            method: Method::Delete,
+            path: "/api/v1/sites/{id}",
+            params: NO_SUCH,
+            query: "confirm=Nothing",
+            load_test: false, // removes a site
+            expect_status: 404,
+            ..API
+        },
+        delete(remove_site),
+    )
 }
 
 pub const OPS: &[Op] = &[
@@ -158,6 +170,23 @@ pub const OPS: &[Op] = &[
                 &["id", "host"],
             )
         },
+        people_only: true,
+        ..Op::write(Effect::Delete, "delete")
+    },
+    Op {
+        name: "sites.remove",
+        title: "Remove a site",
+        description: "Deletes a site and everything on it for good: content, media, menus, forms, settings and addresses (people keep their accounts). Give the site's exact name as `confirm`. Not the site this request is for, and not the install's last site. The deleting happens in the background. Install administrators only.",
+        method: Method::Delete,
+        path: "/api/v1/sites/{id}",
+        permission: Some(permissions::SETTINGS_CHANGE),
+        input: || {
+            obj(
+                json!({"id": uuid("The site"), "confirm": string("The site's name, exactly")}),
+                &["id", "confirm"],
+            )
+        },
+        query: &["confirm"],
         people_only: true,
         ..Op::write(Effect::Delete, "delete")
     },
@@ -314,4 +343,25 @@ async fn remove_domain(
     manager(&s, &me).await?;
     manage::remove_domain(&s.db, id, host.trim()).await??;
     Ok(Json(json!({"removed": host.trim()})))
+}
+
+#[derive(Deserialize)]
+pub struct RemoveQuery {
+    #[serde(default)]
+    confirm: String,
+}
+
+async fn remove_site(
+    State(s): State<AppState>,
+    me: CurrentPrincipal,
+    Path(id): Path<Uuid>,
+    axum::extract::Query(q): axum::extract::Query<RemoveQuery>,
+) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    visible(&s, &me, id).await?;
+    manager(&s, &me).await?;
+    manage::queue_removal(&s.db, &me, id, &q.confirm).await?;
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({"removing": id})),
+    ))
 }

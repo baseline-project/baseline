@@ -181,9 +181,10 @@ pub struct SideLink {
     pub current: bool,
 }
 
-/// Settings' own page list (desktop), beside the menu's dropdown.
-pub fn side_nav(current: &str) -> Vec<SideLink> {
-    Section::Settings
+/// Settings' own page list (desktop), beside the menu's dropdown: the menu's Settings pages
+/// for this shell (Sites only for install administrators).
+pub fn side_nav(shell: &Shell, current: &str) -> Vec<SideLink> {
+    let mut out: Vec<SideLink> = Section::Settings
         .pages()
         .iter()
         .map(|&p| SideLink {
@@ -191,7 +192,15 @@ pub fn side_nav(current: &str) -> Vec<SideLink> {
             href: Section::Settings.page_href(p),
             current: p == current,
         })
-        .collect()
+        .collect();
+    if shell.sites_page {
+        out.push(SideLink {
+            label: baseline_ui::SITES_PAGE,
+            href: format!("{}/sites", baseline_ui::ADMIN),
+            current: current == baseline_ui::SITES_PAGE,
+        });
+    }
+    out
 }
 
 #[derive(Template)]
@@ -401,11 +410,12 @@ async fn render(
             .find(|p| p.id == id)
             .map(|p| (p.id, p.name.clone()))
     });
+    let shell = gate::shell(state, me)
+        .await
+        .at(Section::Settings, "Single sign-on");
     let page = SsoPage {
-        shell: gate::shell(state, me)
-            .await
-            .at(Section::Settings, "Single sign-on"),
-        side: side_nav("Single sign-on"),
+        side: side_nav(&shell, "Single sign-on"),
+        shell,
         providers: list.iter().map(row).collect(),
         edit: r.edit,
         confirm_remove,

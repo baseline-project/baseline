@@ -1,12 +1,10 @@
-{#- H05 A site and the addresses it answers at. -#}
-{% extends "kit/layout.html" %}
+{#- A site: the addresses it answers at, who can reach it, and removing it. -#}
+{% extends "admin/sites/frame.html" %}
 {%- import "kit/ui.html" as ui -%}
-{% block title %}{{ site.name }}{% endblock %}
-{% block main %}
-{% call ui::header(site.name, "globe") %}
-{%- if !done.is_empty() %}{% call ui::alert(done.clone(), kind = "saved", live = true) %}{% endif %}
-<section class="page-narrow" aria-labelledby="addr-h">
-  <h2 class="ts-h" id="addr-h">Addresses</h2>
+{% block inert %}{% if confirm_remove %} inert{% endif %}{% endblock %}
+{% block page %}
+<section class="sites-sec" aria-labelledby="addr-h">
+  <h3 class="ts-h" id="addr-h">Addresses</h3>
   <p class="help">The site answers at each of these. Its own address is set in Settings › Site basics{% if !is_current %} on that site{% endif %}.</p>
   {% call ui::table_open("Addresses this site answers at") %}
     {% call ui::thead_open() %}{% call ui::th("Address") %}{% call ui::th("Actions", class = "cell-act", hidden = true) %}{% call ui::thead_close() %}
@@ -19,9 +17,52 @@
       </tr>
     {%- endfor %}
   {% call ui::table_close() %}
-  <form method="post" action="/admin/sites/{{ site.id }}/domains" novalidate>
+  <form class="sites-add" method="post" action="/admin/sites/{{ site.id }}/domains" novalidate>
     {% call ui::fld_inp("host", "Add an address", value = host, help = "Like www.parks.portalder.gov. Point it at this server first.", error = host_error, mono = true, autocomplete = "off") %}
     {% call ui::btn("Add address", icon = "plus", variant = "outline") %}
   </form>
 </section>
+<section class="sites-sec" aria-labelledby="who-h">
+  <h3 class="ts-h" id="who-h">Who can reach it</h3>
+  <p class="help">People and agents with a role on this site, and the install's administrators, who reach every site.</p>
+  {%- if people.is_empty() %}
+  <p>Nobody yet.</p>
+  {%- else %}
+  {% call ui::table_open("Who can reach this site, and how") %}
+    {% call ui::thead_open() %}{% call ui::th("Name") %}{% call ui::th("Roles here") %}{% call ui::thead_close() %}
+    {%- for p in people %}
+      <tr>
+        <td class="cell-main"><span class="row-title">{{ p.name }}</span>{% if p.agent %}<span class="row-sub">Agent</span>{% endif %}</td>
+        <td class="cell-block">{{ p.roles }}</td>
+      </tr>
+    {%- endfor %}
+  {% call ui::table_close() %}
+  {%- endif %}
+</section>
+<section class="sites-sec sites-danger" aria-labelledby="rm-h">
+  <h3 class="ts-h" id="rm-h">Remove this site</h3>
+  {%- if is_current %}
+  <p class="help">You can't remove the site you are on. Switch to another site to remove this one.</p>
+  {%- else if only_site %}
+  <p class="help">This is the install's only site, so it can't be removed.</p>
+  {%- else %}
+  <p class="help">Deletes its content, media, menus, settings and addresses for good. People keep their accounts.</p>
+  <p>{% call ui::btn("Remove site", icon = "trash-2", href = remove_href.as_str(), variant = "outline", danger = true) %}</p>
+  {%- endif %}
+</section>
+{% endblock %}
+{% block after %}
+{%- if confirm_remove %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/sites/{{ site.id }}/remove" novalidate>
+{% call ui::dialog_open("rm", remove_title) %}
+  <p class="x04-p">{{ site.name }} and everything on it are deleted for good: its pages, media, menus, forms, settings and addresses ({{ site.host }} stops answering). People keep their accounts. This can't be undone.</p>
+  {% call ui::fld_inp("confirm", "Type the site's name to confirm", value = confirm, help = site.name.as_str(), error = confirm_error, autocomplete = "off") %}
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="/admin/sites/{{ site.id }}" autofocus><span class="btn-label">Keep {{ site.name }}</span></a>
+  {% call ui::btn("Remove site", danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
 {% endblock %}

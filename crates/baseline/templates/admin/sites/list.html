@@ -1,16 +1,16 @@
-{#- H05 Settings › Sites: every site this install runs (install administrators). -#}
-{% extends "kit/layout.html" %}
+{#- Settings › Sites: every site this install runs (install administrators). -#}
+{% extends "admin/sites/frame.html" %}
 {%- import "kit/ui.html" as ui -%}
-{% block title %}Sites{% endblock %}
-{% block main %}
-{% call ui::header_open("Sites", "globe") %}
-  {% call ui::btn("Add a site", icon = "plus", href = "/admin/sites/new") %}
-{% call ui::header_close() %}
+{% block page %}
+{%- if sites.len() == 1 %}
+<p class="sites-intro">This install runs one site. Add another to run it from here too, at its own address, with its own content, people and settings.</p>
+{%- endif %}
+<p class="sites-add-top">{% call ui::btn("Add a site", icon = "plus", href = "/admin/sites/new") %}</p>
 {% call ui::table_open("Sites, with the address each answers at") %}
   {% call ui::thead_open() %}{% call ui::th("Site") %}{% call ui::th("Address") %}{% call ui::thead_close() %}
   {%- for s in sites %}
     <tr>
-      <td class="cell-main"><a class="row-title" href="/admin/sites/{{ s.id }}">{{ s.name }}</a>{% if current.as_ref() == Some(s.id) %}<span class="row-sub">This site</span>{% endif %}</td>
+      <td class="cell-main"><a class="sites-name" href="/admin/sites/{{ s.id }}">{{ s.name }}</a>{% if current.as_ref() == Some(s.id) %}<span class="row-sub">This site</span>{% endif %}</td>
       <td class="cell-block mono">{{ s.host }}</td>
     </tr>
   {%- endfor %}

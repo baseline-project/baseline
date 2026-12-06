@@ -41,10 +41,9 @@ async fn main() -> anyhow::Result<()> {
             let config = baseline::Config::from_env()?;
             let db = baseline::db::connect(&config.database_url).await?;
             baseline::db::migrate(&db).await?;
-            println!(
-                "{}",
-                baseline::auth::dev::loadtest_cookie(&db, &config.origin).await?
-            );
+            let cookie = baseline::auth::dev::loadtest_cookie(&db, &config.origin).await?;
+            baseline::auth::dev::make_loadtest_install_admin(&db).await?;
+            println!("{cookie}");
             Ok(())
         }
         Some("agent-token") => {

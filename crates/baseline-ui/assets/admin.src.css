@@ -119,9 +119,11 @@ a.band-name:hover { text-decoration: underline 3px; }
    is dimmed. The band is the positioning box and sits above the scrim. */
 .band:has(.sw) { position: relative; z-index: 40; }
 .sw.dd { position: static; display: flex; min-width: 0; }
-.sw > summary { cursor: pointer; list-style: none; }
+.sw > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; min-width: 0; min-height: var(--target); }
+.sw > summary .icon { flex-shrink: 0; width: 16px; height: 16px; }
+.sw[open] > summary .icon { rotate: 180deg; }
+.sw > summary:hover .band-name { text-decoration: underline 3px; }
 .sw > summary::-webkit-details-marker { display: none; }
-.sw > summary:hover { text-decoration: underline 3px; }
 body:has(.sw[open]) { position: relative; }
 body:has(.sw[open])::after { content: ""; position: absolute; inset: 0; z-index: 35; background: rgb(0 0 0 / 0.6); }
 .sw-panel {
@@ -157,8 +159,19 @@ a.sw-row { color: var(--color-black); text-decoration: none; }
 }
 a.sw-add { color: var(--color-black); text-decoration: none; }
 a.sw-add:hover span { text-decoration: underline 3px; text-underline-offset: 4px; }
-/* The Sites pages. */
-.sites-actions { margin-top: 8px; }
+/* The Sites pages (under Settings: the .settings grid and the 720px .ts column). */
+.sites-intro { margin: 0 0 24px; font-size: var(--text-base); line-height: 1.5; }
+.sites-add-top { margin: 0 0 24px; }
+a.sites-name { font-size: var(--text-lg); font-weight: 700; }
+.sites-form { display: flex; flex-direction: column; gap: 24px; }
+.sites-sec { display: flex; flex-direction: column; margin-bottom: 40px; }
+.sites-sec > .ts-h { margin-bottom: 6px; }
+.sites-sec > .help { margin: 0 0 12px; }
+.sites-add { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 24px; width: 100%; }
+.sites-add > .fld { width: 100%; }
+.sites-danger > p:last-child { margin: 12px 0 0; }
+.sw-arrive { min-height: 40vh; }
+.sw-arrive-text { margin: 0 0 12px; font-size: var(--text-xl); font-weight: 800; letter-spacing: var(--tracking-head); }
 @media (width >= 48rem) {
   .sw-panel { top: calc(100% + 4px); left: var(--gutter-lg); right: auto; width: 460px; }
 }
