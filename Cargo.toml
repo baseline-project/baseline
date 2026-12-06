@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "examples/ext-hello", "examples/ext-lab"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/baseline-project/baseline"
-rust-version = "1.93"
+rust-version = "1.99"
 
 [workspace.dependencies]
 axum = { version = "0.8", features = ["macros"] }

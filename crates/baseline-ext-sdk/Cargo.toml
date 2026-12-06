@@ -1,0 +1,12 @@
+[package]
+name = "baseline-ext-sdk"
+description = "Write Baseline extensions in Rust: bindings for the baseline:ext@1 WIT and small helpers"
+version.workspace = true
+edition.workspace = true
+# Compiled into every extension, so not under Baseline's own licence.
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wit-bindgen = "0.57.1"

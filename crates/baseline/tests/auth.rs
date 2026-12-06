@@ -36,6 +36,7 @@ fn app(db: PgPool) -> App {
             bind: "127.0.0.1:0".into(),
             database_url: String::new(),
             origin: ORIGIN.into(),
+            allow_unsigned_extensions: false,
         }),
         auth: AuthState::new(cfg, mailer.clone()).unwrap(),
     };

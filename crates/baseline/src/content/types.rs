@@ -1,7 +1,8 @@
 //! Storage for content types and section types.
 //!
 //! Content types (and which sections each allows) belong to a site (`crate::sites`); every
-//! query here is for the request's site. Section types are the install's, shared by every site.
+//! query here is for the request's site. Section types are the install's, shared by every site,
+//! plus the site's extensions' own (`<extension>.<section>`, `crate::extensions`) while on.
 
 use super::audit;
 use super::error::{FieldError, Problem, Result};
@@ -21,13 +22,18 @@ pub struct ContentTypeSummary {
     pub items: i64,
 }
 
+/// `allowed` adds the site's extension section types while they are on (as
+/// `crate::extensions::ALLOWED_SQL` does for the editor).
 const TYPE_COLUMNS: &str =
     "machine_name, label, description, icon, fields, default_sections, url_pattern,
     ARRAY(SELECT s.machine_name FROM section_type s
            WHERE s.allowed_everywhere
               OR s.machine_name IN (SELECT section_type FROM content_type_section_type
                                      WHERE site_id = c.site_id AND content_type = c.machine_name)
-           ORDER BY s.machine_name) AS allowed,
+           ORDER BY s.machine_name)
+    || ARRAY(SELECT es.machine_name FROM extension_section es
+                JOIN extension e ON e.site_id = es.site_id AND e.name = es.extension
+               WHERE e.enabled AND es.site_id = c.site_id ORDER BY es.machine_name) AS allowed,
     (SELECT count(*) FROM content_item i
       WHERE i.site_id = c.site_id AND i.type = c.machine_name AND i.trashed_at IS NULL) AS items";
 
@@ -103,14 +109,16 @@ struct SectionRow {
 
 pub async fn section_types(conn: &mut PgConnection) -> Result<HashMap<String, SectionType>> {
     let rows: Vec<SectionRow> = timing::db(
-        sqlx::query_as(
+        sqlx::query_as(&format!(
             "SELECT machine_name, label, description, icon, fields, allowed_everywhere,
                     ARRAY(SELECT content_type FROM content_type_section_type j
                            WHERE j.section_type = s.machine_name
                              AND j.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
                            ORDER BY content_type) AS allowed_on
-               FROM section_type s",
-        )
+               FROM section_type s
+             UNION ALL {}",
+            crate::extensions::SECTION_TYPES_SQL
+        ))
         .bind(crate::sites::current())
         .fetch_all(&mut *conn),
     )

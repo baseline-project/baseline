@@ -26,6 +26,10 @@ pub const JOB_ALL: &str = "links.check_all";
 pub fn handlers(h: Handlers) -> Handlers {
     h.on(JOB_ALL, |db, _| {
         Box::pin(async move {
+            // Turned off in Extend › Extensions.
+            if !crate::extensions::builtin::on(crate::extensions::builtin::LINK_CHECKER) {
+                return Ok(());
+            }
             check_all(&db).await?;
             Ok(())
         })

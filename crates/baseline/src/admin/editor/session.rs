@@ -66,16 +66,17 @@ pub async fn content_type(conn: &mut PgConnection, name: &str) -> Result<Content
     #[allow(clippy::type_complexity)]
     let row: Option<(String, String, String, String, Value, Value, Option<String>, Vec<String>)> =
         timing::db(
-            sqlx::query_as(
+            sqlx::query_as(&format!(
                 "SELECT machine_name, label, description, icon, fields, default_sections, url_pattern,
                         ARRAY(SELECT s.machine_name FROM section_type s
                                WHERE s.allowed_everywhere
                                   OR s.machine_name IN (SELECT section_type FROM content_type_section_type
                                                          WHERE site_id = c.site_id AND content_type = c.machine_name)
-                               ORDER BY s.machine_name)
+                               ORDER BY s.machine_name) || {}
                    FROM content_type c
                   WHERE machine_name = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
-            )
+                crate::extensions::ALLOWED_SQL
+            ))
             .bind(name)
             .bind(crate::sites::current())
             .fetch_optional(&mut *conn),

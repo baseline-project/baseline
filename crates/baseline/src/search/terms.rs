@@ -296,7 +296,10 @@ pub fn routes(r: Routes) -> Routes {
             templates: &["crates/baseline/templates/theme/default/page.html"],
             ..Route::GET
         },
-        get(page),
+        // Off when Search is turned off in Extend › Extensions.
+        get(page).layer(axum::middleware::from_fn(
+            crate::extensions::builtin::gate_search,
+        )),
     )
 }
 

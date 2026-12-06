@@ -1,0 +1,24 @@
+[package]
+name = "baseline-ext"
+description = "Baseline extensions: the WebAssembly runtime, packages, manifests and the output sanitiser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# 48 is a long-term-support release; keep to its line (and the toolchain it needs).
+wasmtime = { version = "48.0.11", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async"] }
+wit-component = { version = "0.254", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+sha2 = "0.10"
+scraper = { version = "0.27", default-features = false }
+ego-tree = "0.11"
+
+[dev-dependencies]
+tokio.workspace = true

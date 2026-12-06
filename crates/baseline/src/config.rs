@@ -5,6 +5,10 @@ pub struct Config {
     pub database_url: String,
     /// The public origin of the admin, e.g. `https://portalder.gov`.
     pub origin: String,
+    /// `BASELINE_EXT_ALLOW_UNSIGNED=1`: allow installing extensions that no registry has signed,
+    /// such as a package file from disk (sideloading). Off by default; each one so installed is
+    /// labelled Unsigned for good (E01, E02).
+    pub allow_unsigned_extensions: bool,
 }
 
 impl Config {
@@ -15,6 +19,8 @@ impl Config {
                 .map_err(|_| anyhow::anyhow!("DATABASE_URL is not set"))?,
             origin: std::env::var("BASELINE_ORIGIN")
                 .unwrap_or_else(|_| "http://localhost:8090".into()),
+            allow_unsigned_extensions: std::env::var("BASELINE_EXT_ALLOW_UNSIGNED")
+                .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on")),
         })
     }
 }

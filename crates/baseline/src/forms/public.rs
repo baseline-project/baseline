@@ -60,7 +60,12 @@ pub fn routes(r: Routes) -> Routes {
             }),
             ..Route::POST
         },
-        post(submit).layer(DefaultBodyLimit::max(TOTAL_UPLOAD)),
+        post(submit)
+            .layer(DefaultBodyLimit::max(TOTAL_UPLOAD))
+            // Off when Forms is turned off in Extend › Extensions.
+            .layer(axum::middleware::from_fn(
+                crate::extensions::builtin::gate_forms,
+            )),
     )
 }
 

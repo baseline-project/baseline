@@ -47,7 +47,7 @@ impl TextStats {
     /// The `n` longest sentences, longest first.
     pub fn longest(&self, n: usize) -> Vec<&(String, usize)> {
         let mut v: Vec<&(String, usize)> = self.sentences.iter().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v.sort_by_key(|a| std::cmp::Reverse(a.1));
         v.truncate(n);
         v
     }

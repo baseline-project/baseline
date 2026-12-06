@@ -361,6 +361,23 @@ pub fn check_revision(
     for (i, s) in sections.into_iter().enumerate() {
         let at = format!("sections[{i}]");
         let Some(st) = section_types.get(&s.section_type) else {
+            // A section of an extension that is off or removed (`hello.greeting`): kept as it
+            // is, drawing nothing, so it shows again when the extension is back.
+            if let (true, Some(id)) = (s.section_type.contains('.'), s.id) {
+                if !ids.insert(id) {
+                    errors.push(FieldError::new(
+                        format!("{at}.id"),
+                        "duplicate",
+                        "Two sections have the same id.",
+                    ));
+                }
+                out.push(Section {
+                    id,
+                    section_type: s.section_type,
+                    values: s.values,
+                });
+                continue;
+            }
             errors.push(FieldError::new(
                 format!("{at}.type"),
                 "unknown_section_type",

@@ -17,7 +17,7 @@ services:
 
 steps:
   - name: check
-    image: rust:1.93-bookworm
+    image: rust:1.99-bookworm
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
       # sqlx query macros read crates/baseline/.sqlx, not the (empty) database.
@@ -29,14 +29,14 @@ steps:
       - cargo test --workspace --locked
 
   - name: build-release
-    image: rust:1.93-bookworm
+    image: rust:1.99-bookworm
     commands:
       - cargo build --release --locked -p baseline -p baseline-loadtest
       - ./target/release/baseline version
       - ./target/release/baseline routes > target/routes.json
 
   - name: seed
-    image: rust:1.93-bookworm
+    image: rust:1.99-bookworm
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
     commands:
@@ -44,7 +44,7 @@ steps:
 
   # The release binary against the postgres service, for the gates below.
   - name: serve
-    image: rust:1.93-bookworm
+    image: rust:1.99-bookworm
     detach: true
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
@@ -57,7 +57,7 @@ steps:
 
   # Gate: every route's p99 server time (Server-Timing app) at or under 15ms.
   - name: loadtest
-    image: rust:1.93-bookworm
+    image: rust:1.99-bookworm
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
     commands:
