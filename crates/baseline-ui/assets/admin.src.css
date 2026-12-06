@@ -2739,3 +2739,36 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 /* Sections list: a long note wraps beside the name instead of running under it. */
 .ie-row-name { flex: 1 0 auto; max-width: 60%; }
 .ie-row-note { flex: 0 1 auto; min-width: 0; }
+/* owed-editor-b (Bauhaus check). */
+/* The landing place while dragging: a 4px black line, indented when the drop would nest. */
+.sort-line { position: fixed; z-index: 3; height: 4px; background: var(--color-black); pointer-events: none; }
+/* The move line under a list (after a drag, a Position change or a saved Edit). */
+.sort-msg { margin: 8px 0 0; font-size: var(--text-sm); font-weight: 700; }
+.sort-msg:empty { display: none; }
+/* Phone: the grip sits beside the row's name (its first line), not the middle of a tall row. */
+@media (width < 48rem) {
+  .sortable > [data-sort-id] { --grip-top: 28px; }
+  .sortable > .sb-link-row { --grip-top: 22px; }
+  .sortable > .fm-q { --grip-top: 36px; }
+}
+.sortable .grip:hover { background: var(--color-soft); box-shadow: inset 0 0 0 2px var(--color-black); }
+/* S02/S06 position selects read "1 of 3". */
+.st-row { grid-template-columns: 104px minmax(0,1fr) auto; }
+.st-def { grid-template-columns: 104px 24px minmax(0,1fr) auto; }
+@media (min-width: 48rem) { .st-row { grid-template-columns: 104px minmax(0,190px) minmax(0,190px) minmax(0,1fr) auto; } }
+/* S02: section types on every content type are greyed, as the help line says. */
+.check:has(> .checkbox:disabled) { cursor: not-allowed; }
+.check:has(> .checkbox:disabled) .check-text { color: var(--color-ink-2); }
+.checkbox:disabled { opacity: .55; }
+/* S08: two short lines under the title; Edit is a 44px target. */
+.sb-meta-lines { display: grid; gap: 2px; }
+.sb-end > a.link { display: inline-flex; align-items: center; justify-content: center; min-height: var(--target); min-width: var(--target); }
+/* C09 Topics: terms by name. */
+.ed-terms { margin: 0; padding: 0; border: 0; min-width: 0; }
+.ed-terms > legend { padding: 0; margin-bottom: 6px; }
+.ed-terms-list { border-top: var(--divider); }
+.ed-terms-list .check { border-bottom: var(--divider); padding: 10px 0; }
+/* C11 from the form: Preview saved first. */
+.pv-saved { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 0 16px; font-size: var(--text-sm); font-weight: 700; white-space: nowrap; }
+.pv-saved-m { display: none; }
+@media (width < 48rem) { .edit-band .pv-saved { display: none; } .pv-saved-m { display: flex; margin: 0 0 8px; } }

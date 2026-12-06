@@ -480,6 +480,7 @@ struct TermsPage {
     /// Drag to reorder (sort.js): the arrange API, off while a term is open or being added.
     sortable: bool,
     sort_api: String,
+    moved: String,
     add_parents: Vec<Choice>,
     new_name: String,
     errors: Errors,
@@ -494,6 +495,8 @@ struct TermsView {
     edit_name: Option<String>,
     errors: Errors,
     saved: bool,
+    /// A term whose place just changed: say where it is now.
+    moved: Option<Uuid>,
 }
 
 async fn terms(
@@ -506,6 +509,7 @@ async fn terms(
         edit: Uuid::parse_str(q.get("edit")).ok(),
         add: q.has("add"),
         saved: q.has("saved"),
+        moved: Uuid::parse_str(q.get("moved")).ok(),
         ..TermsView::default()
     };
     let mut c = s.db.acquire().await?;
@@ -609,8 +613,8 @@ async fn terms_page(
         })
         .collect();
     let meta = format!(
-        "Terms in this taxonomy: {} · used by {} · edit a term to rename or move it",
-        all.len(),
+        "{}, used by {}.",
+        crate::admin::content::fmt::count(all.len() as i64, "term", "terms"),
         if used.is_empty() {
             "no content type yet".to_owned()
         } else {
@@ -628,6 +632,13 @@ async fn terms_page(
             meta,
             sortable: !view.add && view.edit.is_none(),
             sort_api: format!("/api/v1/vocabularies/{name}/term-order"),
+            moved: view.moved.map_or(String::new(), |id| {
+                let rows: Vec<(Uuid, Option<Uuid>, &str)> = all
+                    .iter()
+                    .map(|t| (t.term.id, t.term.parent_id, t.term.name.as_str()))
+                    .collect();
+                super::moved_words(&rows, id)
+            }),
             rows,
             adding: view.add,
             add_parents: parent_choices(&all, None, None),
@@ -687,15 +698,24 @@ async fn save_term(
     let new_name = f.get("name").trim().to_owned();
     let parent = Uuid::parse_str(f.get("parent")).ok();
     let position: Option<usize> = f.get("position").parse().ok();
+    let mut moved = false;
     let mut tx = s.db.begin().await?;
     let site = crate::theme::site_id(&mut tx).await?;
     let result = async {
         let v = svc::get(&mut tx, site, &name).await?;
-        let current = svc::tree(&mut tx, v.id)
-            .await?
-            .into_iter()
+        let tree = svc::tree(&mut tx, v.id).await?;
+        let current = tree
+            .iter()
             .find(|t| t.term.id == id)
-            .ok_or_else(|| Problem::not_found("Term"))?;
+            .ok_or_else(|| Problem::not_found("Term"))?
+            .clone();
+        let was = tree
+            .iter()
+            .filter(|t| t.term.parent_id == current.term.parent_id)
+            .position(|t| t.term.id == id)
+            .map(|p| p + 1);
+        moved = (f.has("parent") && parent != current.term.parent_id)
+            || (position.is_some() && parent == current.term.parent_id && position != was);
         let mut placements = Vec::new();
         if f.has("parent") {
             let pos = if parent == current.term.parent_id {
@@ -724,7 +744,12 @@ async fn save_term(
         Ok(purge) => {
             tx.commit().await?;
             purge.send();
-            Ok(see_other(&format!("{}?saved=1#t-{id}", href(&name))))
+            let and = if moved {
+                format!("&moved={id}")
+            } else {
+                String::new()
+            };
+            Ok(see_other(&format!("{}?saved=1{and}#t-{id}", href(&name))))
         }
         Err(p) => {
             drop(tx);

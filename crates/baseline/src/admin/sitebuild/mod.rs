@@ -104,6 +104,20 @@ fn fixable(p: Problem) -> Result<Errors, PageError> {
     }
 }
 
+/// The line under a list after a move (the same words sort.js shows after a drag):
+/// "News moved to 3 of 6 under Services". `rows` are (id, parent, label) in tree order.
+fn moved_words(rows: &[(Uuid, Option<Uuid>, &str)], id: Uuid) -> String {
+    let Some(&(_, parent, label)) = rows.iter().find(|r| r.0 == id) else {
+        return String::new();
+    };
+    let siblings: Vec<Uuid> = rows.iter().filter(|r| r.1 == parent).map(|r| r.0).collect();
+    let pos = siblings.iter().position(|x| *x == id).map_or(1, |p| p + 1);
+    let under = parent
+        .and_then(|p| rows.iter().find(|r| r.0 == p))
+        .map_or(String::new(), |r| format!(" under {}", r.2));
+    format!("{label} moved to {pos} of {}{under}.", siblings.len())
+}
+
 /// `1 of n`…`n of n` as choices, `current` selected (position selects).
 fn positions(n: usize, current: usize) -> Vec<Choice> {
     let n = n.max(1);

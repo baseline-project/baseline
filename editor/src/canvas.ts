@@ -59,7 +59,7 @@ bl-ui{display:block}
 del[data-bl-track]{text-decoration:line-through 2px}
 ins[data-bl-track]{text-decoration:underline 2px;text-underline-offset:3px;font-weight:700}
 [data-bl-lift]{z-index:5;background:#fff;box-shadow:0 10px 28px rgba(0,0,0,.28)}
-[data-bl-drop]::after{content:"";position:absolute;left:calc(var(--bl-inset,20px) * -1);right:calc(var(--bl-inset,20px) * -1);height:4px;background:#0039a6;pointer-events:none}
+[data-bl-drop]::after{content:"";position:absolute;left:calc(var(--bl-inset,20px) * -1);right:calc(var(--bl-inset,20px) * -1);height:4px;background:#000;pointer-events:none}
 [data-bl-drop=before]::after{top:-12px}
 [data-bl-drop=after]::after{bottom:-12px}
 html[data-bl-dragging],html[data-bl-dragging] *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
@@ -868,7 +868,7 @@ export function move(id: string, by: number) {
   edited();
   emit("sections");
   wrapperOf(id)?.scrollIntoView({ block: "nearest" });
-  announce(`${label(id)} moved ${by < 0 ? "up" : "down"}, now ${j + 1} of ${S.sections.length}.`);
+  moved(`${label(id)} moved to ${j + 1} of ${S.sections.length}.`);
 }
 
 /** Drags the selected section by the grip in its bar. The other sections stay put and a blue
@@ -900,7 +900,6 @@ function dragSection(e: PointerEvent, id: string) {
     if (i < 0) i = others.length;
     to = i;
     clear();
-    if (to === from) return;
     if (i < others.length) others[i].setAttribute("data-bl-drop", "before");
     else others[others.length - 1]?.setAttribute("data-bl-drop", "after");
   };
@@ -962,7 +961,14 @@ export function moveTo(id: string, to: number) {
   drawAdd();
   edited();
   emit("sections");
-  announce(`${label(id)} moved to ${S.sections.indexOf(s) + 1} of ${S.sections.length}.`);
+  moved(`${label(id)} moved to ${S.sections.indexOf(s) + 1} of ${S.sections.length}.`);
+}
+
+/** Says a move, and shows it under the Sections list (the live region speaks it once). */
+function moved(words: string) {
+  announce(words);
+  const line = document.getElementById("ie-moved");
+  if (line) line.textContent = words;
 }
 
 function redrawBar() {

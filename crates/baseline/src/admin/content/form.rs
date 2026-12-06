@@ -11,7 +11,7 @@
 //!
 //! Fields that hold several values (steps, emails) are one textarea, one value per line.
 
-use crate::content::schema::{FieldDef, FieldKind};
+use crate::content::schema::{FieldDef, FieldKind, RefTarget};
 use serde_json::{Map, Value, json};
 
 /// `application/x-www-form-urlencoded` pairs, in order, repeats kept.
@@ -119,6 +119,22 @@ pub fn read_field(p: &Posted, prefix: &str, f: &FieldDef) -> Option<Value> {
                 .collect();
             (!links.is_empty()).then_some(Value::Array(links))
         }
+        // Terms are checkboxes (or radios): one value per box, each an id.
+        FieldKind::Reference {
+            target: RefTarget::Term,
+            ..
+        } => {
+            let ids: Vec<Value> = p
+                .all(&name)
+                .flat_map(str::lines)
+                .filter_map(|l| one_value(&f.kind, l))
+                .collect();
+            if f.cardinality == 1 {
+                ids.into_iter().next()
+            } else {
+                (!ids.is_empty()).then_some(Value::Array(ids))
+            }
+        }
         kind if f.cardinality != 1 => {
             let raw = p.str(&name);
             let items: Vec<Value> = raw.lines().filter_map(|l| one_value(kind, l)).collect();
@@ -195,5 +211,23 @@ mod tests {
         assert_eq!(v["links"], json!([{"url": "/a", "title": "A"}]));
         assert_eq!(v["ok"], json!(true));
         assert!(!v.contains_key("gone"));
+    }
+
+    #[test]
+    fn reads_term_checkboxes() {
+        let p = Posted::parse("v.topics=a1&v.topics=b2&v.dept=c3");
+        let defs: Vec<FieldDef> = vec![
+            def(
+                json!({"name": "topics", "label": "T", "kind": "reference", "target": "term", "cardinality": 0}),
+            ),
+            def(json!({"name": "dept", "label": "D", "kind": "reference", "target": "term"})),
+            def(
+                json!({"name": "none", "label": "N", "kind": "reference", "target": "term", "cardinality": 0}),
+            ),
+        ];
+        let v = read_values(&p, "v.", &defs);
+        assert_eq!(v["topics"], json!(["a1", "b2"]));
+        assert_eq!(v["dept"], json!("c3"));
+        assert!(!v.contains_key("none"), "no box ticked: no terms");
     }
 }
