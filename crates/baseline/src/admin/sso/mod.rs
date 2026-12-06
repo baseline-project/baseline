@@ -3,6 +3,8 @@
 //! - T12 Settings › Single sign-on (this file): providers, add or edit one,
 //!   test the connection, turn off, remove; the rules; emergency access; and
 //!   "Require a second step for all password accounts" (`sign_in` settings).
+//!   A saved provider's form also has "Provisioning (SCIM)" (`crate::scim::admin`): the
+//!   endpoint address, "Make a token" (shown once), the last sync and recent errors.
 //! - P12 People › Role mapping (`mapping`).
 //!
 //! Every action is a form post that comes back to the page, so nothing needs
@@ -119,6 +121,18 @@ pub fn routes(r: Routes) -> Routes {
         )
         .add(
             Route {
+                path: "/admin/settings/single-sign-on/{id}/scim-token",
+                params: PROVIDER,
+                body: form(""),
+                kind: Kind::Html,
+                expect_status: 201,
+                templates: T,
+                ..POST
+            },
+            post(make_scim_token),
+        )
+        .add(
+            Route {
                 path: "/admin/settings/single-sign-on/{id}/remove",
                 params: NO_SUCH,
                 body: form(""),
@@ -203,6 +217,73 @@ pub fn side_nav(shell: &Shell, current: &str) -> Vec<SideLink> {
     out
 }
 
+/// "Provisioning (SCIM)" in a saved provider's form: the endpoint, the token, the last sync
+/// and recent errors, for this site.
+pub struct ScimSection {
+    pub provider_id: Uuid,
+    pub endpoint: String,
+    /// The live token's last four characters; empty before the first.
+    pub token_hint: String,
+    pub token_made: String,
+    pub last_sync: String,
+    pub last_change: String,
+    /// The provider's agent on the audit log, once there is one.
+    pub audit_href: String,
+    pub errors: Vec<ScimErrorLine>,
+    /// A token just made, shown once.
+    pub new_token: String,
+}
+
+pub struct ScimErrorLine {
+    pub when: String,
+    pub request: String,
+    pub problem: String,
+}
+
+/// `None` before install: provisioning is per site, and there is no site yet.
+async fn scim_section(
+    state: &AppState,
+    provider: Uuid,
+    new_token: String,
+) -> Result<Option<ScimSection>, Response> {
+    use crate::admin::content::fmt::{ago, when};
+    if crate::sites::id(&state.db).await.is_err() {
+        return Ok(None);
+    }
+    let s = crate::scim::admin::status(state, provider)
+        .await
+        .map_err(gate::api_problem)?;
+    let now = chrono::Utc::now();
+    Ok(Some(ScimSection {
+        provider_id: provider,
+        endpoint: s.endpoint,
+        token_hint: s.token_hint.unwrap_or_default(),
+        token_made: s.token_created_at.map(|t| when(t, now)).unwrap_or_default(),
+        last_sync: match s.last_sync_at {
+            Some(t) => ago(t, now),
+            None => "Never".into(),
+        },
+        last_change: match (s.last_change.is_empty(), s.last_change_at) {
+            (false, Some(t)) => format!("{}, {}", s.last_change, ago(t, now).to_lowercase()),
+            _ => String::new(),
+        },
+        audit_href: s
+            .agent_id
+            .map(|a| format!("{}?who={a}", crate::admin::people::audit::BASE))
+            .unwrap_or_default(),
+        errors: s
+            .errors
+            .into_iter()
+            .map(|e| ScimErrorLine {
+                when: when(e.at, now),
+                request: format!("{} {}", e.method, e.path),
+                problem: format!("{}: {}", e.status, e.detail),
+            })
+            .collect(),
+        new_token,
+    }))
+}
+
 #[derive(Template)]
 #[template(path = "admin/sso/providers.html")]
 struct SsoPage {
@@ -211,6 +292,7 @@ struct SsoPage {
     providers: Vec<ProviderRow>,
     edit: Option<EditForm>,
     confirm_remove: Option<(Uuid, String)>,
+    scim: Option<ScimSection>,
     emergency: Vec<String>,
     notice: String,
     error: String,
@@ -373,6 +455,8 @@ impl ViewDe {
 struct Render {
     edit: Option<EditForm>,
     confirm_remove: Option<Uuid>,
+    /// A provisioning token just made, shown once.
+    scim_token: String,
     notice: String,
     error: String,
     status: StatusCode,
@@ -383,6 +467,7 @@ impl Render {
         Render {
             edit: None,
             confirm_remove: None,
+            scim_token: String::new(),
             notice: String::new(),
             error: String::new(),
             status: StatusCode::OK,
@@ -410,10 +495,18 @@ async fn render(
             .find(|p| p.id == id)
             .map(|p| (p.id, p.name.clone()))
     });
+    let scim = match r.edit.as_ref().and_then(|e| e.id) {
+        Some(id) => match scim_section(state, id, r.scim_token).await {
+            Ok(s) => s,
+            Err(res) => return res,
+        },
+        None => None,
+    };
     let shell = gate::shell(state, me)
         .await
         .at(Section::Settings, "Single sign-on");
     let page = SsoPage {
+        scim,
         side: side_nav(&shell, "Single sign-on"),
         shell,
         providers: list.iter().map(row).collect(),
@@ -842,6 +935,40 @@ async fn save_passwords(
         "{BASE}?done={}",
         if on { "passwords-on" } else { "passwords-off" }
     ))
+}
+
+/// `POST …/{id}/scim-token`: a new provisioning token for this site, shown once on the
+/// provider's form this answers with.
+async fn make_scim_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    let token =
+        match crate::scim::admin::make_token(State(state.clone()), me.clone(), Path(id)).await {
+            Ok((_, axum::Json(v))) => v["token"].as_str().unwrap_or_default().to_owned(),
+            Err(e) => return gate::api_problem(e),
+        };
+    let list = match providers(&state, &me).await {
+        Ok(l) => l,
+        Err(r) => return r,
+    };
+    let Some(v) = list.iter().find(|p| p.id == id) else {
+        return gate::not_found();
+    };
+    let mut r = Render::new();
+    r.edit = Some(edit_form(&state, Some(v)));
+    r.scim_token = token;
+    r.notice = "Provisioning token made. The one before no longer works.".into();
+    r.status = StatusCode::CREATED;
+    render(&state, &me, list, r).await
 }
 
 async fn remove(

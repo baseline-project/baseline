@@ -122,6 +122,64 @@
       {%- when None %}
       {%- endmatch %}
     </section>
+    {%- match scim %}
+    {%- when Some with (s) %}
+    <section class="au-sec" id="scim" aria-labelledby="scim-title">
+      <h3 id="scim-title">Provisioning (SCIM)</h3>
+      <p class="sec-help">Lets {{ e.name }} add people to this site, keep their details and groups up to date, and turn them off when they leave. Groups give roles through Role mapping; a group with no rule gives nothing. Nobody is ever deleted.</p>
+      {%- if !s.new_token.is_empty() %}
+      <div class="fld">
+        <p class="lbl" id="scim-token-label"><span class="lbl-text">New token</span><span class="help">Paste it into your provider as the secret token.</span></p>
+        <div class="copy-row" role="group" aria-labelledby="scim-token-label">
+          <code class="copy-addr" id="scim-token"><span>{{ s.new_token }}</span></code>
+          <button class="btn btn-s btn-outline" type="button" data-copy="scim-token" data-copied="Copied the token." aria-label="Copy the token">{{ baseline_ui::icon_stroke("copy", 18, "2.4") }}<span class="btn-label" data-label="Copy"></span></button>
+        </div>
+        <span class="sr-only" aria-live="polite" id="scim-token-live"></span>
+      </div>
+      <p class="pp-warn">{{ baseline_ui::icon_stroke("triangle-alert", 20, "2.2") }}<strong>This token is shown only now. Copy it before you leave this page.</strong></p>
+      {%- endif %}
+      <div class="fld">
+        <p class="lbl" id="scim-url-label"><span class="lbl-text">Endpoint address</span><span class="help">The tenant URL in Entra ID, the SCIM connector base URL in Okta.</span></p>
+        <div class="copy-row" role="group" aria-labelledby="scim-url-label">
+          <code class="copy-addr" id="scim-url"><span>{{ baseline_ui::url_breaks(s.endpoint)|safe }}</span></code>
+          <button class="btn btn-s btn-outline" type="button" data-copy="scim-url" data-copied="Copied the endpoint address." aria-label="Copy the endpoint address">{{ baseline_ui::icon_stroke("copy", 18, "2.4") }}<span class="btn-label" data-label="Copy"></span></button>
+        </div>
+        <span class="sr-only" aria-live="polite" id="scim-url-live"></span>
+      </div>
+      <dl class="pp-factrow">
+        <div><dt>Token</dt><dd>{% if s.token_hint.is_empty() %}None yet{% else %}Ends in <span class="pp-mono">{{ s.token_hint }}</span>, made {{ s.token_made }}{% endif %}</dd></div>
+        <div><dt>Last sync</dt><dd>{{ s.last_sync }}</dd></div>
+        {%- if !s.last_change.is_empty() %}
+        <div><dt>Last change</dt><dd>{{ s.last_change }}</dd></div>
+        {%- endif %}
+      </dl>
+      <form class="au-stack" method="post" action="{{ crate::admin::sso::BASE }}/{{ s.provider_id }}/scim-token">
+        <div>{% if s.token_hint.is_empty() %}{% call ui::sbtn("Make a token", icon = "key-round") %}{% else %}{% call ui::sbtn("Make a new token", icon = "key-round") %}{% endif %}</div>
+        {%- if !s.token_hint.is_empty() %}
+        <p class="au-muted">A new token stops the one before. Paste it into your provider straight away.</p>
+        {%- endif %}
+      </form>
+      {%- if !s.errors.is_empty() %}
+      <h4 class="sec-title" id="scim-errors-title">Recent errors</h4>
+      <table class="pp-tbl" aria-labelledby="scim-errors-title">
+        <thead><tr><th scope="col">When</th><th scope="col">Request</th><th scope="col">What went wrong</th></tr></thead>
+        <tbody>
+          {%- for x in s.errors %}
+          <tr>
+            <td class="cell-muted">{{ x.when }}</td>
+            <td><span class="pp-mono">{{ x.request }}</span></td>
+            <td>{{ x.problem }}</td>
+          </tr>
+          {%- endfor %}
+        </tbody>
+      </table>
+      {%- endif %}
+      {%- if !s.audit_href.is_empty() %}
+      <a class="au-link" href="{{ s.audit_href }}">Everything provisioning changed</a>
+      {%- endif %}
+    </section>
+    {%- when None %}
+    {%- endmatch %}
     {%- when None %}
     {%- endmatch %}
 

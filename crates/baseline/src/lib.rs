@@ -34,6 +34,7 @@
 //! 0880–0899 more than one site per install (`sites`, H05).
 //! 0900–0919 v1.1 operations: search terms (`search::terms`, R06), configuration sync
 //! (`configsync`, T09), backups and environments (`backups`, T10).
+//! 0920–0939 SCIM provisioning (`scim`): `/scim/v2` and its section on T12.
 
 pub mod admin;
 pub mod agents;
@@ -54,6 +55,7 @@ pub mod media;
 pub mod menus;
 pub mod notifications;
 pub mod routes;
+pub mod scim;
 pub mod search;
 pub mod sites;
 pub mod taxonomy;

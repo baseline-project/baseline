@@ -39,6 +39,8 @@ pub struct Options {
     pub cookie: Option<String>,
     /// For `auth: agent` routes (`/mcp`): an agent token, sent as `Authorization: Bearer`.
     pub agent_token: Option<String>,
+    /// For `auth: scim` routes (`/scim/v2`): a provisioning token, sent as `Authorization: Bearer`.
+    pub scim_token: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,6 +85,7 @@ const KNOWN: &[&str] = &[
     "route",
     "cookie",
     "agent-token",
+    "scim-token",
     "json",
     "format",
 ];
@@ -101,6 +104,7 @@ pub async fn main(argv: impl Iterator<Item = String>) -> anyhow::Result<i32> {
         budget_ms: args.get("budget-ms", 15.0)?,
         cookie: args.str_or_env("cookie", "BASELINE_SESSION_COOKIE"),
         agent_token: args.str_or_env("agent-token", "BASELINE_AGENT_TOKEN"),
+        scim_token: args.str_or_env("scim-token", "BASELINE_SCIM_TOKEN"),
     };
     let format = args.str("format").unwrap_or("table");
 
@@ -126,6 +130,12 @@ pub async fn main(argv: impl Iterator<Item = String>) -> anyhow::Result<i32> {
         // Like `baseline agent-token`: with the database at hand, mint one rather than fail /mcp.
         if let Some(db) = args.str_or_env("database-url", "DATABASE_URL") {
             opts.agent_token = Some(mint_agent_token(&db).await?);
+        }
+    }
+    if opts.scim_token.is_none() && routes.iter().any(|r| r.auth == "scim") {
+        // Likewise for /scim/v2: the load-test provider's token, with its sample user and group.
+        if let Some(db) = args.str_or_env("database-url", "DATABASE_URL") {
+            opts.scim_token = Some(mint_scim_token(&db).await?);
         }
     }
 
@@ -190,6 +200,17 @@ async fn mint_agent_token(database_url: &str) -> anyhow::Result<String> {
         .await
         .context("connect to the database to mint an agent token")?;
     let token = baseline::agents::dev::loadtest_token(&db).await?;
+    db.close().await;
+    Ok(token)
+}
+
+async fn mint_scim_token(database_url: &str) -> anyhow::Result<String> {
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(database_url)
+        .await
+        .context("connect to the database to mint a SCIM token")?;
+    let token = baseline::scim::dev::loadtest_token(&db).await?;
     db.close().await;
     Ok(token)
 }
@@ -362,6 +383,18 @@ pub async fn drive(authority: &str, route: &RouteSpec, opts: &Options) -> RouteR
                 result.reason = Some(
                     "needs an agent token: pass --agent-token or set BASELINE_AGENT_TOKEN \
                      (`baseline agent-token`)"
+                        .into(),
+                );
+                return result;
+            }
+        },
+        "scim" => match &opts.scim_token {
+            Some(t) => Some(("authorization", format!("Bearer {t}"))),
+            None => {
+                result.status = "fail";
+                result.reason = Some(
+                    "needs a SCIM token: pass --scim-token or set BASELINE_SCIM_TOKEN \
+                     (`baseline scim-token`)"
                         .into(),
                 );
                 return result;

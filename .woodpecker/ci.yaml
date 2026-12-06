@@ -65,6 +65,8 @@ steps:
       - export BASELINE_SESSION_COOKIE="$$(./target/release/baseline session-cookie)"
       # A token for the read-only load-test agent, for /mcp.
       - export BASELINE_AGENT_TOKEN="$$(./target/release/baseline agent-token)"
+      # A SCIM token for the load-test provider, with a sample user and group, for /scim/v2.
+      - export BASELINE_SCIM_TOKEN="$$(./target/release/baseline scim-token)"
       # A fresh token for the public form post, so it measures a stored answer.
       - export BASELINE_FORM_TOKEN="$$(./target/release/baseline form-token)"
       - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then DURATION=2; else DURATION=5; fi

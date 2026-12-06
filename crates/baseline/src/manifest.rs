@@ -42,7 +42,8 @@ pub enum Method {
 
 /// Who may load the route. `Editor` and `Admin` need a session cookie in the
 /// load test and the browser checks; `Agent` needs an agent token
-/// (`BASELINE_AGENT_TOKEN`, from `baseline agent-token`).
+/// (`BASELINE_AGENT_TOKEN`, from `baseline agent-token`); `Scim` a SCIM provisioning token
+/// (`BASELINE_SCIM_TOKEN`, from `baseline scim-token`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Auth {
@@ -50,6 +51,7 @@ pub enum Auth {
     Editor,
     Admin,
     Agent,
+    Scim,
 }
 
 /// What the route returns. `Html` routes are scanned by axe and Lighthouse.

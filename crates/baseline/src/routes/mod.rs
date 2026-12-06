@@ -28,6 +28,8 @@ pub fn register(r: Routes) -> Routes {
     let r = crate::search::terms::routes(r);
     let r = crate::configsync::api::routes(r);
     let r = crate::backups::api::routes(r);
+    let r = crate::scim::routes(r);
+    let r = crate::scim::admin::routes(r);
     crate::mcp::routes(r)
 }
 

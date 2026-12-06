@@ -91,7 +91,7 @@ Then add `let r = content::routes(r);` in `routes::register`.
 | `params` | `&[]` | a sample value for every `{param}`; use seeded ids |
 | `query` | `""` | query string for the sample request, without `?` |
 | `body` | `None` | sent by the load test on non-GET routes |
-| `auth` | `Public` | `Editor`/`Admin` routes need `BASELINE_SESSION_COOKIE` in the gates; `Agent` routes (`/mcp`) need `BASELINE_AGENT_TOKEN` |
+| `auth` | `Public` | `Editor`/`Admin` routes need `BASELINE_SESSION_COOKIE` in the gates; `Agent` routes (`/mcp`) need `BASELINE_AGENT_TOKEN`; `Scim` routes (`/scim/v2`) need `BASELINE_SCIM_TOKEN` |
 | `kind` | `Html` | `Html` routes are scanned by axe and Lighthouse |
 | `templates` | `&[]` | repo-relative template files; drives PR scoping |
 | `load_test` | `true` | `false` only with a comment saying why (e.g. sends email) |
@@ -128,6 +128,13 @@ mints one itself when it has the database URL. The seed makes the agent too, sin
 screens and APIs use it as their sample id. The `/mcp` sample is a
 `tools/call` of `content.list`, so it measures the whole agent path: token,
 gate, dispatch, the query and the call log.
+
+**SCIM routes** (`auth: scim`, `/scim/v2/Users` and `/Groups`): the load test sends
+`Authorization: Bearer $BASELINE_SCIM_TOKEN`. `baseline scim-token` prints a fresh token for the
+load-test provider on the only site, with the sample user and group the manifest's ids point at
+(`crate::scim::dev`); CI exports it next to the agent token, and `baseline-loadtest run` mints one
+itself when it has the database URL. The POST samples send the sample user and group again, so
+they measure the conflict answer (409) and add nobody; the DELETE samples are not load tested.
 
 **The public form post** (`POST /forms/{id}`): its sample body carries
 `$BASELINE_FORM_TOKEN`, which the load test fills in from the environment.

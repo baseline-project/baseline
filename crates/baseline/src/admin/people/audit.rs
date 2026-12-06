@@ -226,6 +226,13 @@ impl Row {
                 "content_item" => "A deleted item".into(),
                 "person" | "principal" => "A removed person".into(),
                 "agent" => "A removed agent".into(),
+                "scim_group" => self
+                    .after
+                    .as_ref()
+                    .and_then(|a| a.get("display_name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| "A removed group".into()),
                 _ => self.target_id.clone(),
             },
         }
@@ -352,6 +359,12 @@ pub fn words(action: &str, after: Option<&Value>) -> String {
         "sso_provider.delete" => "Removed the sign-on provider",
         "sso_mapping.update" => "Changed the role mapping for",
         "sso.roles_applied" => "Got roles from single sign-on:",
+        "person.provision" => "Provisioned",
+        "person.deprovision" => "Took off provisioning, keeping the account of",
+        "scim.token.create" => "Made a provisioning token for",
+        "scim_group.create" => "Added the provisioned group",
+        "scim_group.update" => "Changed the provisioned group",
+        "scim_group.delete" => "Removed the provisioned group",
         _ => "",
     };
     if !fixed.is_empty() {
