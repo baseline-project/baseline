@@ -143,7 +143,11 @@ pub async fn flush_all() {
     }
 }
 
+/// One flush at a time, so a flush (before a report reads) waits for one already writing.
+static FLUSHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn flush_database(key: &str) -> sqlx::Result<()> {
+    let _one = FLUSHING.lock().await;
     let (db, counts) = {
         let mut all = PENDING.lock().unwrap_or_else(|e| e.into_inner());
         match all.get_mut(key) {
@@ -192,6 +196,8 @@ pub struct Term {
     /// synonym"); otherwise the site may need a page ("Create a page"). Only for
     /// [`found_nothing`].
     pub near: bool,
+    /// Its latest search found nothing (R06 marks it "No results" under Most searched).
+    pub nothing: bool,
 }
 
 /// The most searched terms in the last `days` days, most first.
@@ -203,9 +209,10 @@ pub async fn most_searched(
 ) -> sqlx::Result<Vec<Term>> {
     // What was searched in the last few seconds too.
     flush(db).await?;
-    let rows: Vec<(String, i64)> = timing::db(
+    let rows: Vec<(String, i64, bool)> = timing::db(
         sqlx::query_as(
-            "SELECT term, sum(searches)::bigint FROM search_term_day
+            "SELECT term, sum(searches)::bigint, (array_agg(results ORDER BY day DESC))[1] = 0
+               FROM search_term_day
               WHERE site_id = $3 AND day > current_date - $1::int
               GROUP BY term ORDER BY 2 DESC, term LIMIT $2",
         )
@@ -217,10 +224,11 @@ pub async fn most_searched(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(term, count)| Term {
+        .map(|(term, count, nothing)| Term {
             term,
             count,
             near: false,
+            nothing,
         })
         .collect())
 }
@@ -257,7 +265,12 @@ pub async fn found_nothing(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(term, count, near)| Term { term, count, near })
+        .map(|(term, count, near)| Term {
+            term,
+            count,
+            near,
+            nothing: true,
+        })
         .collect())
 }
 
@@ -354,11 +367,20 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         body.push_str(&format!(
             "<p class=\"site-search-count\" role=\"status\">{found}</p>\n"
         ));
-        if !hits.is_empty() {
+        if hits.is_empty() {
+            body.push_str(NOTHING_FOUND);
+        } else {
             body.push_str("<ol class=\"site-search-results\">\n");
             for h in &hits {
+                let summary = h
+                    .summary
+                    .as_deref()
+                    .map(summary_text)
+                    .filter(|t| !t.is_empty())
+                    .map(|t| format!("\n<p>{}</p>", escape(&t)))
+                    .unwrap_or_default();
                 body.push_str(&format!(
-                    "<li><a href=\"{}\">{}</a></li>\n",
+                    "<li><a href=\"{}\">{}</a>{summary}</li>\n",
                     escape(&h.path),
                     escape(&h.title)
                 ));
@@ -431,6 +453,28 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     )
     .await
     .map_err(|p| anyhow::anyhow!("{}", p.title))
+}
+
+/// What a search that finds nothing says after the count.
+const NOTHING_FOUND: &str = "<p>Try fewer words, or other words for the same thing. If you still cannot find it, the contact details at the foot of this page will reach someone who can help.</p>\n";
+
+/// A published page's summary (HTML) as plain text, at most 240 characters, for the results
+/// list. It comes with the results ([`super::ContentHit::summary`]), not from another query.
+fn summary_text(html: &str) -> String {
+    let Ok(checked) = crate::content::html::check(html) else {
+        return String::new();
+    };
+    let text = checked
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.chars().count() > 240 {
+        let cut: String = text.chars().take(239).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@
 {%- import "kit/ui.html" as ui -%}
 {%- macro err(errors, key) %}{% match errors.get(key) %}{% when Some with (e) %}<p class="fld-error" id="{{ key }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ e }}</p>{% when None %}{% endmatch %}{% endmacro %}
 {% block page %}
+{%- if !of_site.is_empty() %}<p class="ts-of">{{ of_site }}</p>{% endif %}
 <form id="bk-save" method="post" action="/admin/settings/backups-and-environments"></form>
 <section class="ts-sec" aria-labelledby="bk-when">
   <h3 class="ts-h" id="bk-when">Backup schedule</h3>
@@ -42,7 +43,7 @@
     <tbody>
       {%- for r in rows %}
       <tr>
-        <td class="cell-main">{% if r.restorable %}<a class="row-title" href="/admin/settings/backups-and-environments/{{ r.id }}/download"><span class="sr-only">Download the backup of </span>{{ r.when }}</a>{% else %}<span class="row-title">{{ r.when }}</span>{% endif %}</td>
+        <td class="cell-main"><span class="row-title">{{ r.when }}</span>{% if r.restorable %}<a class="bk-dl" href="/admin/settings/backups-and-environments/{{ r.id }}/download">Download<span class="sr-only"> the backup of {{ r.when }}</span></a>{% endif %}</td>
         <td class="bk-size">{{ r.size }}</td>
         <td class="bk-status">{% call ui::status(r.kind, label = r.word.clone()) %}</td>
         <td class="cell-act bk-act">{% if r.restorable %}<a class="btn btn-s btn-outline btn-danger" href="/admin/settings/backups-and-environments?restore={{ r.id }}#restore"><span class="btn-label">Restore</span><span class="sr-only"> the backup of {{ r.when }}</span></a>{% else if r.kind == "failed" %}<span class="bk-na">Not available</span>{% endif %}</td>

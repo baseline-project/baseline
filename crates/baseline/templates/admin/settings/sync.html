@@ -3,6 +3,7 @@
 {% extends "admin/settings/frame.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block page %}
+{%- if !of_site.is_empty() %}<p class="ts-of">{{ of_site }}</p>{% endif %}
 <section class="ts-sec cs-sec" aria-labelledby="cs-compare">
   <div class="cs-head">
     <h3 class="ts-h" id="cs-compare">Compare this site with files</h3>
@@ -46,6 +47,6 @@
     <form method="post" action="/admin/settings/configuration-sync/import">{% call ui::btn("Import from files", icon = "upload", variant = "outline") %}</form>
     {%- endif %}
   </div>
-  <p class="help"><a href="/admin/settings/configuration-sync/config.tar.gz">Download this site’s configuration (.tar.gz)</a></p>
+  <p class="help cs-download"><a href="/admin/settings/configuration-sync/config.tar.gz">Download this site’s configuration (.tar.gz)</a></p>
 </section>
 {% endblock %}

@@ -87,6 +87,8 @@ pub struct ContentHit {
     pub path: String,
     pub pinned: bool,
     pub score: f32,
+    /// The published summary (HTML), for `published_only` searches; `None` otherwise.
+    pub summary: Option<String>,
 }
 
 /// Options for [`content`].
@@ -186,7 +188,17 @@ async fn widen(db: &PgPool, q: &str) -> sqlx::Result<(String, Vec<Uuid>)> {
 /// At most this many candidates from each source are ranked (titles, full text).
 const CANDIDATES: i64 = 200;
 
-type Row = (Uuid, String, String, String, String, bool, f32, i64);
+type Row = (
+    Uuid,
+    String,
+    String,
+    String,
+    String,
+    bool,
+    f32,
+    i64,
+    Option<String>,
+);
 
 /// Content matching `q`, best first, and how many matched (at most 400: the rest are not
 /// ranked).
@@ -209,7 +221,7 @@ pub async fn content(db: &PgPool, cq: &ContentQuery<'_>) -> sqlx::Result<(Vec<Co
     Ok((
         rows.into_iter()
             .map(
-                |(id, title, type_label, status, path, pinned, score, _)| ContentHit {
+                |(id, title, type_label, status, path, pinned, score, _, summary)| ContentHit {
                     id,
                     title,
                     type_label,
@@ -217,6 +229,7 @@ pub async fn content(db: &PgPool, cq: &ContentQuery<'_>) -> sqlx::Result<(Vec<Co
                     path,
                     pinned,
                     score,
+                    summary,
                 },
             )
             .collect(),
@@ -232,16 +245,24 @@ async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec
                         WHERE tsv @@ tq.tq AND site_id = COALESCE($9::uuid, site_only())
                         LIMIT $8) d, tq),
          p AS (SELECT unnest($4::uuid[]) AS id, 100::real AS s),
-         c AS (SELECT id, sum(s)::real AS s FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id)
-         SELECT i.id, i.title, coalesce(ct.label, i.type), i.status, i.path,
-                i.id = ANY($4), c.s, count(*) OVER ()
+         c AS (SELECT id, sum(s)::real AS s FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id),
+         page AS (
+         SELECT i.id, i.title, coalesce(ct.label, i.type) AS label, i.status, i.path,
+                i.id = ANY($4) AS pinned, c.s, count(*) OVER () AS total,
+                i.published_revision_id AS live
            FROM c JOIN content_item i ON i.id = c.id
            LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
           WHERE i.site_id = COALESCE($9::uuid, site_only())
             AND i.trashed_at IS NULL AND (NOT $5 OR i.published_revision_id IS NOT NULL)
             AND $3 <> ''
           ORDER BY c.s DESC, length(i.title), i.title, i.id
-          LIMIT $6 OFFSET $7";
+          LIMIT $6 OFFSET $7)
+         -- The summary only for the page of results, and only where visitors see it.
+         SELECT p.id, p.title, p.label, p.status, p.path, p.pinned, p.s, p.total,
+                CASE WHEN $5 THEN (SELECT r.field_values->>'summary' FROM content_revision r
+                                    WHERE r.id = p.live) END
+           FROM page p
+          ORDER BY p.s DESC, length(p.title), p.title, p.id";
     crate::timing::db(
         sqlx::query_as(sql)
             .bind(q)

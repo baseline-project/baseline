@@ -3247,3 +3247,10 @@ a.row-title.wf-link:hover { text-decoration-thickness: 3px; }
   .bk-tbl td.cell-main { width: auto; }
 }
 .bk-sec .ts-confirm form { display: flex; flex-direction: column; gap: 16px; }
+/* v11-ops-b: Bauhaus CHECK-v11-ops fixes */
+.ts-of { margin: -12px 0 20px; color: var(--color-ink-2); }
+.ts-sec > .cs-download { margin-top: -6px; }
+.sq-h { margin-bottom: 8px; }
+.sq-term { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.sq-no { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--color-ink-2); }
+.bk-dl { display: flex; align-items: center; width: fit-content; min-height: var(--target); margin-bottom: -8px; }

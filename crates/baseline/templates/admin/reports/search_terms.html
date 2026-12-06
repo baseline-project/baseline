@@ -2,17 +2,16 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Search terms{% endblock %}
-{%- macro list(id, title, lines, empty, period) %}
+{%- macro list(id, title, lines, empty) %}
 <section class="sq-panel" aria-labelledby="{{ id }}">
   <h2 class="sq-h" id="{{ id }}">{{ title }}</h2>
-  <p class="sq-sub">{{ period }}</p>
   {%- if lines.is_empty() %}
   <p class="sq-none">{{ empty }}</p>
   {%- else %}
   <ol class="sq-list">
     {%- for l in lines %}
     <li class="sq-row{% if !l.act.0.is_empty() %} sq-row-act{% endif %}">
-      <span class="sq-term">{{ l.term }}</span>
+      <span class="sq-term">{{ l.term }}{% if l.no_results %} <span class="sq-no">No results</span>{% endif %}</span>
       <span class="sq-bar" aria-hidden="true"><span style="width: {{ l.bar }}%"></span></span>
       <span class="sq-count">{{ l.count }}<span class="sr-only"> searches</span></span>
       {%- if !l.act.0.is_empty() %}<a class="sq-act" href="{{ l.act.1 }}">{{ l.act.0 }}<span class="sr-only"> for “{{ l.term }}”</span></a>{% endif %}
@@ -26,7 +25,7 @@
 {% call ui::header("Search terms", "chart-column") %}
 <div class="sq-period">{% call ui::chips(chips, label = "Period") %}</div>
 <div class="sq">
-  {% call list("sq-most", "Most searched", most, "No one has used the site search in this period.", period) %}
-  {% call list("sq-nothing", "Searched, found nothing", nothing, "Every search in this period found something.", period) %}
+  {% call list("sq-most", "Most searched", most, "No one has used the site search in this period.") %}
+  {% call list("sq-nothing", "Searched, found nothing", nothing, "Every search in this period found something.") %}
 </div>
 {% endblock %}
