@@ -100,9 +100,10 @@ pub async fn item_state(conn: &mut PgConnection, id: Uuid) -> Result<ItemState, 
         sqlx::query_as::<_, ItemState>(
             "SELECT id, site_id, type, status, latest_revision_id, revision_count,
                     trashed_at IS NOT NULL AS trashed
-               FROM content_item WHERE id = $1",
+               FROM content_item WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *conn),
     )
     .await?

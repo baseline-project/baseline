@@ -433,6 +433,9 @@ async fn failed(
     if !e.status.is_client_error() || e.status == StatusCode::NOT_FOUND {
         return gate::api_problem(e);
     }
+    if e.code == "install_admin_only" {
+        return gate::shared_forbidden(state, me, "The provider's sign-in settings").await;
+    }
     render(
         state,
         me,

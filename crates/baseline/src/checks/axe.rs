@@ -271,8 +271,10 @@ pub async fn scan_all(db: &PgPool, setup: &Setup, limit: i64) -> anyhow::Result<
     if let Some(why) = setup.missing() {
         let said: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM activity_log WHERE source = 'Accessibility scan'
-                             AND message LIKE 'Skipped:%' AND at > now() - interval '7 days')",
+                             AND message LIKE 'Skipped:%' AND at > now() - interval '7 days'
+                             AND site_id IS NOT DISTINCT FROM $1)",
         )
+        .bind(crate::sites::current())
         .fetch_one(db)
         .await?;
         if !said {
@@ -286,14 +288,17 @@ pub async fn scan_all(db: &PgPool, setup: &Setup, limit: i64) -> anyhow::Result<
         }
         return Ok((0, 0));
     }
+    // This site's pages (scheduled once per site, in its scope).
+    let site = crate::sites::id(db).await?;
     let due: Vec<Due> = sqlx::query_as(
         "SELECT i.id, i.published_revision_id, i.path FROM content_item i
            LEFT JOIN axe_scan s ON s.item_id = i.id
-          WHERE i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL
+          WHERE i.site_id = $2 AND i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL
             AND (s.item_id IS NULL OR s.revision_id <> i.published_revision_id)
           ORDER BY s.scanned_at NULLS FIRST, i.published_at DESC NULLS LAST LIMIT $1",
     )
     .bind(limit)
+    .bind(site)
     .fetch_all(db)
     .await?;
     let (mut scanned, mut failing) = (0, 0);

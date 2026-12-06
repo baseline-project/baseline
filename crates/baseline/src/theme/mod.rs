@@ -367,9 +367,17 @@ async fn share_image(
     };
     let Some(id) = id else { return Ok(None) };
     deps.insert(format!("media:{id}"));
-    let sql = format!("SELECT {} FROM media WHERE id = $1", crate::media::COLUMNS);
-    let m: Option<crate::media::Media> =
-        timing::db(sqlx::query_as(&sql).bind(id).fetch_optional(&mut *conn)).await?;
+    let sql = format!(
+        "SELECT {} FROM media WHERE id = $1 AND site_id = $2",
+        crate::media::COLUMNS
+    );
+    let m: Option<crate::media::Media> = timing::db(
+        sqlx::query_as(&sql)
+            .bind(id)
+            .bind(parts.site_id)
+            .fetch_optional(&mut *conn),
+    )
+    .await?;
     Ok(m.filter(|m| m.is_image()).and_then(|m| {
         let (path, width, height) = crate::media::html::share(&m)?;
         Some(ShareImage {
@@ -532,9 +540,17 @@ pub async fn picture(
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     deps.insert(format!("media:{id}"));
-    let sql = format!("SELECT {} FROM media WHERE id = $1", crate::media::COLUMNS);
-    let m: Option<crate::media::Media> =
-        timing::db(sqlx::query_as(&sql).bind(id).fetch_optional(conn)).await?;
+    let sql = format!(
+        "SELECT {} FROM media WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
+        crate::media::COLUMNS
+    );
+    let m: Option<crate::media::Media> = timing::db(
+        sqlx::query_as(&sql)
+            .bind(id)
+            .bind(crate::sites::current())
+            .fetch_optional(conn),
+    )
+    .await?;
     Ok(match m {
         Some(m) if m.is_image() => {
             crate::media::html::picture(&m, &crate::media::html::Pic::new(sizes))

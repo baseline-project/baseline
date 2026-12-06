@@ -195,15 +195,24 @@ async fn update(
 ) -> Result<Json<Value>, ApiError> {
     me.require(permissions::SETTINGS_CHANGE)?;
     let db = &s.db;
+    // Privacy and sign-in are the install's, the same on every site.
+    if matches!(page.as_str(), "privacy" | "sign_in")
+        && !crate::sites::may_change_shared(db, me.id).await?
+    {
+        return Err(crate::sites::shared_forbidden());
+    }
     let out = match page.as_str() {
         "basics" => {
             let before: Basics = store::get(db).await;
             let v: Basics = merge(&before, &change)?;
             if let Some(id) = v.share_image {
                 let kind: Option<String> = crate::timing::db(
-                    sqlx::query_scalar("SELECT kind FROM media WHERE id = $1")
-                        .bind(id)
-                        .fetch_optional(db),
+                    sqlx::query_scalar(
+                        "SELECT kind FROM media WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
+                    )
+                    .bind(id)
+                    .bind(crate::sites::current())
+                    .fetch_optional(db),
                 )
                 .await?;
                 if kind.as_deref() != Some("image") {

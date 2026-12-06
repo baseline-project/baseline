@@ -372,11 +372,16 @@ pub async fn get(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<Row>
         .ok_or_else(|| Problem::not_found("Form"))
 }
 
+/// A form of this site by id (the request's or job's site; outside any scope, the only one).
+/// Another site's form is a missing one.
 pub async fn by_id(conn: &mut PgConnection, id: Uuid) -> Result<Option<Row>> {
     Ok(timing::db(
-        sqlx::query_as(&format!("SELECT {COLUMNS} FROM form WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(conn),
+        sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM form WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())"
+        ))
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(conn),
     )
     .await?)
 }
@@ -1021,5 +1026,7 @@ pub fn days_words(days: i64) -> String {
     }
 }
 
+#[cfg(test)]
+mod site_tests;
 #[cfg(test)]
 mod tests;

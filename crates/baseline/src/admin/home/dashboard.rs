@@ -188,19 +188,22 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
         if !can_content {
             return Ok::<_, sqlx::Error>(Vec::new());
         }
-        crate::timing::db(
-            sqlx::query_as::<_, AuditRow>(
-                "SELECT e.actor_id, e.action, e.target_type, e.target_id, i.title, e.at
-                   FROM audit_event e
-                   LEFT JOIN content_item i ON e.target_type = 'content_item' AND i.id::text = e.target_id
-                  WHERE e.action LIKE 'content.%' AND e.action <> 'content.save'
-                    AND e.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
-                  ORDER BY e.id DESC LIMIT 6",
-            )
-            .bind(site)
-            .fetch_all(db),
-        )
-        .await
+        // One site: every content event is its own (and no condition keeps v1's plan).
+        let one_site = !crate::sites::several(db).await?;
+        let sql = format!(
+            "SELECT e.actor_id, e.action, e.target_type, e.target_id, i.title, e.at
+               FROM audit_event e
+               LEFT JOIN content_item i ON e.target_type = 'content_item' AND i.id::text = e.target_id
+              WHERE e.action LIKE 'content.%' AND e.action <> 'content.save'
+                AND ($1::uuid IS NULL OR true) {}
+              ORDER BY e.id DESC LIMIT 6",
+            if one_site {
+                ""
+            } else {
+                "AND e.site_id = COALESCE($1::uuid, site_only())"
+            }
+        );
+        crate::timing::db(sqlx::query_as::<_, AuditRow>(&sql).bind(site).fetch_all(db)).await
     };
     let checks = async {
         if !can_reports {

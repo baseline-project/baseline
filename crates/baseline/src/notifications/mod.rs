@@ -16,6 +16,7 @@ use crate::auth::permissions;
 use crate::jobs::Handlers;
 use serde_json::Value;
 use sqlx::{PgExecutor, PgPool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 pub const SWEEP_JOB: &str = "notifications.sweep";
@@ -41,8 +42,20 @@ pub struct New<'a> {
     pub source_key: String,
 }
 
-/// Writes `n` for each of `to` (skipping ones they already have). Returns rows written.
+/// Writes `n` for each of `to` (skipping ones they already have), on this site
+/// (`crate::sites::current()`). Returns rows written.
 pub async fn notify<'e>(db: impl PgExecutor<'e>, to: &[Uuid], n: &New<'_>) -> sqlx::Result<u64> {
+    notify_on(db, crate::sites::current(), to, n).await
+}
+
+/// [`notify`] for `site` (`None`: the install's own, shown on every site to install
+/// administrators). The sweep runs install-wide and says which site each event was on.
+async fn notify_on<'e>(
+    db: impl PgExecutor<'e>,
+    site: Option<Uuid>,
+    to: &[Uuid],
+    n: &New<'_>,
+) -> sqlx::Result<u64> {
     if to.is_empty() {
         return Ok(0);
     }
@@ -61,7 +74,7 @@ pub async fn notify<'e>(db: impl PgExecutor<'e>, to: &[Uuid], n: &New<'_>) -> sq
     .bind(n.action)
     .bind(n.actor)
     .bind(&n.source_key)
-    .bind(crate::sites::current())
+    .bind(site)
     .execute(db)
     .await?;
     Ok(r.rows_affected())
@@ -69,6 +82,15 @@ pub async fn notify<'e>(db: impl PgExecutor<'e>, to: &[Uuid], n: &New<'_>) -> sq
 
 /// Active people whose roles on this site include `permission` (or everything).
 pub async fn people_with<'e>(db: impl PgExecutor<'e>, permission: &str) -> sqlx::Result<Vec<Uuid>> {
+    people_on(db, crate::sites::current(), permission).await
+}
+
+/// [`people_with`] on `site`.
+async fn people_on<'e>(
+    db: impl PgExecutor<'e>,
+    site: Option<Uuid>,
+    permission: &str,
+) -> sqlx::Result<Vec<Uuid>> {
     let area = format!("{}.*", permission.split('.').next().unwrap_or(""));
     sqlx::query_scalar(
         "SELECT DISTINCT pe.id FROM person pe
@@ -79,7 +101,19 @@ pub async fn people_with<'e>(db: impl PgExecutor<'e>, permission: &str) -> sqlx:
     )
     .bind(permission)
     .bind(area)
-    .bind(crate::sites::current())
+    .bind(site)
+    .fetch_all(db)
+    .await
+}
+
+/// Active people who hold a role on `site`, with their names (who an `@Name` can reach).
+async fn named_on(db: &PgPool, site: Option<Uuid>) -> sqlx::Result<Vec<(Uuid, String)>> {
+    sqlx::query_as(
+        "SELECT DISTINCT pe.id, pe.name FROM person pe
+           JOIN principal_role pr ON pr.principal_id = pe.id
+          WHERE pe.status = 'active' AND pr.site_id = COALESCE($1, site_only())",
+    )
+    .bind(site)
     .fetch_all(db)
     .await
 }
@@ -113,6 +147,7 @@ async fn set_cursor(db: &PgPool, source: &str, id: Uuid) -> sqlx::Result<()> {
 
 type AuditRow = (
     Uuid,
+    Option<Uuid>,
     Uuid,
     String,
     String,
@@ -174,7 +209,8 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
         }
     };
     let rows: Vec<AuditRow> = sqlx::query_as(
-        "SELECT e.id, e.actor_id, e.action, e.target_id, e.after,
+        // Each event on its own site: the item's (or the event's).
+        "SELECT e.id, coalesce(i.site_id, e.site_id), e.actor_id, e.action, e.target_id, e.after,
                 coalesce(i.title, ''), coalesce(t.label, i.type, ''), coalesce(i.created_by, e.actor_id),
                 coalesce(NULLIF(pe.name, ''), pe.email, a.name, 'Someone')
            FROM audit_event e
@@ -188,25 +224,13 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
     .bind(since)
     .fetch_all(db)
     .await?;
-    let reviewers = if rows.iter().any(|r| r.2 == "content.submit") {
-        people_with(db, permissions::CONTENT_REVIEW).await?
-    } else {
-        Vec::new()
-    };
-    let people: Vec<(Uuid, String)> = if rows.iter().any(|r| {
-        r.4.as_ref()
-            .and_then(|a| a["message"].as_str())
-            .is_some_and(|m| m.contains('@'))
-    }) {
-        sqlx::query_as("SELECT id, name FROM person WHERE status = 'active'")
-            .fetch_all(db)
-            .await?
-    } else {
-        Vec::new()
-    };
+    // Who can review, and who can be named, on each site (looked up once per site).
+    let mut reviewers: HashMap<Option<Uuid>, Vec<Uuid>> = HashMap::new();
+    let mut people: HashMap<Option<Uuid>, Vec<(Uuid, String)>> = HashMap::new();
     let mut last = None;
-    for (id, actor, action, target, after, title, type_label, author, actor_name) in &rows {
+    for (id, site, actor, action, target, after, title, type_label, author, actor_name) in &rows {
         last = Some(*id);
+        let site = *site;
         let title = if title.trim().is_empty() {
             "Untitled"
         } else {
@@ -221,14 +245,22 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
         let href = format!("/admin/content/{target}/edit");
         match action.as_str() {
             "content.submit" => {
-                let to: Vec<Uuid> = reviewers.iter().copied().filter(|p| p != actor).collect();
+                if let std::collections::hash_map::Entry::Vacant(e) = reviewers.entry(site) {
+                    e.insert(people_on(db, site, permissions::CONTENT_REVIEW).await?);
+                }
+                let to: Vec<Uuid> = reviewers[&site]
+                    .iter()
+                    .copied()
+                    .filter(|p| p != actor)
+                    .collect();
                 let body = if note.is_empty() {
                     format!("{type_label}.")
                 } else {
                     format!("{type_label}. Their note: \"{note}\"")
                 };
-                written += notify(
+                written += notify_on(
                     db,
+                    site,
                     &to,
                     &New {
                         kind: "review",
@@ -241,13 +273,19 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
                     },
                 )
                 .await?;
-                let named: Vec<Uuid> = mentioned(&note, &people)
+                if note.contains('@') && !people.contains_key(&site) {
+                    let p = named_on(db, site).await?;
+                    people.insert(site, p);
+                }
+                let none = Vec::new();
+                let named: Vec<Uuid> = mentioned(&note, people.get(&site).unwrap_or(&none))
                     .into_iter()
                     .copied()
                     .filter(|p| p != actor)
                     .collect();
-                written += notify(
+                written += notify_on(
                     db,
+                    site,
                     &named,
                     &New {
                         kind: "mention",
@@ -277,8 +315,9 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
                         format!("{type_label}. Visitors can see it now."),
                     )
                 };
-                written += notify(
+                written += notify_on(
                     db,
+                    site,
                     &[*author],
                     &New {
                         kind: "review",
@@ -302,13 +341,16 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
     Ok(written)
 }
 
+/// (id, site, agent, agent name, verb, target, summary)
+type ApprovalRow = (Uuid, Option<Uuid>, Uuid, String, String, String, String);
+
 async fn sweep_approvals(db: &PgPool) -> anyhow::Result<u64> {
     let since = match cursor(db, "approvals").await? {
         Some(c) => c,
         None => Uuid::nil(),
     };
-    let rows: Vec<(Uuid, Uuid, String, String, String, String)> = sqlx::query_as(
-        "SELECT ap.id, ap.agent_id, a.name, ap.verb, ap.target_label, ap.summary
+    let rows: Vec<ApprovalRow> = sqlx::query_as(
+        "SELECT ap.id, ap.site_id, ap.agent_id, a.name, ap.verb, ap.target_label, ap.summary
            FROM agent_approval ap JOIN agent a ON a.id = ap.agent_id
           WHERE ap.id > $1 AND ap.status = 'pending' ORDER BY ap.id LIMIT 200",
     )
@@ -318,17 +360,22 @@ async fn sweep_approvals(db: &PgPool) -> anyhow::Result<u64> {
     if rows.is_empty() {
         return Ok(0);
     }
-    let to = people_with(db, permissions::AGENTS_REVIEW).await?;
+    let mut reviewers: HashMap<Option<Uuid>, Vec<Uuid>> = HashMap::new();
     let mut written = 0;
-    for (id, agent, name, verb, target, summary) in &rows {
+    for (id, site, agent, name, verb, target, summary) in &rows {
+        if let std::collections::hash_map::Entry::Vacant(e) = reviewers.entry(*site) {
+            e.insert(people_on(db, *site, permissions::AGENTS_REVIEW).await?);
+        }
+        let to = &reviewers[site];
         let what = if target.is_empty() {
             "a change".to_string()
         } else {
             target.clone()
         };
-        written += notify(
+        written += notify_on(
             db,
-            &to,
+            *site,
+            to,
             &New {
                 kind: "agent",
                 title: format!("{name} wants to {verb} {what}"),
@@ -351,26 +398,38 @@ async fn sweep_approvals(db: &PgPool) -> anyhow::Result<u64> {
     Ok(written)
 }
 
-/// Unread count for the band and Home.
+/// Which of `me`'s (`$1`) notifications this site (`$2`) shows: its own, and the install's
+/// (no site) when the install has one site or `me` is an install administrator.
+pub fn here() -> String {
+    crate::checks::activity::visible(1, 2)
+}
+
+/// Unread count for the band and Home, on this site.
 pub async fn unread(db: &PgPool, me: Uuid) -> sqlx::Result<i64> {
     crate::timing::db(
-        sqlx::query_scalar(
-            "SELECT count(*) FROM notification WHERE principal_id = $1 AND read_at IS NULL",
-        )
+        sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM notification WHERE principal_id = $1 AND read_at IS NULL
+                AND {}",
+            here()
+        ))
         .bind(me)
+        .bind(crate::sites::current())
         .fetch_one(db),
     )
     .await
 }
 
-/// Marks one (or, with `None`, all) of `me`'s notifications read.
+/// Marks one (or, with `None`, all) of `me`'s notifications on this site read.
 pub async fn mark_read(db: &PgPool, me: Uuid, id: Option<Uuid>) -> sqlx::Result<u64> {
     let r = crate::timing::db(
-        sqlx::query(
+        sqlx::query(&format!(
             "UPDATE notification SET read_at = now()
-              WHERE principal_id = $1 AND read_at IS NULL AND ($2::uuid IS NULL OR id = $2)",
-        )
+              WHERE principal_id = $1 AND read_at IS NULL AND ($3::uuid IS NULL OR id = $3)
+                AND {}",
+            here()
+        ))
         .bind(me)
+        .bind(crate::sites::current())
         .bind(id)
         .execute(db),
     )
@@ -391,19 +450,24 @@ pub struct Item {
     pub read_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// `me`'s newest notifications.
+/// `me`'s newest notifications on this site.
 pub async fn list(db: &PgPool, me: Uuid, limit: i64) -> sqlx::Result<Vec<Item>> {
     crate::timing::db(
-        sqlx::query_as(
+        sqlx::query_as(&format!(
             "SELECT id, kind, title, body, href, action, created_at, read_at FROM notification
-              WHERE principal_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
-        )
+              WHERE principal_id = $1 AND {} ORDER BY created_at DESC, id DESC LIMIT $3",
+            here()
+        ))
         .bind(me)
+        .bind(crate::sites::current())
         .bind(limit)
         .fetch_all(db),
     )
     .await
 }
+
+#[cfg(test)]
+mod site_tests;
 
 #[cfg(test)]
 mod tests {

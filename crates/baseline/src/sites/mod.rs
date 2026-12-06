@@ -179,6 +179,42 @@ impl From<IdError> for crate::auth::ApiError {
     }
 }
 
+/// Whether the install runs more than one site. What every site shares (role definitions,
+/// section types, sign-in, email, image sizes, privacy, people's accounts) is then the install
+/// administrators' to change; with one site, nothing changes from v1.
+pub async fn several<'e>(db: impl PgExecutor<'e>) -> sqlx::Result<bool> {
+    crate::timing::db(
+        sqlx::query_scalar("SELECT count(*) > 1 FROM (SELECT 1 FROM site LIMIT 2) s").fetch_one(db),
+    )
+    .await
+}
+
+/// Whether `principal` is an install administrator (`person.install_admin`).
+pub async fn is_install_admin<'e>(db: impl PgExecutor<'e>, principal: Uuid) -> sqlx::Result<bool> {
+    crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM person WHERE id = $1 AND install_admin AND status = 'active')",
+        )
+        .bind(principal)
+        .fetch_one(db),
+    )
+    .await
+}
+
+/// Whether `principal` may change what every site shares: anyone the page already lets in
+/// on a one-site install; with several sites, install administrators only.
+pub async fn may_change_shared(db: &sqlx::PgPool, principal: Uuid) -> sqlx::Result<bool> {
+    Ok(!several(db).await? || is_install_admin(db, principal).await?)
+}
+
+/// The refusal for [`may_change_shared`], as API JSON.
+pub fn shared_forbidden() -> crate::auth::ApiError {
+    crate::auth::ApiError::forbidden(
+        "install_admin_only",
+        "This is shared by every site. Only an install administrator can change it.",
+    )
+}
+
 /// The request's host as `site_domain` keeps it: lowercase, with the port, no trailing dot.
 pub fn host_of(headers: &HeaderMap) -> Option<String> {
     let h = headers.get(header::HOST)?.to_str().ok()?.trim();
@@ -327,4 +363,4 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

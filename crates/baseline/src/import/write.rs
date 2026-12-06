@@ -149,9 +149,10 @@ pub async fn save(
     let existing: Option<Existing> = timing::db(
         sqlx::query_as(
             "SELECT revision_count, status, trashed_at, published_revision_id, path
-               FROM content_item WHERE id = $1 FOR UPDATE",
+               FROM content_item WHERE id = $1 AND site_id = $2 FOR UPDATE",
         )
         .bind(item.id)
+        .bind(site)
         .fetch_optional(&mut *tx),
     )
     .await?;

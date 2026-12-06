@@ -121,12 +121,15 @@ pub async fn open(
         return r;
     }
     let href: Option<String> = match crate::timing::db(
-        sqlx::query_scalar(
+        // Another site's notification is not found here.
+        sqlx::query_scalar(&format!(
             "UPDATE notification SET read_at = coalesce(read_at, now())
-              WHERE id = $1 AND principal_id = $2 RETURNING href",
-        )
-        .bind(id)
+              WHERE id = $3 AND principal_id = $1 AND {} RETURNING href",
+            notifications::here()
+        ))
         .bind(me.id)
+        .bind(crate::sites::current())
+        .bind(id)
         .fetch_optional(&s.db),
     )
     .await

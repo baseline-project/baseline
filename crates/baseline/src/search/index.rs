@@ -93,16 +93,19 @@ fn strip_tags(s: &str, out: &mut String) {
 
 type Row = (Uuid, Uuid, String, Uuid, String, Value, Value, bool);
 
-/// Brings the index up to date. Returns how many items were (re)indexed.
+/// Brings this site's index up to date (the job runs once per site, in its scope). Returns how
+/// many items were (re)indexed.
 pub async fn sync(db: &PgPool) -> sqlx::Result<i64> {
     let settings: SearchSettings = store::get(db).await;
     let types = settings.types.clone();
+    let site = crate::sites::current();
     sqlx::query(
         "DELETE FROM search_doc d USING content_item i
-          WHERE i.id = d.item_id
+          WHERE i.id = d.item_id AND i.site_id = COALESCE($2::uuid, site_only())
             AND (i.trashed_at IS NOT NULL OR NOT ($1::text[] IS NULL OR i.type = ANY($1)))",
     )
     .bind(&types)
+    .bind(site)
     .execute(db)
     .await?;
     let mut done = 0i64;
@@ -114,13 +117,15 @@ pub async fn sync(db: &PgPool) -> sqlx::Result<i64> {
                FROM content_item i
                JOIN content_revision r ON r.id = i.latest_revision_id
                LEFT JOIN search_doc d ON d.item_id = i.id
-              WHERE i.trashed_at IS NULL AND ($1::text[] IS NULL OR i.type = ANY($1))
+              WHERE i.site_id = COALESCE($3::uuid, site_only())
+                AND i.trashed_at IS NULL AND ($1::text[] IS NULL OR i.type = ANY($1))
                 AND (d.item_id IS NULL OR d.revision_id <> i.latest_revision_id
                      OR d.published <> (i.published_revision_id IS NOT NULL))
               LIMIT $2",
         )
         .bind(&types)
         .bind(BATCH)
+        .bind(site)
         .fetch_all(db)
         .await?;
         if rows.is_empty() {
@@ -182,10 +187,13 @@ pub async fn sync(db: &PgPool) -> sqlx::Result<i64> {
     Ok(done)
 }
 
-/// Empties the index and builds it again; search keeps working from titles meanwhile.
+/// Empties this site's index and builds it again; search keeps working from titles meanwhile.
 pub async fn rebuild(db: &PgPool) -> anyhow::Result<i64> {
     let start = Instant::now();
-    sqlx::query("DELETE FROM search_doc").execute(db).await?;
+    sqlx::query("DELETE FROM search_doc WHERE site_id = COALESCE($1::uuid, site_only())")
+        .bind(crate::sites::current())
+        .execute(db)
+        .await?;
     let mut total = 0;
     loop {
         let n = sync(db).await?;

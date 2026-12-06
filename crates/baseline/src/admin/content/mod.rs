@@ -33,6 +33,8 @@ mod translate;
 mod trash;
 
 #[cfg(test)]
+pub(crate) mod site_tests;
+#[cfg(test)]
 mod tests;
 
 pub use checks::{forget as forget_checks, record as record_checks};
@@ -299,6 +301,79 @@ pub fn page_with<T: Template>(status: StatusCode, t: &T) -> AdminResult {
 /// 303 to `to`.
 pub fn see_other(to: &str) -> Response {
     Redirect::to(to).into_response()
+}
+
+// --- This site's items only ---------------------------------------------------------------
+
+/// Another site's item looks exactly like a missing one.
+fn not_here() -> Problem {
+    Problem::not_found("Content item")
+}
+
+/// `items::get`, for an item on this request's site (`crate::sites`); another site's is 404.
+pub async fn get_here(
+    conn: &mut sqlx::PgConnection,
+    actor: &Actor,
+    id: Uuid,
+) -> Result<crate::content::items::ItemView, Problem> {
+    let item = crate::content::items::get(&mut *conn, actor, id).await?;
+    if item.site_id != crate::sites::id(&mut *conn).await? {
+        return Err(not_here());
+    }
+    Ok(item)
+}
+
+/// 404 unless item `id` is on this request's site: the screens that change an item by id
+/// check before they call `content::items`.
+pub async fn on_this_site(db: &sqlx::PgPool, id: Uuid) -> Result<(), Problem> {
+    let here: bool = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM content_item
+                             WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only()))",
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_one(db),
+    )
+    .await?;
+    if here { Ok(()) } else { Err(not_here()) }
+}
+
+/// 404 unless redirect `id` is on this request's site (`content::redirects` reads by id).
+pub async fn redirect_on_this_site<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    id: Uuid,
+) -> Result<(), Problem> {
+    let here: bool = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM redirect
+                             WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only()))",
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_one(db),
+    )
+    .await?;
+    if here {
+        Ok(())
+    } else {
+        Err(Problem::not_found("Redirect"))
+    }
+}
+
+/// The ones of `ids` on this request's site, in their order.
+pub async fn only_here(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<Vec<Uuid>, Problem> {
+    let here: Vec<Uuid> = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT id FROM content_item
+              WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only())",
+        )
+        .bind(ids)
+        .bind(crate::sites::current())
+        .fetch_all(db),
+    )
+    .await?;
+    Ok(ids.iter().copied().filter(|i| here.contains(i)).collect())
 }
 
 // --- The shell -----------------------------------------------------------------------------

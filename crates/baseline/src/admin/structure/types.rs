@@ -855,13 +855,17 @@ async fn confirm_delete(
     let ty = svc::content_type(&mut c, &name)
         .await?
         .ok_or_else(|| Problem::not_found("Content type"))?;
-    // The live count is the maintained counter; the trash is small and indexed.
+    // The live count is the maintained counter; the trash is small and indexed. This site's.
+    let site = crate::sites::id(&mut *c).await.map_err(Problem::from)?;
     let n: i64 = crate::timing::db(
         sqlx::query_scalar(
-            "SELECT coalesce((SELECT sum(n) FROM structure_usage WHERE key = 'type:' || $1), 0)::bigint
-                  + (SELECT count(*) FROM content_item WHERE type = $1 AND trashed_at IS NOT NULL)",
+            "SELECT coalesce((SELECT sum(n) FROM structure_usage
+                               WHERE site_id = $2 AND key = 'type:' || $1), 0)::bigint
+                  + (SELECT count(*) FROM content_item
+                      WHERE site_id = $2 AND type = $1 AND trashed_at IS NOT NULL)",
         )
         .bind(&name)
+        .bind(site)
         .fetch_one(&mut *c),
     )
     .await?;

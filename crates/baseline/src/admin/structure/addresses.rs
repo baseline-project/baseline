@@ -657,6 +657,7 @@ async fn create_redirect(State(s): State<AppState>, ed: Editor, form: Form) -> P
 
 async fn edit_redirect(State(s): State<AppState>, ed: Editor, Path(id): Path<Uuid>) -> PageResult {
     let mut c = s.db.acquire().await?;
+    crate::admin::content::redirect_on_this_site(&mut *c, id).await?;
     let r = redirects::get(&mut c, id).await?;
     let i = CreateInput {
         from_path: r.from_path,
@@ -681,6 +682,7 @@ async fn save_redirect(
     Path(id): Path<Uuid>,
     form: Form,
 ) -> PageResult {
+    crate::admin::content::redirect_on_this_site(&s.db, id).await?;
     let i = input(&form);
     let copy = CreateInput {
         from_path: i.from_path.clone(),
@@ -708,6 +710,7 @@ async fn save_redirect(
 
 async fn confirm_delete(State(s): State<AppState>, ed: Editor, Path(id): Path<Uuid>) -> PageResult {
     let mut c = s.db.acquire().await?;
+    crate::admin::content::redirect_on_this_site(&mut *c, id).await?;
     let r = redirects::get(&mut c, id).await?;
     let _ = current_site(&mut c).await?;
     let mut paragraphs = vec![format!(
@@ -753,6 +756,7 @@ async fn delete_redirect(
     ed: Editor,
     Path(id): Path<Uuid>,
 ) -> PageResult {
+    crate::admin::content::redirect_on_this_site(&s.db, id).await?;
     redirects::delete(&s.db, &ed.actor, id).await?;
     Ok(see_other(&base()))
 }

@@ -35,6 +35,8 @@ pub mod source;
 mod write;
 
 #[cfg(test)]
+mod site_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::auth::crypto::SecretBox;
@@ -252,6 +254,22 @@ pub struct ProblemRow {
 
 const PROBLEM_COLUMNS: &str = "id, severity, kind, subject, message, source_url, target_url";
 
+/// `AND` the run (`$1`) is one of this site's (the site bound at `$n`): another site's run
+/// has no problems here, like a run that is not there.
+macro_rules! own_run {
+    ($n:literal) => {
+        concat!(
+            "\n                AND EXISTS (SELECT 1 FROM import_run r JOIN import_source s ON s.id = r.source_id",
+            "\n                             WHERE r.id = $1 AND s.site_id = COALESCE($",
+            $n,
+            "::uuid, site_only()))"
+        )
+    };
+}
+const OWN2: &str = own_run!("2");
+const OWN3: &str = own_run!("3");
+const OWN5: &str = own_run!("5");
+
 /// A run's problems in order, `per_page` a page (optionally one kind only), and how many.
 pub async fn problems(
     db: &PgPool,
@@ -266,21 +284,25 @@ pub async fn problems(
     let rows: Vec<ProblemRow> = timing::db(
         sqlx::query_as(&format!(
             "SELECT {PROBLEM_COLUMNS} FROM import_problem
-              WHERE run_id = $1 AND ($4::text IS NULL OR kind = $4) ORDER BY id LIMIT $2 OFFSET $3"
+              WHERE run_id = $1 AND ($4::text IS NULL OR kind = $4){OWN5}
+              ORDER BY id LIMIT $2 OFFSET $3"
         ))
         .bind(run)
         .bind(per_page)
         .bind((page - 1) * per_page)
         .bind(kind)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?;
     let total: i64 = timing::db(
-        sqlx::query_scalar(
-            "SELECT count(*) FROM import_problem WHERE run_id = $1 AND ($2::text IS NULL OR kind = $2)",
-        )
+        sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM import_problem
+              WHERE run_id = $1 AND ($2::text IS NULL OR kind = $2){OWN3}"
+        ))
         .bind(run)
         .bind(kind)
+        .bind(crate::sites::current())
         .fetch_one(db),
     )
     .await?;
@@ -306,12 +328,13 @@ pub async fn problem_groups(
 ) -> Result<Vec<ProblemGroup>> {
     actor.require(PERMISSION)?;
     let rows: Vec<(String, String, i64)> = timing::db(
-        sqlx::query_as(
-            "SELECT severity, kind, count(*) FROM import_problem WHERE run_id = $1
+        sqlx::query_as(&format!(
+            "SELECT severity, kind, count(*) FROM import_problem WHERE run_id = $1{OWN2}
               GROUP BY severity, kind
-              ORDER BY CASE severity WHEN 'unmappable' THEN 0 WHEN 'error' THEN 1 ELSE 2 END, min(id)",
-        )
+              ORDER BY CASE severity WHEN 'unmappable' THEN 0 WHEN 'error' THEN 1 ELSE 2 END, min(id)"
+        ))
         .bind(run)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?;
@@ -319,11 +342,12 @@ pub async fn problem_groups(
         sqlx::query_as(&format!(
             "SELECT {PROBLEM_COLUMNS} FROM (
                SELECT *, row_number() OVER (PARTITION BY severity, kind ORDER BY id) AS rn
-                 FROM import_problem WHERE run_id = $1) x
+                 FROM import_problem WHERE run_id = $1{OWN3}) x
               WHERE rn <= $2 ORDER BY id"
         ))
         .bind(run)
         .bind(per_group)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?;
@@ -662,8 +686,11 @@ pub async fn save_source(
         sqlx::query(
             "UPDATE import_run SET status = 'cancelled', finished_at = now(), updated_at = now(),
                     error = 'Stopped: the source was changed.'
-              WHERE status IN ('queued', 'running')",
+              WHERE status IN ('queued', 'running')
+                AND source_id IN (SELECT id FROM import_source
+                                   WHERE site_id = COALESCE($1::uuid, site_only()))",
         )
+        .bind(crate::sites::current())
         .execute(&mut *tx),
     )
     .await?;

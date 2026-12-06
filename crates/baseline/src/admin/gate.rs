@@ -308,12 +308,13 @@ pub(crate) fn article(word: &str) -> &'static str {
 }
 
 /// The 403 page for `area` ("Settings"), naming who can give access: the
-/// people whose role can change roles (X03's "who can").
+/// people whose role on this site can change roles (X03's "who can").
 pub async fn forbidden(state: &AppState, me: &CurrentPrincipal, area: &str) -> Response {
     let who: Vec<(String, String)> = crate::timing::db(
         sqlx::query_as(
             "SELECT pe.name, r.name FROM person pe
                JOIN principal_role pr ON pr.principal_id = pe.id
+                    AND pr.site_id IS NOT DISTINCT FROM COALESCE($3::uuid, site_only())
                JOIN role r ON r.id = pr.role_id
               WHERE pe.status = 'active' AND pe.id <> $1 AND pe.name <> ''
                 AND pe.email NOT LIKE '%.invalid'
@@ -323,6 +324,7 @@ pub async fn forbidden(state: &AppState, me: &CurrentPrincipal, area: &str) -> R
         )
         .bind(me.id)
         .bind(permissions::PEOPLE_MANAGE)
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await
@@ -366,6 +368,57 @@ pub async fn require(
     } else {
         Err(forbidden(state, me, area).await)
     }
+}
+
+/// `Err(the 403 page)` unless `me` may change what every site shares (role definitions,
+/// people's accounts, sign-in, email, image sizes, privacy): anyone on a one-site install, an
+/// install administrator once there are several (`crate::sites::may_change_shared`).
+pub async fn require_shared(
+    state: &AppState,
+    me: &CurrentPrincipal,
+    area: &str,
+) -> Result<(), Response> {
+    match crate::sites::may_change_shared(&state.db, me.id).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(shared_forbidden(state, me, area).await),
+        Err(e) => Err(internal(e)),
+    }
+}
+
+/// The 403 page for something every site shares, naming install administrators to ask.
+pub async fn shared_forbidden(state: &AppState, me: &CurrentPrincipal, area: &str) -> Response {
+    let who: Vec<String> = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT pe.name FROM person pe
+              WHERE pe.install_admin AND pe.status = 'active' AND pe.id <> $1 AND pe.name <> ''
+                AND pe.email NOT LIKE '%.invalid'
+              ORDER BY pe.last_sign_in_at DESC NULLS LAST, pe.name
+              LIMIT 2",
+        )
+        .bind(me.id)
+        .fetch_all(&state.db),
+    )
+    .await
+    .unwrap_or_default();
+    let ask = match who.as_slice() {
+        [] => "Ask an install administrator.".to_owned(),
+        [a] => format!("Ask {a}."),
+        [a, b, ..] => format!("Ask {a} or {b}."),
+    };
+    problem(
+        StatusCode::FORBIDDEN,
+        Problem {
+            icon: "lock",
+            title: "You do not have access".into(),
+            body: format!(
+                "{area} is shared by every site on this install. Only an install administrator can change it. {ask}"
+            ),
+            code: "Error 403".into(),
+            action_label: "Go to Content".into(),
+            action_href: "/admin/content".into(),
+            ..Problem::default()
+        },
+    )
 }
 
 /// An API error on an HTML screen: 401 goes to sign-in, 404 and 5xx get their

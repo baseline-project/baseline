@@ -20,12 +20,14 @@ pub async fn ensure_loadtest_agent(db: &PgPool) -> anyhow::Result<Uuid> {
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "INSERT INTO agent (id, name, connects_as, description, policy)
-         VALUES ($1, 'Load test agent', 'baseline-loadtest, API token',
-                 'Drives /mcp in the origin load test.', 'read_only')
+        "INSERT INTO agent (id, name, connects_as, description, policy, site_id)
+         SELECT $1, 'Load test agent', 'baseline-loadtest, API token',
+                'Drives /mcp in the origin load test.', 'read_only', COALESCE($2, site_only())
+          WHERE NOT EXISTS (SELECT 1 FROM agent WHERE id = $1)
          ON CONFLICT DO NOTHING",
     )
     .bind(LOADTEST_AGENT_ID)
+    .bind(crate::sites::current())
     .execute(&mut *tx)
     .await?;
     sqlx::query(

@@ -20,7 +20,9 @@ use uuid::Uuid;
 /// Items stay in the trash this long before they are deleted for good (C15).
 pub const TRASH_DAYS: i64 = 30;
 
-/// The site content belongs to: the request's (see `crate::sites`).
+/// The site content belongs to: the request's (see `crate::sites`). Every loader here
+/// ([`lock`], [`view`], [`revision_by_number`]) answers only for this site's items: another
+/// site's item is a missing one (404).
 pub async fn current_site(conn: &mut PgConnection) -> Result<Uuid> {
     Ok(crate::sites::id(conn).await?)
 }
@@ -74,7 +76,8 @@ pub(crate) async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<ItemRow> {
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
                   revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by,
                   unpublish_at, unpublish_by, search_title, share_image, state_id
-             FROM content_item WHERE id = $1 FOR UPDATE"#).bind(id).fetch_optional(conn)).await?
+             FROM content_item WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())
+              FOR UPDATE"#).bind(id).bind(crate::sites::current()).fetch_optional(conn)).await?
     .ok_or_else(|| Problem::not_found("Content item"))
 }
 
@@ -116,10 +119,13 @@ pub async fn revision_by_number(
         sqlx::query_as::<_, Revision>(
             r#"SELECT id, item_id, number, title, field_values AS "values", sections, author_id,
                   credited_ids, message, restored_from, created_at
-             FROM content_revision WHERE item_id = $1 AND number = $2"#,
+             FROM content_revision r WHERE item_id = $1 AND number = $2
+              AND EXISTS (SELECT 1 FROM content_item i WHERE i.id = r.item_id
+                            AND i.site_id = COALESCE($3::uuid, site_only()))"#,
         )
         .bind(item_id)
         .bind(number)
+        .bind(crate::sites::current())
         .fetch_optional(conn),
     )
     .await?
@@ -200,7 +206,7 @@ pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
                   revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by,
                   unpublish_at, unpublish_by, search_title, share_image, state_id
-             FROM content_item WHERE id = $1"#).bind(id).fetch_optional(&mut *conn)).await?
+             FROM content_item WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())"#).bind(id).bind(crate::sites::current()).fetch_optional(&mut *conn)).await?
     .ok_or_else(|| Problem::not_found("Content item"))?;
     let latest = revision_by_id(conn, item.latest_revision_id).await?;
     let published = match item.published_revision_id {

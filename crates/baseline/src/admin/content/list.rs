@@ -1230,9 +1230,11 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
 async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()> {
     let items: Vec<(Uuid, String, String)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT id, title, path FROM content_item WHERE id = ANY($1) ORDER BY title",
+            "SELECT id, title, path FROM content_item
+              WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only()) ORDER BY title",
         )
         .bind(&p.ids)
+        .bind(crate::sites::current())
         .fetch_all(&s.db),
     )
     .await?;
@@ -1274,9 +1276,12 @@ async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()>
             Ok(parent) => {
                 let title: Option<String> = crate::timing::db(
                     sqlx::query_scalar(
-                        "SELECT title FROM content_item WHERE path = $1 AND trashed_at IS NULL LIMIT 1",
+                        "SELECT title FROM content_item
+                          WHERE site_id = COALESCE($2::uuid, site_only()) AND path = $1
+                            AND trashed_at IS NULL LIMIT 1",
                     )
                     .bind(&parent)
+                    .bind(crate::sites::current())
                     .fetch_optional(&s.db),
                 )
                 .await?;
@@ -1313,21 +1318,25 @@ async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()>
         let found: Vec<(String, String)> = crate::timing::db(
             sqlx::query_as(
                 "SELECT title, path FROM content_item
-                  WHERE trashed_at IS NULL AND title ILIKE $1 AND NOT (id = ANY($2))
+                  WHERE site_id = COALESCE($3::uuid, site_only())
+                    AND trashed_at IS NULL AND title ILIKE $1 AND NOT (id = ANY($2))
                   ORDER BY (published_revision_id IS NULL), length(path), title LIMIT 8",
             )
             .bind(&pattern)
             .bind(&p.ids)
+            .bind(crate::sites::current())
             .fetch_all(&s.db),
         )
         .await?;
         let total: i64 = crate::timing::db(
             sqlx::query_scalar(
                 "SELECT count(*) FROM (SELECT 1 FROM content_item
-                  WHERE trashed_at IS NULL AND title ILIKE $1 AND NOT (id = ANY($2)) LIMIT 1000) m",
+                  WHERE site_id = COALESCE($3::uuid, site_only())
+                    AND trashed_at IS NULL AND title ILIKE $1 AND NOT (id = ANY($2)) LIMIT 1000) m",
             )
             .bind(&pattern)
             .bind(&p.ids)
+            .bind(crate::sites::current())
             .fetch_one(&s.db),
         )
         .await?;
@@ -1408,6 +1417,12 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
         .take(500)
         .collect();
     let back = Params::parse(f.str("back"));
+    // Another site's items are not here to change.
+    let ids = if ids.is_empty() {
+        ids
+    } else {
+        super::only_here(&s.db, &ids).await?
+    };
     if !OPS.contains(&op) || ids.is_empty() {
         return Ok(see_other(&href(&back.here())));
     }

@@ -31,6 +31,8 @@ pub mod session;
 pub mod tracked;
 
 #[cfg(test)]
+mod site_tests;
+#[cfg(test)]
 mod tests;
 
 pub use session::spawn_sweeper;
@@ -780,7 +782,7 @@ macro_rules! who {
 
 /// One round trip: the page answers in well under 15ms only if it doesn't wait on a dozen.
 const LOAD_SQL: &str = concat!(
-    "WITH i AS (SELECT * FROM content_item WHERE id = $1),
+    "WITH i AS (SELECT * FROM content_item WHERE id = $1 AND site_id = COALESCE($5::uuid, site_only())),
           r AS (SELECT r.* FROM content_revision r JOIN i ON r.id = i.latest_revision_id)
      SELECT
       (SELECT row_to_json(x) FROM (
@@ -850,6 +852,7 @@ async fn load(
             .bind(me.id)
             .bind(session_hint)
             .bind(session::LOADTEST_SESSION)
+            .bind(crate::sites::current())
             .fetch_one(&s.db),
     )
     .await?;
@@ -1005,10 +1008,11 @@ async fn media_out(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<String, Me
     }
     let rows: Vec<crate::media::Media> = crate::timing::db(
         sqlx::query_as(&format!(
-            "SELECT {} FROM media WHERE id = ANY($1)",
+            "SELECT {} FROM media WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only())",
             crate::media::COLUMNS
         ))
         .bind(ids)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?;

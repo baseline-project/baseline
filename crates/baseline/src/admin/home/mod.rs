@@ -15,6 +15,8 @@ pub mod api;
 mod dashboard;
 mod notices;
 mod search;
+#[cfg(test)]
+mod site_tests;
 
 use crate::admin::account::form;
 use crate::manifest::{Auth, Kind, Route, Routes};

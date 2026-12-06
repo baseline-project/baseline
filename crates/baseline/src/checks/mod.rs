@@ -23,6 +23,8 @@ pub mod axe;
 pub mod links;
 pub mod pdf;
 pub mod retention;
+#[cfg(test)]
+mod site_tests;
 pub mod status;
 pub mod traffic;
 

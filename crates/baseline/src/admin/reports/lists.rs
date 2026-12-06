@@ -156,13 +156,18 @@ pub async fn activity(
                   AND ($3::text IS NULL OR level = $3)
                   AND ($4::text IS NULL OR source = $4)
                   AND ($5::int IS NULL OR at > CASE WHEN $5 = 1 THEN date_trunc('day', now())
-                                                    ELSE now() - make_interval(days => $5) END)";
+                                                    ELSE now() - make_interval(days => $5) END)
+                  AND {}";
+    // This site's lines, and the install's when the viewer may see them.
     let rows_sql = format!(
-        "SELECT at, level, source, message FROM activity_log WHERE {filter}
-          ORDER BY at DESC, id DESC LIMIT $6 OFFSET $7"
+        "SELECT at, level, source, message FROM activity_log WHERE {}
+          ORDER BY at DESC, id DESC LIMIT $6 OFFSET $7",
+        filter.replace("{}", &activity::visible(8, 9))
     );
-    let count_sql =
-        format!("SELECT count(*) FROM (SELECT 1 FROM activity_log WHERE {filter} LIMIT 10000) x");
+    let count_sql = format!(
+        "SELECT count(*) FROM (SELECT 1 FROM activity_log WHERE {} LIMIT 10000) x",
+        filter.replace("{}", &activity::visible(6, 7))
+    );
     let got = tokio::try_join!(
         crate::timing::db(
             sqlx::query_as::<_, (DateTime<Utc>, String, String, String)>(&rows_sql)
@@ -173,6 +178,8 @@ pub async fn activity(
                 .bind(days)
                 .bind(PER_PAGE)
                 .bind((page - 1) * PER_PAGE)
+                .bind(me.id)
+                .bind(crate::sites::current())
                 .fetch_all(&s.db)
         ),
         crate::timing::db(
@@ -182,6 +189,8 @@ pub async fn activity(
                 .bind(level)
                 .bind(source)
                 .bind(days)
+                .bind(me.id)
+                .bind(crate::sites::current())
                 .fetch_one(&s.db)
         ),
     );
@@ -359,20 +368,24 @@ pub async fn links(
                    FROM link_problem l JOIN content_item i ON i.id = l.item_id
                   WHERE CASE WHEN $1 THEN l.fixed_at > date_trunc('month', now())
                              ELSE l.fixed_at IS NULL AND l.ignored_at IS NULL END
+                    AND i.site_id = COALESCE($4::uuid, site_only())
                   ORDER BY l.first_seen DESC, l.id LIMIT $2 OFFSET $3",
             )
             .bind(show_fixed)
             .bind(PER_PAGE)
             .bind((f.page.unwrap_or(1).clamp(1, 1000) - 1) * PER_PAGE)
+            .bind(crate::sites::current())
             .fetch_all(&s.db)
         ),
         crate::timing::db(
             sqlx::query_as::<_, (i64, i64, Option<DateTime<Utc>>)>(
-                "SELECT count(*) FILTER (WHERE fixed_at > date_trunc('month', now())),
-                        count(*) FILTER (WHERE fixed_at IS NULL AND ignored_at IS NULL),
+                "SELECT count(*) FILTER (WHERE l.fixed_at > date_trunc('month', now())),
+                        count(*) FILTER (WHERE l.fixed_at IS NULL AND l.ignored_at IS NULL),
                         (SELECT NULLIF(last_run_at, '-infinity') FROM ops_schedule WHERE task = 'links.check')
-                   FROM link_problem",
+                   FROM link_problem l JOIN content_item i ON i.id = l.item_id
+                  WHERE i.site_id = COALESCE($1::uuid, site_only())",
             )
+            .bind(crate::sites::current())
             .fetch_one(&s.db)
         ),
     );
@@ -482,11 +495,14 @@ pub async fn ignore_link(
     }
     let n = match crate::timing::db(
         sqlx::query(
-            "UPDATE link_problem SET ignored_at = now(), ignored_by = $2
-              WHERE id = $1 AND ignored_at IS NULL",
+            "UPDATE link_problem l SET ignored_at = now(), ignored_by = $2
+              WHERE l.id = $1 AND l.ignored_at IS NULL
+                AND EXISTS (SELECT 1 FROM content_item i WHERE i.id = l.item_id
+                               AND i.site_id = COALESCE($3::uuid, site_only()))",
         )
         .bind(id)
         .bind(me.id)
+        .bind(crate::sites::current())
         .execute(&s.db),
     )
     .await
@@ -550,25 +566,34 @@ async fn not_found_page(
         crate::timing::db(
             sqlx::query_as::<_, (String, i64, Option<String>)>(
                 "SELECT n.path, n.hits, NULLIF(n.referrer, '') FROM not_found_30d n
-                  WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)
+                  WHERE n.site_id = COALESCE($3::uuid, site_only())
+                    AND NOT EXISTS (SELECT 1 FROM redirect r
+                                     WHERE r.site_id = n.site_id AND r.from_path = n.path)
                   ORDER BY n.hits DESC, n.path LIMIT $1 OFFSET $2",
             )
             .bind(PER_PAGE)
             .bind((page - 1) * PER_PAGE)
+            .bind(crate::sites::current())
             .fetch_all(&s.db)
         ),
         crate::timing::db(
             sqlx::query_scalar::<_, i64>(
                 "SELECT coalesce(max(hits), 0)::bigint FROM not_found_30d n
-                  WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)"
+                  WHERE n.site_id = COALESCE($1::uuid, site_only())
+                    AND NOT EXISTS (SELECT 1 FROM redirect r
+                                     WHERE r.site_id = n.site_id AND r.from_path = n.path)"
             )
+            .bind(crate::sites::current())
             .fetch_one(&s.db)
         ),
         crate::timing::db(
             sqlx::query_scalar::<_, i64>(
                 "SELECT count(*) FROM not_found_30d n
-                  WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)"
+                  WHERE n.site_id = COALESCE($1::uuid, site_only())
+                    AND NOT EXISTS (SELECT 1 FROM redirect r
+                                     WHERE r.site_id = n.site_id AND r.from_path = n.path)"
             )
+            .bind(crate::sites::current())
             .fetch_one(&s.db)
         ),
     );
@@ -757,6 +782,7 @@ async fn pdf_rows(
                        FROM pdf_check c JOIN media_usage u ON u.media_id = c.media_id
                        JOIN content_item i ON i.id = u.item_id
                       WHERE c.result <> 'ok' AND i.trashed_at IS NULL
+                        AND i.site_id = COALESCE($4::uuid, site_only())
                       ORDER BY u.media_id, i.published_at DESC NULLS LAST)
                  SELECT m.id, m.filename, c.pages, m.created_at,
                         coalesce(NULLIF(pe.name, ''), pe.email, a.name, 'someone'),
@@ -765,25 +791,32 @@ async fn pdf_rows(
                    LEFT JOIN person pe ON pe.id = m.uploaded_by
                    LEFT JOIN agent a ON a.id = m.uploaded_by
                    LEFT JOIN used ON used.media_id = c.media_id
-                   LEFT JOIN page_visits v ON v.path = used.path
+                   LEFT JOIN page_visits v ON v.site_id = m.site_id AND v.path = used.path
                   WHERE c.result <> 'ok' AND ($1::text IS NULL OR c.result = $1)
+                    AND m.site_id = COALESCE($4::uuid, site_only())
                   ORDER BY coalesce(v.visits_30d, 0) DESC, m.filename, m.id LIMIT $2 OFFSET $3",
             )
             .bind(result)
             .bind(limit)
             .bind(offset)
+            .bind(crate::sites::current())
             .fetch_all(&s.db)
         ),
         crate::timing::db(
             sqlx::query_as::<_, (String, i64)>(
-                "SELECT result, count(*) FROM pdf_check WHERE result <> 'ok' GROUP BY result",
+                "SELECT c.result, count(*) FROM pdf_check c JOIN media m ON m.id = c.media_id
+                  WHERE c.result <> 'ok' AND m.site_id = COALESCE($1::uuid, site_only())
+                  GROUP BY c.result",
             )
+            .bind(crate::sites::current())
             .fetch_all(&s.db)
         ),
         crate::timing::db(
             sqlx::query_scalar::<_, i64>(
-                "SELECT count(*) FROM media WHERE mime = 'application/pdf'"
+                "SELECT count(*) FROM media
+                  WHERE site_id = COALESCE($1::uuid, site_only()) AND mime = 'application/pdf'"
             )
+            .bind(crate::sites::current())
             .fetch_one(&s.db)
         ),
         crate::timing::db(
@@ -791,9 +824,11 @@ async fn pdf_rows(
                 "SELECT count(DISTINCT c.media_id) FROM pdf_check c
                    JOIN media_usage u ON u.media_id = c.media_id
                    JOIN content_item i ON i.id = u.item_id
-                   JOIN page_visits v ON v.path = i.path
-                  WHERE c.result <> 'ok' AND v.visits_30d > 100"
+                   JOIN page_visits v ON v.site_id = i.site_id AND v.path = i.path
+                  WHERE c.result <> 'ok' AND v.visits_30d > 100
+                    AND i.site_id = COALESCE($1::uuid, site_only())"
             )
+            .bind(crate::sites::current())
             .fetch_one(&s.db)
         ),
     )
@@ -1016,7 +1051,8 @@ async fn page_rows(
         "WITH c AS (
              SELECT pc.item_id, pc.problems,
                     EXISTS (SELECT 1 FROM a11y_issue a WHERE a.item_id = pc.item_id AND a.severity = 'error') AS blocks
-               FROM a11y_page_check pc WHERE pc.problems > 0)
+               FROM a11y_page_check pc
+              WHERE pc.site_id = COALESCE($4::uuid, site_only()) AND pc.problems > 0)
          SELECT i.id, i.title, coalesce(t.label, i.type), c.problems, i.updated_by, c.blocks,
                 coalesce((SELECT string_agg(x.title, '. ') FROM (
                     SELECT DISTINCT ON (a.title) a.title, a.n FROM a11y_issue a
@@ -1024,7 +1060,7 @@ async fn page_rows(
                 coalesce(v.visits_30d, 0)
            FROM c JOIN content_item i ON i.id = c.item_id
            LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
-           LEFT JOIN page_visits v ON v.path = i.path
+           LEFT JOIN page_visits v ON v.site_id = i.site_id AND v.path = i.path
           WHERE i.trashed_at IS NULL AND i.published_revision_id IS NOT NULL {filter} AND $2::uuid IS NOT NULL
           ORDER BY c.blocks DESC, c.problems * ln(coalesce(v.visits_30d, 0) + 2.718) DESC, i.title, i.id
           LIMIT $1 OFFSET $3"
@@ -1037,7 +1073,8 @@ async fn page_rows(
                             SELECT 1 FROM a11y_issue a WHERE a.item_id = c.item_id AND a.severity = 'error')),
                         count(*) FILTER (WHERE c.problems > 0
                                AND (li.created_by = $1 OR li.updated_by = $1)),
-                        (SELECT count(*) FROM axe_scan)
+                        (SELECT count(*) FROM axe_scan x JOIN content_item xi ON xi.id = x.item_id
+                          WHERE xi.site_id = COALESCE($2::uuid, site_only()))
                    {}",
                 crate::admin::content::checks::live(2)
             );
@@ -1048,6 +1085,7 @@ async fn page_rows(
                 .bind(limit)
                 .bind(me)
                 .bind(offset)
+                .bind(crate::sites::current())
                 .fetch_all(&s.db)
         ),
         crate::timing::db(

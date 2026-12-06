@@ -591,7 +591,7 @@ pub async fn view(
         match kind.as_str() {
             "menu" => {
                 let Some(m) = menu_id else { continue };
-                let Some(nav) = menus::nav(conn, m, path, deps).await? else {
+                let Some(nav) = menus::nav(conn, site, m, path, deps).await? else {
                     continue;
                 };
                 if nav.links.is_empty() {

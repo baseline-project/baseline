@@ -69,3 +69,15 @@ pub async fn log<'e>(db: impl PgExecutor<'e>, level: Level, source: &str, messag
         tracing::warn!(error = %e, source, message, "activity: could not write the log");
     }
 }
+
+/// The lines (of `activity_log`, or any table with a nullable `site_id` kept the same way) a
+/// viewer `$me` sees on site `$site` (`crate::sites::current()`): the site's own, and the
+/// install's (no site) when the install has one site or the viewer is an install administrator.
+pub fn visible(me: u8, site: u8) -> String {
+    format!(
+        "(site_id = COALESCE(${site}::uuid, site_only())
+          OR (site_id IS NULL AND (NOT EXISTS (SELECT 1 FROM site OFFSET 1)
+              OR EXISTS (SELECT 1 FROM person WHERE id = ${me} AND install_admin
+                                                AND status = 'active'))))"
+    )
+}

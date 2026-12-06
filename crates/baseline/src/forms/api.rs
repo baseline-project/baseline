@@ -201,7 +201,7 @@ pub async fn page(
         sqlx::query_as(&format!(
             "SELECT {SUBMISSION_COLUMNS} FROM form_submission
               WHERE form_id = $1
-                AND ($2::uuid IS NULL OR (created_at, id) < (SELECT created_at, id FROM form_submission WHERE id = $2))
+                AND ($2::uuid IS NULL OR (created_at, id) < (SELECT created_at, id FROM form_submission WHERE id = $2 AND form_id = $1))
               ORDER BY created_at DESC, id DESC LIMIT $3"
         ))
         .bind(form)

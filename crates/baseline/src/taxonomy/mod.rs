@@ -843,9 +843,13 @@ pub async fn names(conn: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid
         return Ok(HashMap::new());
     }
     let rows: Vec<(Uuid, String)> = timing::db(
-        sqlx::query_as("SELECT id, name FROM term WHERE id = ANY ($1)")
-            .bind(ids)
-            .fetch_all(conn),
+        sqlx::query_as(
+            "SELECT t.id, t.name FROM term t JOIN vocabulary v ON v.id = t.vocabulary_id
+              WHERE t.id = ANY ($1) AND v.site_id = COALESCE($2::uuid, site_only())",
+        )
+        .bind(ids)
+        .bind(crate::sites::current())
+        .fetch_all(conn),
     )
     .await?;
     Ok(rows.into_iter().collect())

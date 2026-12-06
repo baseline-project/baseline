@@ -171,8 +171,11 @@ async fn render(
     let (agents, roles) = tokio::join!(
         crate::timing::db(
             sqlx::query_as::<_, (Uuid, String)>(
-                "SELECT id, name FROM agent WHERE status = 'active' ORDER BY lower(name)"
+                "SELECT id, name FROM agent WHERE status = 'active'
+                    AND site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
+                  ORDER BY lower(name)"
             )
+            .bind(crate::sites::current())
             .fetch_all(&state.db)
         ),
         crate::timing::db(

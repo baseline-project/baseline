@@ -16,6 +16,8 @@ pub mod invite;
 pub mod list;
 pub mod person;
 pub mod roles;
+#[cfg(test)]
+mod site_tests;
 
 pub fn routes(r: Routes) -> Routes {
     let r = list::routes(r);

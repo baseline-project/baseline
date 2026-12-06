@@ -352,14 +352,16 @@ async fn add_block(
 
 async fn block_place(
     c: &mut sqlx::PgConnection,
+    site: Uuid,
     id: Uuid,
 ) -> Result<(String, String, String), Problem> {
     let row: Option<(String, String, String)> = crate::timing::db(
         sqlx::query_as(
             "SELECT f.machine_name, b.region, b.kind FROM frame_block b JOIN page_frame f ON f.id = b.frame_id
-              WHERE b.id = $1",
+              WHERE b.id = $1 AND f.site_id = $2",
         )
         .bind(id)
+        .bind(site)
         .fetch_optional(c),
     )
     .await?;
@@ -374,7 +376,7 @@ async fn save_block(
 ) -> PageResult {
     let mut tx = s.db.begin().await?;
     let site = crate::theme::site_id(&mut tx).await?;
-    let (frame, region, kind) = block_place(&mut tx, id).await?;
+    let (frame, region, kind) = block_place(&mut tx, site, id).await?;
     let input = block_input(&f, &kind);
     let result = async {
         let mut purge = svc::update_block(&mut tx, site, &ed.actor, id, input.clone()).await?;
@@ -420,7 +422,7 @@ async fn save_block(
 async fn delete_block(State(s): State<AppState>, ed: Editor, Path(id): Path<Uuid>) -> PageResult {
     let mut tx = s.db.begin().await?;
     let site = crate::theme::site_id(&mut tx).await?;
-    let (frame, region, _) = block_place(&mut tx, id).await?;
+    let (frame, region, _) = block_place(&mut tx, site, id).await?;
     let purge = svc::delete_block(&mut tx, site, &ed.actor, id).await?;
     tx.commit().await?;
     purge.send();

@@ -100,6 +100,10 @@ async fn site(conn: &mut PgConnection) -> Result<Uuid> {
     crate::content::items::current_site(conn).await
 }
 
+/// "This site" for a query that binds [`crate::sites::current`] as `$2`: the request's (or
+/// job's) site, or outside any scope the only one. Another site's file is a missing one.
+const THIS_SITE: &str = "site_id = COALESCE($2::uuid, site_only())";
+
 /// `media.list`: the library, newest first.
 pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage> {
     actor.require(perm::MEDIA_VIEW)?;
@@ -203,10 +207,15 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<ListPage>
 }
 
 async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Media> {
-    let sql = format!("SELECT {COLUMNS} FROM media WHERE id = $1");
-    timing::db(sqlx::query_as(&sql).bind(id).fetch_optional(conn))
-        .await?
-        .ok_or_else(|| Problem::not_found("Media"))
+    let sql = format!("SELECT {COLUMNS} FROM media WHERE id = $1 AND {THIS_SITE}");
+    timing::db(
+        sqlx::query_as(&sql)
+            .bind(id)
+            .bind(crate::sites::current())
+            .fetch_optional(conn),
+    )
+    .await?
+    .ok_or_else(|| Problem::not_found("Media"))
 }
 
 /// `media.get`: one file.
@@ -218,8 +227,14 @@ pub async fn get(db: &PgPool, actor: &Actor, id: Uuid) -> Result<Media> {
 /// Several files by id, in no order (the picker's current choice, content rendering).
 pub async fn get_many(db: &PgPool, actor: &Actor, ids: &[Uuid]) -> Result<Vec<Media>> {
     actor.require(perm::MEDIA_VIEW)?;
-    let sql = format!("SELECT {COLUMNS} FROM media WHERE id = ANY ($1)");
-    Ok(timing::db(sqlx::query_as(&sql).bind(ids).fetch_all(db)).await?)
+    let sql = format!("SELECT {COLUMNS} FROM media WHERE id = ANY ($1) AND {THIS_SITE}");
+    Ok(timing::db(
+        sqlx::query_as(&sql)
+            .bind(ids)
+            .bind(crate::sites::current())
+            .fetch_all(db),
+    )
+    .await?)
 }
 
 /// One place a file is used.
@@ -241,11 +256,12 @@ pub async fn usage(db: &PgPool, actor: &Actor, id: Uuid) -> Result<Vec<UsageRow>
         sqlx::query_as(
             "SELECT u.item_id, i.title, i.path, i.status, u.section, u.field
                FROM media_usage u JOIN content_item i ON i.id = u.item_id
-              WHERE u.media_id = $1
+              WHERE u.media_id = $1 AND i.site_id = COALESCE($2::uuid, site_only())
               ORDER BY i.title, i.id, u.section, u.field
               LIMIT 500",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?)
@@ -643,13 +659,15 @@ pub async fn batch(db: &PgPool, actor: &Actor, batch: Uuid) -> Result<Vec<QueueR
     Ok(timing::db(
         sqlx::query_as(
             "SELECT q.id, q.filename, q.size, q.kind, q.media_id, q.error, m.alt_text, m.decorative
-               FROM media_upload q LEFT JOIN media m ON m.id = q.media_id
+               FROM media_upload q
+               LEFT JOIN media m ON m.id = q.media_id AND m.site_id = COALESCE($3::uuid, site_only())
               WHERE q.batch = $1 AND q.principal = $2
                 AND (q.media_id IS NULL OR m.id IS NOT NULL)
               ORDER BY q.created_at, q.id",
         )
         .bind(batch)
         .bind(actor.id)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?)
@@ -662,12 +680,16 @@ pub async fn remove_from_batch(db: &PgPool, actor: &Actor, batch: Uuid, row: Uui
     let mut tx = db.begin().await?;
     let found: Option<(Option<Uuid>, String)> = timing::db(
         sqlx::query_as(
-            "DELETE FROM media_upload WHERE id = $1 AND batch = $2 AND principal = $3
+            "DELETE FROM media_upload q WHERE id = $1 AND batch = $2 AND principal = $3
+                AND (media_id IS NULL OR EXISTS (
+                     SELECT 1 FROM media m
+                      WHERE m.id = q.media_id AND m.site_id = COALESCE($4::uuid, site_only())))
              RETURNING media_id, filename",
         )
         .bind(row)
         .bind(batch)
         .bind(actor.id)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *tx),
     )
     .await?;
@@ -677,10 +699,12 @@ pub async fn remove_from_batch(db: &PgPool, actor: &Actor, batch: Uuid, row: Uui
     if let Some(id) = media_id {
         let gone = timing::db(
             sqlx::query(
-                "DELETE FROM media WHERE id = $1 AND usage_count = 0 AND upload_batch = $2",
+                "DELETE FROM media WHERE id = $1 AND usage_count = 0 AND upload_batch = $2
+                    AND site_id = COALESCE($3::uuid, site_only())",
             )
             .bind(id)
             .bind(batch)
+            .bind(crate::sites::current())
             .execute(&mut *tx),
         )
         .await?
@@ -726,10 +750,15 @@ pub struct UpdateInput {
 pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) -> Result<Media> {
     actor.require(perm::MEDIA_EDIT)?;
     let mut tx = db.begin().await?;
-    let sql = format!("SELECT {COLUMNS} FROM media WHERE id = $1 FOR UPDATE");
-    let before: Media = timing::db(sqlx::query_as(&sql).bind(id).fetch_optional(&mut *tx))
-        .await?
-        .ok_or_else(|| Problem::not_found("Media"))?;
+    let sql = format!("SELECT {COLUMNS} FROM media WHERE id = $1 AND {THIS_SITE} FOR UPDATE");
+    let before: Media = timing::db(
+        sqlx::query_as(&sql)
+            .bind(id)
+            .bind(crate::sites::current())
+            .fetch_optional(&mut *tx),
+    )
+    .await?
+    .ok_or_else(|| Problem::not_found("Media"))?;
     let mut m = before.clone();
     let mut errs = Vec::new();
     if let Some(v) = input.decorative {
@@ -914,7 +943,7 @@ pub async fn replace(db: &PgPool, actor: &Actor, id: Uuid, input: ReplaceInput) 
         "UPDATE media SET filename = $2, mime = $3, ext = $4, size = $5, sha256 = $6, width = $7,
                 height = $8, alt_text = $9, decorative = decorative AND $10, crops = '{{}}',
                 derivatives = '[]', derive_error = '', updated_at = now()
-          WHERE id = $1 RETURNING {COLUMNS}"
+          WHERE id = $1 AND site_id = COALESCE($11::uuid, site_only()) RETURNING {COLUMNS}"
     );
     let after: Media = timing::db(
         sqlx::query_as(&sql)
@@ -928,6 +957,7 @@ pub async fn replace(db: &PgPool, actor: &Actor, id: Uuid, input: ReplaceInput) 
             .bind(c.height)
             .bind(&alt)
             .bind(input.keep_alt)
+            .bind(crate::sites::current())
             .fetch_optional(&mut *tx),
     )
     .await?
@@ -955,10 +985,15 @@ pub async fn replace(db: &PgPool, actor: &Actor, id: Uuid, input: ReplaceInput) 
 pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid, confirm: bool) -> Result<()> {
     actor.require(perm::MEDIA_DELETE)?;
     let mut tx = db.begin().await?;
-    let sql = format!("SELECT {COLUMNS} FROM media WHERE id = $1 FOR UPDATE");
-    let m: Media = timing::db(sqlx::query_as(&sql).bind(id).fetch_optional(&mut *tx))
-        .await?
-        .ok_or_else(|| Problem::not_found("Media"))?;
+    let sql = format!("SELECT {COLUMNS} FROM media WHERE id = $1 AND {THIS_SITE} FOR UPDATE");
+    let m: Media = timing::db(
+        sqlx::query_as(&sql)
+            .bind(id)
+            .bind(crate::sites::current())
+            .fetch_optional(&mut *tx),
+    )
+    .await?
+    .ok_or_else(|| Problem::not_found("Media"))?;
     if m.usage_count > 0 && !confirm {
         return Err(Problem::conflict(
             "in_use",

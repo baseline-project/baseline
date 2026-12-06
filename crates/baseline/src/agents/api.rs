@@ -537,9 +537,14 @@ async fn check_role(app: &AppState, me: &CurrentPrincipal, role_id: Uuid) -> Api
 
 async fn set_role(conn: &mut sqlx::PgConnection, agent: Uuid, role_id: Uuid) -> ApiResult<()> {
     crate::timing::db(
-        sqlx::query("DELETE FROM principal_role WHERE principal_id = $1")
-            .bind(agent)
-            .execute(&mut *conn),
+        // Only its roles on its own site.
+        sqlx::query(
+            "DELETE FROM principal_role
+              WHERE principal_id = $1
+                AND site_id IS NOT DISTINCT FROM (SELECT site_id FROM agent WHERE id = $1)",
+        )
+        .bind(agent)
+        .execute(&mut *conn),
     )
     .await?;
     crate::timing::db(
@@ -665,6 +670,27 @@ const AGENT_SELECT: &str = "SELECT a.id, a.name, a.description, a.connects_as, a
                       WHERE c.agent_id >= a.id AND c.agent_id <= a.id
                       ORDER BY c.agent_id, c.id DESC LIMIT 1) lc ON true";
 
+/// This site's agents; `$1` is the request's site. Another site's agent is not there at all.
+const HERE: &str = "a.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())";
+
+/// Whether agent `id` is one of this site's.
+async fn exists(app: &AppState, id: Uuid) -> ApiResult<()> {
+    let found: bool = crate::timing::db(
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM agent a WHERE {HERE} AND a.id = $2)"
+        ))
+        .bind(crate::sites::current())
+        .bind(id)
+        .fetch_one(&app.db),
+    )
+    .await?;
+    if found {
+        Ok(())
+    } else {
+        Err(ApiError::not_found("That agent"))
+    }
+}
+
 /// "What it may do" (P08, P09), from its permissions and policy.
 pub(crate) fn may_do(perms: &[String], policy: Policy) -> Vec<Value> {
     let p = CurrentPrincipal {
@@ -763,7 +789,8 @@ impl AgentRow {
 
 async fn load(app: &AppState, id: Uuid) -> ApiResult<AgentRow> {
     crate::timing::db(
-        sqlx::query_as::<_, AgentRow>(&format!("{AGENT_SELECT} WHERE a.id = $1"))
+        sqlx::query_as::<_, AgentRow>(&format!("{AGENT_SELECT} WHERE {HERE} AND a.id = $2"))
+            .bind(crate::sites::current())
             .bind(id)
             .fetch_optional(&app.db),
     )
@@ -779,8 +806,11 @@ pub(crate) async fn list(
 ) -> ApiResult<Json<Value>> {
     me.require(PEOPLE_VIEW)?;
     let rows = crate::timing::db(
-        sqlx::query_as::<_, AgentRow>(&format!("{AGENT_SELECT} ORDER BY lower(a.name)"))
-            .fetch_all(&app.db),
+        sqlx::query_as::<_, AgentRow>(&format!(
+            "{AGENT_SELECT} WHERE {HERE} ORDER BY lower(a.name)"
+        ))
+        .bind(crate::sites::current())
+        .fetch_all(&app.db),
     )
     .await?;
     let pending: i64 = rows.iter().map(|r| r.pending).sum();
@@ -892,7 +922,7 @@ pub(crate) async fn update(
                     departments = COALESCE($6, departments), content_types = COALESCE($7, content_types),
                     actions_per_hour = COALESCE($8, actions_per_hour), status = COALESCE($9, status),
                     updated_at = now()
-              WHERE id = $1",
+              WHERE id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($10::uuid, site_only())",
         )
         .bind(id)
         .bind(input.name.as_deref().map(str::trim))
@@ -903,6 +933,7 @@ pub(crate) async fn update(
         .bind(clean(input.content_types.clone()))
         .bind(input.actions_per_hour.map(|n| n.max(0)))
         .bind(&input.status)
+        .bind(crate::sites::current())
         .execute(&mut *tx),
     )
     .await?;
@@ -983,8 +1014,9 @@ impl CallRow {
 async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     // Only the filters in use, so each list is one index scan on (filter, id).
-    let mut filters = Vec::new();
-    let mut n = 1;
+    // This site's calls.
+    let mut filters = vec!["c.site_id = COALESCE($1::uuid, site_only())".to_owned()];
+    let mut n = 2;
     // A range, not `=`, so the planner keeps the (column, id) order and walks that index;
     // with `=` it may walk the whole table by id looking for a rare value (a generic plan).
     let mut add = |f: &str, on: bool| {
@@ -1011,12 +1043,8 @@ async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
            FROM agent_call c
            LEFT JOIN agent a ON a.id = c.agent_id
            LEFT JOIN person pe ON pe.id = c.approved_by
-          {} ORDER BY {}c.id DESC LIMIT ${n}",
-        if filters.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", filters.join(" AND "))
-        },
+          WHERE {} ORDER BY {}c.id DESC LIMIT ${n}",
+        filters.join(" AND "),
         // With one filter, order by its index's columns (see `add` above).
         match (q.agent.is_some(), q.tool.is_some(), q.result.is_some()) {
             (true, false, false) => "c.agent_id, ",
@@ -1025,7 +1053,7 @@ async fn calls_page(app: &AppState, q: &PageQuery) -> ApiResult<Value> {
             _ => "",
         }
     );
-    let mut query = sqlx::query_as::<_, CallRow>(&sql);
+    let mut query = sqlx::query_as::<_, CallRow>(&sql).bind(crate::sites::current());
     if let Some(a) = q.agent {
         query = query.bind(a);
     }
@@ -1060,6 +1088,7 @@ pub(crate) async fn activity(
     if me.id != id {
         me.require(PEOPLE_VIEW)?;
     }
+    exists(&app, id).await?;
     q.agent = Some(id);
     Ok(Json(calls_page(&app, &q).await?))
 }
@@ -1102,9 +1131,12 @@ pub(crate) async fn calls_summary(
                                  count(*) FILTER (WHERE write AND result = 'done') AS changes,
                                  count(*) FILTER (WHERE result = 'error') AS errors
                             FROM agent_call WHERE at >= date_trunc('day', now())
+                             AND site_id = COALESCE($1::uuid, site_only())
                            GROUP BY agent_id) c ON c.agent_id = a.id
+              WHERE a.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
               ORDER BY COALESCE(c.calls, 0) DESC, lower(a.name)",
         )
+        .bind(crate::sites::current())
         .fetch_all(&app.db),
     )
     .await?;
@@ -1302,12 +1334,15 @@ pub(crate) async fn token_revoke(
     let mut tx = crate::timing::db(app.db.begin()).await?;
     let n = crate::timing::db(
         sqlx::query(
-            "UPDATE agent_token SET revoked_at = now(), revoked_by = $3
-              WHERE id = $1 AND agent_id = $2 AND revoked_at IS NULL",
+            "UPDATE agent_token t SET revoked_at = now(), revoked_by = $3
+               FROM agent a
+              WHERE t.id = $1 AND t.agent_id = $2 AND t.revoked_at IS NULL
+                AND a.id = t.agent_id AND a.site_id IS NOT DISTINCT FROM COALESCE($4::uuid, site_only())",
         )
         .bind(token_id)
         .bind(id)
         .bind(me.id)
+        .bind(crate::sites::current())
         .execute(&mut *tx),
     )
     .await?

@@ -360,6 +360,8 @@ async fn remove_items(
 }
 
 async fn usage(State(s): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult {
+    // Another site's file (or none): 404, as for `media.get`.
+    svc::get(&s.db, &actor, id).await?;
     Ok(Json(json!({ "items": svc::usage(&s.db, &actor, id).await? })).into_response())
 }
 

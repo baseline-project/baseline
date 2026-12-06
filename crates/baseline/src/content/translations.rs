@@ -87,10 +87,13 @@ async fn lock_row(conn: &mut PgConnection, item: Uuid, lang: &str) -> Result<Opt
         sqlx::query_as::<_, TRow>(
             "SELECT status, state_id, latest_revision_id, published_revision_id,
                     published_at, revision_count
-               FROM content_translation WHERE item_id = $1 AND lang = $2 FOR UPDATE",
+               FROM content_translation
+              WHERE item_id = $1 AND lang = $2 AND site_id = COALESCE($3::uuid, site_only())
+                FOR UPDATE",
         )
         .bind(item)
         .bind(lang)
+        .bind(crate::sites::current())
         .fetch_optional(conn),
     )
     .await?)
@@ -101,10 +104,12 @@ async fn row(conn: &mut PgConnection, item: Uuid, lang: &str) -> Result<Option<T
         sqlx::query_as::<_, TRow>(
             "SELECT status, state_id, latest_revision_id, published_revision_id,
                     published_at, revision_count
-               FROM content_translation WHERE item_id = $1 AND lang = $2",
+               FROM content_translation
+              WHERE item_id = $1 AND lang = $2 AND site_id = COALESCE($3::uuid, site_only())",
         )
         .bind(item)
         .bind(lang)
+        .bind(crate::sites::current())
         .fetch_optional(conn),
     )
     .await?)
@@ -503,9 +508,10 @@ async fn item_row(conn: &mut PgConnection, id: Uuid) -> Result<ItemRow> {
                   published_revision_id, scheduled_revision_id, publish_at, scheduled_by, published_at,
                   revision_count, created_by, updated_by, created_at, updated_at, trashed_at, trashed_by,
                   unpublish_at, unpublish_by, search_title, share_image, state_id
-             FROM content_item WHERE id = $1"#,
+             FROM content_item WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())"#,
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(conn),
     )
     .await?
@@ -1269,9 +1275,11 @@ pub async fn suggest(
 async fn suggestion(conn: &mut PgConnection, id: Uuid) -> Result<TSuggestion> {
     crate::timing::db(
         sqlx::query_as::<_, TSuggestion>(&format!(
-            "SELECT {SUGGESTION_COLUMNS} FROM translation_suggestion WHERE id = $1"
+            "SELECT {SUGGESTION_COLUMNS} FROM translation_suggestion
+              WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())"
         ))
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(conn),
     )
     .await?

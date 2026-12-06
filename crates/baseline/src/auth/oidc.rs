@@ -269,12 +269,22 @@ pub async fn get_provider(
         .ok_or_else(|| ApiError::not_found("That sign-in provider"))
 }
 
+/// Sign-in providers are the install's: with several sites, install administrators change them.
+async fn shared(state: &AppState, me: &CurrentPrincipal) -> ApiResult<()> {
+    if crate::sites::may_change_shared(&state.db, me.id).await? {
+        Ok(())
+    } else {
+        Err(crate::sites::shared_forbidden())
+    }
+}
+
 pub async fn create_provider(
     State(state): State<AppState>,
     me: CurrentPrincipal,
     ApiJson(input): ApiJson<ProviderInput>,
 ) -> ApiResult<(StatusCode, Json<ProviderView>)> {
     me.require(permissions::SETTINGS_CHANGE)?;
+    shared(&state, &me).await?;
     let name = input
         .name
         .as_deref()
@@ -357,6 +367,7 @@ pub async fn update_provider(
 ) -> ApiResult<Json<ProviderView>> {
     me.require(permissions::SETTINGS_CHANGE)?;
     load_provider(&state.db, id).await?;
+    shared(&state, &me).await?;
     let issuer = input
         .issuer_url
         .as_deref()
@@ -439,6 +450,7 @@ pub async fn delete_provider(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     me.require(permissions::SETTINGS_CHANGE)?;
+    shared(&state, &me).await?;
     let n = crate::timing::db(
         sqlx::query!("DELETE FROM oidc_provider WHERE id = $1", id).execute(&state.db),
     )
@@ -1286,14 +1298,16 @@ pub async fn get_mapping(
         .await?
         .ok_or_else(|| ApiError::not_found("That sign-in provider"))?;
     let rules = crate::timing::db(
-        sqlx::query_as::<_, RuleView>(
+        sqlx::query_as::<_, RuleView>(&format!(
             r#"SELECT r.group_name AS "group", r.role_id, ro.name AS role_name, r.departments,
                   (SELECT count(*) FROM person pe
-                   WHERE pe.sso_provider_id = r.provider_id AND r.group_name = ANY(pe.sso_groups)) AS people
+                   WHERE pe.sso_provider_id = r.provider_id AND r.group_name = ANY(pe.sso_groups)
+                     AND {}) AS people
            FROM oidc_role_rule r JOIN role ro ON ro.id = r.role_id
            WHERE r.provider_id = $1 AND r.site_id IS NOT DISTINCT FROM COALESCE($2, site_only())
            ORDER BY r.position"#,
-        )
+            super::people::here_sql("pe.id", 2)
+        ))
         .bind(id)
         .bind(crate::sites::current())
         .fetch_all(&state.db),
@@ -1326,6 +1340,30 @@ pub async fn put_mapping(
 ) -> ApiResult<Json<Value>> {
     me.require(permissions::SETTINGS_CHANGE)?;
     load_provider(&state.db, id).await?;
+    // The rules are this site's; the groups claim, default role and stale-role removal are the
+    // provider's, on every site.
+    let provider_changes: bool = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT (groups_claim, default_role_id, remove_stale_roles) IS DISTINCT FROM
+                    (COALESCE($2, groups_claim), $3, $4)
+               FROM oidc_provider WHERE id = $1",
+        )
+        .bind(id)
+        .bind(
+            input
+                .groups_claim
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
+        .bind(input.default_role_id)
+        .bind(input.remove_stale_roles)
+        .fetch_one(&state.db),
+    )
+    .await?;
+    if provider_changes {
+        shared(&state, &me).await?;
+    }
     let mut tx = crate::timing::db(state.db.begin()).await?;
     crate::timing::db(
         sqlx::query!(
@@ -1406,6 +1444,14 @@ pub struct CheckInput {
     pub default_role_id: Option<Uuid>,
 }
 
+#[derive(sqlx::FromRow)]
+struct CheckedPerson {
+    id: Uuid,
+    name: String,
+    sso_provider_id: Option<Uuid>,
+    sso_groups: Vec<String>,
+}
+
 /// `POST /api/v1/auth/providers/{id}/mapping/check`: "Check a person".
 pub async fn check_person(
     State(state): State<AppState>,
@@ -1418,11 +1464,15 @@ pub async fn check_person(
         .await?
         .ok_or_else(|| ApiError::not_found("That sign-in provider"))?;
     let email = input.email.trim().to_lowercase();
+    // Only someone who shows on this site (`people::here_sql`).
     let person = crate::timing::db(
-        sqlx::query!(
-            "SELECT id, name, sso_provider_id, sso_groups FROM person WHERE lower(email) = $1",
-            email
-        )
+        sqlx::query_as::<_, CheckedPerson>(&format!(
+            "SELECT pe.id, pe.name, pe.sso_provider_id, pe.sso_groups FROM person pe
+              WHERE lower(pe.email) = $1 AND {}",
+            super::people::here_sql("pe.id", 2)
+        ))
+        .bind(&email)
+        .bind(crate::sites::current())
         .fetch_optional(&state.db),
     )
     .await?;

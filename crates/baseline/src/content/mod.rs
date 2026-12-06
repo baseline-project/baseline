@@ -47,7 +47,11 @@ pub mod workflow;
 pub mod workflows;
 
 #[cfg(test)]
+mod site_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod translation_site_tests;
 
 pub use actor::Actor;
 pub use error::Problem;

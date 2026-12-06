@@ -187,10 +187,14 @@ async fn givable_roles(
 pub(crate) async fn known_departments(state: &AppState) -> Vec<String> {
     crate::timing::db(
         sqlx::query_scalar(
+            // The departments used on this site.
             "SELECT DISTINCT d FROM (SELECT unnest(departments) AS d FROM principal_role
-                                      UNION SELECT unnest(departments) FROM agent) x
+                                      WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
+                                      UNION SELECT unnest(departments) FROM agent
+                                      WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())) x
               ORDER BY d LIMIT 200",
         )
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await

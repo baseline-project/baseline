@@ -261,10 +261,11 @@ async fn draw(
         Ok(id) => {
             let m: Option<crate::media::Media> = crate::timing::db(
                 sqlx::query_as(&format!(
-                    "SELECT {} FROM media WHERE id = $1",
+                    "SELECT {} FROM media WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
                     crate::media::COLUMNS
                 ))
                 .bind(id)
+                .bind(crate::sites::current())
                 .fetch_optional(&s.db),
             )
             .await
@@ -506,7 +507,7 @@ pub async fn page(
 ) -> AdminResult<Response> {
     me.need(crate::auth::permissions::CONTENT_VIEW)?;
     let mut c = s.db.acquire().await?;
-    let item = items::get(&mut c, &me.actor, id).await?;
+    let item = super::get_here(&mut c, &me.actor, id).await?;
     drop(c);
     let notice = if q.as_deref().is_some_and(|q| q.contains("done=")) {
         "Settings saved.".to_string()
@@ -548,7 +549,7 @@ pub async fn save(
     me.need(crate::auth::permissions::CONTENT_EDIT)?;
     let f = Posted::parse(&body);
     let mut c = s.db.acquire().await?;
-    let mut item = items::get(&mut c, &me.actor, id).await?;
+    let mut item = super::get_here(&mut c, &me.actor, id).await?;
     drop(c);
     let mut p = Posting {
         // Typed in a wrapping box: line breaks and spaces are never part of an address.
@@ -799,6 +800,8 @@ pub async fn remove_redirect(
     Path((id, rid)): Path<(Uuid, Uuid)>,
 ) -> AdminResult<Response> {
     me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    super::on_this_site(&s.db, id).await?;
+    super::redirect_on_this_site(&s.db, rid).await?;
     redirects::delete(&s.db, &me.actor, rid).await?;
     Ok(see_other(&format!("/admin/content/{id}/settings?done=1")))
 }

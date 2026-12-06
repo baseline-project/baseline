@@ -446,11 +446,26 @@ async fn get_section_type(
     Ok(Json(t).into_response())
 }
 
+/// Section types are every site's: with several sites only an install administrator changes
+/// them (`crate::sites::may_change_shared`).
+async fn may_change_shared(s: &AppState, a: &Actor) -> ApiResult<()> {
+    if crate::sites::may_change_shared(&s.db, a.id).await? {
+        Ok(())
+    } else {
+        Err(Problem::new(
+            StatusCode::FORBIDDEN,
+            "install_admin_only",
+            "This is shared by every site. Only an install administrator can change it.",
+        ))
+    }
+}
+
 async fn create_section_type(
     State(s): State<AppState>,
     a: Actor,
     Json(t): Json<SectionType>,
 ) -> ApiResult {
+    may_change_shared(&s, &a).await?;
     let mut tx = s.db.begin().await?;
     let (t, purge) = types::save_section_type(&mut tx, a.id, t, false).await?;
     tx.commit().await?;
@@ -469,6 +484,7 @@ async fn put_section_type(
             "The machine name in the body must match the address.",
         ));
     }
+    may_change_shared(&s, &a).await?;
     let mut tx = s.db.begin().await?;
     let (t, purge) = types::save_section_type(&mut tx, a.id, t, true).await?;
     tx.commit().await?;

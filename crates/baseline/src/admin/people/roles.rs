@@ -324,13 +324,18 @@ async fn list(State(state): State<AppState>, SignedIn(me): SignedIn) -> Response
                     count(pr.principal_id) FILTER (WHERE p.kind = 'agent')
                FROM role r
                LEFT JOIN principal_role pr ON pr.role_id = r.id
+                    AND pr.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
                LEFT JOIN principal p ON p.id = pr.principal_id
               GROUP BY r.id
               ORDER BY ('*' = ANY (r.permissions)) DESC, cardinality(r.permissions) DESC, r.name",
         )
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await;
+    let shared = crate::sites::may_change_shared(&state.db, me.id)
+        .await
+        .unwrap_or(false);
     let rows = match rows {
         Ok(r) => r,
         Err(e) => return gate::internal(e),
@@ -358,7 +363,7 @@ async fn list(State(state): State<AppState>, SignedIn(me): SignedIn) -> Response
                 agents,
             })
             .collect(),
-        can_change: me.can(permissions::SETTINGS_CHANGE),
+        can_change: me.can(permissions::SETTINGS_CHANGE) && shared,
     };
     gate::render(&page)
 }
@@ -492,12 +497,14 @@ async fn render_role(
                                   ORDER BY COALESCE(pe.last_sign_in_at, a.updated_at) DESC NULLS LAST) AS k
                          FROM principal_role pr JOIN principal p ON p.id = pr.principal_id
                          LEFT JOIN person pe ON pe.id = p.id LEFT JOIN agent a ON a.id = p.id
-                        WHERE pr.role_id = $1)
+                        WHERE pr.role_id = $1
+                          AND pr.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only()))
                      SELECT id, name, agent, np, na FROM h
                       WHERE (NOT agent AND k <= 4) OR (agent AND k <= 2)
                       ORDER BY agent, k",
                 )
                 .bind(id)
+                .bind(crate::sites::current())
                 .fetch_all(&state.db),
             )
             .await
@@ -554,7 +561,11 @@ async fn render_role(
         },
         groups: groups(&perms, everything),
         everything,
-        can_change: me.can(permissions::SETTINGS_CHANGE) && !everything,
+        can_change: me.can(permissions::SETTINGS_CHANGE)
+            && !everything
+            && crate::sites::may_change_shared(&state.db, me.id)
+                .await
+                .unwrap_or(false),
         people,
         agents,
         members,
@@ -601,6 +612,9 @@ async fn role_page(
 
 async fn new_role(State(state): State<AppState>, SignedIn(me): SignedIn) -> Response {
     if let Err(r) = gate::require(&state, &me, permissions::SETTINGS_CHANGE, "Roles").await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Roles").await {
         return r;
     }
     render_role(&state, &me, None, ok_extra("")).await
@@ -654,6 +668,9 @@ async fn save(
         return r;
     }
     if let Err(r) = gate::require(&state, &me, permissions::SETTINGS_CHANGE, "Roles").await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Roles").await {
         return r;
     }
     let (name, description, ticked) = parse_role_form(&pairs);
@@ -720,6 +737,9 @@ async fn create(
         return r;
     }
     if let Err(r) = gate::require(&state, &me, permissions::SETTINGS_CHANGE, "Roles").await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Roles").await {
         return r;
     }
     let (name, description, ticked) = parse_role_form(&pairs);
@@ -835,10 +855,12 @@ pub async fn who_can(state: &AppState, perm: &str, ty: Option<&str>) -> ApiResul
                LEFT JOIN agent a ON a.id = p.id
               WHERE ($1 = ANY (r.permissions) OR '*' = ANY (r.permissions) OR $2 = ANY (r.permissions))
                 AND COALESCE(pe.status, a.status) = 'active'
+                AND pr.site_id IS NOT DISTINCT FROM COALESCE($3::uuid, site_only())
               ORDER BY p.id, ('*' = ANY (r.permissions)) DESC, cardinality(pr.departments)",
         )
         .bind(perm)
         .bind(&area)
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await?;

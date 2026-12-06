@@ -18,6 +18,8 @@
 //! finds "transfer station"); pinned results come first. Only a few hundred candidates are
 //! ranked, so a common word costs the same as a rare one.
 pub mod index;
+#[cfg(test)]
+mod site_tests;
 
 use crate::auth::{CurrentPrincipal, permissions};
 use sqlx::PgPool;
@@ -152,19 +154,27 @@ pub fn tsquery_text(q: &str, also: &[String]) -> String {
 /// The query widened by synonyms, and the pinned items for it.
 async fn widen(db: &PgPool, q: &str) -> sqlx::Result<(String, Vec<Uuid>)> {
     let lower = q.to_lowercase();
+    let site = crate::sites::current();
     let (also, pins): (Vec<String>, Vec<Uuid>) = tokio::try_join!(
         crate::timing::db(
             sqlx::query_scalar(
-                "SELECT also FROM search_synonym WHERE term = $1
-                 UNION SELECT term FROM search_synonym WHERE lower(also) = $1 LIMIT 10",
+                "SELECT also FROM search_synonym
+                  WHERE term = $1 AND site_id = COALESCE($2::uuid, site_only())
+                 UNION SELECT term FROM search_synonym
+                  WHERE lower(also) = $1 AND site_id = COALESCE($2::uuid, site_only()) LIMIT 10",
             )
             .bind(&lower)
+            .bind(site)
             .fetch_all(db),
         ),
         crate::timing::db(
-            sqlx::query_scalar("SELECT item_id FROM search_pin WHERE term = $1")
-                .bind(&lower)
-                .fetch_all(db),
+            sqlx::query_scalar(
+                "SELECT p.item_id FROM search_pin p JOIN content_item i ON i.id = p.item_id
+                  WHERE p.term = $1 AND i.site_id = COALESCE($2::uuid, site_only())",
+            )
+            .bind(&lower)
+            .bind(site)
+            .fetch_all(db),
         ),
     )?;
     Ok((tsquery_text(q, &also), pins))
@@ -215,14 +225,17 @@ async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec
     let (tsq, pins) = widen(db, q).await?;
     let sql = "WITH tq AS (SELECT CASE WHEN $2 = '' THEN NULL ELSE to_tsquery('english', $2) END AS tq),
          f AS (SELECT d.item_id AS id, (1 + ts_rank(d.tsv, tq.tq))::real AS s
-                 FROM (SELECT item_id, tsv FROM search_doc, tq WHERE tsv @@ tq.tq LIMIT $8) d, tq),
+                 FROM (SELECT item_id, tsv FROM search_doc, tq
+                        WHERE tsv @@ tq.tq AND site_id = COALESCE($9::uuid, site_only())
+                        LIMIT $8) d, tq),
          p AS (SELECT unnest($4::uuid[]) AS id, 100::real AS s),
          c AS (SELECT id, sum(s)::real AS s FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id)
          SELECT i.id, i.title, coalesce(ct.label, i.type), i.status, i.path,
                 i.id = ANY($4), c.s, count(*) OVER ()
            FROM c JOIN content_item i ON i.id = c.id
            LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
-          WHERE i.trashed_at IS NULL AND (NOT $5 OR i.published_revision_id IS NOT NULL)
+          WHERE i.site_id = COALESCE($9::uuid, site_only())
+            AND i.trashed_at IS NULL AND (NOT $5 OR i.published_revision_id IS NOT NULL)
             AND $3 <> ''
           ORDER BY c.s DESC, length(i.title), i.title, i.id
           LIMIT $6 OFFSET $7";
@@ -236,6 +249,7 @@ async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec
             .bind(cq.limit)
             .bind(cq.offset)
             .bind(CANDIDATES)
+            .bind(crate::sites::current())
             .fetch_all(db),
     )
     .await
@@ -250,12 +264,16 @@ async fn corrected(db: &PgPool, q: &str) -> sqlx::Result<Option<String>> {
     }
     let best: Vec<(String, Option<String>)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT w, (SELECT s.word FROM search_word s WHERE s.word % w AND s.word <> w
+            "WITH here AS (SELECT COALESCE($2::uuid, site_only()) AS site)
+             SELECT w, (SELECT s.word FROM search_word s, here
+                         WHERE s.site_id = here.site AND s.word % w AND s.word <> w
                          ORDER BY similarity(s.word, w) DESC, s.word LIMIT 1)
-               FROM unnest($1::text[]) AS u(w)
-              WHERE NOT EXISTS (SELECT 1 FROM search_word s WHERE s.word = u.w)",
+               FROM unnest($1::text[]) AS u(w), here
+              WHERE NOT EXISTS (SELECT 1 FROM search_word s
+                                 WHERE s.site_id = here.site AND s.word = u.w)",
         )
         .bind(&words)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?;
@@ -519,11 +537,14 @@ pub async fn everything(db: &PgPool, q: &str, me: &CurrentPrincipal) -> sqlx::Re
                        ORDER BY word_similarity($1, name || ' ' || email) DESC, name LIMIT 3)
                      UNION ALL
                      (SELECT id, name, '', true FROM agent
-                       WHERE status = 'active' AND (name ILIKE $2 ESCAPE '\\' OR name % $1)
+                       WHERE status = 'active'
+                         AND site_id IS NOT DISTINCT FROM COALESCE($3::uuid, site_only())
+                         AND (name ILIKE $2 ESCAPE '\\' OR name % $1)
                        ORDER BY word_similarity($1, name) DESC, name LIMIT 2)",
                 )
                 .bind(&q)
                 .bind(&lk)
+                .bind(crate::sites::current())
                 .fetch_all(db),
             )
             .await

@@ -1058,11 +1058,9 @@ async fn rows_to_results(
     total: i64,
 ) -> Result<Results> {
     let ctx_types: Vec<(String, String, Value)> = timing::db(
-        sqlx::query_as(
-            "SELECT machine_name, label, fields FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())",
-        )
-        .bind(crate::sites::current())
-        .fetch_all(&mut *conn),
+        sqlx::query_as("SELECT machine_name, label, fields FROM content_type WHERE site_id = $1")
+            .bind(site)
+            .fetch_all(&mut *conn),
     )
     .await?;
     let types: HashMap<String, (String, Vec<FieldDef>)> = ctx_types
@@ -1112,7 +1110,6 @@ async fn rows_to_results(
     term_ids.sort();
     term_ids.dedup();
     let terms = taxonomy::names(conn, &term_ids).await?;
-    let _ = site;
     let columns: Vec<(String, String)> = l
         .fields
         .iter()

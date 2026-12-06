@@ -178,6 +178,22 @@ fn default_of(k: &'static Kind) -> Template {
     }
 }
 
+/// Templates are the install's, the same on every site: once there are several sites, only an
+/// install administrator changes them (`crate::sites::may_change_shared`).
+async fn shared(conn: &mut PgConnection, actor: &Actor) -> Result<()> {
+    if actor.is_system()
+        || !crate::sites::several(&mut *conn).await?
+        || crate::sites::is_install_admin(&mut *conn, actor.id).await?
+    {
+        return Ok(());
+    }
+    Err(Problem::new(
+        axum::http::StatusCode::FORBIDDEN,
+        "install_admin_only",
+        "This is shared by every site. Only an install administrator can change it.",
+    ))
+}
+
 fn unknown(name: &str) -> Problem {
     let _ = name;
     Problem::not_found("Email template")
@@ -373,6 +389,7 @@ pub async fn save(
 ) -> Result<Template> {
     actor.require(PERMISSION)?;
     let k = kind(name).ok_or_else(|| unknown(name))?;
+    shared(conn, actor).await?;
     let (subject, body) = check(k, subject, body)?;
     let before = get(conn, actor, name).await?;
     timing::db(
@@ -405,6 +422,7 @@ pub async fn save(
 pub async fn reset(conn: &mut PgConnection, actor: &Actor, name: &str) -> Result<Template> {
     actor.require(PERMISSION)?;
     let k = kind(name).ok_or_else(|| unknown(name))?;
+    shared(conn, actor).await?;
     let before = get(conn, actor, name).await?;
     if before.edited {
         timing::db(

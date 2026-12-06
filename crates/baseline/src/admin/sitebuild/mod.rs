@@ -139,4 +139,6 @@ fn page_href(page: &str) -> String {
 }
 
 #[cfg(test)]
+mod site_tests;
+#[cfg(test)]
 mod tests;

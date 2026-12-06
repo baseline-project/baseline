@@ -136,10 +136,11 @@ pub async fn fill_media<'a>(
     }
     let rows: Vec<crate::media::Media> = crate::timing::db(
         sqlx::query_as(&format!(
-            "SELECT {} FROM media WHERE id = ANY($1)",
+            "SELECT {} FROM media WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only())",
             crate::media::COLUMNS
         ))
         .bind(&ids)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?;
@@ -781,7 +782,7 @@ async fn load(s: &AppState, me: &Editor, id: Uuid) -> AdminResult<Loaded> {
         async { site(&s.db).await },
         async {
             let mut c = s.db.acquire().await.map_err(Problem::from)?;
-            Ok::<_, AdminError>(items::get(&mut c, &me.actor, id).await?)
+            Ok::<_, AdminError>(super::get_here(&mut c, &me.actor, id).await?)
         },
         async {
             let mut c = s.db.acquire().await.map_err(Problem::from)?;

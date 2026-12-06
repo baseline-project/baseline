@@ -549,9 +549,14 @@ async fn load_grant(app: &AppState, id: Uuid) -> ApiResult<Grant> {
         sqlx::query_as::<_, Grant>(
             "SELECT g.id, g.client_id, c.name AS client_name, c.uri AS client_uri, g.redirect_uri,
                     g.state, g.scope, g.status, g.agent_id, g.created_at, g.expires_at
-               FROM oauth_grant g JOIN oauth_client c ON c.id = g.client_id WHERE g.id = $1",
+               FROM oauth_grant g JOIN oauth_client c ON c.id = g.client_id
+               LEFT JOIN agent a ON a.id = g.agent_id
+              WHERE g.id = $1
+                AND (g.agent_id IS NULL OR a.site_id IS NULL
+                     OR a.site_id = COALESCE($2::uuid, site_only()))",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(&app.db),
     )
     .await?
@@ -625,9 +630,14 @@ pub(crate) async fn request_approve(
     let agent_id = match input.agent_id {
         Some(a) => {
             let exists: bool = crate::timing::db(
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agent WHERE id = $1)")
-                    .bind(a)
-                    .fetch_one(&mut *tx),
+                // This site's agents only.
+                sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM agent WHERE id = $1
+                         AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only()))",
+                )
+                .bind(a)
+                .bind(crate::sites::current())
+                .fetch_one(&mut *tx),
             )
             .await?;
             if !exists {
@@ -775,10 +785,19 @@ async fn clients(State(app): State<AppState>, me: CurrentPrincipal) -> ApiResult
     let rows = crate::timing::db(
         sqlx::query_as::<_, Row>(
             "SELECT c.id, c.name, c.uri, c.redirect_uris, c.created_at, c.last_used_at,
-                    (SELECT count(*) FROM agent_token t WHERE t.oauth_client_id = c.id
-                        AND t.revoked_at IS NULL AND t.expires_at > now()) AS live_tokens
-               FROM oauth_client c ORDER BY c.created_at DESC LIMIT 200",
+                    (SELECT count(*) FROM agent_token t JOIN agent a ON a.id = t.agent_id
+                      WHERE t.oauth_client_id = c.id AND t.revoked_at IS NULL
+                        AND t.expires_at > now()
+                        AND a.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())) AS live_tokens
+               FROM oauth_client c
+              WHERE EXISTS (SELECT 1 FROM oauth_grant g JOIN agent a ON a.id = g.agent_id
+                             WHERE g.client_id = c.id
+                               AND a.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()))
+                 OR NOT EXISTS (SELECT 1 FROM oauth_grant g
+                                 WHERE g.client_id = c.id AND g.agent_id IS NOT NULL)
+              ORDER BY c.created_at DESC LIMIT 200",
         )
+        .bind(crate::sites::current())
         .fetch_all(&app.db),
     )
     .await?;
@@ -838,12 +857,23 @@ async fn issue(
     grant: Uuid,
 ) -> ApiResult<Value> {
     let active: Option<String> = crate::timing::db(
-        sqlx::query_scalar("SELECT status FROM agent WHERE id = $1")
-            .bind(agent)
-            .fetch_optional(&mut *conn),
+        sqlx::query_scalar(
+            "SELECT status FROM agent WHERE id = $1
+                AND (site_id IS NULL OR site_id = COALESCE($2::uuid, site_only()))",
+        )
+        .bind(agent)
+        .bind(crate::sites::current())
+        .fetch_optional(&mut *conn),
     )
     .await?;
-    if active.as_deref() != Some("active") {
+    // Another site's agent: as if the grant were unknown here.
+    let Some(active) = active else {
+        return Err(ApiError::bad_request(
+            "invalid_grant",
+            "That grant is not valid.",
+        ));
+    };
+    if active != "active" {
         return Err(ApiError::forbidden("agent_paused", "The agent is paused."));
     }
     let (_, access, _) = tokens::mint(

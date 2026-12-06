@@ -251,27 +251,37 @@ async fn render(
     x: Extra,
     status: StatusCode,
 ) -> Response {
-    let p = crate::timing::db(
-        sqlx::query_as::<_, PersonRow>(
-            "SELECT pe.id, pe.name, pe.email, pe.status, pe.emergency_access, pe.sso_groups,
+    // Someone who does not show on this site (`people::here_sql`) is not found here; your
+    // own page always is.
+    let person_sql = format!(
+        "SELECT pe.id, pe.name, pe.email, pe.status, pe.emergency_access, pe.sso_groups,
                     pe.last_sign_in_at, pe.last_sign_in_method,
                     op.name AS provider_name, NULLIF(op.vendor, '') AS provider_vendor,
                     pe.password_hash IS NOT NULL AS password,
                     EXISTS (SELECT 1 FROM totp t WHERE t.person_id = pe.id) AS totp,
                     (SELECT count(*) FROM passkey k WHERE k.person_id = pe.id) AS passkeys
                FROM person pe LEFT JOIN oidc_provider op ON op.id = pe.sso_provider_id
-              WHERE pe.id = $1",
-        )
-        .bind(id)
-        .fetch_optional(&state.db),
+              WHERE pe.id = $1 AND ($3 OR {})",
+        people::here_sql("pe.id", 2)
     );
+    let p = crate::timing::db(
+        sqlx::query_as::<_, PersonRow>(&person_sql)
+            .bind(id)
+            .bind(crate::sites::current())
+            .bind(me.id == id)
+            .fetch_optional(&state.db),
+    );
+    // Their roles on this site.
     let grants = crate::timing::db(
         sqlx::query_as::<_, (Uuid, String, String, Vec<String>)>(
             "SELECT r.id, r.name, pr.source, pr.departments
                FROM principal_role pr JOIN role r ON r.id = pr.role_id
-              WHERE pr.principal_id = $1 ORDER BY r.name",
+              WHERE pr.principal_id = $1
+                AND pr.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())
+              ORDER BY r.name",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     );
     let roles = crate::timing::db(
@@ -301,7 +311,7 @@ async fn render(
     };
     let activity = async {
         if me.can(permissions::AUDIT_VIEW) {
-            super::audit::latest_by(&state.db, id, 5).await.ok()
+            super::audit::latest_by(&state.db, me.id, id, 5).await.ok()
         } else {
             None
         }
@@ -549,14 +559,22 @@ async fn manage(state: &AppState, me: &CurrentPrincipal) -> Result<(), Response>
     gate::require(state, me, permissions::PEOPLE_MANAGE, "People").await
 }
 
+/// An API error as a page; the account being every site's gets the shared 403 page.
+async fn api_problem(
+    state: &AppState,
+    me: &CurrentPrincipal,
+    e: crate::auth::ApiError,
+) -> Response {
+    if e.code == "install_admin_only" {
+        gate::shared_forbidden(state, me, "Their account").await
+    } else {
+        gate::api_problem(e)
+    }
+}
+
+/// The person exists and shows on this site (`people::here_sql`); else the 404 page.
 async fn exists(state: &AppState, id: Uuid) -> Result<(), Response> {
-    match crate::timing::db(
-        sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM person WHERE id = $1)")
-            .bind(id)
-            .fetch_one(&state.db),
-    )
-    .await
-    {
+    match people::shows_here(&state.db, id).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(gate::not_found()),
         Err(e) => Err(gate::internal(e)),
@@ -649,6 +667,7 @@ async fn save(
         };
         match e.code {
             "invalid_email" | "email_taken" | "already_exists" => x.error_email = e.message,
+            "install_admin_only" => return api_problem(&state, &me, e).await,
             _ if e.status.is_server_error() => return gate::api_problem(e),
             _ => x.error = e.message,
         }
@@ -658,9 +677,11 @@ async fn save(
     let manual: Vec<(Uuid, Vec<String>)> = match crate::timing::db(
         sqlx::query_as(
             "SELECT pr.role_id, r.permissions FROM principal_role pr JOIN role r ON r.id = pr.role_id
-              WHERE pr.principal_id = $1 AND pr.source = 'manual'",
+              WHERE pr.principal_id = $1 AND pr.source = 'manual'
+                AND pr.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await
@@ -691,9 +712,11 @@ async fn save(
     keep.dedup();
     let sso_held: Vec<Uuid> = crate::timing::db(
         sqlx::query_scalar(
-            "SELECT role_id FROM principal_role WHERE principal_id = $1 AND source = 'sso'",
+            "SELECT role_id FROM principal_role WHERE principal_id = $1 AND source = 'sso'
+                AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await
@@ -711,7 +734,7 @@ async fn save(
     if let Err(e) =
         people::set_roles(State(state.clone()), me.clone(), Path(id), ApiJson(input)).await
     {
-        return gate::api_problem(e);
+        return api_problem(&state, &me, e).await;
     }
     let done = if !remove_role.is_empty() {
         "role-removed"
@@ -746,6 +769,9 @@ async fn set_status(
         return r;
     }
     if let Err(r) = exists(&state, id).await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Their account").await {
         return r;
     }
     let status = if f.status == "suspended" {
@@ -798,7 +824,7 @@ async fn end_session(
     match people::revoke_person_session(State(state.clone()), me.clone(), Path((id, sid))).await {
         Ok(_) if sid == me.session_id => gate::see_other("/sign-in"),
         Ok(_) => gate::see_other(&format!("/admin/people/{id}?done=signed-out")),
-        Err(e) => gate::api_problem(e),
+        Err(e) => api_problem(&state, &me, e).await,
     }
 }
 
@@ -825,10 +851,12 @@ async fn remove_view(
     let row: Option<(String, String, i64)> = match crate::timing::db(
         sqlx::query_as(
             "SELECT pe.name, pe.email,
-                    (SELECT count(*) FROM content_item i WHERE i.created_by = pe.id AND i.trashed_at IS NULL)
+                    (SELECT count(*) FROM content_item i WHERE i.created_by = pe.id AND i.trashed_at IS NULL
+                        AND i.site_id = COALESCE($2::uuid, site_only()))
                FROM person pe WHERE pe.id = $1",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(&state.db),
     )
     .await
@@ -868,6 +896,12 @@ async fn remove_page(
     if let Err(r) = manage(&state, &me).await {
         return r;
     }
+    if let Err(r) = exists(&state, id).await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Their account").await {
+        return r;
+    }
     remove_view(&state, &me, id, String::new(), StatusCode::OK).await
 }
 
@@ -886,6 +920,9 @@ async fn remove(
         return r;
     }
     if let Err(r) = exists(&state, id).await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Their account").await {
         return r;
     }
     if id == me.id {

@@ -25,6 +25,8 @@ pub mod api;
 mod languages;
 mod pages;
 pub mod runtime;
+#[cfg(test)]
+mod site_tests;
 pub mod store;
 
 use crate::admin::account::form;
