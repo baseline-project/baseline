@@ -321,7 +321,29 @@ pub const SOURCES: &[&[Op]] = &[
     crate::auth::templates::OPS,
     crate::forms::ops::OPS,
     crate::import::api::OPS,
+    crate::scim::admin::OPS,
 ];
+
+/// Protocol endpoints: other software's protocols with their own credentials, not the API, so
+/// no tools. A path is one when it is the prefix without its slash or starts with it. The
+/// agent gate lets agent tokens through to them (their own handlers answer), and the coverage
+/// test leaves them out.
+pub const PROTOCOLS: &[(&str, &str)] = &[
+    ("/mcp", "the MCP endpoint itself"),
+    ("/oauth/", "OAuth for MCP clients"),
+    ("/.well-known/", "OAuth discovery for MCP clients"),
+    (
+        "/scim/v2/",
+        "SCIM provisioning from an identity provider, with its own token",
+    ),
+];
+
+/// Whether `path` (a route template) is a protocol endpoint ([`PROTOCOLS`]).
+pub fn is_protocol(path: &str) -> bool {
+    PROTOCOLS
+        .iter()
+        .any(|(p, _)| path == p.trim_end_matches('/') || path.starts_with(p))
+}
 
 /// Signed-in JSON routes that are deliberately not tools, with the reason.
 pub const NOT_TOOLS: &[(Method, &str, &str)] = &[
@@ -537,7 +559,10 @@ mod tests {
         let manifest = crate::routes::manifest();
         let mut missing = Vec::new();
         for r in &manifest {
-            if r.kind != Kind::Json || !r.path.starts_with("/api/") || r.auth == Auth::Public {
+            if r.kind != Kind::Json || r.auth == Auth::Public || is_protocol(r.path) {
+                continue;
+            }
+            if !r.path.starts_with("/api/") {
                 continue;
             }
             let exempt = NOT_TOOLS
@@ -553,6 +578,18 @@ mod tests {
              do what people can (see crate::mcp::registry). Missing:\n{}",
             missing.join("\n")
         );
+        for (p, why) in PROTOCOLS {
+            assert!(
+                manifest
+                    .iter()
+                    .any(|r| is_protocol(r.path) && r.path.starts_with(p.trim_end_matches('/'))),
+                "PROTOCOLS lists {p} ({why}), which has no routes any more"
+            );
+            assert!(
+                reg.ops().iter().all(|o| !o.path.starts_with(p)),
+                "{p} is a protocol and also has tools"
+            );
+        }
         for (m, p, why) in NOT_TOOLS {
             assert!(
                 manifest.iter().any(|r| r.method == *m && r.path == *p),

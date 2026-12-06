@@ -13,6 +13,9 @@ commands:
   agent-token
             print a one-day token for the read-only load-test agent, for
             BASELINE_AGENT_TOKEN in the gates (drives /mcp); needs DATABASE_URL
+  scim-token
+            print a SCIM token for the load-test provider (with a sample user and
+            group), for BASELINE_SCIM_TOKEN in the gates (drives /scim/v2); needs DATABASE_URL
   config export <dir> [--site HOST]
             write a site's configuration (T09) into <dir> as TOML files; --site picks
             the site by its address when the install has several; needs DATABASE_URL
@@ -57,6 +60,13 @@ async fn main() -> anyhow::Result<()> {
             let db = baseline::db::connect(&config.database_url).await?;
             baseline::db::migrate(&db).await?;
             println!("{}", baseline::agents::dev::loadtest_token(&db).await?);
+            Ok(())
+        }
+        Some("scim-token") => {
+            let config = baseline::Config::from_env()?;
+            let db = baseline::db::connect(&config.database_url).await?;
+            baseline::db::migrate(&db).await?;
+            println!("{}", baseline::scim::dev::loadtest_token(&db).await?);
             Ok(())
         }
         Some("form-token") => {

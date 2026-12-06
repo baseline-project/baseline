@@ -213,7 +213,7 @@ fn is_public_page(route: Option<&str>) -> bool {
 fn is_system_path(path: &str) -> bool {
     [
         "/admin", "/api/", "/assets/", "/static/", "/media/", "/_kit", "/mcp", "/oauth/", "/sso/",
-        "/beacon",
+        "/scim/", "/beacon",
     ]
     .iter()
     .any(|p| path.starts_with(p))

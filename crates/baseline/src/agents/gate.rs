@@ -65,11 +65,9 @@ pub async fn gate(State(app): State<AppState>, mut req: Request, next: Next) -> 
     };
     match registry::registry().by_route(method, &matched) {
         Some(op) => run(app, agent, op, req, next).await,
-        // The MCP endpoint, OAuth and pages: reading is fine; changes go through operations.
-        None if method == crate::manifest::Method::Get
-            || matched == "/mcp"
-            || matched.starts_with("/oauth/") =>
-        {
+        // Protocol endpoints (MCP, OAuth, SCIM) and pages: reading is fine; changes go through
+        // operations.
+        None if method == crate::manifest::Method::Get || registry::is_protocol(&matched) => {
             next.run(req).await
         }
         None => error(

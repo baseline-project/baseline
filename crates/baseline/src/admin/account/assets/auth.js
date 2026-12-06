@@ -160,7 +160,7 @@
         navigator.clipboard.writeText(src.textContent.trim()).then(() => {
           if (label) label.dataset.label = "Copied";
           const live = document.getElementById(`${c.dataset.copy}-live`);
-          if (live) live.textContent = "Copied the redirect address.";
+          if (live) live.textContent = c.dataset.copied || "Copied the redirect address.";
           setTimeout(() => { if (label) label.dataset.label = "Copy"; }, 2500);
         });
       }
