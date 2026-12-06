@@ -191,7 +191,7 @@ fn system_path(p: &str) -> bool {
         .any(|s| p.starts_with(s))
 }
 
-async fn check_internal(db: &PgPool, path: &str) -> sqlx::Result<Verdict> {
+async fn check_internal(db: &PgPool, site: Uuid, path: &str) -> sqlx::Result<Verdict> {
     let path = path.split(['?', '#']).next().unwrap_or("/");
     if system_path(path) {
         return Ok(None);
@@ -202,11 +202,12 @@ async fn check_internal(db: &PgPool, path: &str) -> sqlx::Result<Verdict> {
         path
     };
     let ok: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM content_item WHERE path = $1 AND published_revision_id IS NOT NULL
-                           AND trashed_at IS NULL)
-             OR EXISTS (SELECT 1 FROM redirect WHERE from_path = $1)",
+        "SELECT EXISTS (SELECT 1 FROM content_item WHERE site_id = $2 AND path = $1
+                           AND published_revision_id IS NOT NULL AND trashed_at IS NULL)
+             OR EXISTS (SELECT 1 FROM redirect WHERE site_id = $2 AND from_path = $1)",
     )
     .bind(trimmed)
+    .bind(site)
     .fetch_one(db)
     .await?;
     Ok((!ok).then(|| ("not_found", "404".to_string())))
@@ -214,12 +215,14 @@ async fn check_internal(db: &PgPool, path: &str) -> sqlx::Result<Verdict> {
 
 type PageRow = (Uuid, String, Value, Value);
 
-/// Checks every link on every published page. Returns (links checked, problems found).
+/// Checks every link on every published page of this site (`crate::sites`). Returns (links
+/// checked, problems found).
 pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
-    let origin: Option<String> =
-        sqlx::query_scalar("SELECT origin FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_optional(db)
-            .await?;
+    let site = crate::sites::id(db).await?;
+    let origin: Option<String> = sqlx::query_scalar("SELECT origin FROM site WHERE id = $1")
+        .bind(site)
+        .fetch_optional(db)
+        .await?;
     let origin = origin.unwrap_or_default();
     let types: HashMap<String, String> =
         sqlx::query_as::<_, (String, String)>("SELECT machine_name, label FROM section_type")
@@ -235,9 +238,10 @@ pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
         let rows: Vec<PageRow> = sqlx::query_as(
             "SELECT i.id, i.title, r.field_values, r.sections FROM content_item i
                JOIN content_revision r ON r.id = i.published_revision_id
-              WHERE i.trashed_at IS NULL AND i.id > $1 ORDER BY i.id LIMIT 500",
+              WHERE i.site_id = $2 AND i.trashed_at IS NULL AND i.id > $1 ORDER BY i.id LIMIT 500",
         )
         .bind(after)
+        .bind(site)
         .fetch_all(db)
         .await?;
         let Some(last) = rows.last() else { break };
@@ -272,7 +276,7 @@ pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
             .map(|p| if p.is_empty() { "/" } else { p }.to_string())
             .or_else(|| url.starts_with('/').then(|| url.clone()));
         if let Some(path) = local {
-            verdicts.insert(url.clone(), check_internal(db, &path).await?);
+            verdicts.insert(url.clone(), check_internal(db, site, &path).await?);
             continue;
         }
         if !(url.starts_with("http://") || url.starts_with("https://")) {

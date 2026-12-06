@@ -448,7 +448,7 @@ async fn render_item_body(
             .collect();
         let mut dl = String::new();
         for f in details {
-            let v = render_value(conn, f, &values[&f.name], &mut deps).await?;
+            let v = render_value(conn, row.site_id, f, &values[&f.name], &mut deps).await?;
             if !v.is_empty() {
                 dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&f.label)));
             }
@@ -831,7 +831,7 @@ pub async fn render_section(
             );
             for f in fields.iter().filter(|f| f.name != "heading") {
                 if let Some(val) = v.get(&f.name).filter(|x| !x.is_null()) {
-                    let html = render_value(conn, f, val, deps).await?;
+                    let html = render_value(conn, site_id, f, val, deps).await?;
                     if !html.is_empty() {
                         out.push_str(&format!(
                             "<div class=\"field-{}\">{html}</div>\n",
@@ -849,6 +849,7 @@ pub async fn render_section(
 /// One field value as HTML (for details and site-built sections).
 async fn render_value(
     conn: &mut PgConnection,
+    site_id: Uuid,
     f: &FieldDef,
     v: &Value,
     deps: &mut BTreeSet<String>,
@@ -856,18 +857,19 @@ async fn render_value(
     if let Value::Array(items) = v {
         let mut parts = Vec::new();
         for item in items {
-            let one = render_one(conn, f, item, deps).await?;
+            let one = render_one(conn, site_id, f, item, deps).await?;
             if !one.is_empty() {
                 parts.push(one);
             }
         }
         return Ok(parts.join(", "));
     }
-    render_one(conn, f, v, deps).await
+    render_one(conn, site_id, f, v, deps).await
 }
 
 async fn render_one(
     conn: &mut PgConnection,
+    site_id: Uuid,
     f: &FieldDef,
     v: &Value,
     deps: &mut BTreeSet<String>,
@@ -911,9 +913,10 @@ async fn render_one(
                 sqlx::query_as(
                     "SELECT i.path, r.title FROM content_item i
                        JOIN content_revision r ON r.id = i.published_revision_id
-                      WHERE i.id = $1 AND i.trashed_at IS NULL",
+                      WHERE i.id = $1 AND i.site_id = $2 AND i.trashed_at IS NULL",
                 )
                 .bind(id)
+                .bind(site_id)
                 .fetch_optional(&mut *conn),
             )
             .await?;
@@ -1067,14 +1070,14 @@ async fn serve_listing_page(
 }
 
 async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> Result<Response> {
-    // Hot path: one indexed lookup.
-    // TODO(sites): resolve the site from the Host header once there is more than one.
+    // Hot path: one indexed lookup, on the request's site (`crate::sites`).
     let hit: Option<(String, String)> = timing::db(
         sqlx::query_as(
             "SELECT html, etag FROM rendered_page
-              WHERE site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) AND path = $1",
+              WHERE site_id = COALESCE($2::uuid, site_only()) AND path = $1",
         )
         .bind(req_path)
+        .bind(crate::sites::current())
         .fetch_optional(&state.db),
     )
     .await?;
@@ -1084,7 +1087,8 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
     // Slow path: render on demand, then redirects, then the canonical form of the address.
     let mut tx = state.db.begin().await?;
     let site: Option<Uuid> = timing::db(
-        sqlx::query_scalar("SELECT id FROM site ORDER BY created_at, id LIMIT 1")
+        sqlx::query_scalar("SELECT id FROM site WHERE id = COALESCE($1::uuid, site_only())")
+            .bind(crate::sites::current())
             .fetch_optional(&mut *tx),
     )
     .await?;

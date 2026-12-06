@@ -267,6 +267,8 @@ async fn fetch(
                 " AND (created_at, id) < (SELECT created_at, id FROM form_submission WHERE id = ",
             )
             .push_bind(id)
+            .push(" AND form_id = ")
+            .push_bind(form)
             .push(")");
         }
         Cursor::After(id) => {
@@ -274,6 +276,8 @@ async fn fetch(
                 " AND (created_at, id) > (SELECT created_at, id FROM form_submission WHERE id = ",
             )
             .push_bind(id)
+            .push(" AND form_id = ")
+            .push_bind(form)
             .push(")");
         }
     }

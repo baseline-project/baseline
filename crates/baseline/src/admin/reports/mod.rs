@@ -16,6 +16,8 @@
 //! `structure.change` (the redirects service checks it).
 pub mod api;
 mod lists;
+#[cfg(test)]
+mod site_tests;
 mod status;
 pub mod terms;
 

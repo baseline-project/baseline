@@ -174,6 +174,37 @@ fn forbidden() -> Problem {
     crate::content::actor::forbidden(PERMISSION)
 }
 
+/// Section types are shared by every site: with several, only install administrators change
+/// them (`crate::sites::may_change_shared`). `Some(the 403 page)` when `who` may not.
+pub(crate) async fn shared_gate(s: &AppState, who: Uuid) -> Result<Option<Response>, sqlx::Error> {
+    if crate::sites::may_change_shared(&s.db, who).await? {
+        return Ok(None);
+    }
+    Ok(Some(gate::problem(
+        StatusCode::FORBIDDEN,
+        gate::Problem {
+            icon: "lock",
+            title: "You do not have access".into(),
+            body: "Section types are shared by every site. Only an install administrator can \
+                   change them."
+                .into(),
+            code: "Error 403".into(),
+            action_label: "Go to Sections".into(),
+            action_href: format!("{BASE}/sections"),
+            ..gate::Problem::default()
+        },
+    )))
+}
+
+/// [`shared_gate`] for the JSON API.
+pub(crate) async fn shared_api(s: &AppState, who: Uuid) -> Result<(), Problem> {
+    if crate::sites::may_change_shared(&s.db, who).await? {
+        return Ok(());
+    }
+    let e = crate::sites::shared_forbidden();
+    Err(Problem::new(e.status, e.code, e.message))
+}
+
 /// A screen's error: missing things get the 404 page and failures the 500 page (both from
 /// `admin::gate`); a refused change (4xx) is shown as its problem.
 pub struct PageError(pub Problem);
@@ -210,8 +241,11 @@ pub(crate) async fn shell(
     crumbs: Vec<Crumb>,
 ) -> Result<(Shell, Uuid), Problem> {
     let (id, name, origin): (Uuid, String, String) = crate::timing::db(
-        sqlx::query_as("SELECT id, name, origin FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_optional(&mut *conn),
+        sqlx::query_as(
+            "SELECT id, name, origin FROM site WHERE id = COALESCE($1::uuid, site_only())",
+        )
+        .bind(crate::sites::current())
+        .fetch_optional(&mut *conn),
     )
     .await?
     .ok_or_else(|| {
@@ -376,5 +410,7 @@ pub(crate) fn fixable(p: &Problem) -> bool {
     )
 }
 
+#[cfg(test)]
+mod site_tests;
 #[cfg(test)]
 mod tests;

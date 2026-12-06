@@ -23,6 +23,8 @@ pub fn register(r: Routes) -> Routes {
     let r = crate::agents::api::routes(r);
     let r = crate::import::api::routes(r);
     let r = crate::checks::traffic::routes(r);
+    let r = crate::sites::admin::routes(r);
+    let r = crate::sites::api::routes(r);
     let r = crate::search::terms::routes(r);
     let r = crate::configsync::api::routes(r);
     let r = crate::backups::api::routes(r);
@@ -42,7 +44,13 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             crate::checks::traffic::record,
         ));
-    crate::mcp::wire(routes, state).layer(middleware::from_fn(crate::timing::server_timing))
+    // Outside everything but timing: the site for the request's host (see crate::sites).
+    crate::mcp::wire(routes, state.clone())
+        .layer(middleware::from_fn_with_state(
+            state,
+            crate::sites::middleware,
+        ))
+        .layer(middleware::from_fn(crate::timing::server_timing))
 }
 
 #[cfg(test)]

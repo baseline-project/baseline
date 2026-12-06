@@ -114,6 +114,54 @@ a.band-name:hover { text-decoration: underline 3px; }
 }
 .account > summary:hover .avatar, .account[open] > summary .avatar { box-shadow: 0 0 0 3px var(--color-black), 0 0 0 5px var(--color-white); }
 .account .dd-panel { right: 0; left: auto; top: calc(100% + 6px); color: var(--color-black); }
+/* ---------- Shell: site switcher (H05) ----------
+   Only with two or more sites. The site name opens a panel under the band; the page behind
+   is dimmed. The band is the positioning box and sits above the scrim. */
+.band:has(.sw) { position: relative; z-index: 40; }
+.sw.dd { position: static; display: flex; min-width: 0; }
+.sw > summary { cursor: pointer; list-style: none; }
+.sw > summary::-webkit-details-marker { display: none; }
+.sw > summary:hover { text-decoration: underline 3px; }
+body:has(.sw[open]) { position: relative; }
+body:has(.sw[open])::after { content: ""; position: absolute; inset: 0; z-index: 35; background: rgb(0 0 0 / 0.6); }
+.sw-panel {
+  position: absolute; z-index: 1; top: 100%; left: 0; right: 0;
+  display: flex; flex-direction: column; background: var(--color-white); color: var(--color-black);
+  border: var(--border); box-shadow: var(--shadow-dialog);
+  max-height: calc(100dvh - 72px); overflow-y: auto; overscroll-behavior: contain;
+}
+.sw-head {
+  display: flex; align-items: center; flex-shrink: 0; height: 48px; margin: 0; padding: 0 16px;
+  border-bottom: var(--border); color: var(--color-ink-2); font-size: 14px; line-height: 18px; font-weight: 800;
+}
+.sw-list { margin: 0; padding: 0; list-style: none; }
+.sw-list li { border-bottom: var(--divider); }
+.sw-list li:last-child { border-bottom: 1px solid var(--color-black); }
+.sw-row {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 68px; padding: 8px 16px;
+  background: transparent; border: 0; font: inherit; color: var(--color-black); text-align: left;
+  text-decoration: none; cursor: pointer;
+}
+a.sw-row { color: var(--color-black); text-decoration: none; }
+.sw-row .icon, .sw-tick { flex-shrink: 0; width: 24px; }
+.sw-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sw-name { font-size: var(--text-lg); line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.sw-row[aria-current] .sw-name { font-weight: 800; }
+.sw-host { font-family: var(--font-mono); font-size: 14px; line-height: 18px; color: var(--color-ink-2); overflow-wrap: anywhere; }
+.sw-row:hover .sw-name { text-decoration: underline 3px; text-underline-offset: 4px; }
+.sw-row:active { background: var(--color-soft); }
+.sw-row:focus-visible, .sw-add:focus-visible { outline-offset: -3px; }
+.sw-add {
+  display: flex; align-items: center; gap: 14px; flex-shrink: 0; min-height: 56px; padding: 0 16px;
+  font-size: var(--text-md); line-height: 22px; font-weight: 700; text-decoration: none;
+}
+a.sw-add { color: var(--color-black); text-decoration: none; }
+a.sw-add:hover span { text-decoration: underline 3px; text-underline-offset: 4px; }
+/* The Sites pages. */
+.sites-actions { margin-top: 8px; }
+@media (width >= 48rem) {
+  .sw-panel { top: calc(100% + 4px); left: var(--gutter-lg); right: auto; width: 460px; }
+}
 .bare-band { display: flex; align-items: center; height: 56px; padding: 0 var(--gutter); }
 .bare-band .band-name { font-size: 1.25rem; }
 

@@ -631,7 +631,14 @@ async fn settings_take_effect() {
         )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
-    assert!(!baseline::admin::settings::runtime::agents_on());
+    // Settings are the site's own (`baseline::sites`): read them as a request for it would.
+    let site = baseline::content::seed::ensure_site(&a.db).await.unwrap();
+    let agents_on = || {
+        baseline::sites::scope(site, async {
+            baseline::admin::settings::runtime::agents_on()
+        })
+    };
+    assert!(!agents_on().await);
     let r = a
         .form(
             "/admin/settings/mcp-and-api",
@@ -639,7 +646,7 @@ async fn settings_take_effect() {
         )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
-    assert!(baseline::admin::settings::runtime::agents_on());
+    assert!(agents_on().await);
 
     // T11: the audit log cannot go under a year; retention removes old log lines.
     let bad = a

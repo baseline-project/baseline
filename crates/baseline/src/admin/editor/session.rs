@@ -71,11 +71,13 @@ pub async fn content_type(conn: &mut PgConnection, name: &str) -> Result<Content
                         ARRAY(SELECT s.machine_name FROM section_type s
                                WHERE s.allowed_everywhere
                                   OR s.machine_name IN (SELECT section_type FROM content_type_section_type
-                                                         WHERE content_type = c.machine_name)
+                                                         WHERE site_id = c.site_id AND content_type = c.machine_name)
                                ORDER BY s.machine_name)
-                   FROM content_type c WHERE machine_name = $1",
+                   FROM content_type c
+                  WHERE machine_name = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
             )
             .bind(name)
+            .bind(crate::sites::current())
             .fetch_optional(&mut *conn),
         )
         .await?;
@@ -98,9 +100,10 @@ pub async fn item_state(conn: &mut PgConnection, id: Uuid) -> Result<ItemState, 
         sqlx::query_as::<_, ItemState>(
             "SELECT id, site_id, type, status, latest_revision_id, revision_count,
                     trashed_at IS NOT NULL AS trashed
-               FROM content_item WHERE id = $1",
+               FROM content_item WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *conn),
     )
     .await?
@@ -624,18 +627,19 @@ pub fn spawn_sweeper(db: PgPool) {
 }
 
 pub async fn sweep(db: &PgPool) -> Result<usize, Problem> {
-    let idle: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "SELECT session_id, item_id, author_id FROM editor_working_copy
-          WHERE updated_at < now() - make_interval(mins => $1)
-            AND updated_at > now() - interval '7 days' AND session_id <> $2
-          ORDER BY updated_at LIMIT 50",
+    let idle: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT w.session_id, w.item_id, w.author_id, i.site_id
+           FROM editor_working_copy w JOIN content_item i ON i.id = w.item_id
+          WHERE w.updated_at < now() - make_interval(mins => $1)
+            AND w.updated_at > now() - interval '7 days' AND w.session_id <> $2
+          ORDER BY w.updated_at LIMIT 50",
     )
     .bind(IDLE_MINUTES)
     .bind(LOADTEST_SESSION)
     .fetch_all(db)
     .await?;
     let mut n = 0;
-    for (session, item, author) in idle {
+    for (session, item, author, site) in idle {
         // Still open in a browser (a heartbeat in the last minute): leave it.
         let live: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM editor_presence
@@ -647,7 +651,8 @@ pub async fn sweep(db: &PgPool) -> Result<usize, Problem> {
         if live {
             continue;
         }
-        match commit(db, &Actor::system(author), item, session).await {
+        // In the item's site's scope (`crate::sites`).
+        match crate::sites::scope(site, commit(db, &Actor::system(author), item, session)).await {
             Ok(_) => n += 1,
             Err(e) => tracing::info!(error = %e, %session, "editor: idle session not committed"),
         }

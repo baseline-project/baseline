@@ -312,6 +312,7 @@ pub const SOURCES: &[&[Op]] = &[
     crate::configsync::api::OPS,
     crate::backups::api::OPS,
     crate::admin::settings::api::OPS,
+    crate::sites::api::OPS,
     crate::taxonomy::ops::OPS,
     crate::menus::ops::OPS,
     crate::listings::ops::OPS,

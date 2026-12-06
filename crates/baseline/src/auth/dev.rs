@@ -37,12 +37,19 @@ pub async fn ensure_loadtest_admin(db: &PgPool) -> anyhow::Result<Uuid> {
         .execute(&mut *tx),
     )
     .await?;
-    crate::timing::db(sqlx::query!(
-        "INSERT INTO principal_role (principal_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        LOADTEST_ADMIN_ID,
-        ADMIN_ROLE_ID
+    crate::timing::db(
+        sqlx::query(
+            "INSERT INTO principal_role (principal_id, role_id, site_id)
+             SELECT $1, $2, COALESCE($3, site_only())
+              -- Before install the first site claims it; with several, grant per site yourself.
+              WHERE COALESCE($3, site_only()) IS NOT NULL OR NOT EXISTS (SELECT 1 FROM site)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(LOADTEST_ADMIN_ID)
+        .bind(ADMIN_ROLE_ID)
+        .bind(crate::sites::current())
+        .execute(&mut *tx),
     )
-    .execute(&mut *tx))
     .await?;
     crate::timing::db(sqlx::query!(
         "INSERT INTO oidc_provider (id, name, issuer_url, client_id, redirect_url, enabled)

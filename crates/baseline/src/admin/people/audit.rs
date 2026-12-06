@@ -6,7 +6,7 @@
 //! range is an id range; "one person or agent" and "one kind of action" have their own
 //! `(…, id DESC)` indexes (migration 0440); "all agents", "all people" and search walk each
 //! matching actor's or item's index and merge the heads, instead of filtering the whole table.
-use super::fmt::{self, Clock, ZONE_SQL};
+use super::fmt::{self, Clock, zone_sql};
 use crate::AppState;
 use crate::admin::gate::{self, SignedIn};
 use crate::auth::{ApiError, ApiResult, CurrentPrincipal, permissions};
@@ -386,7 +386,8 @@ fn label_sql() -> String {
            WHEN 'oauth_grant' THEN {}
            WHEN 'oidc_provider' THEN {}
            WHEN 'redirect' THEN {}
-           WHEN 'content_type' THEN (SELECT ct.label FROM content_type ct WHERE ct.machine_name = e.target_id)
+           WHEN 'content_type' THEN (SELECT ct.label FROM content_type ct WHERE ct.machine_name = e.target_id
+                                              AND ct.site_id IS NOT DISTINCT FROM e.site_id)
            WHEN 'section_type' THEN (SELECT st.label FROM section_type st WHERE st.machine_name = e.target_id)
          END",
         u(&format!(
@@ -450,8 +451,28 @@ async fn actor_set(db: &sqlx::PgPool, who: Option<&str>) -> ApiResult<Option<Vec
     ))
 }
 
-/// One page of the log.
-pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> {
+/// Whether `viewer` sees the install's own rows (no site: sign-ins, people's accounts, checks
+/// across sites): on a one-site install everyone the page lets in; else install administrators.
+pub async fn sees_install_rows(db: &sqlx::PgPool, viewer: Uuid) -> sqlx::Result<bool> {
+    crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT (SELECT count(*) <= 1 FROM (SELECT 1 FROM site LIMIT 2) s)
+                 OR EXISTS (SELECT 1 FROM person WHERE id = $1 AND install_admin AND status = 'active')",
+        )
+        .bind(viewer)
+        .fetch_one(db),
+    )
+    .await
+}
+
+/// One page of the log, as `viewer` may see it: this site's rows, and the install's own if
+/// [`sees_install_rows`].
+pub async fn load(db: &sqlx::PgPool, viewer: Uuid, f: &Filter, limit: i64) -> ApiResult<Page> {
+    let site = crate::sites::current();
+    let install = sees_install_rows(db, viewer).await?;
+    // One site: every row is its own or the install's, so no condition at all (and the plans
+    // stay the ones v1 tuned).
+    let one_site = !crate::sites::several(db).await?;
     let back = f.after.is_some() && f.before.is_none();
     let dir = if back { "ASC" } else { "DESC" };
     let lim = limit + 1;
@@ -475,9 +496,12 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
         );
         let items = crate::timing::db(
             sqlx::query_scalar(
-                "SELECT id::text FROM content_item WHERE title ILIKE $1 ORDER BY updated_at DESC LIMIT 100",
+                "SELECT id::text FROM content_item WHERE title ILIKE $1
+                    AND site_id = COALESCE($2::uuid, site_only())
+                  ORDER BY updated_at DESC LIMIT 100",
             )
             .bind(pat)
+            .bind(site)
             .fetch_all(db),
         );
         let (names, items) = tokio::join!(names, items);
@@ -520,6 +544,14 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
     let lead = if back { "DESC" } else { "ASC" };
     // Conditions shared by every branch.
     let conds = |qb: &mut QueryBuilder<Postgres>, with_who: bool, with_category: bool| {
+        // This site's rows; the install's own (no site) only for those who see them.
+        if !one_site {
+            qb.push(" AND (e.site_id = COALESCE(")
+                .push_bind(site)
+                .push("::uuid, site_only()) OR (e.site_id IS NULL AND ")
+                .push_bind(install)
+                .push("))");
+        }
         if with_category && let Some(c) = category {
             qb.push(" AND audit_category(e.action) = ").push_bind(c);
         }
@@ -593,11 +625,12 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
         },
     }
     qb.push(format!(
-        ") e CROSS JOIN (SELECT {ZONE_SQL} AS z) z
+        ") e CROSS JOIN (SELECT {} AS z) z
            LEFT JOIN principal pr ON pr.id = e.actor_id
            LEFT JOIN person pe ON pe.id = e.actor_id
            LEFT JOIN agent ag ON ag.id = e.actor_id
-          ORDER BY e.id {dir}"
+          ORDER BY e.id {dir}",
+        zone_sql()
     ));
     let mut rows: Vec<Row> = crate::timing::db(qb.build_query_as::<Row>().fetch_all(db)).await?;
     let more = rows.len() as i64 > limit;
@@ -636,12 +669,17 @@ pub async fn load(db: &sqlx::PgPool, f: &Filter, limit: i64) -> ApiResult<Page> 
 }
 
 /// The latest `n` actions of one person or agent (P02 "Activity").
-pub async fn latest_by(db: &sqlx::PgPool, actor: Uuid, n: i64) -> ApiResult<Vec<Row>> {
+pub async fn latest_by(
+    db: &sqlx::PgPool,
+    viewer: Uuid,
+    actor: Uuid,
+    n: i64,
+) -> ApiResult<Vec<Row>> {
     let f = Filter {
         who: Some(actor.to_string()),
         ..Filter::default()
     };
-    Ok(load(db, &f, n).await?.rows)
+    Ok(load(db, viewer, &f, n).await?.rows)
 }
 
 async fn api(
@@ -650,7 +688,7 @@ async fn api(
     Query(f): Query<Filter>,
 ) -> ApiResult<Json<Value>> {
     me.require(permissions::AUDIT_VIEW)?;
-    let p = load(&state.db, &f, PAGE).await?;
+    let p = load(&state.db, me.id, &f, PAGE).await?;
     Ok(Json(json!({
         "items": p.rows.iter().map(Row::json).collect::<Vec<_>>(),
         "next_before": p.next_before,
@@ -729,17 +767,24 @@ async fn page(
     if let Err(r) = gate::require(&state, &me, permissions::AUDIT_VIEW, "the audit log").await {
         return r;
     }
-    let (loaded, clock, actors) = tokio::join!(
-        load(&state.db, &f, PAGE),
-        Clock::load(&state.db),
-        crate::timing::db(
-            sqlx::query_as::<_, (Uuid, String, bool)>(
+    // The people who show on this site and this site's agents.
+    let actors_sql = format!(
                 "SELECT p.id, COALESCE(NULLIF(pe.name, ''), pe.email, a.name) AS name, p.kind = 'agent'
                    FROM principal p LEFT JOIN person pe ON pe.id = p.id LEFT JOIN agent a ON a.id = p.id
                   WHERE COALESCE(pe.status, a.status) <> 'invited' AND COALESCE(pe.email, '') NOT LIKE '%.invalid'
+                    AND CASE WHEN a.id IS NOT NULL
+                             THEN a.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
+                             ELSE {} END
                   ORDER BY p.kind DESC, lower(COALESCE(NULLIF(pe.name, ''), pe.email, a.name)) LIMIT 300",
-            )
-            .fetch_all(&state.db)
+        crate::auth::people::here_sql("p.id", 1)
+    );
+    let (loaded, clock, actors) = tokio::join!(
+        load(&state.db, me.id, &f, PAGE),
+        Clock::load(&state.db),
+        crate::timing::db(
+            sqlx::query_as::<_, (Uuid, String, bool)>(&actors_sql)
+                .bind(crate::sites::current())
+                .fetch_all(&state.db)
         )
     );
     let clock = match clock {
@@ -876,7 +921,7 @@ async fn export(
     f.after = None;
     let mut out = String::from("When (UTC),Who,Kind,Action,Item,From where,Action code\n");
     for _ in 0..10 {
-        let p = match load(&state.db, &f, 1000).await {
+        let p = match load(&state.db, me.id, &f, 1000).await {
             Ok(p) => p,
             Err(e) => return gate::api_problem(e),
         };

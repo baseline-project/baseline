@@ -107,8 +107,9 @@ pub async fn update(
     }
     if let Some(Some(m)) = input.share_image {
         let kind: Option<String> = crate::timing::db(
-            sqlx::query_scalar("SELECT kind FROM media WHERE id = $1")
+            sqlx::query_scalar("SELECT kind FROM media WHERE id = $1 AND site_id = $2")
                 .bind(m)
+                .bind(item.site_id)
                 .fetch_optional(&mut *tx),
         )
         .await?;

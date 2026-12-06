@@ -608,6 +608,9 @@ async fn create(
     if let Err(r) = admin(&state, &me).await {
         return r;
     }
+    if let Err(r) = gate::require_shared(&state, &me, "Single sign-on").await {
+        return r;
+    }
     let mut input = f.input();
     input.enabled = Some(true);
     match oidc::create_provider(State(state.clone()), me.clone(), ApiJson(input)).await {
@@ -641,6 +644,9 @@ async fn update(
         return r;
     }
     if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Single sign-on").await {
         return r;
     }
     let mut input = f.input();
@@ -766,6 +772,9 @@ async fn turn(
     if let Err(r) = admin(&state, &me).await {
         return r;
     }
+    if let Err(r) = gate::require_shared(&state, &me, "Single sign-on").await {
+        return r;
+    }
     let on = q.on.unwrap_or(false);
     let input = oidc::ProviderInput {
         enabled: Some(on),
@@ -796,6 +805,9 @@ async fn save_passwords(
         return r;
     }
     if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Single sign-on").await {
         return r;
     }
     let on = f.require_second_step.is_some();
@@ -832,6 +844,9 @@ async fn remove(
         return r;
     }
     if let Err(r) = admin(&state, &me).await {
+        return r;
+    }
+    if let Err(r) = gate::require_shared(&state, &me, "Single sign-on").await {
         return r;
     }
     match oidc::delete_provider(State(state.clone()), me, Path(id)).await {

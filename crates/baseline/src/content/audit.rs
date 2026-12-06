@@ -17,8 +17,8 @@ pub async fn record(
 ) -> Result<()> {
     crate::timing::db(
         sqlx::query(
-            "INSERT INTO audit_event (id, actor_id, action, target_type, target_id, before, after)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO audit_event (id, actor_id, action, target_type, target_id, before, after, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(Uuid::now_v7())
         .bind(actor)
@@ -27,6 +27,7 @@ pub async fn record(
         .bind(target_id.to_string())
         .bind(before)
         .bind(after)
+        .bind(crate::sites::current())
         .execute(conn),
     )
     .await?;

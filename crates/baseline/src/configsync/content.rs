@@ -13,19 +13,20 @@ pub const BATCH: i64 = 200;
 
 type Row = (Uuid, String, String, String, bool, Value, Value);
 
-/// Up to [`BATCH`] items after `after` (by id), not in the trash.
-pub async fn export(db: &PgPool, after: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
+/// Up to [`BATCH`] of `site`'s items after `after` (by id), not in the trash.
+pub async fn export(db: &PgPool, site: Uuid, after: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
     let rows: Vec<Row> = crate::timing::db(
         sqlx::query_as(
             "SELECT i.id, i.type, r.title, i.path, i.published_revision_id IS NOT NULL,
                     r.field_values, r.sections
                FROM content_item i
                JOIN content_revision r ON r.id = coalesce(i.published_revision_id, i.latest_revision_id)
-              WHERE i.trashed_at IS NULL AND ($1::uuid IS NULL OR i.id > $1)
+              WHERE i.site_id = $3 AND i.trashed_at IS NULL AND ($1::uuid IS NULL OR i.id > $1)
               ORDER BY i.id LIMIT $2",
         )
         .bind(after)
         .bind(BATCH)
+        .bind(site)
         .fetch_all(db),
     )
     .await?;
@@ -42,9 +43,7 @@ pub async fn export(db: &PgPool, after: Option<Uuid>) -> sqlx::Result<Vec<Value>
 /// Puts each item in place, in one transaction. Returns how many changed.
 pub async fn import(db: &PgPool, items: &[Value], by: Uuid) -> anyhow::Result<usize> {
     let mut tx = db.begin().await?;
-    let site: Uuid = sqlx::query_scalar("SELECT id FROM site ORDER BY created_at, id LIMIT 1")
-        .fetch_one(&mut *tx)
-        .await?;
+    let site = crate::sites::id(&mut *tx).await?;
     let mut changed = 0;
     for it in items {
         let id: Uuid = it
@@ -65,14 +64,27 @@ pub async fn import(db: &PgPool, items: &[Value], by: Uuid) -> anyhow::Result<us
             .cloned()
             .filter(Value::is_array)
             .unwrap_or(json!([]));
+        // An id another site uses is never taken over.
+        let elsewhere: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM content_item WHERE id = $1 AND site_id <> $2)",
+        )
+        .bind(id)
+        .bind(site)
+        .fetch_one(&mut *tx)
+        .await?;
+        anyhow::ensure!(
+            !elsewhere,
+            "item {id} belongs to another site on this install"
+        );
         let current: Option<(i32, String, Value, Value, bool, bool)> = sqlx::query_as(
             "SELECT i.revision_count, r.title, r.field_values, r.sections,
                     i.published_revision_id = i.latest_revision_id, i.path = $2
                FROM content_item i JOIN content_revision r ON r.id = i.latest_revision_id
-              WHERE i.id = $1",
+              WHERE i.id = $1 AND i.site_id = $3",
         )
         .bind(id)
         .bind(&path)
+        .bind(site)
         .fetch_optional(&mut *tx)
         .await?;
         if let Some((_, t, f, sec, was_live, same_path)) = &current

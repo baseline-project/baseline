@@ -35,6 +35,8 @@ pub mod html;
 pub mod ops;
 pub mod serve;
 pub mod service;
+#[cfg(test)]
+mod site_tests;
 pub mod sniff;
 pub mod store;
 

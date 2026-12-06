@@ -233,7 +233,8 @@ async fn render(
     )
     .await?;
     let types: Vec<(String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT machine_name, label FROM content_type ORDER BY label")
+        sqlx::query_as("SELECT machine_name, label FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label")
+            .bind(crate::sites::current())
             .fetch_all(&mut *c),
     )
     .await?;
@@ -395,6 +396,9 @@ fn next(form: &Form, name: &str) -> String {
 }
 
 async fn create(State(s): State<AppState>, ed: Editor, form: Form) -> PageResult {
+    if let Some(r) = super::shared_gate(&s, ed.id).await? {
+        return Ok(r);
+    }
     let mut st = blank();
     apply(&mut st, &form);
     st.machine_name = match form.get("machine_name").trim() {
@@ -438,6 +442,9 @@ async fn save(
     Path(name): Path<String>,
     form: Form,
 ) -> PageResult {
+    if let Some(r) = super::shared_gate(&s, ed.id).await? {
+        return Ok(r);
+    }
     let mut tx = s.db.begin().await?;
     let mut st = load(&mut tx, &name).await?;
     apply(&mut st, &form);
@@ -552,6 +559,9 @@ async fn confirm_delete(
 }
 
 async fn delete(State(s): State<AppState>, ed: Editor, Path(name): Path<String>) -> PageResult {
+    if let Some(r) = super::shared_gate(&s, ed.id).await? {
+        return Ok(r);
+    }
     let mut tx = s.db.begin().await?;
     let purge = svc::delete_section_type(&mut tx, ed.id, &name).await?;
     tx.commit().await?;

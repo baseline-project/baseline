@@ -195,11 +195,17 @@ pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Re
 const COLUMNS: &str =
     "id, from_path, to_path, status_code, item_id, created_by, created_at, hits, last_hit_at";
 
+/// This site's redirects only: another site's answers like a missing one.
+const HERE_2: &str = "site_id = COALESCE($2::uuid, site_only())";
+
 pub async fn get(conn: &mut sqlx::PgConnection, id: Uuid) -> Result<Redirect> {
     crate::timing::db(
-        sqlx::query_as::<_, Redirect>(&format!("SELECT {COLUMNS} FROM redirect WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(&mut *conn),
+        sqlx::query_as::<_, Redirect>(&format!(
+            "SELECT {COLUMNS} FROM redirect WHERE id = $1 AND {HERE_2}"
+        ))
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(&mut *conn),
     )
     .await?
     .ok_or_else(|| Problem::not_found("Redirect"))
@@ -213,9 +219,10 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: CreateInput) ->
     let mut tx = db.begin().await?;
     let old = crate::timing::db(
         sqlx::query_as::<_, Redirect>(&format!(
-            "SELECT {COLUMNS} FROM redirect WHERE id = $1 FOR UPDATE"
+            "SELECT {COLUMNS} FROM redirect WHERE id = $1 AND {HERE_2} FOR UPDATE"
         ))
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *tx),
     )
     .await?
@@ -260,9 +267,12 @@ pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid) -> Result<()> {
 
     let mut tx = db.begin().await?;
     let (from, to): (String, String) = crate::timing::db(
-        sqlx::query_as("DELETE FROM redirect WHERE id = $1 RETURNING from_path, to_path")
-            .bind(id)
-            .fetch_optional(&mut *tx),
+        sqlx::query_as(&format!(
+            "DELETE FROM redirect WHERE id = $1 AND {HERE_2} RETURNING from_path, to_path"
+        ))
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(&mut *tx),
     )
     .await?
     .ok_or_else(|| Problem::not_found("Redirect"))?;

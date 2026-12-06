@@ -126,7 +126,7 @@ macro_rules! owner_routes {
     }};
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Of {
     Type,
     Section,
@@ -209,6 +209,7 @@ async fn delete_section_type(
     ApiEditor(a): ApiEditor,
     Path(name): Path<String>,
 ) -> ApiResult {
+    super::shared_api(&s, a.id).await?;
     let mut tx = s.db.begin().await?;
     let purge = types::delete_section_type(&mut tx, a.id, &name).await?;
     tx.commit().await?;
@@ -223,6 +224,9 @@ async fn add_field(
     Path(name): Path<String>,
     Json(f): Json<FieldDef>,
 ) -> ApiResult {
+    if of == Of::Section {
+        super::shared_api(&s, a.id).await?;
+    }
     let mut tx = s.db.begin().await?;
     let (f, purge) = fields::add(&mut tx, a.id, &of.owner(name), f).await?;
     tx.commit().await?;
@@ -238,6 +242,9 @@ async fn put_field(
     Query(q): Query,
     Json(f): Json<FieldDef>,
 ) -> ApiResult {
+    if of == Of::Section {
+        super::shared_api(&s, a.id).await?;
+    }
     let owner = of.owner(name);
     let mut tx = s.db.begin().await?;
     let def = fields::load(&mut tx, &owner).await?;
@@ -263,6 +270,9 @@ async fn delete_field(
     Path((name, field)): Path<(String, String)>,
     Query(q): Query,
 ) -> ApiResult {
+    if of == Of::Section {
+        super::shared_api(&s, a.id).await?;
+    }
     let mut tx = s.db.begin().await?;
     let (impact, purge) =
         fields::delete(&mut tx, a.id, &of.owner(name), &field, confirmed(&q)).await?;
@@ -295,6 +305,9 @@ async fn reorder(
     Path(name): Path<String>,
     Json(o): Json<Order>,
 ) -> ApiResult {
+    if of == Of::Section {
+        super::shared_api(&s, a.id).await?;
+    }
     let owner = of.owner(name);
     let mut tx = s.db.begin().await?;
     let purge = fields::reorder(&mut tx, a.id, &owner, &o.names).await?;
@@ -306,6 +319,7 @@ async fn reorder(
 
 async fn get_redirect(State(s): State<AppState>, _a: ApiEditor, Path(id): Path<Uuid>) -> ApiResult {
     let mut c = s.db.acquire().await?;
+    crate::admin::content::redirect_on_this_site(&mut *c, id).await?;
     Ok(Json(redirects::get(&mut c, id).await?).into_response())
 }
 
@@ -315,5 +329,6 @@ async fn put_redirect(
     Path(id): Path<Uuid>,
     Json(input): Json<CreateInput>,
 ) -> ApiResult {
+    crate::admin::content::redirect_on_this_site(&s.db, id).await?;
     Ok(Json(redirects::update(&s.db, &a, id, input).await?).into_response())
 }

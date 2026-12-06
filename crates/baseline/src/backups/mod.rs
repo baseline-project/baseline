@@ -58,7 +58,18 @@ pub const TICK_JOB: &str = "backups.tick";
 pub const COPY_JOB: &str = "environments.copy";
 
 /// Tables a backup leaves out: they describe this install and its work, not the site.
-const NOT_BACKED_UP: &[&str] = &["_sqlx_migrations", "backup", "job", "environment"];
+/// The site row and its addresses stay as they are (they say which site this is), and the
+/// append-only audit logs keep everything that happened, restores included.
+const NOT_BACKED_UP: &[&str] = &[
+    "_sqlx_migrations",
+    "backup",
+    "job",
+    "environment",
+    "site",
+    "site_domain",
+    "audit_event",
+    "agent_call",
+];
 
 /// T10's "Run" choices.
 pub const SCHEDULES: &[(&str, &str)] = &[
@@ -241,30 +252,38 @@ pub struct Backup {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-/// The newest backups first.
-pub async fn list(db: &PgPool, limit: i64) -> sqlx::Result<Vec<Backup>> {
+/// `site`'s backups, newest first.
+pub async fn list(db: &PgPool, site: Uuid, limit: i64) -> sqlx::Result<Vec<Backup>> {
     crate::timing::db(
         sqlx::query_as(
             "SELECT id, reason, status, error, bytes, started_at, finished_at FROM backup
-              ORDER BY started_at DESC, id DESC LIMIT $1",
+              WHERE site_id = $2 ORDER BY started_at DESC, id DESC LIMIT $1",
         )
         .bind(limit)
+        .bind(site)
         .fetch_all(db),
     )
     .await
 }
 
-/// Starts a backup in the background. Returns its id.
-pub async fn start(db: &PgPool, reason: &str, by: Option<Uuid>) -> sqlx::Result<Uuid> {
+/// Starts a backup of `site` in the background. Returns its id.
+pub async fn start(db: &PgPool, site: Uuid, reason: &str, by: Option<Uuid>) -> sqlx::Result<Uuid> {
     let id = Uuid::now_v7();
     let mut tx = db.begin().await?;
-    sqlx::query("INSERT INTO backup (id, reason, started_by) VALUES ($1, $2, $3)")
+    sqlx::query("INSERT INTO backup (id, site_id, reason, started_by) VALUES ($1, $2, $3, $4)")
         .bind(id)
+        .bind(site)
         .bind(reason)
         .bind(by)
         .execute(&mut *tx)
         .await?;
-    jobs::enqueue(&mut *tx, Job::new(RUN_JOB, json!({"id": id})).attempts(1)).await?;
+    jobs::enqueue(
+        &mut *tx,
+        Job::new(RUN_JOB, json!({"id": id}))
+            .attempts(1)
+            .site(Some(site)),
+    )
+    .await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -279,9 +298,20 @@ fn quote(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 
-/// The tables a backup holds, parents before children (ignoring deferrable keys and a table's
-/// keys to itself), each with its stored columns (not generated ones).
-pub async fn tables(conn: &mut PgConnection) -> sqlx::Result<Vec<(String, Vec<String>)>> {
+/// One table in a site's backup: its stored columns (not generated ones) and the SQL condition
+/// that picks the site's rows.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub table: String,
+    pub cols: Vec<String>,
+    pub rows: String,
+}
+
+/// The tables a backup of `site` holds, parents before children (ignoring deferrable keys and a
+/// table's keys to itself). A table is the site's when it has `site_id` (rows with this site's
+/// id), or a required key to a table that is (rows under the site's rows). The rest is the
+/// install's (people, roles, section types, sessions) and is not in a site's backup.
+pub async fn tables(conn: &mut PgConnection, site: Uuid) -> sqlx::Result<Vec<Plan>> {
     let not: Vec<String> = NOT_BACKED_UP.iter().map(|s| s.to_string()).collect();
     let cols: Vec<(String, Vec<String>)> = sqlx::query_as(
         "SELECT c.relname::text, array_agg(a.attname::text ORDER BY a.attnum)
@@ -295,23 +325,63 @@ pub async fn tables(conn: &mut PgConnection) -> sqlx::Result<Vec<(String, Vec<St
     .bind(&not)
     .fetch_all(&mut *conn)
     .await?;
-    let edges: Vec<(String, String)> = sqlx::query_as(
-        "SELECT cl.relname::text, pl.relname::text FROM pg_constraint k
+    // Single-column keys: (child, its column, required, parent, its column, deferrable).
+    let keys: Vec<(String, String, bool, String, String, bool)> = sqlx::query_as(
+        "SELECT cl.relname::text, ca.attname::text, ca.attnotnull, pl.relname::text,
+                pa.attname::text, k.condeferrable
+           FROM pg_constraint k
            JOIN pg_class cl ON cl.oid = k.conrelid
            JOIN pg_class pl ON pl.oid = k.confrelid
            JOIN pg_namespace n ON n.oid = cl.relnamespace
-          WHERE k.contype = 'f' AND NOT k.condeferrable AND n.nspname = 'public'
-            AND cl.oid <> pl.oid",
+           JOIN pg_attribute ca ON ca.attrelid = k.conrelid AND ca.attnum = k.conkey[1]
+           JOIN pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = k.confkey[1]
+          WHERE k.contype = 'f' AND n.nspname = 'public' AND cl.oid <> pl.oid
+            AND array_length(k.conkey, 1) = 1",
     )
     .fetch_all(&mut *conn)
     .await?;
     let cols: BTreeMap<String, Vec<String>> = cols.into_iter().collect();
-    let order = parents_first(cols.keys().cloned().collect(), &edges);
+    let mut rows: BTreeMap<String, String> = cols
+        .iter()
+        .filter(|(_, c)| c.iter().any(|c| c == "site_id"))
+        .map(|(t, _)| (t.clone(), format!("\"site_id\" = '{site}'")))
+        .collect();
+    loop {
+        let mut more = Vec::new();
+        for (child, col, required, parent, pcol, _) in &keys {
+            if *required && cols.contains_key(child) && !rows.contains_key(child) {
+                if let Some(cond) = rows.get(parent) {
+                    more.push((
+                        child.clone(),
+                        format!(
+                            "{} IN (SELECT {} FROM public.{} WHERE {cond})",
+                            quote(col),
+                            quote(pcol),
+                            quote(parent)
+                        ),
+                    ));
+                }
+            }
+        }
+        if more.is_empty() {
+            break;
+        }
+        for (t, c) in more {
+            rows.entry(t).or_insert(c);
+        }
+    }
+    let edges: Vec<(String, String)> = keys
+        .iter()
+        .filter(|k| !k.5)
+        .map(|k| (k.0.clone(), k.3.clone()))
+        .collect();
+    let order = parents_first(rows.keys().cloned().collect(), &edges);
     Ok(order
         .into_iter()
-        .map(|t| {
-            let c = cols[&t].clone();
-            (t, c)
+        .map(|t| Plan {
+            cols: cols[&t].clone(),
+            rows: rows[&t].clone(),
+            table: t,
         })
         .collect())
 }
@@ -354,24 +424,34 @@ pub fn parents_first(tables: BTreeSet<String>, edges: &[(String, String)]) -> Ve
     out
 }
 
-/// Writes every table's rows to `path` as `COPY … FROM stdin;` blocks. Returns the schema version.
-pub async fn dump(db: &PgPool, path: &Path) -> anyhow::Result<i64> {
+/// Writes `site`'s rows of every table to `path` as `COPY … FROM stdin;` blocks. Returns the
+/// schema version.
+pub async fn dump(db: &PgPool, site: Uuid, path: &Path) -> anyhow::Result<i64> {
     let mut tx = db.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
     let version = schema_version(&mut tx).await?;
-    let tables = tables(&mut tx).await?;
+    let tables = tables(&mut tx, site).await?;
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
     writeln!(
         f,
         "-- Baseline backup, schema version {version}. The data section of a pg_dump: load it with\n-- psql into a database migrated to the same version.\n\nSET client_encoding = 'UTF8';\n"
     )?;
-    for (t, cols) in &tables {
-        let cols = cols.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
-        writeln!(f, "COPY public.{} ({cols}) FROM stdin;", quote(t))?;
+    for p in &tables {
+        let cols = p
+            .cols
+            .iter()
+            .map(|c| quote(c))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(f, "COPY public.{} ({cols}) FROM stdin;", quote(&p.table))?;
         let mut rows = tx
-            .copy_out_raw(&format!("COPY public.{} ({cols}) TO STDOUT", quote(t)))
+            .copy_out_raw(&format!(
+                "COPY (SELECT {cols} FROM public.{} WHERE {}) TO STDOUT",
+                quote(&p.table),
+                p.rows
+            ))
             .await?;
         while let Some(chunk) = rows.next().await {
             f.write_all(&chunk?)?;
@@ -384,10 +464,13 @@ pub async fn dump(db: &PgPool, path: &Path) -> anyhow::Result<i64> {
     Ok(version)
 }
 
-/// Every media key the library uses: originals and ready copies.
-async fn media_keys(db: &PgPool) -> sqlx::Result<Vec<String>> {
-    let sql = format!("SELECT {} FROM media ORDER BY id", crate::media::COLUMNS);
-    let rows: Vec<crate::media::Media> = sqlx::query_as(&sql).fetch_all(db).await?;
+/// Every media key `site`'s library uses: originals and ready copies.
+async fn media_keys(db: &PgPool, site: Uuid) -> sqlx::Result<Vec<String>> {
+    let sql = format!(
+        "SELECT {} FROM media WHERE site_id = $1 ORDER BY id",
+        crate::media::COLUMNS
+    );
+    let rows: Vec<crate::media::Media> = sqlx::query_as(&sql).bind(site).fetch_all(db).await?;
     let mut keys = BTreeSet::new();
     for m in rows {
         keys.insert(m.key());
@@ -416,17 +499,19 @@ impl Drop for Scratch {
 }
 
 /// Makes the archive for backup `id` and keeps it. Returns (store key, bytes, schema version).
-async fn build(db: &PgPool, id: Uuid) -> anyhow::Result<(String, i64, i64)> {
+async fn build(db: &PgPool, id: Uuid, site_id: Uuid) -> anyhow::Result<(String, i64, i64)> {
     let scratch = Scratch::new("backup")?;
     let data = scratch.0.join("data.sql");
-    let version = dump(db, &data).await?;
+    let version = dump(db, site_id, &data).await?;
     let archive = scratch.0.join("backup.tar.gz");
-    let site: String = sqlx::query_scalar("SELECT name FROM site ORDER BY created_at, id LIMIT 1")
+    let site: String = sqlx::query_scalar("SELECT name FROM site WHERE id = $1")
+        .bind(site_id)
         .fetch_optional(db)
         .await?
         .unwrap_or_default();
     let mut w = tar::Writer::new(std::io::BufWriter::new(std::fs::File::create(&archive)?));
     let manifest = json!({"id": id, "schema_version": version, "made_at": Utc::now(), "site": site,
+                          "site_id": site_id,
                           "format": "baseline-backup-1"});
     w.add(
         "manifest.json",
@@ -435,7 +520,7 @@ async fn build(db: &PgPool, id: Uuid) -> anyhow::Result<(String, i64, i64)> {
     let size = std::fs::metadata(&data)?.len();
     w.add_reader("data.sql", size, std::fs::File::open(&data)?)?;
     let media = crate::media::store();
-    for key in media_keys(db).await? {
+    for key in media_keys(db, site_id).await? {
         if let Some(bytes) = media.get(&key).await? {
             w.add(&format!("media/{key}"), &bytes)?;
         }
@@ -449,14 +534,15 @@ async fn build(db: &PgPool, id: Uuid) -> anyhow::Result<(String, i64, i64)> {
 
 /// The `backups.run` job: makes the backup, and records how it went (no retry).
 pub async fn run(db: &PgPool, id: Uuid) -> anyhow::Result<()> {
-    let running: Option<String> = sqlx::query_scalar("SELECT status FROM backup WHERE id = $1")
-        .bind(id)
-        .fetch_optional(db)
-        .await?;
-    if running.as_deref() != Some("running") {
+    let running: Option<(String, Uuid)> =
+        sqlx::query_as("SELECT status, site_id FROM backup WHERE id = $1")
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    let Some(("running", site)) = running.as_ref().map(|(s, site)| (s.as_str(), *site)) else {
         return Ok(());
-    }
-    match build(db, id).await {
+    };
+    match build(db, id, site).await {
         Ok((key, bytes, version)) => {
             sqlx::query(
                 "UPDATE backup SET status = 'complete', store_key = $2, bytes = $3,
@@ -518,12 +604,13 @@ fn failure_words(e: &anyhow::Error) -> String {
 // ---- Restore ---------------------------------------------------------------------------------
 
 /// Starts restoring backup `id` in the background, once the site's name was typed.
-pub async fn start_restore(db: &PgPool, id: Uuid, by: Uuid) -> sqlx::Result<()> {
+pub async fn start_restore(db: &PgPool, site: Uuid, id: Uuid, by: Uuid) -> sqlx::Result<()> {
     jobs::enqueue(
         db,
         Job::new(RESTORE_JOB, json!({"id": id, "by": by}))
             .attempts(1)
-            .dedupe(RESTORE_JOB),
+            .dedupe(RESTORE_JOB)
+            .site(Some(site)),
     )
     .await?;
     Ok(())
@@ -547,14 +634,21 @@ fn copy_table(line: &str) -> Option<&str> {
     (ident(table) && cols_ok).then_some(table)
 }
 
-/// Replaces every table's rows with those in `data` (a [`dump`]), in one transaction.
-pub async fn load(db: &PgPool, data: &Path) -> anyhow::Result<()> {
+/// Replaces `site`'s rows in every table with those in `data` (a [`dump`] of it), in one
+/// transaction. Other sites' rows and the install's are not touched: the site's rows are
+/// deleted (children first) and the backup's rows go in through a scratch table, keeping only
+/// rows that are the site's (a backup of another site, or an altered one, is refused).
+pub async fn load(db: &PgPool, site: Uuid, data: &Path) -> anyhow::Result<()> {
     let mut tx = db.begin().await?;
     sqlx::query("SET CONSTRAINTS ALL DEFERRED")
         .execute(&mut *tx)
         .await?;
-    let tables = tables(&mut tx).await?;
-    let names: BTreeSet<String> = tables.iter().map(|(t, _)| t.clone()).collect();
+    let tables = tables(&mut tx, site).await?;
+    let names: BTreeSet<String> = tables.iter().map(|p| p.table.clone()).collect();
+    let plans: BTreeMap<String, Plan> = tables
+        .iter()
+        .map(|p| (p.table.clone(), p.clone()))
+        .collect();
     for t in &names {
         sqlx::query(&format!(
             "ALTER TABLE public.{} DISABLE TRIGGER USER",
@@ -563,14 +657,15 @@ pub async fn load(db: &PgPool, data: &Path) -> anyhow::Result<()> {
         .execute(&mut *tx)
         .await?;
     }
-    let list = names
-        .iter()
-        .map(|t| format!("public.{}", quote(t)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    sqlx::query(&format!("TRUNCATE {list}"))
+    for p in tables.iter().rev() {
+        sqlx::query(&format!(
+            "DELETE FROM public.{} WHERE {}",
+            quote(&p.table),
+            p.rows
+        ))
         .execute(&mut *tx)
         .await?;
+    }
     let mut r = std::io::BufReader::new(std::fs::File::open(data)?);
     let mut line = Vec::new();
     loop {
@@ -586,9 +681,26 @@ pub async fn load(db: &PgPool, data: &Path) -> anyhow::Result<()> {
             names.contains(&table),
             "the backup has a table this site does not: {table}"
         );
+        let plan = &plans[&table];
+        let cols = plan
+            .cols
+            .iter()
+            .map(|c| quote(c))
+            .collect::<Vec<_>>()
+            .join(", ");
+        sqlx::query(&format!(
+            "CREATE TEMP TABLE restore_rows (LIKE public.{}) ON COMMIT DROP",
+            quote(&table)
+        ))
+        .execute(&mut *tx)
+        .await?;
         let stmt = format!(
-            "{} FROM STDIN",
-            text.trim_end().trim_end_matches(" FROM stdin;")
+            "COPY restore_rows {} FROM STDIN",
+            text.trim_end()
+                .trim_end_matches(" FROM stdin;")
+                .split_once(" (")
+                .map(|(_, c)| format!("({c}"))
+                .unwrap_or_default()
         );
         let mut copy = tx.copy_in_raw(&stmt).await?;
         let mut buf: Vec<u8> = Vec::with_capacity(1 << 20);
@@ -610,7 +722,22 @@ pub async fn load(db: &PgPool, data: &Path) -> anyhow::Result<()> {
         if !buf.is_empty() {
             copy.send(buf.as_slice()).await?;
         }
-        copy.finish().await?;
+        let sent = copy.finish().await?;
+        let kept = sqlx::query(&format!(
+            "INSERT INTO public.{} ({cols}) SELECT {cols} FROM restore_rows WHERE {}",
+            quote(&table),
+            plan.rows
+        ))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        anyhow::ensure!(
+            kept == sent,
+            "the backup has rows of {table} that are not this site's: nothing was restored"
+        );
+        sqlx::query("DROP TABLE restore_rows")
+            .execute(&mut *tx)
+            .await?;
     }
     for t in &names {
         sqlx::query(&format!(
@@ -649,11 +776,14 @@ pub async fn load(db: &PgPool, data: &Path) -> anyhow::Result<()> {
 
 /// The `backups.restore` job.
 pub async fn restore(db: &PgPool, id: Uuid, by: Uuid) -> anyhow::Result<()> {
-    let row: Option<(String, String, i64)> =
-        sqlx::query_as("SELECT status, store_key, schema_version FROM backup WHERE id = $1")
-            .bind(id)
-            .fetch_optional(db)
-            .await?;
+    let site = crate::sites::id(db).await?;
+    let row: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT status, store_key, schema_version FROM backup WHERE id = $1 AND site_id = $2",
+    )
+    .bind(id)
+    .bind(site)
+    .fetch_optional(db)
+    .await?;
     let Some((status, key, version)) = row else {
         anyhow::bail!("there is no such backup");
     };
@@ -691,7 +821,7 @@ pub async fn restore(db: &PgPool, id: Uuid, by: Uuid) -> anyhow::Result<()> {
         }
     }
     anyhow::ensure!(found, "the backup has no data.sql");
-    load(db, &data).await?;
+    load(db, site, &data).await?;
     crate::configsync::after_change(db).await;
     crate::checks::activity::log(
         db,
@@ -721,23 +851,28 @@ pub fn due(schedule: &str, last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> b
 
 /// The `backups.tick` job: starts the scheduled backup when due, and removes old ones.
 pub async fn tick(db: &PgPool) -> anyhow::Result<()> {
+    // Runs once per site, in its scope (`checks::TASKS`).
+    let site = crate::sites::id(db).await?;
     let s: Schedule = store::get(db).await;
     let last: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "SELECT coalesce((SELECT max(started_at) FROM backup WHERE reason = 'scheduled'),
-                         (SELECT min(created_at) FROM site))",
+        "SELECT coalesce((SELECT max(started_at) FROM backup WHERE reason = 'scheduled' AND site_id = $1),
+                         (SELECT created_at FROM site WHERE id = $1))",
     )
+    .bind(site)
     .fetch_one(db)
     .await?;
     if due(&s.schedule, last, Utc::now()) {
-        start(db, "scheduled", None).await?;
+        start(db, site, "scheduled", None).await?;
     }
     let old: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, store_key FROM backup
-          WHERE started_at < now() - make_interval(days => $1) AND status <> 'running'
-            AND id IS DISTINCT FROM (SELECT id FROM backup WHERE status = 'complete'
+          WHERE site_id = $2 AND started_at < now() - make_interval(days => $1)
+            AND status <> 'running'
+            AND id IS DISTINCT FROM (SELECT id FROM backup WHERE status = 'complete' AND site_id = $2
                                       ORDER BY started_at DESC LIMIT 1)",
     )
     .bind(s.keep_days.clamp(1, 3650) as i32)
+    .bind(site)
     .fetch_all(db)
     .await?;
     let st = store();
@@ -766,12 +901,13 @@ pub struct Environment {
     pub last_error: String,
 }
 
-pub async fn environments(db: &PgPool) -> sqlx::Result<Vec<Environment>> {
+pub async fn environments(db: &PgPool, site: Uuid) -> sqlx::Result<Vec<Environment>> {
     crate::timing::db(
         sqlx::query_as(
             "SELECT name, url, token_enc IS NOT NULL AS has_token, last_copied_at, last_status, last_error
-               FROM environment ORDER BY name",
+               FROM environment WHERE site_id = $1 ORDER BY name",
         )
+        .bind(site)
         .fetch_all(db),
     )
     .await
@@ -790,6 +926,7 @@ pub fn clean_url(url: &str) -> Option<String> {
 /// Sets an environment's address and (when given) its token.
 pub async fn set_environment(
     db: &PgPool,
+    site: Uuid,
     secret_key: Option<[u8; 32]>,
     name: &str,
     url: &str,
@@ -808,13 +945,14 @@ pub async fn set_environment(
         None => None,
     };
     sqlx::query(
-        "INSERT INTO environment (name, url, token_enc) VALUES ($1, $2, $3)
-         ON CONFLICT (name) DO UPDATE SET url = excluded.url,
+        "INSERT INTO environment (name, url, token_enc, site_id) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (site_id, name) DO UPDATE SET url = excluded.url,
             token_enc = coalesce(excluded.token_enc, environment.token_enc), updated_at = now()",
     )
     .bind(name)
     .bind(url)
     .bind(token_enc)
+    .bind(site)
     .execute(db)
     .await
     .map_err(|e| e.to_string())?;
@@ -822,17 +960,21 @@ pub async fn set_environment(
 }
 
 /// Starts copying to `name` in the background.
-pub async fn start_copy(db: &PgPool, name: &str, content: bool) -> sqlx::Result<()> {
+pub async fn start_copy(db: &PgPool, site: Uuid, name: &str, content: bool) -> sqlx::Result<()> {
     let mut tx = db.begin().await?;
-    sqlx::query("UPDATE environment SET last_status = 'running', last_error = '' WHERE name = $1")
-        .bind(name)
+    sqlx::query(
+        "UPDATE environment SET last_status = 'running', last_error = '' WHERE name = $1 AND site_id = $2",
+    )
+    .bind(name)
+    .bind(site)
         .execute(&mut *tx)
         .await?;
     jobs::enqueue(
         &mut *tx,
         Job::new(COPY_JOB, json!({"name": name, "content": content}))
             .attempts(1)
-            .dedupe(format!("{COPY_JOB}:{name}")),
+            .dedupe(format!("{COPY_JOB}:{name}"))
+            .site(Some(site)),
     )
     .await?;
     tx.commit().await
@@ -865,13 +1007,15 @@ async fn push(
 
 async fn copy_to(
     db: &PgPool,
+    site: Uuid,
     secret_key: Option<[u8; 32]>,
     name: &str,
     content: bool,
 ) -> anyhow::Result<usize> {
     let (url, token_enc): (String, Option<Vec<u8>>) =
-        sqlx::query_as("SELECT url, token_enc FROM environment WHERE name = $1")
+        sqlx::query_as("SELECT url, token_enc FROM environment WHERE name = $1 AND site_id = $2")
             .bind(name)
+            .bind(site)
             .fetch_one(db)
             .await?;
     let key = secret_key.ok_or_else(|| anyhow::anyhow!("BASELINE_SECRET_KEY is not set"))?;
@@ -881,14 +1025,14 @@ async fn copy_to(
         .timeout(std::time::Duration::from_secs(300))
         .build()?;
     let mut c = db.acquire().await?;
-    let files = crate::configsync::files_of(&crate::configsync::snapshot(&mut c).await?)?;
+    let files = crate::configsync::files_of(&crate::configsync::snapshot(&mut c, site).await?)?;
     drop(c);
     push(&http, &url, &token, &json!({"files": files})).await?;
     let mut sent = 0;
     if content {
         let mut after = None;
         loop {
-            let batch = crate::configsync::content::export(db, after).await?;
+            let batch = crate::configsync::content::export(db, site, after).await?;
             let Some(last) = batch.last() else { break };
             after = last
                 .get("id")
@@ -908,12 +1052,16 @@ pub async fn copy(
     name: &str,
     content: bool,
 ) -> anyhow::Result<()> {
-    match copy_to(db, secret_key, name, content).await {
+    // Runs in the scope of the site that started it.
+    let site = crate::sites::id(db).await?;
+    match copy_to(db, site, secret_key, name, content).await {
         Ok(n) => {
             sqlx::query(
-                "UPDATE environment SET last_status = 'complete', last_error = '', last_copied_at = now() WHERE name = $1",
+                "UPDATE environment SET last_status = 'complete', last_error = '', last_copied_at = now()
+                  WHERE name = $1 AND site_id = $2",
             )
             .bind(name)
+            .bind(site)
             .execute(db)
             .await?;
             crate::checks::activity::log(
@@ -926,10 +1074,12 @@ pub async fn copy(
         }
         Err(e) => {
             sqlx::query(
-                "UPDATE environment SET last_status = 'failed', last_error = $2 WHERE name = $1",
+                "UPDATE environment SET last_status = 'failed', last_error = $2
+                  WHERE name = $1 AND site_id = $3",
             )
             .bind(name)
             .bind(e.to_string())
+            .bind(site)
             .execute(db)
             .await?;
             crate::checks::activity::log(

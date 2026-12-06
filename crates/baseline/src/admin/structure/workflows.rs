@@ -177,7 +177,9 @@ async fn name_dialog(
     error: String,
 ) -> Result<Dialog, Problem> {
     let all = svc::list(c).await?;
-    let from = copy_of.unwrap_or(BUILT_IN);
+    let from = copy_of
+        .or_else(|| all.iter().find(|w| w.built_in).map(|w| w.id))
+        .unwrap_or(BUILT_IN);
     Ok(Dialog::Name(NameDialog {
         title: "New workflow".into(),
         action: LIST_HREF.into(),

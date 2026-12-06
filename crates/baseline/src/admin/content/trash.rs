@@ -142,6 +142,7 @@ pub async fn restore(
     Path(id): Path<Uuid>,
 ) -> AdminResult<Response> {
     me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    super::on_this_site(&s.db, id).await?;
     let (_, purge) = items::untrash(&s.db, &me.actor, id).await?;
     purge.send();
     Ok(see_other("/admin/content/trash?done=restore"))
@@ -153,6 +154,7 @@ pub async fn delete(
     Path(id): Path<Uuid>,
 ) -> AdminResult<Response> {
     me.need(crate::auth::permissions::CONTENT_DELETE)?;
+    super::on_this_site(&s.db, id).await?;
     items::delete_for_good(&s.db, &me.actor, id).await?.send();
     Ok(see_other("/admin/content/trash?done=delete"))
 }

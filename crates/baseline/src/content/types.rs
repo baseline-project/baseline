@@ -1,4 +1,7 @@
 //! Storage for content types and section types.
+//!
+//! Content types (and which sections each allows) belong to a site (`crate::sites`); every
+//! query here is for the request's site. Section types are the install's, shared by every site.
 
 use super::audit;
 use super::error::{FieldError, Problem, Result};
@@ -23,10 +26,13 @@ const TYPE_COLUMNS: &str =
     ARRAY(SELECT s.machine_name FROM section_type s
            WHERE s.allowed_everywhere
               OR s.machine_name IN (SELECT section_type FROM content_type_section_type
-                                     WHERE content_type = c.machine_name)
+                                     WHERE site_id = c.site_id AND content_type = c.machine_name)
            ORDER BY s.machine_name) AS allowed,
     (SELECT count(*) FROM content_item i
-      WHERE i.type = c.machine_name AND i.trashed_at IS NULL) AS items";
+      WHERE i.site_id = c.site_id AND i.type = c.machine_name AND i.trashed_at IS NULL) AS items";
+
+/// This site's types: `c.site_id` is the request's site (bound as `$1`).
+const HERE_1: &str = "c.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())";
 
 #[derive(sqlx::FromRow)]
 struct TypeRow {
@@ -62,8 +68,9 @@ impl TypeRow {
 pub async fn content_type(conn: &mut PgConnection, name: &str) -> Result<Option<ContentType>> {
     let row: Option<TypeRow> = timing::db(
         sqlx::query_as(&format!(
-            "SELECT {TYPE_COLUMNS} FROM content_type c WHERE machine_name = $1"
+            "SELECT {TYPE_COLUMNS} FROM content_type c WHERE {HERE_1} AND machine_name = $2"
         ))
+        .bind(crate::sites::current())
         .bind(name)
         .fetch_optional(&mut *conn),
     )
@@ -74,8 +81,9 @@ pub async fn content_type(conn: &mut PgConnection, name: &str) -> Result<Option<
 pub async fn content_types(conn: &mut PgConnection) -> Result<Vec<ContentTypeSummary>> {
     let rows: Vec<TypeRow> = timing::db(
         sqlx::query_as(&format!(
-            "SELECT {TYPE_COLUMNS} FROM content_type c ORDER BY label"
+            "SELECT {TYPE_COLUMNS} FROM content_type c WHERE {HERE_1} ORDER BY label"
         ))
+        .bind(crate::sites::current())
         .fetch_all(&mut *conn),
     )
     .await?;
@@ -98,9 +106,12 @@ pub async fn section_types(conn: &mut PgConnection) -> Result<HashMap<String, Se
         sqlx::query_as(
             "SELECT machine_name, label, description, icon, fields, allowed_everywhere,
                     ARRAY(SELECT content_type FROM content_type_section_type j
-                           WHERE j.section_type = s.machine_name ORDER BY content_type) AS allowed_on
+                           WHERE j.section_type = s.machine_name
+                             AND j.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
+                           ORDER BY content_type) AS allowed_on
                FROM section_type s",
         )
+        .bind(crate::sites::current())
         .fetch_all(&mut *conn),
     )
     .await?;
@@ -188,9 +199,9 @@ pub(crate) async fn store_content_type(
     let defaults = serde_json::to_value(&ty.default_sections).map_err(Problem::from)?;
     timing::db(
         sqlx::query(
-            "INSERT INTO content_type (machine_name, label, description, icon, fields, default_sections, url_pattern)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (machine_name) DO UPDATE SET
+            "INSERT INTO content_type (machine_name, label, description, icon, fields, default_sections, url_pattern, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::uuid, site_only()))
+             ON CONFLICT (site_id, machine_name) DO UPDATE SET
                 label = excluded.label, description = excluded.description, icon = excluded.icon,
                 fields = excluded.fields, default_sections = excluded.default_sections,
                 url_pattern = excluded.url_pattern, updated_at = now()",
@@ -202,22 +213,28 @@ pub(crate) async fn store_content_type(
         .bind(fields)
         .bind(defaults)
         .bind(&ty.url_pattern)
+        .bind(crate::sites::current())
         .execute(&mut *conn),
     )
     .await?;
     timing::db(
-        sqlx::query("DELETE FROM content_type_section_type WHERE content_type = $1")
-            .bind(&ty.machine_name)
-            .execute(&mut *conn),
+        sqlx::query(
+            "DELETE FROM content_type_section_type
+              WHERE content_type = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+        )
+        .bind(&ty.machine_name)
+        .bind(crate::sites::current())
+        .execute(&mut *conn),
     )
     .await?;
     timing::db(
         sqlx::query(
-            "INSERT INTO content_type_section_type (content_type, section_type)
-             SELECT $1, unnest($2::text[])",
+            "INSERT INTO content_type_section_type (content_type, section_type, site_id)
+             SELECT $1, unnest($2::text[]), COALESCE($3::uuid, site_only())",
         )
         .bind(&ty.machine_name)
         .bind(&ty.allowed_section_types)
+        .bind(crate::sites::current())
         .execute(&mut *conn),
     )
     .await?;
@@ -285,9 +302,13 @@ pub(crate) async fn store_section_type(
         (None, false) => {}
     }
     let known: Vec<String> = timing::db(
-        sqlx::query_scalar("SELECT machine_name FROM content_type WHERE machine_name = ANY($1)")
-            .bind(&st.allowed_on)
-            .fetch_all(&mut *conn),
+        sqlx::query_scalar(
+            "SELECT machine_name FROM content_type
+              WHERE machine_name = ANY($1) AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+        )
+        .bind(&st.allowed_on)
+        .bind(crate::sites::current())
+        .fetch_all(&mut *conn),
     )
     .await?;
     let errors: Vec<FieldError> = st
@@ -324,18 +345,24 @@ pub(crate) async fn store_section_type(
     )
     .await?;
     timing::db(
-        sqlx::query("DELETE FROM content_type_section_type WHERE section_type = $1")
-            .bind(&st.machine_name)
-            .execute(&mut *conn),
+        // Where it may be added is this site's to say; other sites keep theirs.
+        sqlx::query(
+            "DELETE FROM content_type_section_type
+              WHERE section_type = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+        )
+        .bind(&st.machine_name)
+        .bind(crate::sites::current())
+        .execute(&mut *conn),
     )
     .await?;
     timing::db(
         sqlx::query(
-            "INSERT INTO content_type_section_type (content_type, section_type)
-             SELECT unnest($2::text[]), $1",
+            "INSERT INTO content_type_section_type (content_type, section_type, site_id)
+             SELECT unnest($2::text[]), $1, COALESCE($3::uuid, site_only())",
         )
         .bind(&st.machine_name)
         .bind(&st.allowed_on)
+        .bind(crate::sites::current())
         .execute(&mut *conn),
     )
     .await?;
@@ -365,9 +392,13 @@ pub(crate) async fn store_section_type(
 /// How many items (trashed ones included) are of a content type.
 pub async fn items_of_type(conn: &mut PgConnection, name: &str) -> Result<i64> {
     Ok(timing::db(
-        sqlx::query_scalar("SELECT count(*) FROM content_item WHERE type = $1")
-            .bind(name)
-            .fetch_one(&mut *conn),
+        sqlx::query_scalar(
+            "SELECT count(*) FROM content_item
+              WHERE type = $1 AND site_id = COALESCE($2::uuid, site_only())",
+        )
+        .bind(name)
+        .bind(crate::sites::current())
+        .fetch_one(&mut *conn),
     )
     .await?)
 }
@@ -394,9 +425,13 @@ pub async fn delete_content_type(
         ));
     }
     timing::db(
-        sqlx::query("DELETE FROM content_type WHERE machine_name = $1")
-            .bind(name)
-            .execute(&mut *conn),
+        sqlx::query(
+            "DELETE FROM content_type
+              WHERE machine_name = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+        )
+        .bind(name)
+        .bind(crate::sites::current())
+        .execute(&mut *conn),
     )
     .await?;
     audit::record(

@@ -31,6 +31,8 @@ pub mod session;
 pub mod tracked;
 
 #[cfg(test)]
+mod site_tests;
+#[cfg(test)]
 mod tests;
 
 pub use session::spawn_sweeper;
@@ -780,7 +782,7 @@ macro_rules! who {
 
 /// One round trip: the page answers in well under 15ms only if it doesn't wait on a dozen.
 const LOAD_SQL: &str = concat!(
-    "WITH i AS (SELECT * FROM content_item WHERE id = $1),
+    "WITH i AS (SELECT * FROM content_item WHERE id = $1 AND site_id = COALESCE($5::uuid, site_only())),
           r AS (SELECT r.* FROM content_revision r JOIN i ON r.id = i.latest_revision_id)
      SELECT
       (SELECT row_to_json(x) FROM (
@@ -791,20 +793,21 @@ const LOAD_SQL: &str = concat!(
                        WHERE t.from_state = w.state) AS wf_targets,
                 w.state IS NULL AS wf_stranded
            FROM i CROSS JOIN r
-           CROSS JOIN LATERAL (SELECT workflow_item_state(i.type, i.status, i.state_id) AS state) w) x) AS item,
-      (SELECT row_to_json(x) FROM (SELECT name, origin FROM site ORDER BY created_at, id LIMIT 1) x) AS site,
+           CROSS JOIN LATERAL (SELECT workflow_item_state(i.site_id, i.type, i.status, i.state_id) AS state) w) x) AS item,
+      (SELECT row_to_json(x) FROM (SELECT name, origin FROM site WHERE id = (SELECT site_id FROM i)) x) AS site,
       (SELECT row_to_json(x) FROM (
          SELECT c.machine_name, c.label, c.description, c.icon, c.fields, c.default_sections, c.url_pattern,
                 ARRAY(SELECT s.machine_name FROM section_type s
                        WHERE s.allowed_everywhere
                           OR s.machine_name IN (SELECT section_type FROM content_type_section_type
-                                                 WHERE content_type = c.machine_name)
+                                                 WHERE site_id = c.site_id AND content_type = c.machine_name)
                        ORDER BY s.machine_name) AS allowed_section_types
-           FROM content_type c JOIN i ON c.machine_name = i.type) x) AS ct,
+           FROM content_type c JOIN i ON c.machine_name = i.type AND c.site_id = i.site_id) x) AS ct,
       (SELECT json_agg(x) FROM (
          SELECT s.machine_name, s.label, s.description, s.icon, s.fields, s.allowed_everywhere,
                 ARRAY(SELECT content_type FROM content_type_section_type j
-                       WHERE j.section_type = s.machine_name ORDER BY content_type) AS allowed_on
+                       WHERE j.section_type = s.machine_name AND j.site_id = (SELECT site_id FROM i)
+                       ORDER BY content_type) AS allowed_on
            FROM section_type s) x) AS sts,
       (SELECT json_agg(x) FROM (
          SELECT g.id, g.section_id, g.proposed_values, g.note, ", who!("g.suggested_by"), "
@@ -849,6 +852,7 @@ async fn load(
             .bind(me.id)
             .bind(session_hint)
             .bind(session::LOADTEST_SESSION)
+            .bind(crate::sites::current())
             .fetch_one(&s.db),
     )
     .await?;
@@ -1004,10 +1008,11 @@ async fn media_out(db: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<String, Me
     }
     let rows: Vec<crate::media::Media> = crate::timing::db(
         sqlx::query_as(&format!(
-            "SELECT {} FROM media WHERE id = ANY($1)",
+            "SELECT {} FROM media WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only())",
             crate::media::COLUMNS
         ))
         .bind(ids)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?;

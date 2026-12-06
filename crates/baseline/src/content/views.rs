@@ -128,9 +128,13 @@ const SELECT: &str = "SELECT v.id, v.name, v.filters, v.role_id, r.name AS role_
                              v.owner_id = $1 AS mine, v.created_at, v.updated_at
                         FROM saved_view v LEFT JOIN role r ON r.id = v.role_id";
 
-/// Visible to `$1`: theirs, or shared with a role they hold.
+/// Visible to `$1`: theirs, or shared with a role they hold on the view's site.
 const VISIBLE: &str = "(v.owner_id = $1 OR v.role_id IN
-                           (SELECT role_id FROM principal_role WHERE principal_id = $1))";
+                           (SELECT role_id FROM principal_role
+                             WHERE principal_id = $1 AND site_id = v.site_id))";
+
+/// This site's views (`$3`): another site's is a missing one.
+const HERE_3: &str = "v.site_id = COALESCE($3::uuid, site_only())";
 
 /// The views `actor` can see, theirs first, then by name.
 pub async fn list(conn: &mut PgConnection, actor: &Actor) -> Result<Vec<View>> {
@@ -151,10 +155,13 @@ pub async fn list(conn: &mut PgConnection, actor: &Actor) -> Result<Vec<View>> {
 pub async fn get(conn: &mut PgConnection, actor: &Actor, id: Uuid) -> Result<View> {
     actor.require(CONTENT_VIEW)?;
     timing::db(
-        sqlx::query_as(&format!("{SELECT} WHERE v.id = $2 AND {VISIBLE}"))
-            .bind(actor.id)
-            .bind(id)
-            .fetch_optional(conn),
+        sqlx::query_as(&format!(
+            "{SELECT} WHERE v.id = $2 AND {HERE_3} AND {VISIBLE}"
+        ))
+        .bind(actor.id)
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(conn),
     )
     .await?
     .ok_or_else(|| Problem::not_found("Saved view"))
@@ -305,12 +312,13 @@ pub async fn update(
     timing::db(
         sqlx::query(
             "UPDATE saved_view SET name = $2, filters = $3, role_id = $4, updated_at = now()
-              WHERE id = $1",
+              WHERE id = $1 AND site_id = COALESCE($5::uuid, site_only())",
         )
         .bind(id)
         .bind(name.trim())
         .bind(sqlx::types::Json(&filters))
         .bind(role)
+        .bind(crate::sites::current())
         .execute(&mut *conn),
     )
     .await?;
@@ -330,9 +338,12 @@ pub async fn update(
 pub async fn delete(conn: &mut PgConnection, actor: &Actor, id: Uuid) -> Result<()> {
     let old = owned(conn, actor, id).await?;
     timing::db(
-        sqlx::query("DELETE FROM saved_view WHERE id = $1")
-            .bind(id)
-            .execute(&mut *conn),
+        sqlx::query(
+            "DELETE FROM saved_view WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .execute(&mut *conn),
     )
     .await?;
     audit::record(

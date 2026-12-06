@@ -2320,11 +2320,13 @@ impl Ctx<'_> {
         let hash = digest(&canon);
         if row.as_ref().is_some_and(|r| r.hash == hash) {
             // Unchanged since the last run; it may still be missing if someone deleted it here.
-            let there: bool =
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM content_item WHERE id = $1)")
-                    .bind(id)
-                    .fetch_one(self.db)
-                    .await?;
+            let there: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM content_item WHERE id = $1 AND site_id = $2)",
+            )
+            .bind(id)
+            .bind(self.site)
+            .fetch_one(self.db)
+            .await?;
             if there {
                 self.count().unchanged += 1;
                 return Ok(());

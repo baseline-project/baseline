@@ -33,7 +33,7 @@ mod icons;
 mod shell;
 
 pub use icons::{Icon, icon, icon_body, icon_names, icon_stroke};
-pub use shell::{ADMIN, Crumb, MenuPage, MenuSection, Section, Shell, initials, slug};
+pub use shell::{ADMIN, Crumb, MenuPage, MenuSection, Section, Shell, SiteChoice, initials, slug};
 
 /// A filter chip (and the same choice in the phone "Show" control).
 #[derive(Clone, Debug)]

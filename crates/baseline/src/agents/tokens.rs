@@ -47,6 +47,8 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// Stores a new token for `agent_id`; returns its id, the token (shown once) and its expiry.
+/// A token is for one site, its claim (`agent_token.site_id`): the request's site, else the
+/// agent's. Used on another site's address it is refused like an unknown token.
 #[allow(clippy::too_many_arguments)]
 pub async fn mint<'e, E: sqlx::PgExecutor<'e>>(
     db: E,
@@ -62,9 +64,11 @@ pub async fn mint<'e, E: sqlx::PgExecutor<'e>>(
     let expires = Utc::now() + ttl;
     crate::timing::db(
         sqlx::query(
+            // The token's site claim: the request's site, else the agent's own.
             "INSERT INTO agent_token (id, agent_id, token_hash, hint, kind, oauth_client_id,
-                                      oauth_grant_id, created_by, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                                      oauth_grant_id, created_by, expires_at, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+                     COALESCE($10::uuid, (SELECT site_id FROM agent WHERE id = $2), site_only()))",
         )
         .bind(id)
         .bind(agent_id)
@@ -75,6 +79,7 @@ pub async fn mint<'e, E: sqlx::PgExecutor<'e>>(
         .bind(oauth_grant_id)
         .bind(created_by)
         .bind(expires)
+        .bind(crate::sites::current())
         .execute(db),
     )
     .await?;
@@ -157,13 +162,22 @@ struct AgentRow {
     roles: Vec<String>,
 }
 
+/// The agent's columns and its roles on its own site. A system agent (no site: the importer,
+/// the load-test agent) holds the roles it has on the request's site. `$2` is the request's site.
 const AGENT_COLUMNS: &str = "a.id, a.name, a.status, a.policy, a.content_types, a.departments,
     a.actions_per_hour,
     COALESCE((SELECT array_agg(DISTINCT perm) FROM principal_role pr
               JOIN role r ON r.id = pr.role_id CROSS JOIN LATERAL unnest(r.permissions) AS perm
-              WHERE pr.principal_id = a.id), '{}') AS permissions,
+              WHERE pr.principal_id = a.id
+                AND pr.site_id IS NOT DISTINCT FROM COALESCE(a.site_id, $2::uuid, site_only())), '{}') AS permissions,
     COALESCE((SELECT array_agg(r.name ORDER BY r.name) FROM principal_role pr
-              JOIN role r ON r.id = pr.role_id WHERE pr.principal_id = a.id), '{}') AS roles";
+              JOIN role r ON r.id = pr.role_id
+              WHERE pr.principal_id = a.id
+                AND pr.site_id IS NOT DISTINCT FROM COALESCE(a.site_id, $2::uuid, site_only())), '{}') AS roles";
+
+/// Agents that may act on the request's site (`$2`): its own, and the install's system agents.
+/// Another site's agent is not there at all: its token is refused like an unknown one.
+const ON_THIS_SITE: &str = "(a.site_id IS NULL OR a.site_id = COALESCE($2::uuid, site_only()))";
 
 fn build(r: AgentRow, token_id: Option<Uuid>) -> (CurrentPrincipal, AgentCtx) {
     let p = CurrentPrincipal {
@@ -205,11 +219,13 @@ pub async fn resolve(db: &PgPool, token: &str) -> Result<(CurrentPrincipal, Agen
                 (t.last_used_at IS NULL OR t.last_used_at < now() - interval '60 seconds') AS stale,
                 {AGENT_COLUMNS}
            FROM agent_token t JOIN agent a ON a.id = t.agent_id
-          WHERE t.token_hash = $1"
+          WHERE t.token_hash = $1 AND {ON_THIS_SITE}
+            AND t.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())"
     );
     let row = crate::timing::db(
         sqlx::query_as::<_, TokenRow>(&sql)
             .bind(crypto::hash_token(token))
+            .bind(crate::sites::current())
             .fetch_optional(db),
     )
     .await
@@ -238,7 +254,8 @@ pub async fn resolve(db: &PgPool, token: &str) -> Result<(CurrentPrincipal, Agen
     Ok(build(row.agent, Some(row.token_id)))
 }
 
-/// An agent by id, with its current roles; for replaying an approved request.
+/// An agent of this site (or a system agent) by id, with its current roles; for replaying an
+/// approved request.
 pub async fn load_agent(
     db: &PgPool,
     id: Uuid,
@@ -248,8 +265,14 @@ pub async fn load_agent(
         #[sqlx(flatten)]
         agent: AgentRow,
     }
-    let sql = format!("SELECT {AGENT_COLUMNS} FROM agent a WHERE a.id = $1");
-    let row = crate::timing::db(sqlx::query_as::<_, Row>(&sql).bind(id).fetch_optional(db)).await?;
+    let sql = format!("SELECT {AGENT_COLUMNS} FROM agent a WHERE a.id = $1 AND {ON_THIS_SITE}");
+    let row = crate::timing::db(
+        sqlx::query_as::<_, Row>(&sql)
+            .bind(id)
+            .bind(crate::sites::current())
+            .fetch_optional(db),
+    )
+    .await?;
     Ok(row.map(|r| {
         let active = r.agent.status == "active";
         let (p, a) = build(r.agent, None);

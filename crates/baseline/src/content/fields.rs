@@ -153,12 +153,19 @@ pub async fn impact(conn: &mut PgConnection, owner: &Owner, field: &str) -> Resu
     let key = owner.usage_key(field);
     let (items, examples): (i64, Vec<String>) = timing::db(
         sqlx::query_as(
-            "SELECT coalesce((SELECT sum(n) FROM structure_usage WHERE key = $1), 0)::bigint,
+            "SELECT coalesce((SELECT sum(n) FROM structure_usage
+                               WHERE key = $1 AND ($2 OR site_id = COALESCE($3::uuid, site_only()))),
+                             0)::bigint,
                     ARRAY(SELECT i.title FROM content_item_usage u
                             JOIN content_item i ON i.id = u.item_id
-                           WHERE u.keys @> ARRAY[$1] LIMIT 5)",
+                           WHERE u.keys @> ARRAY[$1]
+                             AND u.site_id = COALESCE($3::uuid, site_only()) LIMIT 5)",
         )
         .bind(&key)
+        // A content type is this site's: its items here. A section type is every site's, so a
+        // change to it reaches every site's items (the examples stay this site's).
+        .bind(matches!(owner, Owner::SectionType(_)))
+        .bind(crate::sites::current())
         .fetch_one(&mut *conn),
     )
     .await?;

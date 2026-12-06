@@ -1091,13 +1091,15 @@ pub struct Nav {
 /// Loads a menu for a public page, recording `menu:<name>`.
 pub async fn nav(
     conn: &mut PgConnection,
+    site: Uuid,
     menu: Uuid,
     current_path: &str,
     deps: &mut std::collections::BTreeSet<String>,
 ) -> Result<Option<Nav>> {
     let m: Option<(String, String)> = timing::db(
-        sqlx::query_as("SELECT machine_name, label FROM menu WHERE id = $1")
+        sqlx::query_as("SELECT machine_name, label FROM menu WHERE id = $1 AND site_id = $2")
             .bind(menu)
+            .bind(site)
             .fetch_optional(&mut *conn),
     )
     .await?;

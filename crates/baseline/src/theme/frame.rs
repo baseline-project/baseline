@@ -195,8 +195,11 @@ pub async fn blocks(conn: &mut PgConnection, frame: Uuid) -> Result<Vec<Block>> 
 /// Content types each frame is used by, in words: "Page, Service, News".
 pub async fn used_by(conn: &mut PgConnection, site: Uuid, f: &Frame) -> Result<String> {
     let all: Vec<(String, String)> = timing::db(
-        sqlx::query_as("SELECT machine_name, label FROM content_type ORDER BY label")
-            .fetch_all(&mut *conn),
+        sqlx::query_as(
+            "SELECT machine_name, label FROM content_type WHERE site_id = $1 ORDER BY label",
+        )
+        .bind(site)
+        .fetch_all(&mut *conn),
     )
     .await?;
     let claimed: Vec<String> = if f.is_default {
@@ -588,7 +591,7 @@ pub async fn view(
         match kind.as_str() {
             "menu" => {
                 let Some(m) = menu_id else { continue };
-                let Some(nav) = menus::nav(conn, m, path, deps).await? else {
+                let Some(nav) = menus::nav(conn, site, m, path, deps).await? else {
                     continue;
                 };
                 if nav.links.is_empty() {

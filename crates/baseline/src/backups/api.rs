@@ -189,7 +189,11 @@ pub const OPS: &[Op] = &[
 async fn list(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<Value>, ApiError> {
     me.require(permissions::SETTINGS_CHANGE)?;
     let sched: Schedule = store::get(&s.db).await;
-    let (backups, envs) = tokio::try_join!(super::list(&s.db, 100), super::environments(&s.db))?;
+    let site = crate::sites::id(&s.db).await?;
+    let (backups, envs) = tokio::try_join!(
+        super::list(&s.db, site, 100),
+        super::environments(&s.db, site)
+    )?;
     Ok(Json(json!({
         "schedule": sched.schedule,
         "keep_days": sched.keep_days,
@@ -229,7 +233,8 @@ async fn schedule(
 
 async fn create(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<Value>, ApiError> {
     me.require(permissions::SETTINGS_CHANGE)?;
-    let id = super::start(&s.db, "manual", Some(me.id)).await?;
+    let site = crate::sites::id(&s.db).await?;
+    let id = super::start(&s.db, site, "manual", Some(me.id)).await?;
     Ok(Json(json!({"id": id, "status": "running"})))
 }
 
@@ -242,9 +247,12 @@ pub struct RestoreBody {
 /// Checks a restore request: the backup is complete and `confirm` is the site's name.
 pub async fn check_restore(s: &AppState, id: Uuid, confirm: &str) -> Result<(), ApiError> {
     let status: Option<String> = crate::timing::db(
-        sqlx::query_scalar("SELECT status FROM backup WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&s.db),
+        sqlx::query_scalar(
+            "SELECT status FROM backup WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(&s.db),
     )
     .await?;
     match status.as_deref() {
@@ -275,7 +283,7 @@ async fn restore(
 ) -> Result<Json<Value>, ApiError> {
     me.require(permissions::SETTINGS_CHANGE)?;
     check_restore(&s, id, &b.confirm).await?;
-    super::start_restore(&s.db, id, me.id).await?;
+    super::start_restore(&s.db, crate::sites::id(&s.db).await?, id, me.id).await?;
     Ok(Json(json!({"restoring": id})))
 }
 
@@ -313,6 +321,7 @@ async fn set_environment(
     env_name(&name)?;
     super::set_environment(
         &s.db,
+        crate::sites::id(&s.db).await?,
         s.auth.config.secret_key,
         &name,
         &b.url,
@@ -341,9 +350,13 @@ async fn copy(
 ) -> Result<Json<Value>, ApiError> {
     me.require(permissions::SETTINGS_CHANGE)?;
     let ready: Option<bool> = crate::timing::db(
-        sqlx::query_scalar("SELECT token_enc IS NOT NULL FROM environment WHERE name = $1")
-            .bind(&name)
-            .fetch_optional(&s.db),
+        sqlx::query_scalar(
+            "SELECT token_enc IS NOT NULL FROM environment
+              WHERE name = $1 AND site_id = COALESCE($2::uuid, site_only())",
+        )
+        .bind(&name)
+        .bind(crate::sites::current())
+        .fetch_optional(&s.db),
     )
     .await?;
     match ready {
@@ -356,7 +369,7 @@ async fn copy(
         }
         Some(true) => {}
     }
-    super::start_copy(&s.db, &name, b.content).await?;
+    super::start_copy(&s.db, crate::sites::id(&s.db).await?, &name, b.content).await?;
     Ok(Json(json!({"copying": name, "content": b.content})))
 }
 

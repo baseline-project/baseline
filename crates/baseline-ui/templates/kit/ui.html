@@ -9,7 +9,33 @@
 {% macro band(shell) %}
 <header class="band on-black">
   <div class="band-site">
+    {%- if shell.switcher() %}
+    {#- H05: the site name opens the list of sites this person can reach. -#}
+    <details class="sw dd" data-dd>
+      <summary class="band-name">{{ shell.site_name }}<span class="sr-only">: switch site</span></summary>
+      <div class="sw-panel">
+        <p class="sw-head" id="sw-head">Switch site</p>
+        <form method="post" action="{{ shell.switch_action }}">
+        <ul class="sw-list" aria-labelledby="sw-head">
+          {%- for s in shell.sites %}
+          <li>
+            {%- if s.current %}
+            <a class="sw-row" href="{{ baseline_ui::ADMIN }}" aria-current="true">{{ baseline_ui::icon_stroke("check", 22, "3") }}<span class="sw-text"><span class="sw-name">{{ s.name }}</span><span class="sw-host">{{ s.host }}</span></span></a>
+            {%- else %}
+            <button class="sw-row" type="submit" name="site" value="{{ s.id }}"><span class="sw-tick"></span><span class="sw-text"><span class="sw-name">{{ s.name }}</span><span class="sw-host">{{ s.host }}</span></span></button>
+            {%- endif %}
+          </li>
+          {%- endfor %}
+        </ul>
+        </form>
+        {%- if let Some(add) = shell.add_site_href %}
+        <a class="sw-add" href="{{ add }}">{{ baseline_ui::icon_stroke("plus", 22, "2.4") }}<span>Add a site</span></a>
+        {%- endif %}
+      </div>
+    </details>
+    {%- else %}
     <a class="band-name" href="{{ baseline_ui::ADMIN }}">{{ shell.site_name }}</a>
+    {%- endif %}
     {%- if !shell.site_host.is_empty() %}
     <a class="band-url" href="{{ shell.site_href }}">{{ shell.site_host }}<span class="sr-only"> (public site)</span>{{ baseline_ui::icon_stroke("arrow-up-right", 16, "2.4") }}</a>
     {%- endif %}

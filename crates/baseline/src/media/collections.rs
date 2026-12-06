@@ -112,12 +112,17 @@ const SELECT: &str = "SELECT c.id, c.name,
                  (SELECT name FROM agent WHERE id = c.updated_by), '') AS updated_by_name
    FROM media_collection c";
 
-/// The roles the actor holds (for "may add").
+/// The roles the actor holds on this site (for "may add"): a role held on another site gives
+/// nothing here.
 async fn roles_of(conn: &mut PgConnection, actor: &Actor) -> Result<Vec<Uuid>> {
     Ok(timing::db(
-        sqlx::query_scalar("SELECT role_id FROM principal_role WHERE principal_id = $1")
-            .bind(actor.id)
-            .fetch_all(&mut *conn),
+        sqlx::query_scalar(
+            "SELECT role_id FROM principal_role
+              WHERE principal_id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+        )
+        .bind(actor.id)
+        .bind(crate::sites::current())
+        .fetch_all(&mut *conn),
     )
     .await?)
 }
@@ -233,11 +238,16 @@ pub async fn names(db: &PgPool, actor: &Actor) -> Result<Vec<(Uuid, String)>> {
     .await?)
 }
 
+/// One collection of this site; another site's is a missing one. Every change loads it here
+/// first, in its transaction, so the writes after it by id stay on this site.
 async fn load(conn: &mut PgConnection, actor: &Actor, id: Uuid) -> Result<Collection> {
     let row: Row = timing::db(
-        sqlx::query_as(&format!("{SELECT} WHERE c.id = $1"))
-            .bind(id)
-            .fetch_optional(&mut *conn),
+        sqlx::query_as(&format!(
+            "{SELECT} WHERE c.id = $1 AND c.site_id = COALESCE($2::uuid, site_only())"
+        ))
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(&mut *conn),
     )
     .await?
     .ok_or_else(|| Problem::not_found("Collection"))?;
@@ -257,9 +267,11 @@ pub async fn of_media(db: &PgPool, actor: &Actor, media_id: Uuid) -> Result<Vec<
     let rows: Vec<Row> = timing::db(
         sqlx::query_as(&format!(
             "{SELECT} WHERE c.id IN (SELECT collection_id FROM media_collection_item WHERE media_id = $1)
+                AND c.site_id = COALESCE($2::uuid, site_only())
               ORDER BY lower(c.name), c.id"
         ))
         .bind(media_id)
+        .bind(crate::sites::current())
         .fetch_all(&mut *conn),
     )
     .await?;

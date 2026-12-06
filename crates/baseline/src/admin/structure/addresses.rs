@@ -208,8 +208,9 @@ async fn conflicts(c: &mut PgConnection, site: Uuid) -> Result<Vec<ConflictRow>,
 async fn patterns(c: &mut PgConnection) -> Result<Vec<PatternRow>, Problem> {
     let rows: Vec<(String, String, String, Option<String>)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT machine_name, label, icon, url_pattern FROM content_type ORDER BY label",
+            "SELECT machine_name, label, icon, url_pattern FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label",
         )
+        .bind(crate::sites::current())
         .fetch_all(&mut *c),
     )
     .await?;
@@ -440,7 +441,8 @@ async fn list(State(s): State<AppState>, ed: Editor, Query(q): Query) -> PageRes
 async fn save_patterns(State(s): State<AppState>, ed: Editor, form: Form) -> PageResult {
     let mut tx = s.db.begin().await?;
     let names: Vec<String> = crate::timing::db(
-        sqlx::query_scalar("SELECT machine_name FROM content_type ORDER BY label")
+        sqlx::query_scalar("SELECT machine_name FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label")
+            .bind(crate::sites::current())
             .fetch_all(&mut *tx),
     )
     .await?;
@@ -655,6 +657,7 @@ async fn create_redirect(State(s): State<AppState>, ed: Editor, form: Form) -> P
 
 async fn edit_redirect(State(s): State<AppState>, ed: Editor, Path(id): Path<Uuid>) -> PageResult {
     let mut c = s.db.acquire().await?;
+    crate::admin::content::redirect_on_this_site(&mut *c, id).await?;
     let r = redirects::get(&mut c, id).await?;
     let i = CreateInput {
         from_path: r.from_path,
@@ -679,6 +682,7 @@ async fn save_redirect(
     Path(id): Path<Uuid>,
     form: Form,
 ) -> PageResult {
+    crate::admin::content::redirect_on_this_site(&s.db, id).await?;
     let i = input(&form);
     let copy = CreateInput {
         from_path: i.from_path.clone(),
@@ -706,6 +710,7 @@ async fn save_redirect(
 
 async fn confirm_delete(State(s): State<AppState>, ed: Editor, Path(id): Path<Uuid>) -> PageResult {
     let mut c = s.db.acquire().await?;
+    crate::admin::content::redirect_on_this_site(&mut *c, id).await?;
     let r = redirects::get(&mut c, id).await?;
     let _ = current_site(&mut c).await?;
     let mut paragraphs = vec![format!(
@@ -751,6 +756,7 @@ async fn delete_redirect(
     ed: Editor,
     Path(id): Path<Uuid>,
 ) -> PageResult {
+    crate::admin::content::redirect_on_this_site(&s.db, id).await?;
     redirects::delete(&s.db, &ed.actor, id).await?;
     Ok(see_other(&base()))
 }

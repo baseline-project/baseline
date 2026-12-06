@@ -199,16 +199,19 @@ async fn activity(
     let page = f.page.unwrap_or(1).clamp(1, 1000);
     let q = f.q.unwrap_or_default();
     let rows: Vec<(chrono::DateTime<chrono::Utc>, String, String, String)> = crate::timing::db(
-        sqlx::query_as(
+        sqlx::query_as(&format!(
             "SELECT at, level, source, message FROM activity_log
                   WHERE ($1::text IS NULL OR level = $1) AND ($2::text IS NULL OR source = $2)
-                    AND ($3 = '' OR message ILIKE '%' || $3 || '%')
+                    AND ($3 = '' OR message ILIKE '%' || $3 || '%') AND {}
                   ORDER BY at DESC, id DESC LIMIT 50 OFFSET $4",
-        )
+            checks::activity::visible(5, 6)
+        ))
         .bind(f.level)
         .bind(f.source)
         .bind(q)
         .bind((page - 1) * 50)
+        .bind(me.id)
+        .bind(crate::sites::current())
         .fetch_all(&s.db),
     )
     .await?;
@@ -231,8 +234,10 @@ async fn broken_links(
                 "SELECT l.item_id, i.title, l.url, l.link_text, l.section_label, l.problem, l.first_seen
                    FROM link_problem l JOIN content_item i ON i.id = l.item_id
                   WHERE l.fixed_at IS NULL AND l.ignored_at IS NULL
+                    AND i.site_id = COALESCE($1::uuid, site_only())
                   ORDER BY l.first_seen DESC LIMIT 500",
             )
+            .bind(crate::sites::current())
             .fetch_all(&s.db),
         )
         .await?;
@@ -252,9 +257,12 @@ async fn not_found(
     let rows: Vec<(String, i64, Option<String>)> = crate::timing::db(
         sqlx::query_as(
             "SELECT n.path, n.hits, NULLIF(n.referrer, '') FROM not_found_30d n
-              WHERE NOT EXISTS (SELECT 1 FROM redirect r WHERE r.from_path = n.path)
+              WHERE n.site_id = COALESCE($1::uuid, site_only())
+                AND NOT EXISTS (SELECT 1 FROM redirect r
+                                 WHERE r.site_id = n.site_id AND r.from_path = n.path)
               ORDER BY n.hits DESC, n.path LIMIT 200",
         )
+        .bind(crate::sites::current())
         .fetch_all(&s.db),
     )
     .await?;
@@ -271,8 +279,10 @@ async fn pdfs(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<Va
         sqlx::query_as(
             "SELECT m.id, m.filename, c.pages, c.result, c.problems
                FROM pdf_check c JOIN media m ON m.id = c.media_id
-              WHERE c.result <> 'ok' ORDER BY m.filename LIMIT 1000",
+              WHERE c.result <> 'ok' AND m.site_id = COALESCE($1::uuid, site_only())
+              ORDER BY m.filename LIMIT 1000",
         )
+        .bind(crate::sites::current())
         .fetch_all(&s.db),
     )
     .await?;

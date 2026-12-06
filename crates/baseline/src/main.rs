@@ -13,10 +13,11 @@ commands:
   agent-token
             print a one-day token for the read-only load-test agent, for
             BASELINE_AGENT_TOKEN in the gates (drives /mcp); needs DATABASE_URL
-  config export <dir>
-            write the site's configuration (T09) into <dir> as TOML files; needs DATABASE_URL
-  config import <dir> [--dry-run]
-            make the site's configuration match the TOML files in <dir>, in one
+  config export <dir> [--site HOST]
+            write a site's configuration (T09) into <dir> as TOML files; --site picks
+            the site by its address when the install has several; needs DATABASE_URL
+  config import <dir> [--site HOST] [--dry-run]
+            make a site's configuration match the TOML files in <dir>, in one
             transaction, after printing what changes; needs DATABASE_URL
   form-token [form]
             print a fresh public-form token for a form (machine name, default
@@ -86,23 +87,53 @@ async fn config_cli() -> anyhow::Result<()> {
     use baseline::configsync;
     let args: Vec<String> = std::env::args().skip(2).collect();
     let dry_run = args.iter().any(|a| a == "--dry-run");
-    let rest: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    let host = args
+        .iter()
+        .position(|a| a == "--site")
+        .and_then(|i| args.get(i + 1).cloned());
+    let rest: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[i - 1] == "--site"))
+        .map(|(_, a)| a)
+        .collect();
     let (Some(what), Some(dir)) = (rest.first(), rest.get(1)) else {
-        eprintln!("usage: baseline config export|import <dir> [--dry-run]");
+        eprintln!("usage: baseline config export|import <dir> [--site HOST] [--dry-run]");
         std::process::exit(2);
     };
     let dir = std::path::PathBuf::from(dir.as_str());
     let config = baseline::Config::from_env()?;
     let db = baseline::db::connect(&config.database_url).await?;
     baseline::db::migrate(&db).await?;
+    let site: uuid::Uuid = match &host {
+        Some(h) => sqlx::query_scalar("SELECT site_id FROM site_domain WHERE host = lower($1)")
+            .bind(h)
+            .fetch_optional(&db)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("no site answers at {h}"))?,
+        None => baseline::sites::id(&db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}: name the site with --site HOST"))?,
+    };
+    baseline::sites::scope(site, config_run(db, site, what.to_string(), dir, dry_run)).await
+}
+
+async fn config_run(
+    db: sqlx::PgPool,
+    site: uuid::Uuid,
+    what: String,
+    dir: std::path::PathBuf,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    use baseline::configsync;
     let mut c = db.acquire().await?;
-    let here = configsync::snapshot(&mut c).await?;
+    let here = configsync::snapshot(&mut c, site).await?;
     drop(c);
     match what.as_str() {
         "export" => {
             let n = configsync::export_dir(&here, &dir)?;
             let mut tx = db.begin().await?;
-            configsync::set_base(&mut tx, &here).await?;
+            configsync::set_base(&mut tx, site, &here).await?;
             tx.commit().await?;
             println!("wrote {n} files to {}", dir.display());
         }

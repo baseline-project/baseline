@@ -250,16 +250,26 @@ pub async fn forget(conn: &mut PgConnection, item_id: Uuid) -> Result<(), Proble
     Ok(())
 }
 
-/// The site's results. TODO(sites): one site per install for now.
-/// The checked pages R04 and R09 both count: live (published, not in the trash) on this site.
-/// Both reports use this and [`PUBLISHED`], so their numbers agree.
-pub const LIVE: &str = "FROM a11y_page_check c
+/// The checked pages R04 and R09 both count: live (published, not in the trash) on this site,
+/// which is bound as `$n` (`crate::sites::current()`). Both reports use this and [`published`],
+/// so their numbers agree.
+pub fn live(n: u8) -> String {
+    format!(
+        "FROM a11y_page_check c
    JOIN content_item li ON li.id = c.item_id
     AND li.published_revision_id IS NOT NULL AND li.trashed_at IS NULL
-   WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)";
+   WHERE c.site_id = COALESCE(${n}::uuid, site_only())"
+    )
+}
 
-/// Published pages: what visitors can see (a draft over a live revision counts).
-pub const PUBLISHED: &str = "SELECT count(*) FROM content_item WHERE published_revision_id IS NOT NULL AND trashed_at IS NULL";
+/// Published pages on this site (bound as `$n`): what visitors can see (a draft over a live
+/// revision counts).
+pub fn published(n: u8) -> String {
+    format!(
+        "SELECT count(*) FROM content_item WHERE published_revision_id IS NOT NULL
+            AND trashed_at IS NULL AND site_id = COALESCE(${n}::uuid, site_only())"
+    )
+}
 
 pub struct Group {
     pub rule: String,
@@ -326,22 +336,26 @@ pub async fn report(
         "SELECT count(*) FILTER (WHERE c.problems > 0),
                 coalesce(sum(c.problems), 0)::bigint,
                 count(*) FILTER (WHERE c.problems = 0),
-                ({PUBLISHED})
-         {LIVE}"
+                ({})
+         {}",
+        published(1),
+        live(1)
     );
     let groups_sql =
         "SELECT a.rule, count(*) AS n, count(DISTINCT a.item_id), min(a.title) FROM a11y_issue a
            JOIN a11y_page_check c ON c.item_id = a.item_id
            JOIN content_item li ON li.id = c.item_id
             AND li.published_revision_id IS NOT NULL AND li.trashed_at IS NULL
-          WHERE c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+          WHERE c.site_id = COALESCE($1::uuid, site_only())
           GROUP BY a.rule ORDER BY n DESC, a.rule";
     let (site, summary, counts) = tokio::try_join!(
         async { site(&s.db).await },
         async {
             Ok::<_, AdminError>(
                 crate::timing::db(
-                    sqlx::query_as::<_, (i64, i64, i64, i64)>(&summary_sql).fetch_one(&s.db),
+                    sqlx::query_as::<_, (i64, i64, i64, i64)>(&summary_sql)
+                        .bind(crate::sites::current())
+                        .fetch_one(&s.db),
                 )
                 .await?,
             )
@@ -349,7 +363,9 @@ pub async fn report(
         async {
             Ok::<_, AdminError>(
                 crate::timing::db(
-                    sqlx::query_as::<_, (String, i64, i64, String)>(groups_sql).fetch_all(&s.db),
+                    sqlx::query_as::<_, (String, i64, i64, String)>(groups_sql)
+                        .bind(crate::sites::current())
+                        .fetch_all(&s.db),
                 )
                 .await?,
             )
@@ -367,11 +383,12 @@ pub async fn report(
                        JOIN a11y_page_check c ON c.item_id = a.item_id
                        JOIN content_item i ON i.id = c.item_id
                       WHERE a.rule = $1
-                        AND c.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)
+                        AND c.site_id = COALESCE($3::uuid, site_only())
                       GROUP BY i.id, i.title ORDER BY i.title, i.id LIMIT $2",
                 )
                 .bind(rule)
                 .bind(from + PER_GROUP)
+                .bind(crate::sites::current())
                 .fetch_all(&s.db),
             )
             .await?
@@ -499,8 +516,15 @@ pub async fn run(State(s): State<AppState>, me: Editor) -> AdminResult<Response>
     me.actor.require(crate::auth::permissions::CONTENT_EDIT)?;
     if !RUNNING.swap(true, Ordering::SeqCst) {
         let db = s.db.clone();
+        // The request's site goes with the work (`crate::sites`).
+        let site = crate::sites::current();
         tokio::spawn(async move {
-            if let Err(e) = check_unchecked(&db).await {
+            let run = check_unchecked(&db);
+            let r = match site {
+                Some(site) => crate::sites::scope(site, run).await,
+                None => run.await,
+            };
+            if let Err(e) = r {
                 tracing::warn!(error = %e, "admin: checking published pages failed");
             }
             RUNNING.store(false, Ordering::SeqCst);
@@ -517,8 +541,10 @@ async fn check_unchecked(db: &sqlx::PgPool) -> Result<(), Problem> {
                LEFT JOIN a11y_page_check c ON c.item_id = i.id
               WHERE i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL
                 AND c.revision_id IS DISTINCT FROM i.published_revision_id
+                AND i.site_id = COALESCE($1::uuid, site_only())
               LIMIT 100",
         )
+        .bind(crate::sites::current())
         .fetch_all(db)
         .await?;
         // A page that renders but still has no result would come back forever: stop then.

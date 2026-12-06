@@ -1,31 +1,93 @@
-//! Settings other modules read on every request, kept in memory.
+//! Settings other modules read on every request, kept in memory, per site (`crate::sites`).
 //!
 //! Loaded at start-up and refreshed once a minute (`checks::spawn`), and at once on this server
-//! when a settings page saves. Each read is an atomic load or a read lock.
+//! when a settings page saves. Each read is a read lock and a map lookup for the request's site;
+//! outside any site's scope, the only site's (or the defaults).
 use super::store::{self, Basics, Cache, Formats, Mcp};
 use axum::http::HeaderValue;
 use sqlx::PgPool;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
-use std::sync::{LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Instant;
 use uuid::Uuid;
 
-/// Format groups, as bits in [`FORMATS_OFF`].
+/// Format groups, as bits in [`Runtime::formats_off`].
 pub const HEADINGS: u32 = 1;
 pub const BOLD: u32 = 2;
 pub const LINKS: u32 = 4;
 pub const LISTS: u32 = 8;
 pub const QUOTES: u32 = 16;
 
-static FORMATS_OFF: AtomicU32 = AtomicU32::new(0);
-static SIGNED_IN_ONLY: AtomicBool = AtomicBool::new(false);
-static AGENTS_ON: AtomicBool = AtomicBool::new(true);
-static AGENT_RATE: AtomicI64 = AtomicI64::new(0);
-/// 0 suggest, 1 draft, 2 act alone.
-static AGENT_POLICY: AtomicU32 = AtomicU32::new(0);
-/// `None`: the content module's own default.
-static PAGE_CACHE: LazyLock<RwLock<Option<HeaderValue>>> = LazyLock::new(|| RwLock::new(None));
+/// One site's settings, as the hot paths read them.
+#[derive(Clone, Debug)]
+struct Runtime {
+    formats_off: u32,
+    signed_in_only: bool,
+    agents_on: bool,
+    agent_rate: i64,
+    /// 0 suggest, 1 draft, 2 act alone, 3 read only.
+    agent_policy: u32,
+    /// `None`: the content module's own default.
+    page_cache: Option<HeaderValue>,
+    zone: Option<String>,
+}
+
+impl Default for Runtime {
+    fn default() -> Self {
+        Runtime {
+            formats_off: 0,
+            signed_in_only: false,
+            agents_on: true,
+            agent_rate: 0,
+            agent_policy: 0,
+            page_cache: None,
+            zone: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Sites {
+    by_site: HashMap<Uuid, Arc<Runtime>>,
+    /// The install's one site, for reads outside any site's scope.
+    only: Option<Uuid>,
+}
+
+static SITES: LazyLock<RwLock<Sites>> = LazyLock::new(Default::default);
+
+/// The key for this request's site: its own, else the only one, else the nil site.
+fn key() -> Uuid {
+    crate::sites::current()
+        .or_else(|| SITES.read().ok().and_then(|s| s.only))
+        .unwrap_or(crate::sites::INSTALL)
+}
+
+fn read() -> Arc<Runtime> {
+    let k = key();
+    SITES
+        .read()
+        .ok()
+        .and_then(|s| s.by_site.get(&k).cloned())
+        .unwrap_or_default()
+}
+
+fn write(f: impl FnOnce(&mut Runtime)) {
+    let k = key();
+    if let Ok(mut s) = SITES.write() {
+        let e = s.by_site.entry(k).or_default();
+        f(Arc::make_mut(e));
+    }
+}
+
+/// The site's time zone name, if set (`admin::content::fmt::site_zone_name`).
+pub fn zone() -> Option<String> {
+    read().zone.clone()
+}
+
+/// Sets this site's time zone (Site basics, and the refresh).
+pub fn set_zone(name: &str) {
+    write(|r| r.zone = Some(name.to_string()));
+}
 
 /// The bit for a formatted-text element, or 0 for one that is always allowed (`p`, `br`).
 pub fn format_bit(element: &str) -> u32 {
@@ -43,7 +105,7 @@ pub fn format_bit(element: &str) -> u32 {
 /// words for the error.
 pub fn format_refused(element: &str) -> Option<&'static str> {
     let bit = format_bit(element);
-    if bit == 0 || FORMATS_OFF.load(Relaxed) & bit == 0 {
+    if bit == 0 || read().formats_off & bit == 0 {
         return None;
     }
     Some(match bit {
@@ -57,17 +119,17 @@ pub fn format_refused(element: &str) -> Option<&'static str> {
 
 /// `Cache-Control` for public pages, or `None` for the content module's default.
 pub fn page_cache_control() -> Option<HeaderValue> {
-    PAGE_CACHE.read().ok().and_then(|v| v.clone())
+    read().page_cache.clone()
 }
 
 /// Settings › Site basics: "Only signed-in people".
 pub fn signed_in_only() -> bool {
-    SIGNED_IN_ONLY.load(Relaxed)
+    read().signed_in_only
 }
 
 /// Settings › MCP and API: whether agents may connect at all.
 pub fn agents_on() -> bool {
-    AGENTS_ON.load(Relaxed)
+    read().agents_on
 }
 
 static RATE: LazyLock<Mutex<HashMap<Uuid, (Instant, i64)>>> = LazyLock::new(Default::default);
@@ -78,7 +140,7 @@ pub fn agent_request(agent: Uuid) -> Result<(), &'static str> {
     if !agents_on() {
         return Err("Agents are turned off in Settings › MCP and API.");
     }
-    let limit = AGENT_RATE.load(Relaxed);
+    let limit = read().agent_rate;
     if limit <= 0 {
         return Ok(());
     }
@@ -111,7 +173,7 @@ pub fn apply_formats(f: &Formats) {
             off |= bit;
         }
     }
-    FORMATS_OFF.store(off, Relaxed);
+    write(|r| r.formats_off = off);
 }
 
 pub fn apply_cache(c: &Cache, saved: bool) {
@@ -126,18 +188,16 @@ pub fn apply_cache(c: &Cache, saved: bool) {
     } else {
         Some(HeaderValue::from_static("no-cache"))
     };
-    if let Ok(mut w) = PAGE_CACHE.write() {
-        *w = v;
-    }
+    write(|r| r.page_cache = v);
 }
 
 pub fn apply_basics(b: &Basics) {
-    SIGNED_IN_ONLY.store(b.visibility == "signed_in", Relaxed);
+    write(|r| r.signed_in_only = b.visibility == "signed_in");
 }
 
 /// Settings › MCP and API: the policy a new agent starts with.
 pub fn default_agent_policy() -> crate::agents::Policy {
-    match AGENT_POLICY.load(Relaxed) {
+    match read().agent_policy {
         3 => crate::agents::Policy::ReadOnly,
         2 => crate::agents::Policy::ActAlone,
         1 => crate::agents::Policy::Draft,
@@ -146,35 +206,51 @@ pub fn default_agent_policy() -> crate::agents::Policy {
 }
 
 pub fn apply_mcp(m: &Mcp) {
-    AGENT_POLICY.store(
-        match m.default_policy.as_str() {
-            "read_only" => 3,
-            "act_alone" => 2,
-            "draft" => 1,
-            _ => 0,
-        },
-        Relaxed,
-    );
-    AGENTS_ON.store(m.enabled, Relaxed);
-    AGENT_RATE.store(m.rate_limit.max(0), Relaxed);
+    let policy = match m.default_policy.as_str() {
+        "read_only" => 3,
+        "act_alone" => 2,
+        "draft" => 1,
+        _ => 0,
+    };
+    write(|r| {
+        r.agent_policy = policy;
+        r.agents_on = m.enabled;
+        r.agent_rate = m.rate_limit.max(0);
+    });
 }
 
-/// Reads every runtime setting from the database.
+/// Reads every site's runtime settings from the database.
 pub async fn refresh(db: &PgPool) {
-    if let Ok(Some(z)) = sqlx::query_scalar::<_, String>(
-        "SELECT time_zone FROM site ORDER BY created_at, id LIMIT 1",
-    )
-    .fetch_optional(db)
-    .await
-    {
-        crate::admin::content::fmt::set_site_zone(&z);
+    let Ok(sites) = sqlx::query_as::<_, (Uuid, String)>("SELECT id, time_zone FROM site")
+        .fetch_all(db)
+        .await
+    else {
+        return;
+    };
+    if let Ok(mut s) = SITES.write() {
+        s.only = match sites.as_slice() {
+            [(id, _)] => Some(*id),
+            _ => None,
+        };
+        // Sites removed since: forget them.
+        s.by_site
+            .retain(|k, _| *k == crate::sites::INSTALL || sites.iter().any(|(id, _)| id == k));
     }
+    for (site, zone) in sites {
+        crate::sites::scope(site, refresh_site(db, &zone)).await;
+    }
+}
+
+async fn refresh_site(db: &PgPool, zone: &str) {
+    set_zone(zone);
     apply_formats(&store::get::<Formats>(db).await);
-    let cache_saved: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM site_setting WHERE key = 'cache')")
-            .fetch_one(db)
-            .await
-            .unwrap_or(false);
+    let cache_saved: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM site_setting WHERE key = 'cache' AND site_id = $1)",
+    )
+    .bind(crate::sites::current())
+    .fetch_one(db)
+    .await
+    .unwrap_or(false);
     apply_cache(&store::get::<Cache>(db).await, cache_saved);
     apply_basics(&store::get::<Basics>(db).await);
     apply_mcp(&store::get::<Mcp>(db).await);

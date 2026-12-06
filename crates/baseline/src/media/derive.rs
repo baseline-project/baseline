@@ -407,8 +407,17 @@ pub async fn run(db: &PgPool, payload: &Value) -> anyhow::Result<()> {
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok())
         .context("payload needs an id")?;
-    let sql = format!("SELECT {} FROM media WHERE id = $1", super::COLUMNS);
-    let Some(m): Option<Media> = sqlx::query_as(&sql).bind(id).fetch_optional(db).await? else {
+    // In the job's site scope (`jobs`): another site's file is a missing one.
+    let sql = format!(
+        "SELECT {} FROM media WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
+        super::COLUMNS
+    );
+    let Some(m): Option<Media> = sqlx::query_as(&sql)
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(db)
+        .await?
+    else {
         return Ok(()); // deleted since: nothing to do
     };
     if !m.is_image() || !can_derive(&m.ext) {

@@ -203,10 +203,11 @@ async fn basics_page(
     let home: Option<(Uuid, String, String, String)> = crate::timing::db(
         sqlx::query_as(
             "SELECT i.id, i.title, coalesce(t.label, i.type), i.status FROM content_item i
-               LEFT JOIN content_type t ON t.machine_name = i.type
+               LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
               WHERE i.path = '/' AND i.trashed_at IS NULL
-                AND i.site_id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)",
+                AND i.site_id = COALESCE($1::uuid, site_only())",
         )
+        .bind(crate::sites::current())
         .fetch_optional(&s.db),
     )
     .await
@@ -217,10 +218,11 @@ async fn basics_page(
         Some(id) => {
             let m: Option<crate::media::Media> = crate::timing::db(
                 sqlx::query_as(&format!(
-                    "SELECT {} FROM media WHERE id = $1",
+                    "SELECT {} FROM media WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
                     crate::media::COLUMNS
                 ))
                 .bind(id)
+                .bind(crate::sites::current())
                 .fetch_optional(&s.db),
             )
             .await
@@ -277,8 +279,11 @@ pub async fn basics(
         Err(r) => return r,
     };
     let site: Option<(String, String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT name, origin, time_zone FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_optional(&s.db),
+        sqlx::query_as(
+            "SELECT name, origin, time_zone FROM site WHERE id = COALESCE($1::uuid, site_only())",
+        )
+        .bind(crate::sites::current())
+        .fetch_optional(&s.db),
     )
     .await
     .unwrap_or(None);
@@ -342,6 +347,30 @@ pub async fn save_basics(
             );
         }
     }
+    // Each site answers at its own address: one another site uses is refused.
+    if !errors.contains_key("origin")
+        && let Some((_, host)) = crate::sites::origin_and_host(&origin)
+    {
+        let taken: bool = crate::timing::db(
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM site_domain
+                                 WHERE host = $1 AND site_id <> COALESCE($2::uuid, site_only()))",
+            )
+            .bind(&host)
+            .bind(crate::sites::current())
+            .fetch_one(&s.db),
+        )
+        .await
+        .unwrap_or(false);
+        if taken {
+            errors.insert(
+                "origin",
+                format!(
+                    "Another site on this install answers at {host}. Enter this site's own address."
+                ),
+            );
+        }
+    }
     if !ZONES.iter().any(|(z, _)| *z == form.time_zone) {
         errors.insert("time_zone", "Choose a time zone from the list.".into());
     }
@@ -355,9 +384,12 @@ pub async fn save_basics(
     let share_image = Uuid::parse_str(form.share_image.trim()).ok();
     if let Some(id) = share_image {
         let kind: Option<String> = crate::timing::db(
-            sqlx::query_scalar("SELECT kind FROM media WHERE id = $1")
-                .bind(id)
-                .fetch_optional(&s.db),
+            sqlx::query_scalar(
+                "SELECT kind FROM media WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
+            )
+            .bind(id)
+            .bind(crate::sites::current())
+            .fetch_optional(&s.db),
         )
         .await
         .unwrap_or(None);
@@ -385,11 +417,12 @@ pub async fn save_basics(
     let r = crate::timing::db(
         sqlx::query(
             "UPDATE site SET name = $1, origin = $2, time_zone = $3
-              WHERE id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1)",
+              WHERE id = COALESCE($4::uuid, site_only())",
         )
         .bind(&name)
         .bind(&origin)
         .bind(&form.time_zone)
+        .bind(crate::sites::current())
         .execute(&s.db),
     )
     .await;
@@ -764,6 +797,9 @@ pub async fn save_size(
         Ok(f) => f,
         Err(r) => return r,
     };
+    if let Err(r) = gate::require_shared(&s, &me, "Image sizes").await {
+        return r;
+    }
     let mut errors = Errors::new();
     let crop = form.shape != "scale";
     let name = machine(&form.label);
@@ -900,6 +936,9 @@ pub async fn delete_size(
     if let Err(r) = gate::require(&s, &me, permissions::SETTINGS_CHANGE, "Settings").await {
         return r;
     }
+    if let Err(r) = gate::require_shared(&s, &me, "Image sizes").await {
+        return r;
+    }
     let (kind, n) = name.split_once(':').unwrap_or(("", name.as_str()));
     let sql = match kind {
         "crop" => "DELETE FROM media_crop_style WHERE name = $1",
@@ -923,10 +962,14 @@ pub async fn remake_copies(
     if let Err(r) = gate::require(&s, &me, permissions::SETTINGS_CHANGE, "Settings").await {
         return r;
     }
+    if let Err(r) = gate::require_shared(&s, &me, "Image sizes").await {
+        return r;
+    }
+    // Every site's images, each job run for its own site (as `jobs::enqueue` keys them).
     let r = crate::timing::db(
         sqlx::query(
-            "INSERT INTO job (kind, payload, dedupe_key)
-             SELECT $1, jsonb_build_object('id', id::text), $1 || ':' || id::text
+            "INSERT INTO job (kind, payload, dedupe_key, site_id)
+             SELECT $1, jsonb_build_object('id', id::text), $1 || ':' || id::text || '@' || site_id::text, site_id
                FROM media WHERE kind = 'image'
              ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND locked_at IS NULL AND failed_at IS NULL
              DO NOTHING",
@@ -983,23 +1026,37 @@ async fn search_page(
     let settings: SearchSettings = store::get(&s.db).await;
     let got = tokio::try_join!(
         crate::timing::db(
-            sqlx::query_as::<_, (String, String)>("SELECT machine_name, label FROM content_type ORDER BY label")
-                .fetch_all(&s.db)
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT machine_name, label FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label"
+            )
+            .bind(crate::sites::current())
+            .fetch_all(&s.db)
         ),
         crate::timing::db(
             sqlx::query_as::<_, (Uuid, String, String)>(
-                "SELECT id, term, also FROM search_synonym ORDER BY term, also"
+                "SELECT id, term, also FROM search_synonym
+                  WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
+                  ORDER BY term, also"
             )
+            .bind(crate::sites::current())
             .fetch_all(&s.db)
         ),
         crate::timing::db(
             sqlx::query_as::<_, (Uuid, String, String)>(
                 "SELECT p.id, p.term, i.title FROM search_pin p JOIN content_item i ON i.id = p.item_id
+                  WHERE i.site_id = COALESCE($1::uuid, site_only())
                   ORDER BY p.term, i.title"
             )
+            .bind(crate::sites::current())
             .fetch_all(&s.db)
         ),
-        crate::timing::db(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM search_doc").fetch_one(&s.db)),
+        crate::timing::db(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM search_doc WHERE site_id = COALESCE($1::uuid, site_only())"
+            )
+            .bind(crate::sites::current())
+            .fetch_one(&s.db)
+        ),
     );
     let (types, synonyms, pins, indexed) = match got {
         Ok(v) => v,
@@ -1083,7 +1140,9 @@ pub async fn save_search(
         .map(|(_, v)| v.into_owned())
         .collect();
     let known: Vec<String> = match crate::timing::db(
-        sqlx::query_scalar("SELECT machine_name FROM content_type").fetch_all(&s.db),
+        sqlx::query_scalar("SELECT machine_name FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())")
+            .bind(crate::sites::current())
+            .fetch_all(&s.db),
     )
     .await
     {
@@ -1151,12 +1210,14 @@ pub async fn add_synonym(
     if errors.is_empty() {
         let r = crate::timing::db(
             sqlx::query(
-                "INSERT INTO search_synonym (id, term, also) VALUES ($1, $2, $3)
-                 ON CONFLICT (term, also) DO NOTHING",
+                "INSERT INTO search_synonym (id, term, also, site_id)
+                 VALUES ($1, $2, $3, COALESCE($4, site_only()))
+                 ON CONFLICT (site_id, term, also) DO NOTHING",
             )
             .bind(Uuid::now_v7())
             .bind(&term)
             .bind(&also)
+            .bind(crate::sites::current())
             .execute(&s.db),
         )
         .await;
@@ -1185,7 +1246,14 @@ async fn remove(s: &AppState, me: &CurrentPrincipal, sql: &str, id: Uuid, done: 
     if let Err(r) = gate::require(s, me, permissions::SETTINGS_CHANGE, "Settings").await {
         return r;
     }
-    match crate::timing::db(sqlx::query(sql).bind(id).execute(&s.db)).await {
+    match crate::timing::db(
+        sqlx::query(sql)
+            .bind(id)
+            .bind(crate::sites::current())
+            .execute(&s.db),
+    )
+    .await
+    {
         Ok(r) if r.rows_affected() > 0 => saved("/admin/settings/search", done),
         Ok(_) => gate::not_found(),
         Err(e) => gate::internal(e),
@@ -1204,7 +1272,8 @@ pub async fn remove_synonym(
     remove(
         &s,
         &me,
-        "DELETE FROM search_synonym WHERE id = $1",
+        "DELETE FROM search_synonym
+          WHERE id = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
         id,
         "synonym-removed",
     )
@@ -1245,9 +1314,11 @@ pub async fn add_pin(
         crate::timing::db(
             sqlx::query_scalar(
                 "SELECT id FROM content_item WHERE trashed_at IS NULL AND (path = $1 OR lower(title) = lower($1))
+                    AND site_id = COALESCE($2::uuid, site_only())
                   ORDER BY (path = $1) DESC, updated_at DESC LIMIT 1",
             )
             .bind(page)
+            .bind(crate::sites::current())
             .fetch_optional(&s.db),
         )
         .await
@@ -1308,7 +1379,8 @@ pub async fn remove_pin(
     remove(
         &s,
         &me,
-        "DELETE FROM search_pin WHERE id = $1",
+        "DELETE FROM search_pin p USING content_item i
+          WHERE p.id = $1 AND i.id = p.item_id AND i.site_id = COALESCE($2::uuid, site_only())",
         id,
         "pin-removed",
     )
@@ -1372,7 +1444,11 @@ async fn cache_page(s: &AppState, f: Frame, ttl: Option<&str>, status: StatusCod
     let c: Cache = store::get(&s.db).await;
     let got = tokio::try_join!(
         crate::timing::db(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM rendered_page").fetch_one(&s.db)
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM rendered_page WHERE site_id = COALESCE($1::uuid, site_only())"
+            )
+            .bind(crate::sites::current())
+            .fetch_one(&s.db)
         ),
         crate::checks::traffic::overall(&s.db, "ttfb"),
     );
@@ -1447,10 +1523,15 @@ pub async fn save_cache(
     saved("/admin/settings/speed-and-cache", "saved")
 }
 
-/// Empties the stored pages and tells the edge to drop them. Returns how many.
+/// Empties this site's stored pages and tells the edge to drop them. Returns how many.
 pub async fn purge_all(s: &AppState, by: &CurrentPrincipal) -> anyhow::Result<usize> {
     let rows: Vec<(Uuid, String)> = crate::timing::db(
-        sqlx::query_as("DELETE FROM rendered_page RETURNING site_id, path").fetch_all(&s.db),
+        sqlx::query_as(
+            "DELETE FROM rendered_page WHERE site_id = COALESCE($1::uuid, site_only())
+             RETURNING site_id, path",
+        )
+        .bind(crate::sites::current())
+        .fetch_all(&s.db),
     )
     .await?;
     let n = rows.len();
@@ -1671,6 +1752,9 @@ pub async fn save_email_template(
     let Some(k) = templates::kind(&name) else {
         return gate::not_found();
     };
+    if let Err(r) = gate::require_shared(&s, &me, "Email").await {
+        return r;
+    }
     let actor = crate::content::Actor::from_principal(&me);
     let mut c = match s.db.acquire().await {
         Ok(c) => c,
@@ -1911,6 +1995,9 @@ pub async fn test_email(
         Ok(f) => f,
         Err(r) => return r,
     };
+    if let Err(r) = gate::require_shared(&s, &me, "Email").await {
+        return r;
+    }
     let to = form.to.trim().to_string();
     if !looks_like_email(&to) {
         f.error = "Check the address below.".into();
@@ -2079,12 +2166,16 @@ async fn mcp_page(
         sqlx::query_as(
             "SELECT t.id, a.name, t.hint,
                     (SELECT r.name FROM principal_role pr JOIN role r ON r.id = pr.role_id
-                      WHERE pr.principal_id = a.id ORDER BY r.name LIMIT 1),
+                      WHERE pr.principal_id = a.id
+                        AND pr.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
+                      ORDER BY r.name LIMIT 1),
                     t.expires_at
                FROM agent_token t JOIN agent a ON a.id = t.agent_id
               WHERE t.revoked_at IS NULL AND t.expires_at > now() AND t.kind = 'api'
+                AND a.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
               ORDER BY a.name, t.created_at DESC LIMIT 100",
         )
+        .bind(crate::sites::current())
         .fetch_all(&s.db),
     )
     .await
@@ -2235,11 +2326,15 @@ pub async fn revoke_token(
     }
     let r = crate::timing::db(
         sqlx::query(
-            "UPDATE agent_token SET revoked_at = now(), revoked_by = $2
-              WHERE id = $1 AND revoked_at IS NULL RETURNING agent_id",
+            "UPDATE agent_token t SET revoked_at = now(), revoked_by = $2
+               FROM agent a
+              WHERE t.id = $1 AND t.revoked_at IS NULL AND a.id = t.agent_id
+                AND a.site_id IS NOT DISTINCT FROM COALESCE($3::uuid, site_only())
+             RETURNING t.agent_id",
         )
         .bind(id)
         .bind(me.id)
+        .bind(crate::sites::current())
         .fetch_optional(&s.db),
     )
     .await;
@@ -2387,6 +2482,9 @@ pub async fn save_privacy(
         Ok(f) => f,
         Err(r) => return r,
     };
+    if let Err(r) = gate::require_shared(&s, &me, "Privacy and retention").await {
+        return r;
+    }
     let ok = |list: &[(&str, &str)], v: &str| list.iter().any(|(x, _)| *x == v);
     if !(ok(ACTIVITY_DAYS, &form.activity_days)
         && ok(AUDIT_DAYS, &form.audit_days)
@@ -2451,6 +2549,10 @@ pub async fn person_data(
         Ok(f) => f,
         Err(r) => return r,
     };
+    // A person's data is theirs across every site: the install's to export or delete.
+    if let Err(r) = gate::require_shared(&s, &me, "A person's data").await {
+        return r;
+    }
     let p: Privacy = store::get(&s.db).await;
     let email = form.email.trim().to_string();
     let person: Option<PersonRow> = if looks_like_email(&email) {

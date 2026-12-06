@@ -118,8 +118,8 @@ const STEPS: &[(&str, &str)] = &[
     ),
     (
         "traffic_hour (ttfb)",
-        "INSERT INTO traffic_hour (kind, hour, key, n, total_us, buckets)
-         SELECT 'ttfb', date_trunc('hour', now()) - h * interval '1 hour', p.path, 6, 6 * (18000 + (p.n % 30) * 1000),
+        "INSERT INTO traffic_hour (kind, site_id, hour, key, n, total_us, buckets)
+         SELECT 'ttfb', site_only(), date_trunc('hour', now()) - h * interval '1 hour', p.path, 6, 6 * (18000 + (p.n % 30) * 1000),
                 ARRAY(SELECT CASE WHEN b BETWEEN 17 + p.n % 4 AND 18 + p.n % 4 THEN 3 ELSE 0 END
                         FROM generate_series(0, 43) b)
            FROM generate_series(0, 23) h,
@@ -128,8 +128,8 @@ const STEPS: &[(&str, &str)] = &[
     ),
     (
         "traffic_hour (all pages)",
-        "INSERT INTO traffic_hour (kind, hour, key, n, total_us, buckets)
-         SELECT 'ttfb', hour, '(all)', sum(n), sum(total_us),
+        "INSERT INTO traffic_hour (kind, site_id, hour, key, n, total_us, buckets)
+         SELECT 'ttfb', site_only(), hour, '(all)', sum(n), sum(total_us),
                 ARRAY(SELECT sum(b)::bigint FROM traffic_hour t2, unnest(t2.buckets) WITH ORDINALITY u(b, i)
                        WHERE t2.kind = 'ttfb' AND t2.hour = t.hour AND t2.key <> '(all)' GROUP BY i ORDER BY i)
            FROM traffic_hour t WHERE kind = 'ttfb' GROUP BY hour",

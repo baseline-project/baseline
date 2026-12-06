@@ -172,9 +172,13 @@ pub async fn page(
         Err(r) => return r,
     };
     let (days, period) = terms::period(q.days.unwrap_or(30));
+    let site = match crate::sites::id(&s.db).await {
+        Ok(site) => site,
+        Err(e) => return gate::internal(e),
+    };
     let got = tokio::try_join!(
-        terms::most_searched(&s.db, days, SHOWN),
-        terms::found_nothing(&s.db, days, SHOWN),
+        terms::most_searched(&s.db, site, days, SHOWN),
+        terms::found_nothing(&s.db, site, days, SHOWN),
     );
     let (most, nothing) = match got {
         Ok(v) => v,
@@ -206,9 +210,10 @@ async fn api_terms(
 ) -> Result<Json<Value>, ApiError> {
     me.require(permissions::REPORTS_VIEW)?;
     let (days, _) = terms::period(q.days.unwrap_or(30));
+    let site = crate::sites::id(&s.db).await?;
     let (most, nothing) = tokio::try_join!(
-        terms::most_searched(&s.db, days, 100),
-        terms::found_nothing(&s.db, days, 100),
+        terms::most_searched(&s.db, site, days, 100),
+        terms::found_nothing(&s.db, site, days, 100),
     )?;
     Ok(Json(json!({
         "days": days,
@@ -255,12 +260,13 @@ async fn api_synonym(
     }
     crate::timing::db(
         sqlx::query(
-            "INSERT INTO search_synonym (id, term, also) VALUES ($1, $2, $3)
-             ON CONFLICT (term, also) DO NOTHING",
+            "INSERT INTO search_synonym (id, term, also, site_id) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (site_id, term, also) DO NOTHING",
         )
         .bind(Uuid::now_v7())
         .bind(&term)
         .bind(&also)
+        .bind(crate::sites::id(&s.db).await?)
         .execute(&s.db),
     )
     .await?;
@@ -289,9 +295,11 @@ async fn api_pin(
         crate::timing::db(
             sqlx::query_as(
                 "SELECT id, title FROM content_item WHERE trashed_at IS NULL AND (path = $1 OR lower(title) = lower($1))
+                    AND site_id = $2
                   ORDER BY (path = $1) DESC, updated_at DESC LIMIT 1",
             )
             .bind(page)
+            .bind(crate::sites::id(&s.db).await?)
             .fetch_optional(&s.db),
         )
         .await?

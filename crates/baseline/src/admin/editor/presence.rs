@@ -85,11 +85,13 @@ pub async fn beat(
             "SELECT i.latest_revision_id, i.revision_count FROM editor_presence p
                JOIN content_item i ON i.id = p.item_id
               WHERE p.item_id = $1 AND p.session_id = $2 AND p.taken_over_by IS NULL
-                AND p.section_id IS NOT DISTINCT FROM $3 AND p.seen_at > now() - interval '5 seconds'",
+                AND p.section_id IS NOT DISTINCT FROM $3 AND p.seen_at > now() - interval '5 seconds'
+                AND i.site_id = COALESCE($4::uuid, site_only())",
         )
         .bind(item)
         .bind(b.session)
         .bind(b.section)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *c),
     )
     .await?;
@@ -107,10 +109,15 @@ pub async fn beat(
     // revision, and everyone else.
     let row: Option<(Option<String>, uuid::Uuid, i32)> = timing::db(
         sqlx::query_as(
-            "WITH me AS (
+            "WITH it AS (
+               -- This site's item only: another site's is a missing one.
+               SELECT id, latest_revision_id, revision_count FROM content_item
+                WHERE id = $1 AND site_id = COALESCE($6::uuid, site_only())
+             ), me AS (
                INSERT INTO editor_presence (item_id, session_id, principal_id, name, kind, section_id)
-               VALUES ($1, $2, $3, $4,
-                       COALESCE((SELECT kind FROM principal WHERE id = $3), 'person'), $5)
+               SELECT it.id, $2, $3, $4,
+                      COALESCE((SELECT kind FROM principal WHERE id = $3), 'person'), $5
+                 FROM it
                ON CONFLICT (item_id, session_id) DO UPDATE SET
                  seen_at = now(), name = excluded.name,
                  section_id = CASE WHEN editor_presence.taken_over_by IS NULL
@@ -120,14 +127,14 @@ pub async fn beat(
                RETURNING (SELECT taken_over_by FROM editor_presence
                            WHERE item_id = $1 AND session_id = $2) AS taken
              )
-             SELECT me.taken, i.latest_revision_id, i.revision_count
-               FROM me, content_item i WHERE i.id = $1",
+             SELECT me.taken, it.latest_revision_id, it.revision_count FROM me, it",
         )
         .bind(item)
         .bind(b.session)
         .bind(who)
         .bind(name)
         .bind(b.section)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *c),
     )
     .await?;
@@ -154,13 +161,16 @@ pub async fn take_over(s: &AppState, me: &Editor, item: Uuid, b: Beat) -> JsonRe
         sqlx::query(
             "UPDATE editor_presence SET taken_over_by = $4, section_id = NULL
               WHERE item_id = $1 AND section_id = $2 AND session_id <> $3
-                AND seen_at > now() - make_interval(secs => $5)",
+                AND seen_at > now() - make_interval(secs => $5)
+                AND EXISTS (SELECT 1 FROM content_item i
+                             WHERE i.id = $1 AND i.site_id = COALESCE($6::uuid, site_only()))",
         )
         .bind(item)
         .bind(section)
         .bind(b.session)
         .bind(&me.name)
         .bind(f64::from(GONE_AFTER))
+        .bind(crate::sites::current())
         .execute(&s.db),
     )
     .await?

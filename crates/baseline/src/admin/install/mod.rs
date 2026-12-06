@@ -263,13 +263,13 @@ async fn save_site(
         sqlx::query(
             "WITH updated AS (
                UPDATE site SET name = $2, origin = $3
-                WHERE id = (SELECT id FROM site ORDER BY created_at, id LIMIT 1) RETURNING id)
+                WHERE id = COALESCE($4::uuid, site_only()) RETURNING id)
              INSERT INTO site (id, name, origin) SELECT $1, $2, $3 WHERE NOT EXISTS (SELECT 1 FROM updated)",
         )
         .bind(Uuid::now_v7())
         .bind(site_name)
         .bind(&origin)
-        .execute(&state.db),
+        .bind(crate::sites::current()).execute(&state.db),
     )
     .await;
     if let Err(e) = saved {

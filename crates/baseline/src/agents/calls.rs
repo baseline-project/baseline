@@ -37,8 +37,9 @@ pub async fn record(db: &sqlx::PgPool, c: Call<'_>) {
     let r = crate::timing::db(
         sqlx::query(
             "INSERT INTO agent_call (id, agent_id, via, tool, write, args, target_type, target_id,
-                                     result, status_code, error, duration_us, approval_id, approved_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                                     result, status_code, error, duration_us, approval_id, approved_by, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                     COALESCE($15::uuid, site_only()))",
         )
         .bind(Uuid::now_v7())
         .bind(c.agent_id)
@@ -54,6 +55,7 @@ pub async fn record(db: &sqlx::PgPool, c: Call<'_>) {
         .bind(c.duration.as_micros().min(i32::MAX as u128) as i32)
         .bind(c.approval_id)
         .bind(c.approved_by)
+        .bind(crate::sites::current())
         .execute(db),
     )
     .await;

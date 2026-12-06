@@ -141,9 +141,10 @@ async fn page(
             .filter(|s| !s.is_empty())
             .map(|s| format!("%{}%", s.replace(['%', '_', '\\'], "")));
     let page_n = q.page.unwrap_or(1).clamp(1, 10_000);
-    let list = crate::timing::db(
-        sqlx::query_as::<_, Row>(
-            "SELECT pe.id, pe.name, pe.email, pe.status, op.name AS provider,
+    // Everyone who shows on this site (`people::here_sql`), with their roles here.
+    let here = crate::auth::people::here_sql("pe.id", 6);
+    let list_sql = format!(
+        "SELECT pe.id, pe.name, pe.email, pe.status, op.name AS provider,
                     EXISTS (SELECT 1 FROM passkey k WHERE k.person_id = pe.id) AS passkey,
                     pe.password_hash IS NOT NULL AS password,
                     EXISTS (SELECT 1 FROM totp t WHERE t.person_id = pe.id) AS totp,
@@ -152,32 +153,43 @@ async fn page(
                     (SELECT max(i.created_at) FROM invitation i WHERE i.person_id = pe.id) AS invited_at,
                     COALESCE((SELECT jsonb_agg(jsonb_build_array(r.name, pr.departments) ORDER BY r.name)
                                 FROM principal_role pr JOIN role r ON r.id = pr.role_id
-                               WHERE pr.principal_id = pe.id), '[]') AS roles,
+                               WHERE pr.principal_id = pe.id
+                                 AND pr.site_id IS NOT DISTINCT FROM COALESCE($6::uuid, site_only())), '[]') AS roles,
                     count(*) OVER () AS total
                FROM person pe LEFT JOIN oidc_provider op ON op.id = pe.sso_provider_id
               WHERE ($1::text IS NULL OR pe.status = $1)
                 AND ($2::text IS NULL OR pe.name ILIKE $2 OR pe.email ILIKE $2)
                 AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM principal_role pr
-                                                  WHERE pr.principal_id = pe.id AND pr.role_id = $3))
+                                                  WHERE pr.principal_id = pe.id AND pr.role_id = $3
+                                                    AND pr.site_id IS NOT DISTINCT FROM COALESCE($6::uuid, site_only())))
+                AND {here}
               ORDER BY lower(pe.name), pe.email
-              LIMIT $4 OFFSET $5",
-        )
-        .bind(status)
-        .bind(&search)
-        .bind(q.role)
-        .bind(PER_PAGE)
-        .bind((page_n - 1) * PER_PAGE)
-        .fetch_all(&state.db),
+              LIMIT $4 OFFSET $5"
+    );
+    let counts_sql = format!(
+        "SELECT status, count(*) FROM person pe
+          WHERE ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM principal_role pr
+                                              WHERE pr.principal_id = pe.id AND pr.role_id = $1
+                                                AND pr.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())))
+            AND {}
+          GROUP BY status",
+        crate::auth::people::here_sql("pe.id", 2)
+    );
+    let list = crate::timing::db(
+        sqlx::query_as::<_, Row>(&list_sql)
+            .bind(status)
+            .bind(&search)
+            .bind(q.role)
+            .bind(PER_PAGE)
+            .bind((page_n - 1) * PER_PAGE)
+            .bind(crate::sites::current())
+            .fetch_all(&state.db),
     );
     let counts = crate::timing::db(
-        sqlx::query_as::<_, (String, i64)>(
-            "SELECT status, count(*) FROM person
-              WHERE ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM principal_role pr
-                                                  WHERE pr.principal_id = person.id AND pr.role_id = $1))
-              GROUP BY status",
-        )
-        .bind(q.role)
-        .fetch_all(&state.db),
+        sqlx::query_as::<_, (String, i64)>(&counts_sql)
+            .bind(q.role)
+            .bind(crate::sites::current())
+            .fetch_all(&state.db),
     );
     let role_name = crate::timing::db(
         sqlx::query_scalar::<_, String>("SELECT name FROM role WHERE id = $1")

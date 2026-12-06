@@ -616,8 +616,9 @@ async fn add_link(
         }
     } else if let Some(id) = item {
         page_title = crate::timing::db(
-            sqlx::query_scalar("SELECT title FROM content_item WHERE id = $1")
+            sqlx::query_scalar("SELECT title FROM content_item WHERE id = $1 AND site_id = $2")
                 .bind(id)
+                .bind(site)
                 .fetch_optional(&mut *tx),
         )
         .await?

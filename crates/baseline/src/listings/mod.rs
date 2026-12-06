@@ -365,8 +365,11 @@ pub struct Context {
 impl Context {
     pub async fn load(conn: &mut PgConnection, site: Uuid) -> Result<Context> {
         let rows: Vec<(String, String, Value)> = timing::db(
-            sqlx::query_as("SELECT machine_name, label, fields FROM content_type ORDER BY label")
-                .fetch_all(&mut *conn),
+            sqlx::query_as(
+                "SELECT machine_name, label, fields FROM content_type WHERE site_id = $1 ORDER BY label",
+            )
+            .bind(site)
+            .fetch_all(&mut *conn),
         )
         .await?;
         let types = rows
@@ -1055,7 +1058,8 @@ async fn rows_to_results(
     total: i64,
 ) -> Result<Results> {
     let ctx_types: Vec<(String, String, Value)> = timing::db(
-        sqlx::query_as("SELECT machine_name, label, fields FROM content_type")
+        sqlx::query_as("SELECT machine_name, label, fields FROM content_type WHERE site_id = $1")
+            .bind(site)
             .fetch_all(&mut *conn),
     )
     .await?;
@@ -1106,7 +1110,6 @@ async fn rows_to_results(
     term_ids.sort();
     term_ids.dedup();
     let terms = taxonomy::names(conn, &term_ids).await?;
-    let _ = site;
     let columns: Vec<(String, String)> = l
         .fields
         .iter()

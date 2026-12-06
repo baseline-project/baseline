@@ -135,34 +135,47 @@ pub fn diff_json(changes: &[super::Diff]) -> Value {
 async fn export(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<Value>, ApiError> {
     me.require(permissions::SETTINGS_CHANGE)?;
     let mut c = s.db.acquire().await?;
-    let snap = super::snapshot(&mut c).await?;
+    let site = crate::sites::id(&mut *c).await?;
+    let snap = super::snapshot(&mut c, site).await?;
     let files = super::files_of(&snap).map_err(ApiError::internal)?;
     Ok(Json(json!({"files": files})))
 }
 
+/// The request's site's config folder.
+pub async fn folder_of(db: &sqlx::PgPool) -> anyhow::Result<std::path::PathBuf> {
+    let mut c = db.acquire().await?;
+    let site = crate::sites::id(&mut *c).await?;
+    Ok(super::site_dir(&mut c, site).await?)
+}
+
 /// The folder's snapshot, or empty when there is none yet.
-fn folder() -> Result<Snapshot, ApiError> {
-    Ok(super::read_dir(&super::config_dir())
-        .map_err(bad)?
-        .unwrap_or_default())
+async fn folder(db: &sqlx::PgPool) -> Result<Snapshot, ApiError> {
+    let dir = folder_of(db).await.map_err(ApiError::internal)?;
+    Ok(super::read_dir(&dir).map_err(bad)?.unwrap_or_default())
 }
 
 async fn diff(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<Value>, ApiError> {
     me.require(permissions::SETTINGS_CHANGE)?;
     let mut c = s.db.acquire().await?;
-    let here = super::snapshot(&mut c).await?;
-    let base = super::base(&s.db).await?;
-    Ok(Json(diff_json(&super::diff(&here, &folder()?, &base))))
+    let site = crate::sites::id(&mut *c).await?;
+    let here = super::snapshot(&mut c, site).await?;
+    let base = super::base(&s.db, site).await?;
+    Ok(Json(diff_json(&super::diff(
+        &here,
+        &folder(&s.db).await?,
+        &base,
+    ))))
 }
 
 /// Writes the folder and remembers it as the last export. Returns the number of files.
 pub async fn write_folder(db: &sqlx::PgPool) -> anyhow::Result<usize> {
     let mut tx = db.begin().await?;
-    let snap = super::snapshot(&mut tx).await?;
-    let dir = super::config_dir();
+    let site = crate::sites::id(&mut *tx).await?;
+    let snap = super::snapshot(&mut tx, site).await?;
+    let dir = super::site_dir(&mut tx, site).await?;
     let snap2 = snap.clone();
     let n = tokio::task::spawn_blocking(move || super::export_dir(&snap2, &dir)).await??;
-    super::set_base(&mut tx, &snap).await?;
+    super::set_base(&mut tx, site, &snap).await?;
     tx.commit().await?;
     Ok(n)
 }
@@ -177,7 +190,7 @@ async fn write(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<V
         &format!("{} exported the configuration to files ({n}).", me.name),
     )
     .await;
-    Ok(Json(json!({"files": n, "folder": super::config_dir()})))
+    Ok(Json(json!({"files": n})))
 }
 
 #[derive(Deserialize, Default)]
@@ -198,12 +211,13 @@ async fn import(
     me.require(permissions::SETTINGS_CHANGE)?;
     let files = match &b.files {
         Some(f) => Some(super::read_files(f).map_err(bad)?),
-        None if b.content.is_empty() => Some(folder()?),
+        None if b.content.is_empty() => Some(folder(&s.db).await?),
         None => None,
     };
     if b.dry_run {
         let mut c = s.db.acquire().await?;
-        let here = super::snapshot(&mut c).await?;
+        let site = crate::sites::id(&mut *c).await?;
+        let here = super::snapshot(&mut c, site).await?;
         let files = files.unwrap_or_default();
         return Ok(Json(diff_json(&super::diff(
             &here,

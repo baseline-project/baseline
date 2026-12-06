@@ -101,9 +101,13 @@ async fn preview(db: &PgPool, op: &Op, args: &Map<String, Value>) -> Preview {
     if op.name == "content.create" {
         let ty = args.get("type").and_then(Value::as_str).unwrap_or("");
         let label: Option<String> = crate::timing::db(
-            sqlx::query_scalar("SELECT label FROM content_type WHERE machine_name = $1")
-                .bind(ty)
-                .fetch_optional(db),
+            sqlx::query_scalar(
+                "SELECT label FROM content_type
+                  WHERE machine_name = $1 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())",
+            )
+            .bind(ty)
+            .bind(crate::sites::current())
+            .fetch_optional(db),
         )
         .await
         .ok()
@@ -135,10 +139,11 @@ async fn preview(db: &PgPool, op: &Op, args: &Map<String, Value>) -> Preview {
     let info: Option<ItemInfo> = crate::timing::db(
         sqlx::query_as(
             "SELECT i.title, i.status, COALESCE(t.label, i.type) AS type_label
-               FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type
-              WHERE i.id = $1",
+               FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
+              WHERE i.id = $1 AND i.site_id = COALESCE($2::uuid, site_only())",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *conn),
     )
     .await
@@ -226,8 +231,9 @@ pub async fn create(
     crate::timing::db(
         sqlx::query(
             "INSERT INTO agent_approval (id, agent_id, operation, verb, method, uri, body, args,
-                                         target_type, target_id, target_label, summary, note, preview)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                                         target_type, target_id, target_label, summary, note, preview, site_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                     COALESCE($15::uuid, site_only()))",
         )
         .bind(id)
         .bind(agent.id)
@@ -243,6 +249,7 @@ pub async fn create(
         .bind(&p.summary)
         .bind(&note)
         .bind(&p.diff)
+        .bind(crate::sites::current())
         .execute(&mut *tx),
     )
     .await?;
@@ -456,6 +463,9 @@ const SELECT: &str = "SELECT ap.id, ap.agent_id, a.name AS agent_name, ap.operat
    LEFT JOIN person pe ON pe.id = ap.decided_by
    LEFT JOIN agent da ON da.id = ap.decided_by";
 
+/// This site's requests; `$2` is the request's site. Another site's are not there at all.
+const HERE: &str = "ap.site_id = COALESCE($2::uuid, site_only())";
+
 impl Row {
     /// For lists: without the request body, arguments and diff.
     pub fn brief(&self) -> Value {
@@ -487,8 +497,9 @@ impl Row {
 
 pub async fn get(db: &PgPool, id: Uuid) -> ApiResult<Row> {
     crate::timing::db(
-        sqlx::query_as::<_, Row>(&format!("{SELECT} WHERE ap.id = $1"))
+        sqlx::query_as::<_, Row>(&format!("{SELECT} WHERE ap.id = $1 AND {HERE}"))
             .bind(id)
+            .bind(crate::sites::current())
             .fetch_optional(db),
     )
     .await?
@@ -504,11 +515,12 @@ pub async fn list(
 ) -> ApiResult<Value> {
     let rows = crate::timing::db(
         sqlx::query_as::<_, Row>(&format!(
-            "{SELECT} WHERE ($1 = 'all' OR ap.status = $1) AND ($2::text IS NULL OR ap.verb = $2)
-               AND ($3::uuid IS NULL OR ap.agent_id = $3)
-             ORDER BY ap.created_at DESC LIMIT $4"
+            "{SELECT} WHERE ($1 = 'all' OR ap.status = $1) AND ($3::text IS NULL OR ap.verb = $3)
+               AND ($4::uuid IS NULL OR ap.agent_id = $4) AND {HERE}
+             ORDER BY ap.created_at DESC LIMIT $5"
         ))
         .bind(status)
+        .bind(crate::sites::current())
         .bind(verb)
         .bind(agent)
         .bind(limit.clamp(1, 200))
@@ -516,11 +528,12 @@ pub async fn list(
     )
     .await?;
     let counts: Vec<(String, i64)> = crate::timing::db(
-        sqlx::query_as(
-            "SELECT verb, count(*) FROM agent_approval WHERE ($1 = 'all' OR status = $1)
-               AND ($2::uuid IS NULL OR agent_id = $2) GROUP BY verb ORDER BY verb",
-        )
+        sqlx::query_as(&format!(
+            "SELECT verb, count(*) FROM agent_approval ap WHERE ($1 = 'all' OR status = $1)
+               AND ($3::uuid IS NULL OR agent_id = $3) AND {HERE} GROUP BY verb ORDER BY verb",
+        ))
         .bind(status)
+        .bind(crate::sites::current())
         .bind(agent)
         .fetch_all(db),
     )
@@ -560,10 +573,13 @@ pub async fn approve(
     let mut tx = crate::timing::db(app.db.begin()).await?;
     let row = crate::timing::db(
         sqlx::query_as::<_, (Uuid, String, String, String, Option<Value>, Value, String)>(
-            "SELECT agent_id, operation, method, uri, body, args, status
-               FROM agent_approval WHERE id = $1 FOR UPDATE",
+            &format!(
+                "SELECT agent_id, operation, method, uri, body, args, status
+               FROM agent_approval ap WHERE ap.id = $1 AND {HERE} FOR UPDATE"
+            ),
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *tx),
     )
     .await?
@@ -668,12 +684,13 @@ pub async fn decline(
         sqlx::query_as::<_, (Uuid, String, String, Option<String>, Option<String>, Value)>(
             "UPDATE agent_approval SET status = 'declined', decided_by = $2, decided_at = now(),
                     decline_reason = $3
-              WHERE id = $1 AND status = 'pending'
+              WHERE id = $1 AND status = 'pending' AND site_id = COALESCE($4::uuid, site_only())
           RETURNING agent_id, operation, verb, target_type, target_id, args",
         )
         .bind(id)
         .bind(me.id)
         .bind(reason)
+        .bind(crate::sites::current())
         .fetch_optional(&mut *tx),
     )
     .await?;

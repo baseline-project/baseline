@@ -244,13 +244,17 @@ pub fn inspect(bytes: &[u8]) -> Result<Findings, String> {
 type PdfRow = (Uuid, String, String, String);
 
 /// Checks every PDF whose file changed since its last check. Returns (checked, failing).
+/// This site's PDFs only (scheduled once per site, in its scope).
 pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
+    let site = crate::sites::id(db).await?;
     let rows: Vec<PdfRow> = sqlx::query_as(
         "SELECT m.id, m.sha256, m.ext, m.filename FROM media m
            LEFT JOIN pdf_check c ON c.media_id = m.id
-          WHERE m.mime = 'application/pdf' AND (c.media_id IS NULL OR c.sha256 <> m.sha256)
+          WHERE m.site_id = $1 AND m.mime = 'application/pdf'
+            AND (c.media_id IS NULL OR c.sha256 <> m.sha256)
           ORDER BY m.created_at DESC LIMIT 2000",
     )
+    .bind(site)
     .fetch_all(db)
     .await?;
     let mut failing = 0;

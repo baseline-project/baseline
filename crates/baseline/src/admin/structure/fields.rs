@@ -374,7 +374,8 @@ async fn context(
     )
     .await?;
     let types: Vec<(String, String)> = crate::timing::db(
-        sqlx::query_as("SELECT machine_name, label FROM content_type ORDER BY label")
+        sqlx::query_as("SELECT machine_name, label FROM content_type WHERE site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()) ORDER BY label")
+            .bind(crate::sites::current())
             .fetch_all(&mut *c),
     )
     .await?;
@@ -591,12 +592,20 @@ fn lower_article(l: &str) -> String {
     format!("{} {l}", if an { "an" } else { "a" })
 }
 
+/// Pages using a field: on this site for a content type's (the type is this site's); on every
+/// site for a section type's, which every site shares.
 async fn usage(c: &mut PgConnection, owner: &Owner, field: &str) -> Result<i64, Problem> {
+    let site = match owner {
+        Owner::ContentType(_) => Some(crate::sites::id(&mut *c).await?),
+        Owner::SectionType(_) => None,
+    };
     Ok(crate::timing::db(
         sqlx::query_scalar::<_, i64>(
-            "SELECT coalesce((SELECT sum(n) FROM structure_usage WHERE key = $1), 0)::bigint",
+            "SELECT coalesce((SELECT sum(n) FROM structure_usage
+                               WHERE key = $1 AND ($2::uuid IS NULL OR site_id = $2)), 0)::bigint",
         )
         .bind(owner.usage_key(field))
+        .bind(site)
         .fetch_one(&mut *c),
     )
     .await?)
@@ -644,6 +653,11 @@ async fn create_field(
     Path((name, code)): Path<(String, String)>,
     form: Form,
 ) -> PageResult {
+    if of == Of::Section
+        && let Some(r) = super::shared_gate(&s, ed.id).await?
+    {
+        return Ok(r);
+    }
     let owner = of.owner(&name);
     let mut tx = s.db.begin().await?;
     let def = fields::load(&mut tx, &owner).await?;
@@ -777,6 +791,11 @@ async fn save_field(
     Path((name, field)): Path<(String, String)>,
     form: Form,
 ) -> PageResult {
+    if of == Of::Section
+        && let Some(r) = super::shared_gate(&s, ed.id).await?
+    {
+        return Ok(r);
+    }
     let owner = of.owner(&name);
     let mut tx = s.db.begin().await?;
     let def = fields::load(&mut tx, &owner).await?;
@@ -911,6 +930,11 @@ async fn delete_field(
     ed: Editor,
     Path((name, field)): Path<(String, String)>,
 ) -> PageResult {
+    if of == Of::Section
+        && let Some(r) = super::shared_gate(&s, ed.id).await?
+    {
+        return Ok(r);
+    }
     let mut tx = s.db.begin().await?;
     let (_, purge) = fields::delete(&mut tx, ed.id, &of.owner(&name), &field, true).await?;
     tx.commit().await?;
@@ -998,6 +1022,11 @@ async fn change_kind(
     Path((name, field)): Path<(String, String)>,
     form: Form,
 ) -> PageResult {
+    if of == Of::Section
+        && let Some(r) = super::shared_gate(&s, ed.id).await?
+    {
+        return Ok(r);
+    }
     let owner = of.owner(&name);
     let mut tx = s.db.begin().await?;
     let def = fields::load(&mut tx, &owner).await?;

@@ -200,11 +200,13 @@ async fn email(db: &PgPool, mailer: &dyn Mailer, origin: &str, p: &Value) -> any
         .and_then(|s| Uuid::parse_str(s).ok())
     {
         Some(id) => {
-            let a: Option<Value> =
-                sqlx::query_scalar("SELECT answers FROM form_submission WHERE id = $1")
-                    .bind(id)
-                    .fetch_optional(&mut *c)
-                    .await?;
+            let a: Option<Value> = sqlx::query_scalar(
+                "SELECT answers FROM form_submission WHERE id = $1 AND form_id = $2",
+            )
+            .bind(id)
+            .bind(form)
+            .fetch_optional(&mut *c)
+            .await?;
             let Some(a) = a else { return Ok(()) }; // deleted before it was sent
             (
                 a,

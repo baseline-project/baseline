@@ -20,6 +20,50 @@ use uuid::Uuid;
 /// The role seeded by migration 0100: every permission.
 pub const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0x01938a00_0000_7000_8000_000000000001);
 
+/// SQL: whether the person whose id is `col` shows on this site (`crate::sites`): they hold a
+/// role here, or no role on any site (just invited without one, or every role taken away).
+/// `$n` is bound to [`crate::sites::current`]. Anyone else's id answers 404 here.
+pub fn here_sql(col: &str, n: u8) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM principal_role hpr WHERE hpr.principal_id = {col}
+                     AND hpr.site_id IS NOT DISTINCT FROM COALESCE(${n}::uuid, site_only()))
+          OR NOT EXISTS (SELECT 1 FROM principal_role hpr WHERE hpr.principal_id = {col}))"
+    )
+}
+
+/// Whether the person `id` exists and shows on this site ([`here_sql`]).
+pub async fn shows_here<'e>(db: impl sqlx::PgExecutor<'e>, id: Uuid) -> sqlx::Result<bool> {
+    crate::timing::db(
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM person pe WHERE pe.id = $1 AND {})",
+            here_sql("pe.id", 2)
+        ))
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_one(db),
+    )
+    .await
+}
+
+/// [`shows_here`] as the API's 404.
+async fn person_here(state: &AppState, id: Uuid) -> ApiResult<()> {
+    if shows_here(&state.db, id).await? {
+        Ok(())
+    } else {
+        Err(ApiError::not_found("That person"))
+    }
+}
+
+/// Changing a person's account (not their roles here) changes it on every site: install
+/// administrators only once there are several sites.
+async fn account_change(state: &AppState, me: &CurrentPrincipal) -> ApiResult<()> {
+    if crate::sites::may_change_shared(&state.db, me.id).await? {
+        Ok(())
+    } else {
+        Err(crate::sites::shared_forbidden())
+    }
+}
+
 fn normalize_email(e: &str) -> ApiResult<String> {
     let e = e.trim().to_lowercase();
     let ok = e
@@ -81,11 +125,15 @@ async fn set_manual_roles(
     principal_id: Uuid,
     roles: &[RoleGrantInput],
 ) -> ApiResult<()> {
+    // Roles on this site only (`crate::sites`); other sites keep theirs.
+    let site = crate::sites::current();
     crate::timing::db(
-        sqlx::query!(
-            "DELETE FROM principal_role WHERE principal_id = $1 AND source = 'manual'",
-            principal_id
+        sqlx::query(
+            "DELETE FROM principal_role WHERE principal_id = $1 AND source = 'manual'
+                AND site_id IS NOT DISTINCT FROM COALESCE($2, site_only())",
         )
+        .bind(principal_id)
+        .bind(site)
         .execute(&mut *conn),
     )
     .await?;
@@ -98,15 +146,16 @@ async fn set_manual_roles(
             .collect();
         // A hand-given role takes over an SSO one for the same role.
         crate::timing::db(
-            sqlx::query!(
-                "INSERT INTO principal_role (principal_id, role_id, source, departments)
-             VALUES ($1, $2, 'manual', $3)
-             ON CONFLICT (principal_id, role_id) DO UPDATE
+            sqlx::query(
+                "INSERT INTO principal_role (principal_id, role_id, source, departments, site_id)
+             VALUES ($1, $2, 'manual', $3, COALESCE($4, site_only()))
+             ON CONFLICT (principal_id, role_id, site_id) DO UPDATE
                SET source = 'manual', provider_id = NULL, departments = EXCLUDED.departments",
-                principal_id,
-                r.role_id,
-                &departments
             )
+            .bind(principal_id)
+            .bind(r.role_id)
+            .bind(&departments)
+            .bind(site)
             .execute(&mut *conn),
         )
         .await?;
@@ -114,7 +163,7 @@ async fn set_manual_roles(
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, sqlx::FromRow)]
 pub struct GrantView {
     pub role_id: Uuid,
     pub slug: String,
@@ -126,13 +175,14 @@ pub struct GrantView {
 
 async fn grants(state: &AppState, principal_id: Uuid) -> ApiResult<Vec<GrantView>> {
     Ok(crate::timing::db(
-        sqlx::query_as!(
-            GrantView,
+        sqlx::query_as::<_, GrantView>(
             "SELECT r.id AS role_id, r.slug, r.name, pr.source, pr.departments
          FROM principal_role pr JOIN role r ON r.id = pr.role_id
-         WHERE pr.principal_id = $1 ORDER BY r.name",
-            principal_id
+         WHERE pr.principal_id = $1 AND pr.site_id IS NOT DISTINCT FROM COALESCE($2, site_only())
+         ORDER BY r.name",
         )
+        .bind(principal_id)
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await?)
@@ -323,6 +373,21 @@ pub async fn sign_out_everywhere(
 
 // ---- People (P01, P02) ---------------------------------------------------------
 
+#[derive(sqlx::FromRow)]
+struct ListRow {
+    id: Uuid,
+    name: String,
+    email: String,
+    status: String,
+    emergency_access: bool,
+    last_sign_in_method: Option<String>,
+    sso_provider: Option<String>,
+    last_active_at: Option<chrono::DateTime<chrono::Utc>>,
+    roles: Vec<String>,
+    has_passkey: bool,
+    total: i64,
+}
+
 #[derive(Deserialize)]
 pub struct ListQuery {
     pub status: Option<String>,
@@ -345,25 +410,31 @@ pub async fn list(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| format!("%{}%", s.replace(['%', '_'], "")));
-    let rows = crate::timing::db(sqlx::query!(
-        r#"SELECT pe.id, pe.name, pe.email, pe.status, pe.emergency_access, pe.last_sign_in_method,
-                  op.name AS "sso_provider?",
+    let rows = crate::timing::db(
+        sqlx::query_as::<_, ListRow>(&format!(
+            r#"SELECT pe.id, pe.name, pe.email, pe.status, pe.emergency_access, pe.last_sign_in_method,
+                  op.name AS sso_provider,
                   GREATEST(pe.last_sign_in_at, (SELECT max(s.last_seen_at) FROM auth_session s WHERE s.principal_id = pe.id)) AS last_active_at,
                   COALESCE((SELECT array_agg(r.name ORDER BY r.name) FROM principal_role pr JOIN role r ON r.id = pr.role_id
-                            WHERE pr.principal_id = pe.id), '{}') AS "roles!: Vec<String>",
-                  EXISTS(SELECT 1 FROM passkey k WHERE k.person_id = pe.id) AS "has_passkey!",
-                  count(*) OVER () AS "total!"
+                            WHERE pr.principal_id = pe.id
+                              AND pr.site_id IS NOT DISTINCT FROM COALESCE($5::uuid, site_only())), '{{}}') AS roles,
+                  EXISTS(SELECT 1 FROM passkey k WHERE k.person_id = pe.id) AS has_passkey,
+                  count(*) OVER () AS total
            FROM person pe LEFT JOIN oidc_provider op ON op.id = pe.sso_provider_id
            WHERE ($1::text IS NULL OR pe.status = $1)
              AND ($2::text IS NULL OR pe.name ILIKE $2 OR pe.email ILIKE $2)
+             AND {}
            ORDER BY lower(pe.name), pe.email
            LIMIT $3 OFFSET $4"#,
-        q.status,
-        search,
-        limit,
-        offset
+            here_sql("pe.id", 5)
+        ))
+        .bind(&q.status)
+        .bind(&search)
+        .bind(limit)
+        .bind(offset)
+        .bind(crate::sites::current())
+        .fetch_all(&state.db),
     )
-    .fetch_all(&state.db))
     .await?;
     let total = rows.first().map(|r| r.total).unwrap_or(0);
     let people: Vec<Value> = rows
@@ -397,6 +468,7 @@ pub async fn get(
 ) -> ApiResult<Json<Value>> {
     if me.id != id {
         me.require(perm::PEOPLE_VIEW)?;
+        person_here(&state, id).await?;
     }
     let p = crate::timing::db(sqlx::query!(
         r#"SELECT pe.id, pe.name, pe.email, pe.status, pe.emergency_access, pe.sso_groups,
@@ -459,7 +531,32 @@ pub async fn update(
     ApiJson(input): ApiJson<PersonInput>,
 ) -> ApiResult<StatusCode> {
     me.require(perm::PEOPLE_MANAGE)?;
+    person_here(&state, id).await?;
     let email = input.email.as_deref().map(normalize_email).transpose()?;
+    let name = input
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    // The account is every site's: a real change to it is the install's to make. Saving the
+    // person page unchanged (it posts name and email with every role change) is not one.
+    let changes: bool = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT (name, email, status) IS DISTINCT FROM
+                    (COALESCE($2, name), COALESCE($3, email), COALESCE($4, status))
+               FROM person WHERE id = $1",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(&email)
+        .bind(&input.status)
+        .fetch_optional(&state.db),
+    )
+    .await?
+    .unwrap_or(false);
+    if changes {
+        account_change(&state, &me).await?;
+    }
     if let Some(s) = &input.status {
         if s != "active" && s != "suspended" {
             return Err(ApiError::bad_request(
@@ -493,11 +590,7 @@ pub async fn update(
             "UPDATE person SET name = COALESCE($2, name), email = COALESCE($3, email),
             status = COALESCE($4, status), updated_at = now() WHERE id = $1",
             id,
-            input
-                .name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty()),
+            name,
             email,
             input.status
         )
@@ -538,11 +631,16 @@ pub async fn set_roles(
 ) -> ApiResult<Json<Value>> {
     me.require(perm::PEOPLE_MANAGE)?;
     let mut tx = crate::timing::db(state.db.begin()).await?;
-    let exists = crate::timing::db(
-        sqlx::query_scalar!(
-            r#"SELECT EXISTS(SELECT 1 FROM principal WHERE id = $1) AS "e!""#,
-            id
-        )
+    // A person who shows here, or an agent of this site.
+    let exists: bool = crate::timing::db(
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM person pe WHERE pe.id = $1 AND {})
+                 OR EXISTS (SELECT 1 FROM agent a WHERE a.id = $1
+                              AND a.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only()))",
+            here_sql("pe.id", 2)
+        ))
+        .bind(id)
+        .bind(crate::sites::current())
         .fetch_one(&mut *tx),
     )
     .await?;
@@ -576,6 +674,8 @@ pub async fn set_emergency_access(
     ApiJson(input): ApiJson<EmergencyInput>,
 ) -> ApiResult<StatusCode> {
     me.require(perm::SETTINGS_CHANGE)?;
+    person_here(&state, id).await?;
+    account_change(&state, &me).await?;
     if !input.enabled && emergency_holders(&state).await? <= 1 {
         let holder = crate::timing::db(
             sqlx::query_scalar!("SELECT emergency_access FROM person WHERE id = $1", id)
@@ -623,6 +723,7 @@ pub async fn person_sessions(
 ) -> ApiResult<Json<Value>> {
     if me.id != id {
         me.require(perm::PEOPLE_MANAGE)?;
+        person_here(&state, id).await?;
     }
     Ok(Json(
         json!({ "sessions": session::list(&state, id, Some(me.session_id)).await? }),
@@ -637,6 +738,8 @@ pub async fn revoke_person_session(
 ) -> ApiResult<StatusCode> {
     if me.id != id {
         me.require(perm::PEOPLE_MANAGE)?;
+        person_here(&state, id).await?;
+        account_change(&state, &me).await?;
     }
     let n = crate::timing::db(
         sqlx::query!(
@@ -670,6 +773,8 @@ pub async fn person_sign_out_everywhere(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Value>> {
     me.require(perm::PEOPLE_MANAGE)?;
+    person_here(&state, id).await?;
+    account_change(&state, &me).await?;
     let n = session::revoke_all(&state, id).await?;
     super::audit::record(
         &state.db,
@@ -691,6 +796,8 @@ pub async fn reset_second_step(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     me.require(perm::PEOPLE_MANAGE)?;
+    person_here(&state, id).await?;
+    account_change(&state, &me).await?;
     let mut tx = crate::timing::db(state.db.begin()).await?;
     crate::timing::db(sqlx::query!("DELETE FROM totp WHERE person_id = $1", id).execute(&mut *tx))
         .await?;
@@ -1219,25 +1326,30 @@ pub async fn list_roles(
     me: CurrentPrincipal,
 ) -> ApiResult<Json<Value>> {
     me.require(perm::PEOPLE_VIEW)?;
+    // Role definitions are the install's; who holds them is counted on this site.
     let rows = crate::timing::db(
-        sqlx::query!(
-            r#"SELECT r.id, r.slug, r.name, r.description, r.permissions,
-                  count(pr.principal_id) FILTER (WHERE p.kind = 'person') AS "people!",
-                  count(pr.principal_id) FILTER (WHERE p.kind = 'agent') AS "agents!"
-           FROM role r
-           LEFT JOIN principal_role pr ON pr.role_id = r.id
-           LEFT JOIN principal p ON p.id = pr.principal_id
-           GROUP BY r.id ORDER BY r.name"#
+        sqlx::query_as::<_, (Uuid, String, String, String, Vec<String>, i64, i64)>(
+            "SELECT r.id, r.slug, r.name, r.description, r.permissions,
+                    count(pr.principal_id) FILTER (WHERE p.kind = 'person'),
+                    count(pr.principal_id) FILTER (WHERE p.kind = 'agent')
+               FROM role r
+               LEFT JOIN principal_role pr ON pr.role_id = r.id
+                    AND pr.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
+               LEFT JOIN principal p ON p.id = pr.principal_id
+              GROUP BY r.id ORDER BY r.name",
         )
+        .bind(crate::sites::current())
         .fetch_all(&state.db),
     )
     .await?;
     let roles: Vec<Value> = rows
         .into_iter()
-        .map(|r| {
-            json!({ "id": r.id, "slug": r.slug, "name": r.name, "description": r.description,
-                         "permissions": r.permissions, "people": r.people, "agents": r.agents })
-        })
+        .map(
+            |(id, slug, name, description, permissions, people, agents)| {
+                json!({ "id": id, "slug": slug, "name": name, "description": description,
+                         "permissions": permissions, "people": people, "agents": agents })
+            },
+        )
         .collect();
     Ok(Json(json!({ "roles": roles })))
 }
@@ -1290,6 +1402,7 @@ pub async fn create_role(
     ApiJson(input): ApiJson<RoleInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     me.require(perm::SETTINGS_CHANGE)?;
+    account_change(&state, &me).await?;
     let name = input
         .name
         .as_deref()
@@ -1337,6 +1450,7 @@ pub async fn update_role(
     ApiJson(input): ApiJson<RoleInput>,
 ) -> ApiResult<StatusCode> {
     me.require(perm::SETTINGS_CHANGE)?;
+    account_change(&state, &me).await?;
     if id == ADMIN_ROLE_ID && input.permissions.is_some() {
         return Err(ApiError::conflict(
             "admin_role_fixed",
@@ -1380,6 +1494,7 @@ pub async fn delete_role(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     me.require(perm::SETTINGS_CHANGE)?;
+    account_change(&state, &me).await?;
     if id == ADMIN_ROLE_ID {
         return Err(ApiError::conflict(
             "admin_role_fixed",
@@ -1405,17 +1520,24 @@ pub async fn list_agents(
     me: CurrentPrincipal,
 ) -> ApiResult<Json<Value>> {
     me.require(perm::PEOPLE_VIEW)?;
-    let rows = crate::timing::db(sqlx::query!(
-        r#"SELECT a.id, a.name, a.status, a.created_at,
-                  COALESCE((SELECT array_agg(r.name ORDER BY r.name) FROM principal_role pr JOIN role r ON r.id = pr.role_id
-                            WHERE pr.principal_id = a.id), '{}') AS "roles!: Vec<String>"
-           FROM agent a ORDER BY lower(a.name)"#
+    // This site's agents, with their roles here.
+    let rows = crate::timing::db(
+        sqlx::query_as::<_, (Uuid, String, String, chrono::DateTime<chrono::Utc>, Vec<String>)>(
+            "SELECT a.id, a.name, a.status, a.created_at,
+                    COALESCE((SELECT array_agg(r.name ORDER BY r.name) FROM principal_role pr JOIN role r ON r.id = pr.role_id
+                              WHERE pr.principal_id = a.id
+                                AND pr.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())), '{}')
+               FROM agent a
+              WHERE a.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only())
+              ORDER BY lower(a.name)",
+        )
+        .bind(crate::sites::current())
+        .fetch_all(&state.db),
     )
-    .fetch_all(&state.db))
     .await?;
     let agents: Vec<Value> = rows
         .into_iter()
-        .map(|r| json!({ "id": r.id, "name": r.name, "status": r.status, "roles": r.roles, "created_at": r.created_at }))
+        .map(|(id, name, status, created_at, roles)| json!({ "id": id, "name": name, "status": status, "roles": roles, "created_at": created_at }))
         .collect();
     Ok(Json(json!({ "agents": agents })))
 }
@@ -1447,14 +1569,14 @@ pub async fn create_agent(
         sqlx::query!("INSERT INTO principal (id, kind) VALUES ($1, 'agent')", id).execute(&mut *tx),
     )
     .await?;
+    let site = crate::sites::id(&mut *tx).await?;
     crate::timing::db(
-        sqlx::query!(
-            "INSERT INTO agent (id, name, created_by) VALUES ($1, $2, $3)",
-            id,
-            name,
-            me.id
-        )
-        .execute(&mut *tx),
+        sqlx::query("INSERT INTO agent (id, name, created_by, site_id) VALUES ($1, $2, $3, $4)")
+            .bind(id)
+            .bind(name)
+            .bind(me.id)
+            .bind(site)
+            .execute(&mut *tx),
     )
     .await?;
     set_manual_roles(&mut tx, id, &input.roles).await?;
@@ -1499,10 +1621,11 @@ pub async fn create_owner(state: &AppState, name: &str, email: &str) -> ApiResul
     }
     let id = create_person(&mut tx, name, &email, "invited").await?;
     crate::timing::db(
-        sqlx::query!(
-            "UPDATE person SET emergency_access = true WHERE id = $1",
-            id
+        // The install's owner administers every site (`crate::sites`).
+        sqlx::query(
+            "UPDATE person SET emergency_access = true, install_admin = true WHERE id = $1",
         )
+        .bind(id)
         .execute(&mut *tx),
     )
     .await?;

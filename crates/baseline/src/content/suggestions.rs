@@ -44,15 +44,19 @@ pub struct SuggestInput {
     pub note: String,
 }
 
+/// The suggestion's item is on this site (`$2`): another site's suggestion is a missing one.
+const HERE_2: &str = "EXISTS (SELECT 1 FROM content_item i
+                       WHERE i.id = s.item_id AND i.site_id = COALESCE($2::uuid, site_only()))";
+
 async fn get(conn: &mut sqlx::PgConnection, id: Uuid, lock: bool) -> Result<Suggestion> {
     let q = if lock {
-        crate::timing::db(sqlx::query_as::<_, Suggestion>("SELECT id, item_id, base_revision_id, section_id, proposed_values, note, suggested_by,
+        crate::timing::db(sqlx::query_as::<_, Suggestion>(&format!("SELECT id, item_id, base_revision_id, section_id, proposed_values, note, suggested_by,
                     created_at, status, decided_by, decided_at, dismiss_reason, resulting_revision_id
-               FROM content_suggestion WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(conn)).await?
+               FROM content_suggestion s WHERE id = $1 AND {HERE_2} FOR UPDATE")).bind(id).bind(crate::sites::current()).fetch_optional(conn)).await?
     } else {
-        crate::timing::db(sqlx::query_as::<_, Suggestion>("SELECT id, item_id, base_revision_id, section_id, proposed_values, note, suggested_by,
+        crate::timing::db(sqlx::query_as::<_, Suggestion>(&format!("SELECT id, item_id, base_revision_id, section_id, proposed_values, note, suggested_by,
                     created_at, status, decided_by, decided_at, dismiss_reason, resulting_revision_id
-               FROM content_suggestion WHERE id = $1").bind(id).fetch_optional(conn)).await?
+               FROM content_suggestion s WHERE id = $1 AND {HERE_2}")).bind(id).bind(crate::sites::current()).fetch_optional(conn)).await?
     };
     q.ok_or_else(|| Problem::not_found("Suggestion"))
 }
@@ -69,12 +73,15 @@ pub async fn list(
         sqlx::query_as::<_, Suggestion>(
             "SELECT id, item_id, base_revision_id, section_id, proposed_values, note, suggested_by,
                 created_at, status, decided_by, decided_at, dismiss_reason, resulting_revision_id
-           FROM content_suggestion
+           FROM content_suggestion s
           WHERE item_id = $1 AND ($2::text IS NULL OR status = $2)
+            AND EXISTS (SELECT 1 FROM content_item i
+                         WHERE i.id = s.item_id AND i.site_id = COALESCE($3::uuid, site_only()))
           ORDER BY created_at DESC",
         )
         .bind(item_id)
         .bind(status)
+        .bind(crate::sites::current())
         .fetch_all(db),
     )
     .await?)

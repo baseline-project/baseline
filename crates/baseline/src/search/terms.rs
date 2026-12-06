@@ -2,7 +2,8 @@
 //!
 //! - `GET /search?q=` is the site search: published pages only, ranked by [`super::content`]
 //!   (with the site's synonyms and pinned results).
-//! - Each search adds one to its term's count for the day in `search_term_day` (migration 0900),
+//! - Each search adds one to its term's count for the day, on the request's site
+//!   (`crate::sites`), in `search_term_day` (migration 0900),
 //!   with whether it found nothing. Only the words are kept: no address, cookie, session or
 //!   time of day, and terms that look like an email address or a phone or card number are not
 //!   kept at all. Rows go when Privacy and retention says activity logs go (`checks::retention`).
@@ -58,21 +59,22 @@ pub fn term_of(q: &str) -> Option<String> {
     Some(t)
 }
 
-/// Counts one search for `q` that found `results`.
-pub async fn record(db: &PgPool, q: &str, results: i64) -> sqlx::Result<()> {
+/// Counts one search for `q` on `site` that found `results`.
+pub async fn record(db: &PgPool, site: Uuid, q: &str, results: i64) -> sqlx::Result<()> {
     let Some(term) = term_of(q) else {
         return Ok(());
     };
     timing::db(
         sqlx::query(
-            "INSERT INTO search_term_day (day, term, searches, empty, results)
-             VALUES (current_date, $1, 1, $2, $3)
-             ON CONFLICT (day, term) DO UPDATE SET searches = search_term_day.searches + 1,
+            "INSERT INTO search_term_day (site_id, day, term, searches, empty, results)
+             VALUES ($4, current_date, $1, 1, $2, $3)
+             ON CONFLICT (site_id, day, term) DO UPDATE SET searches = search_term_day.searches + 1,
                  empty = search_term_day.empty + excluded.empty, results = excluded.results",
         )
         .bind(term)
         .bind(i64::from(results == 0))
         .bind(results.clamp(0, i32::MAX as i64) as i32)
+        .bind(site)
         .execute(db),
     )
     .await?;
@@ -91,15 +93,21 @@ pub struct Term {
 }
 
 /// The most searched terms in the last `days` days, most first.
-pub async fn most_searched(db: &PgPool, days: i64, limit: i64) -> sqlx::Result<Vec<Term>> {
+pub async fn most_searched(
+    db: &PgPool,
+    site: Uuid,
+    days: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<Term>> {
     let rows: Vec<(String, i64)> = timing::db(
         sqlx::query_as(
             "SELECT term, sum(searches)::bigint FROM search_term_day
-              WHERE day > current_date - $1::int
+              WHERE site_id = $3 AND day > current_date - $1::int
               GROUP BY term ORDER BY 2 DESC, term LIMIT $2",
         )
         .bind(days as i32)
         .bind(limit)
+        .bind(site)
         .fetch_all(db),
     )
     .await?;
@@ -115,22 +123,29 @@ pub async fn most_searched(db: &PgPool, days: i64, limit: i64) -> sqlx::Result<V
 
 /// Terms whose searches found nothing in the last `days` days, most first. A term counts while
 /// its latest search still finds nothing (a synonym, pin or new page clears it).
-pub async fn found_nothing(db: &PgPool, days: i64, limit: i64) -> sqlx::Result<Vec<Term>> {
+pub async fn found_nothing(
+    db: &PgPool,
+    site: Uuid,
+    days: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<Term>> {
     let rows: Vec<(String, i64, bool)> = timing::db(
         sqlx::query_as(
             "WITH t AS (
                 SELECT term, sum(empty)::bigint AS n,
                        (array_agg(results ORDER BY day DESC))[1] AS latest
                   FROM search_term_day
-                 WHERE day > current_date - $1::int
+                 WHERE site_id = $3 AND day > current_date - $1::int
                  GROUP BY term HAVING sum(empty) > 0)
              SELECT t.term, t.n, EXISTS (
-                        SELECT 1 FROM search_word w WHERE w.word % ANY (string_to_array(t.term, ' ')))
+                        SELECT 1 FROM search_word w WHERE w.site_id = $3
+                                                   AND w.word % ANY (string_to_array(t.term, ' ')))
                FROM t WHERE t.latest = 0
               ORDER BY t.n DESC, t.term LIMIT $2",
         )
         .bind(days as i32)
         .bind(limit)
+        .bind(site)
         .fetch_all(db),
     )
     .await?;
@@ -178,6 +193,10 @@ const PER_PAGE: i64 = 20;
 
 /// `GET /search?q=`: the site search, in the site's frame. Counts the term on the first page.
 pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response {
+    // Each site searches only its own pages; a host no site claims has no search.
+    if crate::sites::scoped() && crate::sites::current().is_none() {
+        return crate::admin::gate::not_found();
+    }
     match render(&s, &f).await {
         Ok(html) => {
             let mut r = (StatusCode::OK, Html(html)).into_response();
@@ -209,8 +228,9 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         )
         .await?
     };
-    if !q.is_empty() && page == 1 {
-        record(&s.db, &q, total).await?;
+    let site_id = crate::sites::id(&s.db).await;
+    if let (false, 1, Ok(site)) = (q.is_empty(), page, &site_id) {
+        record(&s.db, *site, &q, total).await?;
     }
     let mut body = String::from(
         "<header class=\"page-head\">\n<h1>Search</h1>\n</header>\n<form class=\"site-search\" method=\"get\" action=\"/search\" role=\"search\">\n<label for=\"site-search-q\">Search this site</label>\n",
@@ -261,11 +281,17 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         }
     }
     let mut c = s.db.acquire().await?;
-    let site: Option<(Uuid, String, String)> = timing::db(
-        sqlx::query_as("SELECT id, name, origin FROM site ORDER BY created_at, id LIMIT 1")
-            .fetch_optional(&mut *c),
-    )
-    .await?;
+    let site: Option<(Uuid, String, String)> = match site_id {
+        Ok(id) => {
+            timing::db(
+                sqlx::query_as("SELECT id, name, origin FROM site WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&mut *c),
+            )
+            .await?
+        }
+        Err(_) => None,
+    };
     let Some(site) = site else {
         // Before install there is no frame: the form and results alone.
         return Ok(format!(

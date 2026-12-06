@@ -45,26 +45,31 @@ struct Counts {
     axe_scanned: i64,
 }
 
-static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<Check>)>> =
+type Cached = (std::time::Instant, Vec<Check>);
+
+/// Per site (`crate::sites::current()`; `None` outside any scope).
+static CACHE: std::sync::Mutex<Option<std::collections::HashMap<Option<uuid::Uuid>, Cached>>> =
     std::sync::Mutex::new(None);
 
-/// [`fresh`], kept for 20 seconds: Home and Site status read it on every load, and what it
-/// counts changes on the scale of minutes.
+/// [`fresh`], kept for 20 seconds per site: Home and Site status read it on every load, and
+/// what it counts changes on the scale of minutes.
 pub async fn checks(db: &PgPool) -> sqlx::Result<Vec<Check>> {
+    let site = crate::sites::current();
     if let Ok(c) = CACHE.lock()
-        && let Some((at, v)) = c.as_ref()
+        && let Some((at, v)) = c.as_ref().and_then(|m| m.get(&site))
         && at.elapsed() < std::time::Duration::from_secs(20)
     {
         return Ok(v.clone());
     }
     let v = fresh(db).await?;
     if let Ok(mut c) = CACHE.lock() {
-        *c = Some((std::time::Instant::now(), v.clone()));
+        c.get_or_insert_with(Default::default)
+            .insert(site, (std::time::Instant::now(), v.clone()));
     }
     Ok(v)
 }
 
-/// Forget the cached checks (after something people can see in them changes).
+/// Forget the cached checks (after something people can see in them changes), on every site.
 pub fn forget() {
     if let Ok(mut c) = CACHE.lock() {
         *c = None;
@@ -76,28 +81,40 @@ pub async fn fresh(db: &PgPool) -> sqlx::Result<Vec<Check>> {
     let (c, search, email): (Counts, SearchSettings, EmailSettings) = tokio::try_join!(
         crate::timing::db(
             sqlx::query_as::<_, Counts>(
-                "SELECT
-                (SELECT count(*) FROM link_problem WHERE fixed_at IS NULL AND ignored_at IS NULL) AS broken_links,
-                (SELECT count(*) FROM media WHERE kind = 'image' AND alt_text = '' AND NOT decorative
-                    AND usage_count > 0) AS missing_alt,
-                (SELECT count(*) FROM a11y_page_check WHERE problems > 0) AS pages_with_problems,
-                (SELECT count(*) FROM pdf_check WHERE result <> 'ok') AS pdfs_failing,
-                (SELECT count(*) FROM content_item WHERE status = 'scheduled') AS scheduled,
-                (SELECT min(publish_at) FROM content_item WHERE status = 'scheduled') AS next_publish,
-                (SELECT count(*) FROM job WHERE failed_at IS NOT NULL) AS jobs_failed,
+                // This site's (`$1`); jobs the install runs for every site count on each.
+                "WITH here AS (SELECT COALESCE($1::uuid, site_only()) AS id)
+                SELECT
+                (SELECT count(*) FROM link_problem l JOIN content_item i ON i.id = l.item_id
+                  WHERE l.fixed_at IS NULL AND l.ignored_at IS NULL
+                    AND i.site_id = (SELECT id FROM here)) AS broken_links,
+                (SELECT count(*) FROM media WHERE site_id = (SELECT id FROM here) AND kind = 'image'
+                    AND alt_text = '' AND NOT decorative AND usage_count > 0) AS missing_alt,
+                (SELECT count(*) FROM a11y_page_check WHERE site_id = (SELECT id FROM here)
+                    AND problems > 0) AS pages_with_problems,
+                (SELECT count(*) FROM pdf_check c JOIN media m ON m.id = c.media_id
+                  WHERE m.site_id = (SELECT id FROM here) AND c.result <> 'ok') AS pdfs_failing,
+                (SELECT count(*) FROM content_item WHERE status = 'scheduled'
+                    AND site_id = (SELECT id FROM here)) AS scheduled,
+                (SELECT min(publish_at) FROM content_item WHERE status = 'scheduled'
+                    AND site_id = (SELECT id FROM here)) AS next_publish,
+                (SELECT count(*) FROM job WHERE failed_at IS NOT NULL
+                    AND (site_id = (SELECT id FROM here) OR site_id IS NULL)) AS jobs_failed,
                 (SELECT count(*) FROM job WHERE failed_at IS NULL AND locked_at IS NULL
-                    AND run_at < now() - interval '10 minutes') AS jobs_late,
-                (SELECT count(*) FROM search_doc) AS indexed,
-                (SELECT coalesce(sum(n), 0)::bigint FROM content_status_count WHERE bucket = 'all') AS items,
+                    AND run_at < now() - interval '10 minutes'
+                    AND (site_id = (SELECT id FROM here) OR site_id IS NULL)) AS jobs_late,
+                (SELECT count(*) FROM search_doc WHERE site_id = (SELECT id FROM here)) AS indexed,
+                (SELECT coalesce(sum(n), 0)::bigint FROM content_status_count
+                  WHERE site_id = (SELECT id FROM here) AND bucket = 'all') AS items,
                 (SELECT count(*) FROM person p WHERE p.status = 'active' AND p.sso_provider_id IS NULL
                     AND p.email NOT LIKE '%.invalid'
                     AND NOT EXISTS (SELECT 1 FROM passkey k WHERE k.person_id = p.id)
                     AND NOT EXISTS (SELECT 1 FROM totp t WHERE t.person_id = p.id)) AS weak_sign_in,
-                (SELECT origin FROM site ORDER BY created_at, id LIMIT 1) AS origin,
+                (SELECT origin FROM site WHERE id = (SELECT id FROM here)) AS origin,
                 (SELECT NULLIF(last_run_at, '-infinity') FROM ops_schedule WHERE task = 'links.check') AS links_ran,
-                (SELECT count(*) FROM axe_scan) AS axe_scanned",
+                (SELECT count(*) FROM axe_scan a JOIN content_item i ON i.id = a.item_id
+                  WHERE i.site_id = (SELECT id FROM here)) AS axe_scanned",
             )
-            .fetch_one(db),
+            .bind(crate::sites::current()).fetch_one(db),
         ),
         async { Ok(store::get::<SearchSettings>(db).await) },
         async { Ok(store::get::<EmailSettings>(db).await) },

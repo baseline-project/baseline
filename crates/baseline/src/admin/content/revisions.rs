@@ -165,9 +165,11 @@ pub async fn page(
             .find(|(kk, _)| kk == k)
             .and_then(|(_, v)| v.parse::<i32>().ok())
     };
-    let (site, revs) = tokio::try_join!(async { super::site(&s.db).await }, async {
-        Ok::<_, super::AdminError>(items::revisions(&s.db, &me.actor, id).await?)
-    },)?;
+    let (site, revs, ()) = tokio::try_join!(
+        async { super::site(&s.db).await },
+        async { Ok::<_, super::AdminError>(items::revisions(&s.db, &me.actor, id).await?) },
+        async { Ok::<_, super::AdminError>(super::on_this_site(&s.db, id).await?) },
+    )?;
     let latest = revs.first().map_or(1, |r| r.number);
     let to = num("to")
         .filter(|n| revs.iter().any(|r| r.number == *n))
@@ -303,6 +305,7 @@ pub async fn restore(
     Path((id, n)): Path<(Uuid, i32)>,
 ) -> AdminResult<Response> {
     me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    super::on_this_site(&s.db, id).await?;
     items::restore(&s.db, &me.actor, id, n).await?;
     Ok(see_other(&format!("/admin/content/{id}?done=restore")))
 }

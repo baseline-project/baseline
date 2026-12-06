@@ -56,13 +56,28 @@ pub const SOURCES: &[&str] = &[
 
 /// Writes one line. Never fails the caller: a log that cannot be written is logged to tracing.
 pub async fn log<'e>(db: impl PgExecutor<'e>, level: Level, source: &str, message: &str) {
-    let r = sqlx::query("INSERT INTO activity_log (level, source, message) VALUES ($1, $2, $3)")
-        .bind(level.as_str())
-        .bind(source)
-        .bind(message.chars().take(2000).collect::<String>())
-        .execute(db)
-        .await;
+    let r = sqlx::query(
+        "INSERT INTO activity_log (level, source, message, site_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(level.as_str())
+    .bind(source)
+    .bind(message.chars().take(2000).collect::<String>())
+    .bind(crate::sites::current())
+    .execute(db)
+    .await;
     if let Err(e) = r {
         tracing::warn!(error = %e, source, message, "activity: could not write the log");
     }
+}
+
+/// The lines (of `activity_log`, or any table with a nullable `site_id` kept the same way) a
+/// viewer `$me` sees on site `$site` (`crate::sites::current()`): the site's own, and the
+/// install's (no site) when the install has one site or the viewer is an install administrator.
+pub fn visible(me: u8, site: u8) -> String {
+    format!(
+        "(site_id = COALESCE(${site}::uuid, site_only())
+          OR (site_id IS NULL AND (NOT EXISTS (SELECT 1 FROM site OFFSET 1)
+              OR EXISTS (SELECT 1 FROM person WHERE id = ${me} AND install_admin
+                                                AND status = 'active'))))"
+    )
 }

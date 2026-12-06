@@ -3,7 +3,8 @@
 //! For a request with an agent token (or one `/mcp` or an approval dispatched with the agent
 //! already resolved), in order:
 //!
-//! 1. the token: unknown, expired, revoked or a paused agent answers 401/403;
+//! 1. the token: unknown, expired, revoked or a paused agent answers 401/403; another site's
+//!    agent's token is unknown here (`tokens::resolve`);
 //! 2. the operation for the route (`mcp::registry`); a write to a route without one is refused;
 //! 3. people-only operations are refused;
 //! 4. the permission, from the agent's roles; when it's missing the answer names the
@@ -241,9 +242,12 @@ async fn content_type_of(app: &AppState, op: &Op, args: &Map<String, Value>) -> 
     }
     let id: uuid::Uuid = args.get("id")?.as_str()?.parse().ok()?;
     crate::timing::db(
-        sqlx::query_scalar::<_, String>("SELECT type FROM content_item WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&app.db),
+        sqlx::query_scalar::<_, String>(
+            "SELECT type FROM content_item WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(&app.db),
     )
     .await
     .ok()

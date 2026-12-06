@@ -247,9 +247,9 @@ impl Seeder for SiteBuild {
             // Meetings: a type with a date field, some past and some to come (from the real
             // today, so "today or later" always has something to show).
             sqlx::query(
-                "INSERT INTO content_type (machine_name, label, description, icon, fields)
-                 VALUES ('meeting', 'Meeting', 'A public meeting: when and where', 'calendar', $1)
-                 ON CONFLICT (machine_name) DO UPDATE SET fields = excluded.fields",
+                "INSERT INTO content_type (machine_name, label, description, icon, fields, site_id)
+                 VALUES ('meeting', 'Meeting', 'A public meeting: when and where', 'calendar', $1, site_only())
+                 ON CONFLICT (site_id, machine_name) DO UPDATE SET fields = excluded.fields",
             )
             .bind(json!([
                 {"kind": "text", "name": "title", "label": "Title", "required": true, "max_length": 80},

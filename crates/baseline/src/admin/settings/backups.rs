@@ -115,7 +115,14 @@ struct Inputs {
 async fn render(s: &AppState, f: Frame, i: Inputs, status: StatusCode) -> Response {
     let saved: Schedule = store::get(&s.db).await;
     let sched = i.schedule.unwrap_or(saved);
-    let got = tokio::try_join!(backups::list(&s.db, 20), backups::environments(&s.db));
+    let site = match crate::sites::id(&s.db).await {
+        Ok(site) => site,
+        Err(e) => return gate::internal(e),
+    };
+    let got = tokio::try_join!(
+        backups::list(&s.db, site, 20),
+        backups::environments(&s.db, site)
+    );
     let (list, envs) = match got {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
@@ -189,9 +196,11 @@ pub async fn page(
     i.edit_staging = param(&q, "edit") == "staging";
     if let Ok(id) = param(&q, "restore").parse::<Uuid>() {
         let b: Option<DateTime<Utc>> = sqlx::query_scalar(
-            "SELECT started_at FROM backup WHERE id = $1 AND status = 'complete'",
+            "SELECT started_at FROM backup WHERE id = $1 AND status = 'complete'
+                AND site_id = COALESCE($2::uuid, site_only())",
         )
         .bind(id)
+        .bind(crate::sites::current())
         .fetch_optional(&s.db)
         .await
         .unwrap_or(None);
@@ -255,14 +264,20 @@ pub async fn save(
     let staging_given = !url.trim().is_empty() || !token.trim().is_empty();
     if errors.is_empty()
         && staging_given
-        && let Err(m) = backups::set_environment(
-            &s.db,
-            s.auth.config.secret_key,
-            "staging",
-            &url,
-            Some(&token),
-        )
-        .await
+        && let Err(m) = match crate::sites::id(&s.db).await {
+            Ok(site) => {
+                backups::set_environment(
+                    &s.db,
+                    site,
+                    s.auth.config.secret_key,
+                    "staging",
+                    &url,
+                    Some(&token),
+                )
+                .await
+            }
+            Err(e) => Err(e.to_string()),
+        }
     {
         {
             errors.insert(
@@ -315,9 +330,11 @@ pub async fn restore(
         Err(r) => return r,
     };
     let at: Option<DateTime<Utc>> = match sqlx::query_scalar(
-        "SELECT started_at FROM backup WHERE id = $1 AND status = 'complete'",
+        "SELECT started_at FROM backup WHERE id = $1 AND status = 'complete'
+            AND site_id = COALESCE($2::uuid, site_only())",
     )
     .bind(id)
+    .bind(crate::sites::current())
     .fetch_optional(&s.db)
     .await
     {
@@ -329,7 +346,11 @@ pub async fn restore(
     };
     match backups::api::check_restore(&s, id, &form.confirm).await {
         Ok(()) => {
-            if let Err(e) = backups::start_restore(&s.db, id, me.id).await {
+            let site = match crate::sites::id(&s.db).await {
+                Ok(site) => site,
+                Err(e) => return gate::internal(e),
+            };
+            if let Err(e) = backups::start_restore(&s.db, site, id, me.id).await {
                 return gate::internal(e);
             }
             crate::checks::activity::log(
@@ -374,16 +395,22 @@ pub async fn copy(
         Ok(f) => f,
         Err(r) => return r,
     };
-    let ready: Option<bool> =
-        sqlx::query_scalar("SELECT token_enc IS NOT NULL FROM environment WHERE name = 'staging'")
-            .fetch_optional(&s.db)
-            .await
-            .unwrap_or(None);
+    let site = match crate::sites::id(&s.db).await {
+        Ok(site) => site,
+        Err(e) => return gate::internal(e),
+    };
+    let ready: Option<bool> = sqlx::query_scalar(
+        "SELECT token_enc IS NOT NULL FROM environment WHERE name = 'staging' AND site_id = $1",
+    )
+    .bind(site)
+    .fetch_optional(&s.db)
+    .await
+    .unwrap_or(None);
     if ready != Some(true) {
         f.error = "Add staging’s address and an API token first.".into();
         return render(&s, f, inputs(), StatusCode::UNPROCESSABLE_ENTITY).await;
     }
-    if let Err(e) = backups::start_copy(&s.db, "staging", true).await {
+    if let Err(e) = backups::start_copy(&s.db, site, "staging", true).await {
         return gate::internal(e);
     }
     crate::checks::activity::log(
@@ -406,9 +433,11 @@ pub async fn download(
         return r;
     }
     let row: Option<(String, DateTime<Utc>)> = match sqlx::query_as(
-        "SELECT store_key, started_at FROM backup WHERE id = $1 AND status = 'complete'",
+        "SELECT store_key, started_at FROM backup WHERE id = $1 AND status = 'complete'
+            AND site_id = COALESCE($2::uuid, site_only())",
     )
     .bind(id)
+    .bind(crate::sites::current())
     .fetch_optional(&s.db)
     .await
     {

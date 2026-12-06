@@ -26,8 +26,10 @@
 pub mod api;
 mod backups;
 mod languages;
-mod pages;
+pub(crate) mod pages;
 pub mod runtime;
+#[cfg(test)]
+mod site_tests;
 pub mod store;
 mod sync;
 

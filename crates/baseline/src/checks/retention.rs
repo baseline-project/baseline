@@ -93,17 +93,21 @@ pub async fn enforce(db: &PgPool) -> anyhow::Result<Removed> {
     }
     let trash_days = p.trash_days.clamp(1, 30) as i32;
     if trash_days < 30 {
-        let old: Vec<(uuid::Uuid, uuid::Uuid)> = sqlx::query_as(
-            "SELECT id, coalesce(trashed_by, updated_by) FROM content_item
+        let old: Vec<(uuid::Uuid, uuid::Uuid, uuid::Uuid)> = sqlx::query_as(
+            "SELECT id, coalesce(trashed_by, updated_by), site_id FROM content_item
               WHERE trashed_at < now() - make_interval(days => $1) LIMIT 500",
         )
         .bind(trash_days)
         .fetch_all(db)
         .await?;
-        for (id, by) in old {
-            match crate::content::items::delete_for_good(db, &crate::content::Actor::system(by), id)
-                .await
-            {
+        for (id, by, site) in old {
+            // Across sites (retention is the install's), each in its own site's scope.
+            let gone = crate::sites::scope(
+                site,
+                crate::content::items::delete_for_good(db, &crate::content::Actor::system(by), id),
+            )
+            .await;
+            match gone {
                 Ok(purge) => {
                     purge.send();
                     r.trashed += 1;

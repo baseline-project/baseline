@@ -61,12 +61,19 @@ fn row(d: &Diff) -> Row {
 }
 
 async fn render(s: &AppState, f: Frame, notes: Vec<String>, status: StatusCode) -> Response {
-    let dir = configsync::config_dir();
     let mut c = match s.db.acquire().await {
         Ok(c) => c,
         Err(e) => return gate::internal(e),
     };
-    let here = match configsync::snapshot(&mut c).await {
+    let site = match crate::sites::id(&mut *c).await {
+        Ok(site) => site,
+        Err(e) => return gate::internal(e),
+    };
+    let dir = match configsync::site_dir(&mut c, site).await {
+        Ok(d) => d,
+        Err(e) => return gate::internal(e),
+    };
+    let here = match configsync::snapshot(&mut c, site).await {
         Ok(h) => h,
         Err(e) => return gate::internal(e),
     };
@@ -91,7 +98,7 @@ async fn render(s: &AppState, f: Frame, notes: Vec<String>, status: StatusCode) 
             );
         }
     };
-    let base = match configsync::base(&s.db).await {
+    let base = match configsync::base(&s.db, site).await {
         Ok(b) => b,
         Err(e) => return gate::internal(e),
     };
@@ -209,7 +216,11 @@ pub async fn import(
         Ok(f) => f,
         Err(r) => return r,
     };
-    let files = match configsync::read_dir(&configsync::config_dir()) {
+    let dir = match configsync::api::folder_of(&s.db).await {
+        Ok(d) => d,
+        Err(e) => return gate::internal(e),
+    };
+    let files = match configsync::read_dir(&dir) {
         Ok(Some(files)) => files,
         Ok(None) => {
             f.error = "There are no files to import. Export to files first.".into();
@@ -261,7 +272,11 @@ pub async fn download(State(s): State<AppState>, SignedIn(me): SignedIn) -> Resp
         Ok(c) => c,
         Err(e) => return gate::internal(e),
     };
-    let bytes = match configsync::snapshot(&mut c)
+    let site = match crate::sites::id(&mut *c).await {
+        Ok(site) => site,
+        Err(e) => return gate::internal(e),
+    };
+    let bytes = match configsync::snapshot(&mut c, site)
         .await
         .map_err(anyhow::Error::from)
         .and_then(|snap| configsync::archive(&snap))
