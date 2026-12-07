@@ -780,6 +780,16 @@ html:has(dialog.modal[open]) { overflow: hidden; }
 /* While the selection bar is up, "New content" steps back to outlined (C03). */
 body:has(.bulk .checkbox:checked) .cl-new { background: var(--color-white); color: var(--color-black); }
 body:has(.bulk .checkbox:checked) .cl-new:hover { background: var(--color-black); color: var(--color-white); }
+/* Dark, on phones: "New content" is outlined (CHECK-v11-dark 5); a full-width ink block would
+   outshine the list. */
+@media (width < 48rem) {
+  :root[data-theme="dark"] .cl-new { background: var(--color-white); color: var(--color-black); }
+  :root[data-theme="dark"] .cl-new:hover { background: var(--color-black); color: var(--color-white); }
+}
+@media (width < 48rem) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cl-new { background: var(--color-white); color: var(--color-black); }
+  :root:not([data-theme="light"]) .cl-new:hover { background: var(--color-black); color: var(--color-white); }
+}
 @supports not selector(:has(*)) { .bulk-bar { display: flex; } }
 .bulk-slot { flex: 1; min-width: 7.5rem; height: 56px; }
 .bulk-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; order: 3; width: 100%; }
@@ -928,8 +938,10 @@ a.rail-link:hover .rail-name { text-decoration: underline 3px; text-underline-of
 /* C07 section settings: the page preview and the settings rail. */
 .cv { display: flex; flex-direction: column; }
 .cv-canvas { background: var(--color-soft); padding: 0; }
-.pv { background: var(--color-white); font-family: Georgia, "Times New Roman", serif; color: #1b2b45; }
-.pv-site { margin: 0; padding: 16px 20px; background: #1b2b45; color: var(--color-white); font-size: 1.2rem; font-weight: 700; }
+/* The page as visitors see it: the site's own ground and colours in both themes (DARK.md rule 7).
+   Only the open section's edit box (.pv-sel) is admin chrome and follows the theme. */
+.pv { background: #ffffff; font-family: Georgia, "Times New Roman", serif; color: #1b2b45; }
+.pv-site { margin: 0; padding: 16px 20px; background: #1b2b45; color: #ffffff; font-size: 1.2rem; font-weight: 700; }
 .pv-body { padding: 24px 20px 36px; font-size: 1.125rem; line-height: 1.65; }
 .pv-body h1 { margin: 0 0 12px; font-size: 2rem; line-height: 1.15; }
 .pv-body h2 { margin: 24px 0 10px; font-size: 1.5rem; line-height: 1.2; }
@@ -941,7 +953,8 @@ a.rail-link:hover .rail-name { text-decoration: underline 3px; text-underline-of
 .pv-body li { padding: 6px 0; border-bottom: 1px solid #d9d9d9; }
 .pv-body a { color: #0039a6; }
 .pv-body .summary { font-size: 1.25rem; color: #3a4a64; }
-.pv-sel { margin: 16px -12px; border: var(--border); }
+.pv-sel { margin: 16px -12px; border: var(--border); background: var(--color-white); }
+.pv-sel .pv-in:not(.pv-edit) { background: #ffffff; color: #1b2b45; }
 .pv-sel .sec-bar { font-family: var(--font-sans); font-size: var(--text-sm); min-height: 44px; padding: 0 16px; }
 .pv-in { padding: 4px 16px 12px; }
 .pv-sel .sec-name { margin: 0; font-size: var(--text-sm); line-height: 1.3; }

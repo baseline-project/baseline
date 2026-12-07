@@ -62,7 +62,9 @@ struct WhoPage {
     /// The search as typed, and what was wrong with it.
     q: String,
     error: String,
-    /// `aria-describedby` for the search box: its error, if any.
+    /// Help under the search box (not an error): "More than 8 match…".
+    hint: String,
+    /// `aria-describedby` for the search box: its error or help, if any.
     q_described: &'static str,
     /// More than one match: "Which one?"
     matches: Vec<WhoRow>,
@@ -98,7 +100,9 @@ impl Draft {
                 _ => {}
             }
         }
-        if d.asked.split_whitespace().ne(d.q.split_whitespace()) {
+        // "Search" (the first button while "Which one?" shows) searches again; a pick counts only
+        // for "Add the one chosen", and only while the search is unchanged.
+        if d.op == "search" || d.asked.split_whitespace().ne(d.q.split_whitespace()) {
             d.pick = None;
         }
         d.roles.sort();
@@ -131,9 +135,11 @@ fn refuse() -> PageResult {
     Ok(super::no_access(perm::SETTINGS_CHANGE))
 }
 
+#[derive(Default)]
 struct Extra {
     q: String,
     error: String,
+    hint: String,
     matches: Vec<Who>,
     notice: String,
 }
@@ -177,12 +183,15 @@ async fn draw(
         roles,
         who: listed?.iter().map(WhoRow::from).collect(),
         q: extra.q,
-        q_described: if extra.error.is_empty() {
-            ""
-        } else {
+        q_described: if !extra.error.is_empty() {
             "mw-q-error"
+        } else if !extra.hint.is_empty() {
+            "mw-q-hint"
+        } else {
+            ""
         },
         error: extra.error,
+        hint: extra.hint,
         matches: extra.matches.iter().map(WhoRow::from).collect(),
         notice: extra.notice,
     };
@@ -202,12 +211,7 @@ pub async fn page(State(s): State<AppState>, me: Me, Path(id): Path<Uuid>) -> Pa
             Grant::Principal { id, .. } => who.push(*id),
         }
     }
-    let none = Extra {
-        q: String::new(),
-        error: String::new(),
-        matches: Vec::new(),
-        notice: String::new(),
-    };
+    let none = Extra::default();
     draw(&s, &me, id, &roles, &who, none, StatusCode::OK).await
 }
 
@@ -222,12 +226,7 @@ pub async fn save(
         return refuse();
     }
     let mut d = Draft::parse(&body);
-    let mut extra = Extra {
-        q: String::new(),
-        error: String::new(),
-        matches: Vec::new(),
-        notice: String::new(),
-    };
+    let mut extra = Extra::default();
     let mut status = StatusCode::OK;
     if let Some(gone) = d.remove {
         let named = coll::who(&s.db, &me.actor, &[gone]).await?;
@@ -284,13 +283,17 @@ pub async fn save(
                 status = StatusCode::UNPROCESSABLE_ENTITY;
             }
             many => {
-                extra.q = typed;
-                extra.matches = many.iter().take(MATCHES).cloned().collect();
-                if many.len() > MATCHES {
-                    extra.error = format!(
+                if d.op == "add" && !d.asked.is_empty() {
+                    // "Add the one chosen" with nobody chosen.
+                    extra.error = "Choose one of these first.".into();
+                    status = StatusCode::UNPROCESSABLE_ENTITY;
+                } else if many.len() > MATCHES {
+                    extra.hint = format!(
                         "More than {MATCHES} match. Type more of the name, or choose one of these."
                     );
                 }
+                extra.q = typed;
+                extra.matches = many.iter().take(MATCHES).cloned().collect();
             }
         }
     }

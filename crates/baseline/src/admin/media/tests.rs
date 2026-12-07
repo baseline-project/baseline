@@ -791,6 +791,34 @@ async fn who_can_add_works_without_script() {
     principal(&db, "Dana Okafor", Some(editor)).await;
     let r = form(&app, me, &uri, "q=dana&op=add").await;
     assert!(r.body.contains("Which one?"));
+    let list = r.body.split("Which one?").nth(1).unwrap();
+    let list = list.split("Add the one chosen").next().unwrap();
+    assert!(
+        list.contains(r#"type="radio""#) && !list.contains("checked"),
+        "nobody chosen yet"
+    );
+    assert!(
+        r.body.contains(r#"value="search""#),
+        "the first button searches while the list shows"
+    );
+    assert_eq!(
+        r.body.matches(r#"value="add""#).count(),
+        1,
+        "one button adds"
+    );
+    // Nobody chosen: asked again, as an error.
+    let r = form(&app, me, &uri, "q=dana&asked=dana&op=add").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Choose one of these first."));
+    // Search with a pick left over searches again.
+    let r = form(
+        &app,
+        me,
+        &uri,
+        &format!("q=dana&asked=dana&pick={dana}&op=search"),
+    )
+    .await;
+    assert!(r.body.contains("Which one?") && !r.body.contains("Added Dana"));
     let r = form(
         &app,
         me,

@@ -762,7 +762,8 @@ pub struct Who {
 }
 
 /// Every role that can be ticked: all but those holding every permission (administrators always
-/// can add), with how many hold each on this site.
+/// can add), from least to most access (fewest permissions that change anything, then fewest
+/// in all, so "Read only" comes before "Reader"), with how many hold each on this site.
 pub async fn role_choices(db: &PgPool, actor: &Actor) -> Result<Vec<RoleChoice>> {
     actor.require(perm::MEDIA_VIEW)?;
     let rows: Vec<(Uuid, String, i64)> = timing::db(
@@ -773,7 +774,8 @@ pub async fn role_choices(db: &PgPool, actor: &Actor) -> Result<Vec<RoleChoice>>
                         AND pr.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()))
                FROM role r
               WHERE NOT ('*' = ANY (r.permissions))
-              ORDER BY r.created_at, r.name",
+              ORDER BY (SELECT count(*) FROM unnest(r.permissions) AS p WHERE p NOT LIKE '%.view'),
+                       cardinality(r.permissions), lower(r.name)",
         )
         .bind(crate::sites::current())
         .fetch_all(db),

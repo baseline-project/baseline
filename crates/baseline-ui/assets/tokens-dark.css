@@ -59,13 +59,18 @@
 
 /* Rule 2: the band, the editor band and phone sheet heads stay black. Inside them black and white
    are the band's own (a no-op in light), so buttons on the band are ink-filled with black text and
-   focus is --color-on-band. Menus that open from the band get the page's ground and ink back. */
+   focus is --color-on-band. Menus that open from the band get the page's ground and ink back.
+   The open section's black bar sits on the visitor page (C07), so it stays black too. */
 :is(.band, .edit-band, .bare-band, .sheet-head) {
   --color-black: var(--color-band);
   --color-white: var(--color-on-band);
   border-bottom: var(--band-rule);
 }
-:is(.band, .edit-band, .bare-band, .sheet-head) :is(.dd-panel, .sw-panel, .menu-box, dialog) {
+.sec-bar {
+  --color-black: var(--color-band);
+  --color-white: var(--color-on-band);
+}
+:is(.band, .edit-band, .bare-band, .sheet-head, .sec-bar) :is(.dd-panel, .sw-panel, .menu-box, dialog) {
   --color-black: var(--ink);
   --color-white: var(--ground);
 }
