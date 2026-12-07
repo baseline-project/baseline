@@ -20,19 +20,22 @@ Extensions run in a sandbox inside the server:
   checked for accessibility like any section.
 - Extensions can't add JavaScript or CSS to public pages.
 
-This covers phases 1, 2 and 4 of Extend:
+This covers phases 1 to 4 of Extend:
 
 - API 1.0: sections.
 - API 1.1: content types, listings, field types, tools, hooks and settings.
 - API 1.2: the network, a store and scheduled jobs.
+- The registry, signed packages and updates, with Remove keeping content for 30 days.
 
-The registry, signed packages and updates (phase 3) and admin pages (phase 5) come later.
+Admin pages for extensions (phase 5) come later.
 
 - Runtime and packages: `crates/baseline-ext`.
 - The API (WIT) and the Rust guest SDK: `crates/baseline-ext-sdk`. Both are MIT OR Apache-2.0,
   because they are compiled into every extension.
-- Storage, the page store, the admin screens (E01, E02) and the JSON API:
-  `crates/baseline/src/extensions`.
+- Signatures, the registry index and the update diff: `crates/baseline-ext` (`signing`,
+  `registry`, `diff`).
+- Storage, the page store, the registry fetch, updates, the admin screens (E01 to E04) and the
+  JSON API: `crates/baseline/src/extensions`.
 - Sample extension: `examples/ext-hello`.
 
 ## Write one in Rust
@@ -176,8 +179,26 @@ The build script removes the debug sections that Rust's prebuilt standard librar
 
 ## Install
 
-Every package installed from a file is **unsigned**. Signing and the registry come in a later
-phase. Unsigned installs are refused unless the server allows them:
+An extension comes from the **registry**, signed, or from a **file**, unsigned.
+
+### From the registry
+
+Extend › Extensions › Available lists the registry's extensions that this site doesn't have.
+Install opens a dialog (E03): what it will add, what it can access, and a box, "I have read what
+this extension can access". The box is checked on the server, by the form and by the API, and
+the install is refused without it. Baseline then fetches the package and installs it only if:
+
+- the root key signed the index that lists it;
+- its sha256 is the one the index gives;
+- its publisher's key, listed in that index, signed it;
+- its `extension.toml` is exactly the manifest the dialog showed (from the index).
+
+Its page (E02) then shows the publisher the registry vouches for and "from the registry".
+
+### From a file (unsigned)
+
+A package installed from a file is **unsigned**. Unsigned installs are refused unless the server
+allows them:
 
 ```sh
 BASELINE_EXT_ALLOW_UNSIGNED=1 baseline serve
@@ -198,10 +219,15 @@ curl -X POST https://example.org/api/v1/extensions \
 |---|---|---|
 | `GET /api/v1/extensions` | `extensions.list` | Installed extensions, then Baseline's own modules |
 | `GET /api/v1/extensions/{name}` | `extensions.get` | One extension, with what it adds and what it can access |
-| `POST /api/v1/extensions` | `extensions.install` | `{"package": "<base64 .bext>"}` |
+| `POST /api/v1/extensions` | `extensions.install` | From a file: `{"package": "<base64 .bext>"}` |
+| `GET /api/v1/extensions/available` | `extensions.available` | The registry's extensions not installed here, with what each adds and can access |
+| `POST /api/v1/extensions/{name}/install` | `extensions.registry.install` | From the registry: `{"read_access": true, "version": "2.0.1"}`. `read_access` is the tick; `version` is the one shown, so a newer release with other access isn't installed by mistake |
+| `GET /api/v1/extensions/updates` | `extensions.updates` | Updates waiting, with what changes and access changes, and the latest update run |
+| `POST /api/v1/extensions/{name}/update` | `extensions.update` | Back up, then update one (`{"read_access": true}` when it asks for more access). `core` takes the backup for Baseline's own release |
+| `POST /api/v1/extensions/update-all` | `extensions.update_all` | Back up once, then update all that may go now. `{"read_access": ["forms"]}` brings in ones that ask for more access |
 | `POST /api/v1/extensions/{name}/enable` | `extensions.enable` | Turn it on |
 | `POST /api/v1/extensions/{name}/disable` | `extensions.disable` | Turn it off. Its sections stay in pages and draw nothing |
-| `DELETE /api/v1/extensions/{name}` | `extensions.remove` | Remove it. Its sections stay in pages and come back if it is installed again. Refused while items of its content types exist |
+| `DELETE /api/v1/extensions/{name}` | `extensions.remove` | Remove it, keeping everything for 30 days (below) |
 | `GET`, `PUT /api/v1/extensions/{name}/settings` | `extensions.settings.get`, `extensions.settings.set` | Its settings form and values |
 | `POST /api/v1/x/{ext}/{tool}` | `extensions.call` (and each tool as `<ext>.<tool>`) | Run one of its tools |
 | `POST /api/v1/extensions/{name}/jobs/{job}/run` | `extensions.jobs.run` | Run one of its scheduled jobs now, once |
@@ -211,6 +237,127 @@ installed on `parks.portalder.gov` doesn't exist on `portalder.gov`.
 
 Baseline's own modules (Forms, Search, Redirects, Link checker and the Drupal importer) are
 listed too and can be turned off per site, but not removed.
+
+### Remove
+
+Remove (E03-remove) keeps everything for **30 days**:
+
+- the extension is turned off and leaves E01 and the API;
+- items of its content types come off the site and are held, out of sight. They aren't in the
+  trash, and emptying the trash doesn't touch them;
+- its sections stop showing (they stay in the pages), and its listings, tools and jobs stop;
+- its settings and store are kept.
+
+Installing it again within 30 days, from the registry or a file, brings it all back, as the
+version installed. After that the hourly `extensions.sweep` task deletes the held items, its
+content types, listings, store and the extension for good.
+
+## The registry, signing and updates
+
+### Where the registry is
+
+| Variable | |
+|---|---|
+| `BASELINE_EXT_REGISTRY` | The registry's folder: `https://…/`, or a mirror on disk, `file:///srv/baseline-registry/`. Unset: no registry; Available and Updates say so |
+| `BASELINE_EXT_REGISTRY_KEY` | The root public key (base64) the index must be signed with. Default: the key Baseline ships, `ROOT_KEY` in `crates/baseline-ext/src/registry.rs` |
+
+The registry is a file host, not a service, so anyone can mirror it:
+
+```text
+<registry>/index.json          the index
+<registry>/index.json.sig      the root key's signature over index.json, base64
+<registry>/packages/…          the .bext files, where each release's url says
+```
+
+`index.json`, format 1 (the full shape is in `crates/baseline-ext/src/registry.rs`):
+
+```json
+{
+  "format": 1,
+  "publishers": [{"id": "baseline", "name": "Baseline project", "key": "<base64 Ed25519 public key>"}],
+  "core": {"version": "1.8.3", "security": true, "changes": ["…"], "url": "https://…"},
+  "extensions": [{
+    "name": "maps", "title": "Maps", "description": "…", "icon": "map", "publisher": "baseline",
+    "releases": [{
+      "version": "2.0.1", "api": "1.2", "sha256": "…", "size": 131072,
+      "url": "packages/maps-2.0.1.bext", "signature": "<publisher's signature over the .bext>",
+      "security": false, "changes": ["…"], "manifest": "<the package's extension.toml, exactly>"
+    }]
+  }]
+}
+```
+
+- Package `url`s are paths under the index, never other hosts.
+- A release whose `api` this Baseline can't run, or whose manifest it can't read, is hidden.
+
+Baseline fetches the index every six hours (the `extensions.registry` task), and at once when it
+has none. An `https://` registry is fetched through the same SSRF guard as extensions' own
+requests, with the registry's host as the only host allowed. The index is kept with its
+signature and checked again when it is read. A failed fetch keeps the last good index, and E01
+and E04 say why it failed.
+
+### Keys and signatures
+
+Keys and signatures are plain Ed25519 (RFC 8032), written as base64: 32 bytes for a public key
+and 64 for a signature, minisign-style. A key's id is the first 16 hex digits of the sha256 of
+its 32 bytes.
+
+- The **root key** signs `index.json`. The index lists each publisher's key.
+- Each **publisher key** signs its own `.bext` files.
+
+With OpenSSL 3 or later:
+
+```sh
+openssl genpkey -algorithm ed25519 -out publisher.pem                   # keep this secret
+openssl pkey -in publisher.pem -pubout -outform DER | tail -c 32 | base64  # the public key
+openssl pkeyutl -sign -rawin -inkey publisher.pem -in maps-2.0.1.bext | base64  # its signature
+openssl pkeyutl -sign -rawin -inkey root.pem -in index.json | base64 > index.json.sig
+```
+
+From Rust, `baseline_ext::signing::SecretKey` signs, and `baseline_ext::registry::build` writes
+release entries and signs an index. The tests use them, with keys made in the tests.
+
+### Replace the root key
+
+The `ROOT_KEY` that ships in `crates/baseline-ext/src/registry.rs` is a **placeholder**. Its
+private half was thrown away when it was made, so no index verifies against it. Before the
+registry goes live:
+
+1. On an offline machine, make the root key:
+   `openssl genpkey -algorithm ed25519 -out root.pem`. Keep `root.pem` offline, with a backup.
+2. Take its public half:
+   `openssl pkey -in root.pem -pubout -outform DER | tail -c 32 | base64`.
+3. Put that text in `ROOT_KEY`, run `corgi test -p baseline-ext`, and release.
+4. Sign each new `index.json` with `root.pem` and publish `index.json.sig` beside it.
+
+Until then, or for a private registry, a server can name another root with
+`BASELINE_EXT_REGISTRY_KEY`. Never commit a private key.
+
+### Updates (E04)
+
+Extend › Updates lists Baseline, when the registry names a newer core release, then each
+extension installed from the registry that has a newer release this Baseline can run. Each row
+shows its versions, a security-fix flag and, when opened, what changes:
+
+- **What changes**: the publisher's notes, then what the new manifest adds or drops (sections,
+  content types, listings, field types, jobs, tools).
+- **Access changes**: content it now reads or makes drafts of, hosts it now sends to, and
+  what it no longer reaches.
+
+Updates are never automatic.
+
+- **More access needs a tick.** An update that can reach something new says "Asks for more
+  access" and has its own "I have read what this update can access" box, checked on the server.
+  "Update all" leaves it out until its box is ticked, and says so under the list.
+- **Blocked.** An update that drops a section type still on pages, or a content type that still
+  has items, can't be applied. The row says what is in the way.
+- **Backup first.** Update and Update all record the run and queue `extensions.update`. That
+  job makes a backup of the whole site with `backups` (reason `before_update`) and goes on only
+  once it is complete. It then fetches, checks and installs each release by the version that
+  was shown. Settings, the store and how jobs last ran are kept. If the backup fails, nothing is
+  updated.
+- **Baseline itself** is installed by whoever runs the server (a new image or binary). Its
+  Update takes the backup for it, and the row links to the release notes.
 
 ## API 1.1: content types, listings, field types, tools, hooks, settings
 
@@ -244,9 +391,9 @@ per_page = 10
 ```
 
 They are ordinary content types and listings on the site, owned by the extension. Editors make
-items of them like any other. Structure can't change or delete them. Removing the extension is
-refused while items of its types exist, in the trash too. Turning it off leaves them, since they
-are data, not code.
+items of them like any other. Structure can't change or delete them. Removing the extension
+holds its items for 30 days (see Remove). Turning it off leaves them, since they are data, not
+code.
 
 ### Field types
 
@@ -376,7 +523,7 @@ extension's own on each site.
 - Tools, hooks and jobs write. Sections read.
 - A page whose section read a key is drawn again when that key changes, the same way pages
   follow what they read from content.
-- Removing the extension removes its store.
+- Removing the extension keeps its store for 30 days, then removes it.
 
 ### Scheduled jobs
 

@@ -61,6 +61,51 @@ pub async fn install(
     Ok(())
 }
 
+/// Brings an extension's jobs up to date after an update: dropped jobs go, kept ones keep how
+/// they last went (and their next slot, unless the schedule changed), new ones are added.
+pub async fn sync(
+    conn: &mut PgConnection,
+    site: Uuid,
+    ext: &str,
+    jobs: &[baseline_ext::manifest::JobDef],
+) -> sqlx::Result<()> {
+    let keep: Vec<String> = jobs.iter().map(|j| j.name.clone()).collect();
+    timing::db(
+        sqlx::query(
+            "DELETE FROM extension_job WHERE site_id = $1 AND extension = $2 AND name <> ALL ($3)",
+        )
+        .bind(site)
+        .bind(ext)
+        .bind(&keep)
+        .execute(&mut *conn),
+    )
+    .await?;
+    let now = Utc::now();
+    let mut new = Vec::new();
+    for j in jobs {
+        let n = timing::db(
+            sqlx::query(
+                "UPDATE extension_job SET title = $4,
+                        next_at = CASE WHEN schedule = $5 THEN next_at ELSE $6 END, schedule = $5
+                  WHERE site_id = $1 AND extension = $2 AND name = $3",
+            )
+            .bind(site)
+            .bind(ext)
+            .bind(&j.name)
+            .bind(j.title.trim())
+            .bind(&j.schedule)
+            .bind(next_at(&j.schedule, now))
+            .execute(&mut *conn),
+        )
+        .await?
+        .rows_affected();
+        if n == 0 {
+            new.push(j.clone());
+        }
+    }
+    install(conn, site, ext, &new).await
+}
+
 /// One job as E02 and `extensions.get` show it.
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
 pub struct JobView {

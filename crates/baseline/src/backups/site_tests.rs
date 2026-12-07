@@ -9,7 +9,7 @@ use uuid::Uuid;
 const A: &str = "portalder.gov";
 const B: &str = "parks.portalder.gov";
 
-fn backup_dir() {
+pub(crate) fn backup_dir() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         // SAFETY: set once before any backup in this test binary; nothing else sets it.

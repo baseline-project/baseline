@@ -116,6 +116,18 @@ pub const TASKS: &[Task] = &[
         per_site: true,
     },
     Task {
+        name: "extensions.sweep",
+        job: crate::extensions::SWEEP_JOB,
+        when: When::Every(Duration::from_secs(3600)),
+        per_site: false,
+    },
+    Task {
+        name: "extensions.registry",
+        job: crate::extensions::registry::REFRESH_JOB,
+        when: When::Every(Duration::from_secs(6 * 3600)),
+        per_site: false,
+    },
+    Task {
         name: "forms.refresh",
         job: crate::forms::work::REFRESH_JOB,
         when: When::Daily(4, 30),

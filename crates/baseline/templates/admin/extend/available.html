@@ -1,0 +1,72 @@
+{#- E01 Extend › Extensions, the Available tab: the registry's extensions not installed here, each
+    with Install, which opens E03 (GET …/install). E03's form checks the tick on the server. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Available extensions{% endblock %}
+{% block inert %}{% if install.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+{% call ui::header("Extensions", "puzzle") %}
+<div class="ex-tabs">{% call ui::chips(chips, label = "Show extensions") %}</div>
+{%- if !rows.is_empty() %}
+<table class="tbl ex-tbl ex-avail">
+  <caption class="sr-only">Extensions you can install from the registry</caption>
+  <thead><tr>
+    <th scope="col" class="ex-ico"><span class="sr-only">Icon</span></th>
+    <th scope="col">Extension</th>
+    <th scope="col" class="ex-ver">Version</th>
+    <th scope="col" class="ex-act"><span class="sr-only">Install</span></th>
+  </tr></thead>
+  <tbody>
+  {%- for r in rows %}
+    <tr id="ext-{{ r.name }}">
+      <td class="ex-ico"><span class="ex-tile">{{ baseline_ui::icon(r.icon, 22) }}</span></td>
+      <td class="ex-main">
+        <span class="ex-name"><span class="row-title">{{ r.title }}</span></span>
+        <span class="ex-desc hide-m-any">{{ r.description }}</span>
+        {%- if r.held %}<span class="ex-sends hide-m-any">{{ baseline_ui::icon_stroke("history", 16, "2.2") }}Removed lately: installing it brings back what it had here.</span>{% endif %}
+      </td>
+      <td class="ex-desc-m hide-d">{{ r.description }}
+        {%- if r.held %}<span class="ex-sends">{{ baseline_ui::icon_stroke("history", 16, "2.2") }}Removed lately: installing it brings back what it had here.</span>{% endif %}</td>
+      <td class="ex-ver"><span class="hide-d">Version </span>{{ r.version }}</td>
+      <td class="ex-act"><a class="btn btn-s btn-outline" href="/admin/extend/available/{{ r.name }}/install">{{ baseline_ui::icon_stroke("download", 18, "2.4") }}<span class="btn-label">Install<span class="sr-only"> {{ r.title }}</span></span></a></td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- if !note.is_empty() %}<p class="ex-note">{{ note }}</p>{% endif %}
+{% endblock %}
+{% block after %}
+{%- if let Some(d) = install %}
+{% call ui::overlay_open() %}
+{% call ui::dialog_open("install", d.heading) %}
+  <form method="post" action="/admin/extend/available/{{ d.name }}/install" id="install-form" class="ex-install" novalidate>
+    <input type="hidden" name="version" value="{{ d.version }}">
+    {% call ui::error_summary(d.errors) %}
+    <h3 class="ex-dlg-h">This will add</h3>
+    <ul class="ex-dlg-lines">
+    {%- for a in d.adds %}
+      <li>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}<strong>{{ n.name }}</strong>{% endfor %}
+        {%- if !a.codes.is_empty() %}<span class="ex-codes">{% for c in a.codes %}<code>{{ c }}</code>{% endfor %}</span>{% endif %}</li>
+    {%- endfor %}
+    {%- if d.adds.is_empty() %}<li>Nothing you can see in the admin.</li>{% endif %}
+    </ul>
+    <h3 class="ex-dlg-h">This can access</h3>
+    <ul class="ex-dlg-lines ex-dlg-icons">
+    {%- for a in d.access %}
+      <li>{{ baseline_ui::icon_stroke(a.icon, 20, "2.2") }}<span>{{ a.words }}</span></li>
+    {%- endfor %}
+    </ul>
+    {%- if d.held %}<p class="ex-dlg-after">It was removed from this site lately. Installing it brings back what it had here.</p>{% endif %}
+    <div class="fld ex-read">
+      <label class="check" for="read-access"><input class="checkbox{% if !d.errors.get("read-access").is_empty() %} is-error{% endif %}" type="checkbox" id="read-access" name="read" value="1"{% if !d.errors.get("read-access").is_empty() %} aria-invalid="true" aria-describedby="read-access-error"{% endif %}><span class="check-text"><span>I have read what this extension can access</span></span></label>
+      {%- if !d.errors.get("read-access").is_empty() %}<p class="fld-error" id="read-access-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ d.errors.get("read-access") }}</p>{% endif %}
+    </div>
+  </form>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="/admin/extend/available#ext-{{ d.name }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn(d.label.as_str(), icon = "download", form = "install-form") %}
+{% call ui::dialog_close() %}
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

@@ -18,6 +18,8 @@ thiserror.workspace = true
 tracing.workspace = true
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 sha2 = "0.10"
+ed25519-dalek = "3"
+base64 = "0.22"
 scraper = { version = "0.27", default-features = false }
 ego-tree = "0.11"
 

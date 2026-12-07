@@ -10,15 +10,20 @@
 //!   else is refused at install;
 //! - runs one call in a fresh sandbox with fuel, memory, output and host-call limits
 //!   ([`runtime::Limits`]);
-//! - sanitises what a section draws ([`sanitize`]).
+//! - sanitises what a section draws ([`sanitize`]);
+//! - checks the registry's signed index and each package's publisher signature ([`registry`],
+//!   [`signing`]), and compares an update's manifest with the installed one ([`diff`]).
 //!
 //! The server (`baseline::extensions`) stores packages, decides who may install them, gives the
 //! guest its content reads and puts the output in the page store. See docs/extensions.md.
 pub mod cron;
+pub mod diff;
 pub mod manifest;
 pub mod package;
+pub mod registry;
 pub mod runtime;
 pub mod sanitize;
+pub mod signing;
 
 pub use manifest::{Access, Manifest, ManifestError, SectionDef};
 pub use package::{Package, PackageError};

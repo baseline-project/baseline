@@ -95,7 +95,8 @@ pub async fn enforce(db: &PgPool) -> anyhow::Result<Removed> {
     if trash_days < 30 {
         let old: Vec<(uuid::Uuid, uuid::Uuid, uuid::Uuid)> = sqlx::query_as(
             "SELECT id, coalesce(trashed_by, updated_by), site_id FROM content_item
-              WHERE trashed_at < now() - make_interval(days => $1) LIMIT 500",
+              WHERE trashed_at < now() - make_interval(days => $1) AND held_by_extension IS NULL
+              LIMIT 500",
         )
         .bind(trash_days)
         .fetch_all(db)

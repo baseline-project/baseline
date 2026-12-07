@@ -39,7 +39,7 @@
 //! `BASELINE_SECRET_KEY` and never shown or exported.
 pub mod api;
 #[cfg(test)]
-mod site_tests;
+pub(crate) mod site_tests;
 
 use crate::admin::settings::store::{self, Setting};
 use crate::configsync::tar;
@@ -71,6 +71,7 @@ const NOT_BACKED_UP: &[&str] = &[
     "site_domain",
     "audit_event",
     "agent_call",
+    "extension_update",
 ];
 
 /// T10's "Run" choices.
@@ -266,6 +267,25 @@ pub async fn list(db: &PgPool, site: Uuid, limit: i64) -> sqlx::Result<Vec<Backu
         .fetch_all(db),
     )
     .await
+}
+
+/// Records a backup of `site` to be made by the caller with [`run`], not by a job: an update
+/// (extensions) makes it first and goes on only once it is complete. Returns its id.
+pub async fn begin(
+    conn: &mut PgConnection,
+    site: Uuid,
+    reason: &str,
+    by: Option<Uuid>,
+) -> sqlx::Result<Uuid> {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO backup (id, site_id, reason, started_by) VALUES ($1, $2, $3, $4)")
+        .bind(id)
+        .bind(site)
+        .bind(reason)
+        .bind(by)
+        .execute(&mut *conn)
+        .await?;
+    Ok(id)
 }
 
 /// Starts a backup of `site` in the background. Returns its id.

@@ -901,7 +901,8 @@ pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
     let old: Vec<(Uuid, Uuid, Uuid)> = crate::timing::db(
         sqlx::query_as(
             "SELECT id, coalesce(trashed_by, updated_by) AS by, site_id FROM content_item
-          WHERE trashed_at < now() - make_interval(days => $1::int) LIMIT 500",
+          WHERE trashed_at < now() - make_interval(days => $1::int) AND held_by_extension IS NULL
+          LIMIT 500",
         )
         .bind(TRASH_DAYS as i32)
         .fetch_all(db),
@@ -1330,6 +1331,7 @@ pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
             r#"SELECT id, type AS type_name, title, trashed_by, trashed_at AS trashed_at,
                   trashed_at + make_interval(days => $2::int) AS purge_at
              FROM content_item WHERE site_id = $1 AND trashed_at IS NOT NULL
+                  AND held_by_extension IS NULL
             ORDER BY trashed_at DESC, id DESC LIMIT 500"#,
         )
         .bind(site_id)

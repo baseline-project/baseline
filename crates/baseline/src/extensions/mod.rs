@@ -1,4 +1,5 @@
-//! Extensions (E01, E02), phase 1: install from a file, section types, turn on and off, remove.
+//! Extensions (E01 to E04): install from a file or the registry, section types, turn on and off,
+//! update, remove.
 //!
 //! The runtime (WebAssembly, the precompile cache, limits, the sanitiser) is the
 //! `baseline-ext` crate; this module keeps extensions per site and puts what they draw in the
@@ -7,9 +8,12 @@
 //! - **Per site.** An extension is installed on one site (`extension`, keyed by site and name).
 //!   Its section types (`<name>.<section>`, `extension_section`) exist on that site only:
 //!   [`SECTION_TYPES_SQL`] adds them to `content::types::section_types` while it is on.
-//! - **Unsigned.** Every install from a file is unsigned. It is refused unless the server runs
-//!   with `BASELINE_EXT_ALLOW_UNSIGNED=1` (`Config::allow_unsigned_extensions`), and it carries
-//!   "Unsigned" for good.
+//! - **Signed or unsigned.** An install from the registry is signed (checked against the root
+//!   and publisher keys: [`registry`], [`updates`]). Every install from a file is unsigned. It is
+//!   refused unless the server runs with `BASELINE_EXT_ALLOW_UNSIGNED=1`
+//!   (`Config::allow_unsigned_extensions`), and it carries "Unsigned" for good.
+//! - **Remove keeps everything for 30 days** ([`remove`], [`HOLD_DAYS`]): its items are held out
+//!   of sight, installing it again brings them back, and [`sweep`] deletes them after.
 //! - **Rendered at publish, never on a visitor's request.** `content::render::render_section`
 //!   hands `<ext>.<section>` sections to [`render_section`], which draws them in a fresh sandbox
 //!   when a page is rendered for the store (publish, or the re-render job), sanitises the
@@ -27,6 +31,7 @@
 //!   blocking problem refuses it. Every fragment then goes through the same checks as core
 //!   sections in the editor (C16) and at publish.
 pub mod admin;
+pub mod admin_registry;
 pub mod api;
 pub mod builtin;
 pub mod cron;
@@ -36,11 +41,15 @@ pub mod net;
 #[cfg(test)]
 mod phase2_tests;
 #[cfg(test)]
+mod phase3_tests;
+#[cfg(test)]
 mod phase4_tests;
+pub mod registry;
 pub mod settings;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod tools;
+pub mod updates;
 
 use crate::auth::ApiError;
 use crate::content::error::Result as CResult;
@@ -66,6 +75,9 @@ use uuid::Uuid;
 /// Draws pages again after an extension changed, or after a visitor's request found a section
 /// not yet drawn. Payload: `{"pages": [[item_id, lang], …]}` (`lang` empty for the default).
 pub const RENDER_JOB: &str = "extensions.render";
+
+/// Deletes for good what was removed more than [`HOLD_DAYS`] ago ([`sweep`]); hourly.
+pub const SWEEP_JOB: &str = "extensions.sweep";
 
 /// Consecutive crashes that turn an extension off.
 const TRAPS_OFF: i32 = 3;
@@ -130,6 +142,8 @@ pub struct View {
     pub api: String,
     pub installed_at: Option<DateTime<Utc>>,
     pub installed_by: Option<String>,
+    /// Installed from the registry (signed), not from a file.
+    pub from_registry: bool,
     pub adds: Vec<Adds>,
     pub access: Vec<AccessLine>,
     /// Content types it may read (`content-read`); `*` for any.
@@ -164,17 +178,18 @@ struct Row {
     signed: bool,
     enabled: bool,
     off_reason: String,
+    source: String,
     installed_at: DateTime<Utc>,
     installed_by: Option<String>,
 }
 
 const ROW_SQL: &str = "SELECT e.name, e.title, e.description, e.version, e.api, e.publisher,
-        e.licence, e.icon, e.manifest, e.signed, e.enabled, e.off_reason, e.installed_at,
+        e.licence, e.icon, e.manifest, e.signed, e.enabled, e.off_reason, e.source, e.installed_at,
         COALESCE(NULLIF(pe.name, ''), pe.email, a.name) AS installed_by
    FROM extension e
    LEFT JOIN person pe ON pe.id = e.installed_by
    LEFT JOIN agent a ON a.id = e.installed_by
-  WHERE e.site_id = $1";
+  WHERE e.site_id = $1 AND e.removed_at IS NULL";
 
 fn icon_or_puzzle(name: &str) -> String {
     if baseline_ui::icon_body(name).is_some() {
@@ -228,56 +243,184 @@ pub fn and_list(items: &[String]) -> String {
     }
 }
 
-async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
-    let m: Option<Manifest> = serde_json::from_value(r.manifest).ok();
-    let (adds, reads, writes) = match &m {
-        Some(m) => {
-            let mut adds: Vec<Adds> = m
-                .content_types
+/// What a manifest adds and can reach, in E02's words.
+pub(crate) struct Described {
+    pub adds: Vec<Adds>,
+    pub access: Vec<AccessLine>,
+    pub reads: Vec<String>,
+    pub sends: String,
+    pub hosts: Vec<String>,
+}
+
+/// Content type names as people know them, plural ("Events"): its own from the manifest (it
+/// may not be installed yet), the site's from the site.
+pub(crate) async fn labels(
+    db: &PgPool,
+    site: Uuid,
+    m: &Manifest,
+    names: &[String],
+) -> sqlx::Result<Vec<String>> {
+    let found = type_labels(db, site, names).await?;
+    Ok(names
+        .iter()
+        .zip(found)
+        .map(|(n, l)| {
+            m.content_types
                 .iter()
-                .map(|t| Adds {
-                    kind: "content_type",
-                    name: m.content_type(&t.name),
-                    label: t.label.clone(),
-                    lead: String::new(),
-                    href: String::new(),
+                .find(|t| m.content_type(&t.name) == *n)
+                .map(|t| plural(&t.label))
+                .unwrap_or(l)
+        })
+        .collect())
+}
+
+/// Its own content types by full name (`hello.event`); others as written.
+pub(crate) fn full_types(m: &Manifest, list: &[String]) -> Vec<String> {
+    list.iter()
+        .map(|t| {
+            if t != "*" && m.content_types.iter().any(|c| &c.name == t) {
+                m.content_type(t)
+            } else {
+                t.clone()
+            }
+        })
+        .collect()
+}
+
+pub(crate) async fn describe(
+    db: &PgPool,
+    site: Uuid,
+    m: Option<&Manifest>,
+) -> sqlx::Result<Described> {
+    describe_in(db, site, m, None).await
+}
+
+/// Every content type's (machine name, label) on `site` among `names`.
+async fn site_type_labels(
+    db: &PgPool,
+    site: Uuid,
+    names: &[String],
+) -> sqlx::Result<Vec<(String, String)>> {
+    timing::db(
+        sqlx::query_as(
+            "SELECT machine_name, label FROM content_type
+              WHERE site_id = $1 AND machine_name = ANY ($2)",
+        )
+        .bind(site)
+        .bind(names)
+        .fetch_all(db),
+    )
+    .await
+}
+
+/// [`describe`], with the site's content type labels already read (`known`), for lists.
+pub(crate) async fn describe_in(
+    db: &PgPool,
+    site: Uuid,
+    m: Option<&Manifest>,
+    known: Option<&[(String, String)]>,
+) -> sqlx::Result<Described> {
+    let Some(m) = m else {
+        return Ok(Described {
+            adds: Vec::new(),
+            access: vec![
+                AccessLine {
+                    icon: "eye",
+                    words: "Reads no content".into(),
+                },
+                AccessLine {
+                    icon: "pencil",
+                    words: "Changes no content".into(),
+                },
+                AccessLine {
+                    icon: "shield-check",
+                    words: "Sends no data off the site".into(),
+                },
+            ],
+            reads: Vec::new(),
+            sends: String::new(),
+            hosts: Vec::new(),
+        });
+    };
+    let add = |kind: &'static str, name: String, label: &str| Adds {
+        kind,
+        name,
+        label: label.to_owned(),
+        lead: String::new(),
+        href: String::new(),
+    };
+    let mut adds: Vec<Adds> = m
+        .content_types
+        .iter()
+        .map(|t| add("content_type", m.content_type(&t.name), &t.label))
+        .collect();
+    adds.extend(
+        m.sections
+            .iter()
+            .map(|s| add("section", m.section_type(&s.name), &s.label)),
+    );
+    adds.extend(m.listings.iter().map(|l| {
+        add(
+            "listing",
+            format!("{}.{}", m.extension.name, l.name),
+            &l.label,
+        )
+    }));
+    adds.extend(
+        m.tools
+            .iter()
+            .map(|t| add("tool", format!("{}.{}", m.extension.name, t.name), &t.title)),
+    );
+    adds.extend(m.field_types.iter().map(|f| {
+        add(
+            "field_type",
+            format!("{}.{}", m.extension.name, f.name),
+            &f.label,
+        )
+    }));
+    let reads = full_types(m, &m.access.read);
+    let writes = full_types(m, &m.access.write);
+    // The site's labels for the types it names, in one query (or from the caller's list).
+    let site_labels: Vec<(String, String)> = match known {
+        Some(k) => k.to_vec(),
+        None => {
+            let mut need: Vec<String> = reads
+                .iter()
+                .chain(&writes)
+                .filter(|t| {
+                    *t != "*"
+                        && !m
+                            .content_types
+                            .iter()
+                            .any(|c| m.content_type(&c.name) == **t)
                 })
+                .cloned()
                 .collect();
-            adds.extend(m.sections.iter().map(|s| Adds {
-                kind: "section",
-                name: m.section_type(&s.name),
-                label: s.label.clone(),
-                lead: String::new(),
-                href: String::new(),
-            }));
-            adds.extend(m.listings.iter().map(|l| Adds {
-                kind: "listing",
-                name: format!("{}.{}", m.extension.name, l.name),
-                label: l.label.clone(),
-                lead: String::new(),
-                href: String::new(),
-            }));
-            adds.extend(m.tools.iter().map(|t| Adds {
-                kind: "tool",
-                name: format!("{}.{}", m.extension.name, t.name),
-                label: t.title.clone(),
-                lead: String::new(),
-                href: String::new(),
-            }));
-            let full = |list: &[String]| -> Vec<String> {
-                list.iter()
-                    .map(|t| {
-                        if t != "*" && m.content_types.iter().any(|c| &c.name == t) {
-                            m.content_type(t)
-                        } else {
-                            t.clone()
-                        }
-                    })
-                    .collect()
-            };
-            (adds, full(&m.access.read), full(&m.access.write))
+            need.sort();
+            need.dedup();
+            if need.is_empty() {
+                Vec::new()
+            } else {
+                site_type_labels(db, site, &need).await?
+            }
         }
-        None => (Vec::new(), Vec::new(), Vec::new()),
+    };
+    let name_of = |list: &[String]| -> Vec<String> {
+        list.iter()
+            .map(|n| {
+                m.content_types
+                    .iter()
+                    .find(|t| m.content_type(&t.name) == *n)
+                    .map(|t| plural(&t.label))
+                    .or_else(|| {
+                        site_labels
+                            .iter()
+                            .find(|(k, _)| k == n)
+                            .map(|(_, l)| plural(l))
+                    })
+                    .unwrap_or_else(|| n.clone())
+            })
+            .collect()
     };
     let mut access = Vec::new();
     if reads.iter().any(|r| r == "*") {
@@ -286,10 +429,9 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
             words: "Reads all published content".into(),
         });
     } else if !reads.is_empty() {
-        let labels = type_labels(db, site, &reads).await?;
         access.push(AccessLine {
             icon: "eye",
-            words: format!("Reads {}", and_list(&labels)),
+            words: format!("Reads {}", and_list(&name_of(&reads))),
         });
     } else {
         access.push(AccessLine {
@@ -303,17 +445,12 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
             words: "Changes no content".into(),
         });
     } else {
-        let labels = type_labels(db, site, &writes).await?;
         access.push(AccessLine {
             icon: "pencil",
-            words: format!("Makes drafts of {}", and_list(&labels)),
+            words: format!("Makes drafts of {}", and_list(&name_of(&writes))),
         });
     }
-    let hosts = m
-        .as_ref()
-        .map(|m| m.access.http.clone())
-        .unwrap_or_default();
-    let sends = sends_words(m.as_ref());
+    let sends = sends_words(Some(m));
     if sends.is_empty() {
         access.push(AccessLine {
             icon: "shield-check",
@@ -325,6 +462,23 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
             words: sends.clone(),
         });
     }
+    Ok(Described {
+        adds,
+        access,
+        reads,
+        sends,
+        hosts: m.access.http.clone(),
+    })
+}
+
+async fn view_of(
+    db: &PgPool,
+    site: Uuid,
+    r: Row,
+    known: Option<&[(String, String)]>,
+) -> sqlx::Result<View> {
+    let m: Option<Manifest> = serde_json::from_value(r.manifest).ok();
+    let d = describe_in(db, site, m.as_ref(), known).await?;
     Ok(View {
         name: r.name,
         title: r.title,
@@ -340,11 +494,12 @@ async fn view_of(db: &PgPool, site: Uuid, r: Row) -> sqlx::Result<View> {
         api: r.api,
         installed_at: Some(r.installed_at),
         installed_by: r.installed_by,
-        adds,
-        access,
-        reads,
-        sends,
-        hosts,
+        from_registry: r.source == "registry",
+        adds: d.adds,
+        access: d.access,
+        reads: d.reads,
+        sends: d.sends,
+        hosts: d.hosts,
         jobs: Vec::new(),
     })
 }
@@ -382,6 +537,7 @@ fn builtin_view(b: &builtin::Builtin, off: &builtin::Off) -> View {
         api: format!("{}.{}", baseline_ext::API_MAJOR, baseline_ext::API_MINOR),
         installed_at: None,
         installed_by: None,
+        from_registry: false,
         adds: b
             .adds
             .iter()
@@ -422,8 +578,19 @@ pub async fn list(db: &PgPool, site: Uuid) -> sqlx::Result<Vec<View>> {
     .await?;
     let off: builtin::Off = crate::admin::settings::store::get(db).await;
     let mut out = Vec::with_capacity(rows.len() + builtin::BUILTINS.len());
+    // Every content type label once, for all of them.
+    let known: Vec<(String, String)> = if rows.is_empty() {
+        Vec::new()
+    } else {
+        timing::db(
+            sqlx::query_as("SELECT machine_name, label FROM content_type WHERE site_id = $1")
+                .bind(site)
+                .fetch_all(db),
+        )
+        .await?
+    };
     for r in rows {
-        out.push(view_of(db, site, r).await?);
+        out.push(view_of(db, site, r, Some(&known)).await?);
     }
     out.extend(builtin::BUILTINS.iter().map(|b| builtin_view(b, &off)));
     Ok(out)
@@ -444,7 +611,7 @@ pub async fn get(db: &PgPool, site: Uuid, name: &str) -> sqlx::Result<Option<Vie
     .await?;
     match row {
         Some(r) => {
-            let mut v = view_of(db, site, r).await?;
+            let mut v = view_of(db, site, r, None).await?;
             v.jobs = cron::list(db, site, &v.name).await?;
             Ok(Some(v))
         }
@@ -680,32 +847,27 @@ async fn check_samples(pkg: &Package, loaded: &baseline_ext::Loaded) -> Result<(
     Ok(())
 }
 
-/// Installs a package on this request's site. Phase 1 installs only from a file, so the
-/// package is unsigned: refused unless `allow_unsigned`.
-pub async fn install(
-    db: &PgPool,
-    allow_unsigned: bool,
-    actor: Uuid,
-    bytes: &[u8],
-) -> Result<View, ApiError> {
-    if !allow_unsigned {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "unsigned_off",
-            "This extension is not signed, and installing unsigned extensions is turned off. A server administrator can allow it by starting Baseline with BASELINE_EXT_ALLOW_UNSIGNED=1.",
-        ));
-    }
-    let site = crate::sites::id(db).await?;
-    let pkg = Package::read(bytes).map_err(|e| bad("invalid_package", e.to_string()))?;
-    let m = &pkg.manifest;
-    let name = m.extension.name.clone();
-    if builtin::find(&name).is_some() || RESERVED.contains(&name.as_str()) {
-        return Err(bad(
-            "reserved_name",
-            format!("{name} is the name of a part of Baseline. Rename the extension."),
-        ));
-    }
-    let sections = section_defs(m)?;
+/// Who vouched for a package: a publisher the registry lists, whose key signed it.
+#[derive(Clone, Debug)]
+pub struct Signer {
+    /// The publisher's name as the registry gives it (shown as the Publisher on E02).
+    pub publisher: String,
+    /// Its key's id.
+    pub key_id: String,
+}
+
+/// A manifest's parts, checked against Baseline's schema, ready to write.
+pub(crate) struct Prepared {
+    sections: Vec<(String, baseline_ext::SectionDef, Vec<FieldDef>)>,
+    types: Vec<(baseline_ext::manifest::ContentTypeDef, Vec<FieldDef>)>,
+}
+
+/// Checks what a manifest adds against Baseline's own schema and permissions.
+pub(crate) fn prepare(m: &Manifest) -> Result<Prepared, ApiError> {
+    let sections = section_defs(m)?
+        .into_iter()
+        .map(|(n, s, f)| (n, s.clone(), f))
+        .collect();
     let mut types = Vec::new();
     for t in &m.content_types {
         // Every content type has a title, first; the manifest lists the rest.
@@ -718,7 +880,7 @@ pub async fn install(
                 .cloned(),
         );
         types.push((
-            t,
+            t.clone(),
             expand_fields(m, &raw, &format!("the content type {}", t.name))?,
         ));
     }
@@ -736,37 +898,96 @@ pub async fn install(
             ));
         }
     }
-    let grants = Grants::of(m);
-    let loaded = Runtime::global()
-        .load(&pkg.sha256, &pkg.wasm, grants)
-        .map_err(|e| bad("invalid_component", format!("It can't be installed. {e}")))?;
-    check_samples(&pkg, &loaded).await?;
+    Ok(Prepared { sections, types })
+}
 
-    let mut tx = db.begin().await?;
-    let exists: bool = timing::db(
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM extension WHERE site_id = $1 AND name = $2)",
-        )
-        .bind(site)
-        .bind(&name)
-        .fetch_one(&mut *tx),
-    )
-    .await?;
-    if exists {
-        return Err(ApiError::conflict(
-            "installed",
-            format!(
-                "{} is already installed. Remove it first to install another copy.",
-                m.extension.title
-            ),
+/// Compiles the component with what the manifest grants and checks its samples.
+pub(crate) async fn load_checked(pkg: &Package) -> Result<(), ApiError> {
+    let loaded = Runtime::global()
+        .load(&pkg.sha256, &pkg.wasm, Grants::of(&pkg.manifest))
+        .map_err(|e| bad("invalid_component", format!("It can't be installed. {e}")))?;
+    check_samples(pkg, &loaded).await
+}
+
+/// Installs a package from a file on this request's site. Unsigned: refused unless
+/// `allow_unsigned`.
+pub async fn install(
+    db: &PgPool,
+    allow_unsigned: bool,
+    actor: Uuid,
+    bytes: &[u8],
+) -> Result<View, ApiError> {
+    if !allow_unsigned {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "unsigned_off",
+            "This extension is not signed, and installing unsigned extensions is turned off. A server administrator can allow it by starting Baseline with BASELINE_EXT_ALLOW_UNSIGNED=1.",
         ));
     }
+    let pkg = Package::read(bytes).map_err(|e| bad("invalid_package", e.to_string()))?;
+    install_package(db, actor, &pkg, bytes, None).await
+}
+
+/// Installs a checked package on this request's site: signed by `signer` (from the
+/// registry), or unsigned (from a file). One removed in the last 30 days comes back, with its
+/// content, as this version.
+pub(crate) async fn install_package(
+    db: &PgPool,
+    actor: Uuid,
+    pkg: &Package,
+    bytes: &[u8],
+    signer: Option<Signer>,
+) -> Result<View, ApiError> {
+    let site = crate::sites::id(db).await?;
+    let m = &pkg.manifest;
+    let name = m.extension.name.clone();
+    if builtin::find(&name).is_some() || RESERVED.contains(&name.as_str()) {
+        return Err(bad(
+            "reserved_name",
+            format!("{name} is the name of a part of Baseline. Rename the extension."),
+        ));
+    }
+    let prepared = prepare(m)?;
+    load_checked(pkg).await?;
+
+    let held: Option<Option<DateTime<Utc>>> = timing::db(
+        sqlx::query_scalar("SELECT removed_at FROM extension WHERE site_id = $1 AND name = $2")
+            .bind(site)
+            .bind(&name)
+            .fetch_optional(db),
+    )
+    .await?;
+    match held {
+        Some(None) => {
+            return Err(ApiError::conflict(
+                "installed",
+                format!(
+                    "{} is already installed. Remove it first to install another copy.",
+                    m.extension.title
+                ),
+            ));
+        }
+        Some(Some(_)) => {
+            // Removed in the last 30 days: it comes back.
+            updates::apply(db, site, actor, pkg, bytes, signer, &prepared, true).await?;
+            return get(db, site, &name)
+                .await?
+                .ok_or_else(|| ApiError::internal("installed extension vanished"));
+        }
+        None => {}
+    }
+    let mut tx = db.begin().await?;
+    let (publisher, key_id, source) = match &signer {
+        Some(s) => (s.publisher.as_str(), s.key_id.as_str(), "registry"),
+        None => (m.extension.publisher.trim(), "", "file"),
+    };
     timing::db(
         sqlx::query(
             "INSERT INTO extension (site_id, name, title, description, version, api, publisher,
                                     licence, icon, manifest, package, package_sha256, signed,
-                                    source, installed_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, false, 'file', $13)",
+                                    source, installed_by, publisher_key)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+             ON CONFLICT (site_id, name) DO NOTHING",
         )
         .bind(site)
         .bind(&name)
@@ -774,69 +995,190 @@ pub async fn install(
         .bind(m.extension.description.trim())
         .bind(&m.extension.version)
         .bind(&m.extension.api)
-        .bind(m.extension.publisher.trim())
+        .bind(publisher)
         .bind(m.extension.licence.trim())
         .bind(icon_or_puzzle(&m.extension.icon))
         .bind(serde_json::to_value(m).map_err(|e| ApiError::internal(e.to_string()))?)
         .bind(bytes)
         .bind(&pkg.sha256)
+        .bind(signer.is_some())
+        .bind(source)
         .bind(actor)
+        .bind(key_id)
         .execute(&mut *tx),
     )
     .await?;
-    for (t, fields) in &types {
-        let machine = m.content_type(&t.name);
-        let taken: bool = timing::db(
-            sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM content_type WHERE site_id = $1 AND machine_name = $2)",
-            )
-            .bind(site)
-            .bind(&machine)
-            .fetch_one(&mut *tx),
-        )
-        .await?;
-        if taken {
-            return Err(ApiError::conflict(
-                "type_taken",
-                format!("This site already has a content type called {machine}."),
-            ));
-        }
+    write_parts(&mut tx, site, &name, m, &prepared, None).await?;
+    crate::auth::audit::record(
+        &mut *tx,
+        actor,
+        "extension.install",
+        "extension",
+        &name,
+        Some(json!({"version": m.extension.version, "sha256": pkg.sha256,
+                    "signed": signer.is_some(), "publisher_key": key_id})),
+    )
+    .await?;
+    let purge = changed(&mut tx, site, &name, &section_names(m)).await?;
+    tx.commit().await?;
+    purge.send();
+    tools::refresh_site(db).await;
+    get(db, site, &name)
+        .await?
+        .ok_or_else(|| ApiError::internal("installed extension vanished"))
+}
+
+/// Writes what a manifest adds (content types, listings, tools, section types, jobs) for
+/// extension `name` on `site`. With `old`, the installed manifest, it brings them up to date:
+/// what the new one drops goes, what it keeps is changed in place (a job keeps how it last
+/// went). The caller has checked that nothing dropped is in use.
+pub(crate) async fn write_parts(
+    conn: &mut PgConnection,
+    site: Uuid,
+    name: &str,
+    m: &Manifest,
+    p: &Prepared,
+    old: Option<&Manifest>,
+) -> Result<(), ApiError> {
+    if let Some(old) = old {
+        let keep: Vec<String> = m
+            .listings
+            .iter()
+            .map(|l| format!("{name}.{}", l.name))
+            .collect();
         timing::db(
             sqlx::query(
-                "INSERT INTO content_type (site_id, machine_name, label, description, icon, fields,
-                                           url_pattern, extension)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                "DELETE FROM listing WHERE site_id = $1 AND extension = $2
+                   AND machine_name <> ALL ($3)",
+            )
+            .bind(site)
+            .bind(name)
+            .bind(&keep)
+            .execute(&mut *conn),
+        )
+        .await?;
+        let dropped: Vec<String> = old
+            .content_types
+            .iter()
+            .filter(|t| !m.content_types.iter().any(|n| n.name == t.name))
+            .map(|t| old.content_type(&t.name))
+            .collect();
+        if !dropped.is_empty() {
+            timing::db(
+                sqlx::query(
+                    "DELETE FROM content_type WHERE site_id = $1 AND extension = $2
+                       AND machine_name = ANY ($3)",
+                )
+                .bind(site)
+                .bind(name)
+                .bind(&dropped)
+                .execute(&mut *conn),
+            )
+            .await?;
+        }
+        for q in [
+            "DELETE FROM extension_tool WHERE site_id = $1 AND extension = $2",
+            "DELETE FROM extension_section WHERE site_id = $1 AND extension = $2",
+        ] {
+            timing::db(sqlx::query(q).bind(site).bind(name).execute(&mut *conn)).await?;
+        }
+    }
+    for (t, fields) in &p.types {
+        let machine = m.content_type(&t.name);
+        let owner: Option<Option<String>> = timing::db(
+            sqlx::query_scalar(
+                "SELECT extension FROM content_type WHERE site_id = $1 AND machine_name = $2",
             )
             .bind(site)
             .bind(&machine)
-            .bind(t.label.trim())
-            .bind(t.description.trim())
-            .bind(icon_or_puzzle(&t.icon))
-            .bind(serde_json::to_value(fields).map_err(|e| ApiError::internal(e.to_string()))?)
-            .bind(t.url_pattern.as_deref())
-            .bind(&name)
-            .execute(&mut *tx),
+            .fetch_optional(&mut *conn),
         )
         .await?;
+        let fields = serde_json::to_value(fields).map_err(|e| ApiError::internal(e.to_string()))?;
+        match owner {
+            Some(Some(o)) if o == name => {
+                timing::db(
+                    sqlx::query(
+                        "UPDATE content_type SET label = $3, description = $4, icon = $5,
+                                fields = $6, url_pattern = $7
+                          WHERE site_id = $1 AND machine_name = $2",
+                    )
+                    .bind(site)
+                    .bind(&machine)
+                    .bind(t.label.trim())
+                    .bind(t.description.trim())
+                    .bind(icon_or_puzzle(&t.icon))
+                    .bind(&fields)
+                    .bind(t.url_pattern.as_deref())
+                    .execute(&mut *conn),
+                )
+                .await?;
+            }
+            Some(_) => {
+                return Err(ApiError::conflict(
+                    "type_taken",
+                    format!("This site already has a content type called {machine}."),
+                ));
+            }
+            None => {
+                timing::db(
+                    sqlx::query(
+                        "INSERT INTO content_type (site_id, machine_name, label, description, icon,
+                                                   fields, url_pattern, extension)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                    )
+                    .bind(site)
+                    .bind(&machine)
+                    .bind(t.label.trim())
+                    .bind(t.description.trim())
+                    .bind(icon_or_puzzle(&t.icon))
+                    .bind(&fields)
+                    .bind(t.url_pattern.as_deref())
+                    .bind(name)
+                    .execute(&mut *conn),
+                )
+                .await?;
+            }
+        }
     }
     for l in &m.listings {
-        timing::db(
+        let machine = format!("{name}.{}", l.name);
+        let changed = timing::db(
             sqlx::query(
-                "INSERT INTO listing (id, site_id, machine_name, label, content_type, sort, per_page,
-                                      extension)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                "UPDATE listing SET label = $4, content_type = $5, sort = $6, per_page = $7,
+                        updated_at = now()
+                  WHERE site_id = $1 AND machine_name = $2 AND extension = $3",
             )
-            .bind(Uuid::now_v7())
             .bind(site)
-            .bind(format!("{name}.{}", l.name))
+            .bind(&machine)
+            .bind(name)
             .bind(l.label.trim())
             .bind(m.content_type(&l.content_type))
             .bind(&l.sort)
             .bind(l.per_page)
-            .bind(&name)
-            .execute(&mut *tx),
+            .execute(&mut *conn),
         )
-        .await?;
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            timing::db(
+                sqlx::query(
+                    "INSERT INTO listing (id, site_id, machine_name, label, content_type, sort,
+                                          per_page, extension)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                )
+                .bind(Uuid::now_v7())
+                .bind(site)
+                .bind(&machine)
+                .bind(l.label.trim())
+                .bind(m.content_type(&l.content_type))
+                .bind(&l.sort)
+                .bind(l.per_page)
+                .bind(name)
+                .execute(&mut *conn),
+            )
+            .await?;
+        }
     }
     for t in &m.tools {
         let props: serde_json::Map<String, Value> = t
@@ -851,7 +1193,7 @@ pub async fn install(
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(site)
-            .bind(&name)
+            .bind(name)
             .bind(&t.name)
             .bind(t.title.trim())
             .bind(t.description.trim())
@@ -861,11 +1203,11 @@ pub async fn install(
                 json!({"type": "object", "properties": props, "required": t.required,
                          "additionalProperties": false}),
             )
-            .execute(&mut *tx),
+            .execute(&mut *conn),
         )
         .await?;
     }
-    for (i, (machine, s, fields)) in sections.iter().enumerate() {
+    for (i, (machine, s, fields)) in p.sections.iter().enumerate() {
         timing::db(
             sqlx::query(
                 "INSERT INTO extension_section (site_id, extension, machine_name, label, description,
@@ -873,34 +1215,23 @@ pub async fn install(
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(site)
-            .bind(&name)
+            .bind(name)
             .bind(machine)
             .bind(s.label.trim())
             .bind(s.description.trim())
             .bind(icon_or_puzzle(&s.icon))
             .bind(serde_json::to_value(fields).map_err(|e| ApiError::internal(e.to_string()))?)
             .bind(i as i32)
-            .execute(&mut *tx),
+            .execute(&mut *conn),
         )
         .await?;
     }
-    cron::install(&mut tx, site, &name, &m.jobs).await?;
-    crate::auth::audit::record(
-        &mut *tx,
-        actor,
-        "extension.install",
-        "extension",
-        &name,
-        Some(json!({"version": m.extension.version, "sha256": pkg.sha256, "signed": false})),
-    )
-    .await?;
-    let purge = changed(&mut tx, site, &name, &section_names(m)).await?;
-    tx.commit().await?;
-    purge.send();
-    tools::refresh_site(db).await;
-    get(db, site, &name)
-        .await?
-        .ok_or_else(|| ApiError::internal("installed extension vanished"))
+    if old.is_some() {
+        cron::sync(conn, site, name, &m.jobs).await?;
+    } else {
+        cron::install(conn, site, name, &m.jobs).await?;
+    }
+    Ok(())
 }
 
 /// Names no extension may take: Extend's own pages.
@@ -924,10 +1255,13 @@ async fn manifest_of(
     name: &str,
 ) -> sqlx::Result<Option<Manifest>> {
     let v: Option<Value> = timing::db(
-        sqlx::query_scalar("SELECT manifest FROM extension WHERE site_id = $1 AND name = $2")
-            .bind(site)
-            .bind(name)
-            .fetch_optional(&mut *conn),
+        sqlx::query_scalar(
+            "SELECT manifest FROM extension
+              WHERE site_id = $1 AND name = $2 AND removed_at IS NULL",
+        )
+        .bind(site)
+        .bind(name)
+        .fetch_optional(&mut *conn),
     )
     .await?;
     Ok(v.and_then(|v| serde_json::from_value(v).ok()))
@@ -1004,8 +1338,18 @@ pub async fn set_enabled(db: &PgPool, actor: Uuid, name: &str, on: bool) -> Resu
         .ok_or_else(|| ApiError::not_found("Extension"))
 }
 
-/// Removes an extension from this request's site. Its sections stay in pages, drawn as
-/// nothing; installing it again brings them back.
+/// How long a removed extension and its content are kept, so installing it again brings them
+/// back (E03-remove).
+pub const HOLD_DAYS: i64 = 30;
+
+/// Removes an extension from this request's site, keeping everything for [`HOLD_DAYS`]:
+///
+/// - it is turned off and leaves E01 and the API;
+/// - items of its content types come off the site, held out of sight (not in the trash);
+/// - its sections stop showing, its tools and jobs stop, its listings show nothing.
+///
+/// Installing it again within that time brings it all back. After that [`sweep`] deletes the
+/// items and the extension for good.
 pub async fn remove(db: &PgPool, actor: Uuid, name: &str) -> Result<(), ApiError> {
     let site = crate::sites::id(db).await?;
     if builtin::find(name).is_some() {
@@ -1023,54 +1367,36 @@ pub async fn remove(db: &PgPool, actor: Uuid, name: &str) -> Result<(), ApiError
         .iter()
         .map(|t| m.content_type(&t.name))
         .collect();
-    if !types.is_empty() {
-        let items: i64 = timing::db(
-            sqlx::query_scalar(
-                "SELECT count(*) FROM content_item WHERE site_id = $1 AND type = ANY ($2)",
-            )
-            .bind(site)
-            .bind(&types)
-            .fetch_one(&mut *tx),
+    let held: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "UPDATE content_item SET trashed_at = now(), trashed_by = $3, held_by_extension = $4
+              WHERE site_id = $1 AND type = ANY ($2) AND trashed_at IS NULL
+          RETURNING id, type",
         )
-        .await?;
-        if items > 0 {
-            return Err(ApiError::conflict(
-                "in_use",
-                format!(
-                    "{} of its content types are still on the site (the trash counts). Delete them for good first, or turn it off instead.",
-                    crate::admin::content::fmt::count(items, "item", "items")
-                ),
-            ));
-        }
-        timing::db(
-            sqlx::query("DELETE FROM listing WHERE site_id = $1 AND extension = $2")
-                .bind(site)
-                .bind(name)
-                .execute(&mut *tx),
-        )
-        .await?;
-        timing::db(
-            sqlx::query("DELETE FROM content_type WHERE site_id = $1 AND extension = $2")
-                .bind(site)
-                .bind(name)
-                .execute(&mut *tx),
-        )
-        .await?;
+        .bind(site)
+        .bind(&types)
+        .bind(actor)
+        .bind(name)
+        .fetch_all(&mut *tx),
+    )
+    .await?;
+    let mut purge = Purge::default();
+    for (id, t) in &held {
+        let p = crate::content::render::item_changed(&mut tx, site, *id, t)
+            .await
+            .map_err(api)?;
+        purge.0.extend(p.0);
     }
-    let sha: Option<String> = timing::db(
-        sqlx::query_scalar(
-            "DELETE FROM extension WHERE site_id = $1 AND name = $2 RETURNING package_sha256",
+    timing::db(
+        sqlx::query(
+            "UPDATE extension SET removed_at = now(), removed_by = $3, enabled = false,
+                    updated_at = now()
+              WHERE site_id = $1 AND name = $2",
         )
         .bind(site)
         .bind(name)
-        .fetch_optional(&mut *tx),
-    )
-    .await?;
-    timing::db(
-        sqlx::query("DELETE FROM extension_fragment WHERE site_id = $1 AND extension = $2")
-            .bind(site)
-            .bind(name)
-            .execute(&mut *tx),
+        .bind(actor)
+        .execute(&mut *tx),
     )
     .await?;
     crate::auth::audit::record(
@@ -1079,25 +1405,150 @@ pub async fn remove(db: &PgPool, actor: Uuid, name: &str) -> Result<(), ApiError
         "extension.remove",
         "extension",
         name,
-        Some(json!({"version": m.extension.version})),
+        Some(
+            json!({"version": m.extension.version, "items_held": held.len(),
+                    "hold_days": HOLD_DAYS}),
+        ),
     )
     .await?;
-    let purge = changed(&mut tx, site, name, &section_names(&m)).await?;
+    let more = changed(&mut tx, site, name, &section_names(&m)).await?;
+    purge.0.extend(more.0);
     tx.commit().await?;
     purge.send();
     tools::refresh_site(db).await;
-    if let Some(sha) = sha {
-        let still: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM extension WHERE package_sha256 = $1)")
-                .bind(&sha)
-                .fetch_one(db)
-                .await
-                .unwrap_or(true);
-        if !still {
-            Runtime::global().forget(&sha);
+    Ok(())
+}
+
+/// Puts back what [`remove`] held, when the extension is installed again.
+pub(crate) async fn unhold(
+    conn: &mut PgConnection,
+    site: Uuid,
+    name: &str,
+) -> Result<Purge, ApiError> {
+    let back: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "UPDATE content_item SET trashed_at = NULL, trashed_by = NULL, held_by_extension = NULL
+              WHERE site_id = $1 AND held_by_extension = $2
+          RETURNING id, type",
+        )
+        .bind(site)
+        .bind(name)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
+    let mut purge = Purge::default();
+    for (id, t) in &back {
+        let p = crate::content::render::item_changed(&mut *conn, site, *id, t)
+            .await
+            .map_err(api)?;
+        purge.0.extend(p.0);
+    }
+    Ok(purge)
+}
+
+/// Deletes for good each extension removed more than [`HOLD_DAYS`] ago, on every site: its
+/// held items (and any of its types' items left in the trash), its content types and listings,
+/// its store, jobs and fragments. The `extensions.sweep` task, hourly.
+pub async fn sweep(db: &PgPool) -> anyhow::Result<usize> {
+    type Due = (Uuid, String, Option<Uuid>, Option<Uuid>, Value);
+    let due: Vec<Due> = sqlx::query_as(
+        "SELECT site_id, name, removed_by, installed_by, manifest FROM extension
+          WHERE removed_at < now() - make_interval(days => $1::int)
+          ORDER BY removed_at LIMIT 20",
+    )
+    .bind(HOLD_DAYS as i32)
+    .fetch_all(db)
+    .await?;
+    let n = due.len();
+    for (site, name, removed_by, installed_by, manifest) in due {
+        let by = removed_by.or(installed_by).unwrap_or(Uuid::nil());
+        let m: Option<Manifest> = serde_json::from_value(manifest).ok();
+        let types: Vec<String> = m
+            .as_ref()
+            .map(|m| {
+                m.content_types
+                    .iter()
+                    .map(|t| m.content_type(&t.name))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let items: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM content_item WHERE site_id = $1 AND type = ANY ($2)
+                AND trashed_at IS NOT NULL",
+        )
+        .bind(site)
+        .bind(&types)
+        .fetch_all(db)
+        .await?;
+        for id in items {
+            crate::sites::scope(
+                site,
+                crate::content::items::delete_for_good(db, &crate::content::Actor::system(by), id),
+            )
+            .await
+            .map_err(|p| anyhow::anyhow!("{}", p.title))?
+            .send();
+        }
+        let left: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM content_item WHERE site_id = $1 AND type = ANY ($2)",
+        )
+        .bind(site)
+        .bind(&types)
+        .fetch_one(db)
+        .await?;
+        if left > 0 {
+            // Someone took an item out of the hold by hand; keep the types it needs.
+            tracing::warn!(%site, name, left, "extensions: removed extension still has items");
+            continue;
+        }
+        let mut tx = db.begin().await?;
+        for q in [
+            "DELETE FROM listing WHERE site_id = $1 AND extension = $2",
+            "DELETE FROM content_type WHERE site_id = $1 AND extension = $2",
+            "DELETE FROM extension_fragment WHERE site_id = $1 AND extension = $2",
+        ] {
+            sqlx::query(q)
+                .bind(site)
+                .bind(&name)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let sha: Option<String> = sqlx::query_scalar(
+            "DELETE FROM extension WHERE site_id = $1 AND name = $2 RETURNING package_sha256",
+        )
+        .bind(site)
+        .bind(&name)
+        .fetch_optional(&mut *tx)
+        .await?;
+        crate::auth::audit::record(
+            &mut *tx,
+            by,
+            "extension.delete",
+            "extension",
+            &name,
+            Some(json!({"after_days": HOLD_DAYS})),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+        tx.commit().await?;
+        if let Some(sha) = sha {
+            forget_if_unused(db, &sha).await;
         }
     }
-    Ok(())
+    Ok(n)
+}
+
+/// Drops a compiled component from memory once no extension on any site uses it.
+pub(crate) async fn forget_if_unused(db: &PgPool, sha: &str) {
+    let still: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM extension WHERE package_sha256 = $1)")
+            .bind(sha)
+            .fetch_one(db)
+            .await
+            .unwrap_or(true);
+    if !still {
+        Runtime::global().forget(sha);
+    }
 }
 
 /// After an extension changed on `site`: drop the pages that show it or its section types and
@@ -1147,6 +1598,12 @@ pub(crate) async fn rerender(
 // ---- The re-render job --------------------------------------------------------------------
 
 pub fn handlers(h: Handlers) -> Handlers {
+    let h = updates::handlers(registry::handlers(h)).on(SWEEP_JOB, |db, _| {
+        Box::pin(async move {
+            sweep(&db).await?;
+            Ok(())
+        })
+    });
     cron::handlers(hooks::handlers(h)).on(RENDER_JOB, |db, payload| {
         Box::pin(async move {
             let pages: Vec<(Uuid, String)> =

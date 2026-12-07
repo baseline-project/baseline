@@ -282,7 +282,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, 0);
-        // Removing the extension removes its store, on its site only.
+        // Removing the extension keeps its store for the 30-day hold; after that the sweep
+        // removes it, on its site only.
         super::set(&t.db, t.b, "hello", "mine", "B's")
             .await
             .unwrap();
@@ -290,6 +291,11 @@ mod tests {
             .send("DELETE", "portalder.gov", "/api/v1/extensions/hello", None)
             .await;
         assert!(s.is_success());
+        sqlx::query("UPDATE extension SET removed_at = now() - interval '31 days' WHERE removed_at IS NOT NULL")
+            .execute(&t.db)
+            .await
+            .unwrap();
+        crate::extensions::sweep(&t.db).await.unwrap();
         let rows: Vec<(uuid::Uuid, String)> =
             sqlx::query_as("SELECT site_id, key FROM extension_kv")
                 .fetch_all(&t.db)
