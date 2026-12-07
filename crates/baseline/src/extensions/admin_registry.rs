@@ -143,6 +143,56 @@ pub(crate) async fn tabs(db: &sqlx::PgPool, site: Uuid, current: &str) -> sqlx::
 }
 
 /// A line under the list when the registry can't be read or isn't set up.
+/// The line under the Updates list, when Update all leaves something out: "Update all updates
+/// Search now. Forms waits until its box is ticked. Maps cannot update yet." Empty when Update
+/// all would update nothing, or everything.
+fn foot_line(go: &[String], waits: &[String], stuck: &[String]) -> String {
+    if go.is_empty() || (waits.is_empty() && stuck.is_empty()) {
+        return String::new();
+    }
+    let mut line = format!("Update all updates {} now.", super::and_list(go));
+    if !waits.is_empty() {
+        let one = waits.len() == 1;
+        line.push_str(&format!(
+            " {} {} until {} ticked.",
+            super::and_list(waits),
+            if one { "waits" } else { "wait" },
+            if one { "its box is" } else { "their boxes are" },
+        ));
+    }
+    if !stuck.is_empty() {
+        line.push_str(&format!(" {} cannot update yet.", super::and_list(stuck)));
+    }
+    line
+}
+
+#[cfg(test)]
+mod foot_tests {
+    use super::foot_line;
+
+    fn v(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_line_names_what_update_all_leaves_out() {
+        assert_eq!(
+            foot_line(
+                &v(&["Calendar feeds"]),
+                &v(&["Meeting agendas"]),
+                &v(&["Public notices"])
+            ),
+            "Update all updates Calendar feeds now. Meeting agendas waits until its box is ticked. Public notices cannot update yet."
+        );
+        assert_eq!(
+            foot_line(&v(&["Search"]), &[], &v(&["Maps"])),
+            "Update all updates Search now. Maps cannot update yet."
+        );
+        assert_eq!(foot_line(&v(&["Search"]), &[], &[]), "");
+        assert_eq!(foot_line(&[], &v(&["Forms"]), &v(&["Maps"])), "");
+    }
+}
+
 fn registry_note(k: &Kept) -> String {
     if k.none {
         "No extension registry is set up on this server, so there is nothing to install or update from it. A server administrator sets one with BASELINE_EXT_REGISTRY.".into()
@@ -397,7 +447,7 @@ struct UpdatesPage {
     rows: Vec<Row>,
     /// "Update all 3".
     all_label: String,
-    /// "Update all updates Baseline and Search now. Forms waits until its box is ticked."
+    /// "Update all updates Search now. Forms waits until its box is ticked. Maps cannot update yet."
     foot: String,
     note: String,
     errors: baseline_ui::FormErrors,
@@ -565,22 +615,16 @@ async fn render_updates(
         .filter(|r| r.kind != "core")
         .filter(|r| r.blocked.is_empty() && r.adds_access && !ticked.contains(&r.name))
         .collect();
-    let foot = if waits.is_empty() || go.is_empty() || running {
+    let stuck: Vec<String> = rows
+        .iter()
+        .filter(|r| r.kind != "core" && !r.blocked.is_empty())
+        .map(|r| r.title.clone())
+        .collect();
+    let foot = if running {
         String::new()
     } else {
-        let go_names: Vec<String> = go.iter().map(|r| r.title.clone()).collect();
-        let wait_names: Vec<String> = waits.iter().map(|r| r.title.clone()).collect();
-        format!(
-            "Update all updates {} now. {} {} until {} ticked.",
-            super::and_list(&go_names),
-            super::and_list(&wait_names),
-            if waits.len() == 1 { "waits" } else { "wait" },
-            if waits.len() == 1 {
-                "its box is"
-            } else {
-                "their boxes are"
-            },
-        )
+        let names = |v: &[&UpdateRow]| v.iter().map(|r| r.title.clone()).collect::<Vec<_>>();
+        foot_line(&names(&go), &names(&waits), &stuck)
     };
     let mut note = registry_note(&kept);
     if note.is_empty() && rows.is_empty() {
