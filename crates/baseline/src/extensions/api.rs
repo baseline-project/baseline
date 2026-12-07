@@ -206,7 +206,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "extensions.update",
         title: "Update an extension",
-        description: "Takes a backup of the whole site, then updates one extension (or core: the backup only; Baseline itself is installed by whoever runs the server) to the release extensions.updates shows. An update that asks for more access needs read_access true. One that removes a section type still on pages is refused. Runs in the background: extensions.updates shows how it went.",
+        description: "Takes a backup of the whole site, then updates one extension to the release extensions.updates shows. Baseline itself (core) can't be updated this way: whoever runs the server installs it, after a backup (backups.create). An update that asks for more access needs read_access true. One that removes a section type still on pages is refused. Runs in the background: extensions.updates shows how it went.",
         method: Method::Post,
         path: "/api/v1/extensions/{name}/update",
         permission: P,
@@ -222,7 +222,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "extensions.update_all",
         title: "Update everything that can go now",
-        description: "Takes one backup of the whole site, then applies every update waiting that isn't blocked. Updates that ask for more access are left out unless named in read_access (the person has read what each can access). Returns what it will update and what waits.",
+        description: "Takes one backup of the whole site, then applies every extension update waiting that isn't blocked (never Baseline itself). Updates that ask for more access are left out unless named in read_access (the person has read what each can access). Returns what it will update and what waits.",
         method: Method::Post,
         path: "/api/v1/extensions/update-all",
         permission: P,

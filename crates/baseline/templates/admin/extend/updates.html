@@ -8,7 +8,7 @@
 {% block main %}
 <form method="post" action="/admin/extend/updates" id="up-form" novalidate></form>
 {% call ui::header_open("Updates", "refresh-cw") %}
-  {%- if !rows.is_empty() %}{% call ui::btn(all_label.as_str(), icon = "refresh-cw", form = "up-form", name = "only", value = "") %}{% endif %}
+  {%- if !all_label.is_empty() %}{% call ui::btn(all_label.as_str(), icon = "refresh-cw", form = "up-form", name = "only", value = "") %}{% endif %}
 {% call ui::header_close() %}
 <div class="ex-tabs">{% call ui::chips(chips, label = "Show extensions") %}</div>
 {% call ui::error_summary(errors) %}
@@ -29,7 +29,9 @@
           {%- if !r.u.blocked.is_empty() %}{% call ui::mark("warning") %}<span>Can't update yet</span>
           {%- else if r.u.adds_access %}{% call ui::mark("warning") %}<span>Asks for more access</span>
           {%- else if r.u.security %}{% call ui::mark("warning") %}<span>Includes a security fix</span>{% endif %}</p>
-        {%- if r.u.blocked.is_empty() %}
+        {%- if r.u.kind == "core" %}
+        <a class="btn btn-s btn-outline up-btn" href="/admin/extend/updates?open=core#up-core"><span class="btn-label">How to update<span class="sr-only"> Baseline</span></span></a>
+        {%- else if r.u.blocked.is_empty() %}
         <button class="btn btn-s btn-outline up-btn" type="submit" form="up-form" name="only" value="{{ r.u.name }}"><span class="btn-label">Update<span class="sr-only"> {{ r.u.title }}</span></span></button>
         {%- endif %}
       </div>
@@ -40,7 +42,13 @@
           <ul class="up-changes">
           {%- for c in r.u.changes %}<li>{{ c }}</li>{% endfor %}
           </ul>
-          {%- if !r.u.url.is_empty() %}<p class="up-notes"><a href="{{ r.u.url }}">Release notes for Baseline {{ r.u.to }}</a>. Baseline itself is installed by whoever runs your server; Update takes the backup first.</p>{% endif %}
+          {%- if r.u.kind == "core" %}
+          <p class="up-notes">{{ crate::extensions::updates::CORE_WORDS }}</p>
+          <div class="up-core-acts">
+            <form method="post" action="/admin/extend/updates/backup">{% call ui::sbtn("Take a backup now", icon = "database-backup") %}</form>
+            {%- if !r.u.url.is_empty() %}<a class="up-notes-link" href="{{ r.u.url }}">Release notes for Baseline {{ r.u.to }}</a>{% endif %}
+          </div>
+          {%- endif %}
           {%- if !r.u.access.is_empty() %}
           <h2 class="up-h">Access changes</h2>
           <ul class="up-access">
@@ -58,7 +66,7 @@
           </div>
           {%- endif %}
         </div>
-        {%- if r.u.blocked.is_empty() %}
+        {%- if r.u.blocked.is_empty() && r.u.kind != "core" %}
         <p class="up-btn-m hide-d"><button class="btn btn-s btn-outline" type="submit" form="up-form" name="only" value="{{ r.u.name }}"><span class="btn-label">Update<span class="sr-only"> {{ r.u.title }}</span></span></button></p>
         {%- endif %}
       </details>

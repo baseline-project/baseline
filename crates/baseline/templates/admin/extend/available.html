@@ -21,14 +21,13 @@
     <tr id="ext-{{ r.name }}">
       <td class="ex-ico"><span class="ex-tile">{{ baseline_ui::icon(r.icon, 22) }}</span></td>
       <td class="ex-main">
-        <span class="ex-name"><span class="row-title">{{ r.title }}</span></span>
+        <span class="ex-name"><a class="row-title ex-link" href="/admin/extend/available/{{ r.name }}">{{ r.title }}</a></span>
         <span class="ex-desc hide-m-any">{{ r.description }}</span>
-        {%- if r.held %}<span class="ex-sends hide-m-any">{{ baseline_ui::icon_stroke("history", 16, "2.2") }}Removed lately: installing it brings back what it had here.</span>{% endif %}
       </td>
       <td class="ex-desc-m hide-d">{{ r.description }}
-        {%- if r.held %}<span class="ex-sends">{{ baseline_ui::icon_stroke("history", 16, "2.2") }}Removed lately: installing it brings back what it had here.</span>{% endif %}</td>
+        {%- if r.held %}<span class="ex-sends">{{ baseline_ui::icon_stroke("history", 16, "2.2") }}{{ r.removed_words() }}</span>{% endif %}</td>
       <td class="ex-ver"><span class="hide-d">Version </span>{{ r.version }}</td>
-      <td class="ex-act"><a class="btn btn-s btn-outline" href="/admin/extend/available/{{ r.name }}/install">{{ baseline_ui::icon_stroke("download", 18, "2.4") }}<span class="btn-label">Install<span class="sr-only"> {{ r.title }}</span></span></a></td>
+      <td class="ex-act">{% if r.held %}<span class="ex-held hide-m-any">{{ r.removed_words() }}</span>{% endif %}<a class="btn btn-s btn-outline" href="/admin/extend/available/{{ r.name }}/install">{{ baseline_ui::icon_stroke("download", 18, "2.4") }}<span class="btn-label">Install<span class="sr-only"> {{ r.title }}</span></span></a></td>
     </tr>
   {%- endfor %}
   </tbody>
@@ -39,7 +38,7 @@
 {% block after %}
 {%- if let Some(d) = install %}
 {% call ui::overlay_open() %}
-{% call ui::dialog_open("install", d.heading) %}
+{% call ui::dialog_open("install", d.heading, scroll = true) %}
   <form method="post" action="/admin/extend/available/{{ d.name }}/install" id="install-form" class="ex-install" novalidate>
     <input type="hidden" name="version" value="{{ d.version }}">
     {% call ui::error_summary(d.errors) %}
@@ -58,12 +57,12 @@
     {%- endfor %}
     </ul>
     {%- if d.held %}<p class="ex-dlg-after">It was removed from this site lately. Installing it brings back what it had here.</p>{% endif %}
-    <div class="fld ex-read">
-      <label class="check" for="read-access"><input class="checkbox{% if !d.errors.get("read-access").is_empty() %} is-error{% endif %}" type="checkbox" id="read-access" name="read" value="1"{% if !d.errors.get("read-access").is_empty() %} aria-invalid="true" aria-describedby="read-access-error"{% endif %}><span class="check-text"><span>I have read what this extension can access</span></span></label>
-      {%- if !d.errors.get("read-access").is_empty() %}<p class="fld-error" id="read-access-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ d.errors.get("read-access") }}</p>{% endif %}
-    </div>
   </form>
 {% call ui::dialog_foot() %}
+    <div class="fld ex-read">
+      <label class="check" for="read-access"><input class="checkbox{% if !d.errors.get("read-access").is_empty() %} is-error{% endif %}" type="checkbox" id="read-access" name="read" value="1" form="install-form"{% if !d.errors.get("read-access").is_empty() %} aria-invalid="true" aria-describedby="read-access-error"{% endif %}><span class="check-text"><span>I have read what this extension can access</span></span></label>
+      {%- if !d.errors.get("read-access").is_empty() %}<p class="fld-error" id="read-access-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ d.errors.get("read-access") }}</p>{% endif %}
+    </div>
   <a class="btn btn-outline" href="/admin/extend/available#ext-{{ d.name }}" autofocus><span class="btn-label">Cancel</span></a>
   {% call ui::btn(d.label.as_str(), icon = "download", form = "install-form") %}
 {% call ui::dialog_close() %}

@@ -87,7 +87,8 @@ pub async fn content_type(conn: &mut PgConnection, name: &str) -> Result<Option<
 pub async fn content_types(conn: &mut PgConnection) -> Result<Vec<ContentTypeSummary>> {
     let rows: Vec<TypeRow> = timing::db(
         sqlx::query_as(&format!(
-            "SELECT {TYPE_COLUMNS} FROM content_type c WHERE {HERE_1} ORDER BY label"
+            "SELECT {TYPE_COLUMNS} FROM content_type c WHERE {HERE_1} AND {} ORDER BY label",
+            crate::extensions::NOT_HELD_TYPE
         ))
         .bind(crate::sites::current())
         .fetch_all(&mut *conn),

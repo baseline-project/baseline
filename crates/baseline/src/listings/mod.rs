@@ -278,7 +278,7 @@ pub async fn list(db: &sqlx::PgPool, site: Uuid) -> Result<Vec<ListingSummary>> 
     let mut conn = db.acquire().await?;
     let rows: Vec<Row> = timing::db(
         sqlx::query_as(&format!(
-            "SELECT {COLUMNS} FROM listing WHERE site_id = $1 ORDER BY label"
+            "SELECT {COLUMNS} FROM listing l WHERE site_id = $1 AND NOT EXISTS (SELECT 1 FROM extension x WHERE x.site_id = l.site_id AND x.name = l.extension AND x.removed_at IS NOT NULL) ORDER BY label"
         ))
         .bind(site)
         .fetch_all(&mut *conn),
@@ -366,7 +366,8 @@ impl Context {
     pub async fn load(conn: &mut PgConnection, site: Uuid) -> Result<Context> {
         let rows: Vec<(String, String, Value)> = timing::db(
             sqlx::query_as(
-                "SELECT machine_name, label, fields FROM content_type WHERE site_id = $1 ORDER BY label",
+                "SELECT machine_name, label, fields FROM content_type c
+                  WHERE site_id = $1 AND NOT EXISTS (SELECT 1 FROM extension x WHERE x.site_id = c.site_id AND x.name = c.extension AND x.removed_at IS NOT NULL) ORDER BY label",
             )
             .bind(site)
             .fetch_all(&mut *conn),

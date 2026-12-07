@@ -1,0 +1,41 @@
+{#- An extension that can be installed (Available tab), in E02's layout: what it adds, what it
+    can access, About, and Install, which opens E03. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{{ l.title }} · Available extensions{% endblock %}
+{% block main %}
+{% call ui::header_open(l.title.as_str(), l.icon.as_str()) %}
+  <div class="ex-actions">{% call ui::btn("Install", icon = "download", href = install_href.as_str()) %}</div>
+{% call ui::header_close() %}
+<p class="ex-lead">{{ l.description }}</p>
+{%- if l.held %}<p class="ex-builtin">{{ l.removed_words() }} Installing it again brings it back.</p>{% endif %}
+<div class="ex-cols">
+  <div class="ex-left">
+    {% call ui::panel_open("What it adds") %}
+      <ul class="ex-lines">
+      {%- for a in adds %}
+        <li>{{ baseline_ui::icon_stroke("plus", 20, "2.2") }}<span>{{ a.lead }}{% for n in a.names %}{% if !loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}<strong>{{ n.name }}</strong>{% endfor %}
+          {%- if !a.codes.is_empty() %}<span class="ex-codes">{% for c in a.codes %}<code>{{ c }}</code>{% endfor %}</span>{% endif %}</span></li>
+      {%- endfor %}
+      </ul>
+    {% call ui::panel_close() %}
+    {% call ui::panel_open("What it can access") %}
+      <ul class="ex-lines">
+      {%- for a in l.access %}
+        <li>{{ baseline_ui::icon_stroke(a.icon, 20, "2.2") }}<span>{{ a.words }}</span></li>
+      {%- endfor %}
+      </ul>
+    {% call ui::panel_close() %}
+  </div>
+  <div class="ex-right">
+    {% call ui::panel_open("About") %}
+      <p class="ex-state">{% call ui::status("off", label = "Not installed") %}</p>
+      <dl class="ex-about">
+        <div><dt>Version</dt><dd>{{ l.version }}</dd></div>
+        <div><dt>Publisher</dt><dd>{{ l.publisher }}</dd></div>
+        {%- if !l.licence.is_empty() %}<div><dt>Licence</dt><dd>{{ l.licence }}</dd></div>{% endif %}
+      </dl>
+    {% call ui::panel_close() %}
+  </div>
+</div>
+{% endblock %}

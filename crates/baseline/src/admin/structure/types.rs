@@ -152,7 +152,8 @@ async fn list(State(s): State<AppState>, ed: Editor) -> PageResult {
                                        AND j.section_type = s.machine_name)),
                     coalesce((SELECT n FROM structure_usage u
                                WHERE u.site_id = $1 AND u.key = 'type:' || c.machine_name), 0)
-               FROM content_type c WHERE c.site_id = $1 ORDER BY c.label",
+               FROM content_type c WHERE c.site_id = $1 AND NOT EXISTS (SELECT 1 FROM extension x WHERE x.site_id = c.site_id AND x.name = c.extension AND x.removed_at IS NOT NULL)
+              ORDER BY c.label",
         )
         .bind(site)
         .fetch_all(&mut *c),

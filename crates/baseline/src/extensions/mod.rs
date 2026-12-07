@@ -76,6 +76,11 @@ use uuid::Uuid;
 /// not yet drawn. Payload: `{"pages": [[item_id, lang], …]}` (`lang` empty for the default).
 pub const RENDER_JOB: &str = "extensions.render";
 
+/// For a content type `c`: not one of a removed extension's, held for 30 days (hidden from
+/// Structure, listings and the New content picker).
+pub const NOT_HELD_TYPE: &str = "NOT EXISTS (SELECT 1 FROM extension x WHERE x.site_id = c.site_id
+    AND x.name = c.extension AND x.removed_at IS NOT NULL)";
+
 /// Deletes for good what was removed more than [`HOLD_DAYS`] ago ([`sweep`]); hourly.
 pub const SWEEP_JOB: &str = "extensions.sweep";
 
@@ -285,14 +290,6 @@ pub(crate) fn full_types(m: &Manifest, list: &[String]) -> Vec<String> {
             }
         })
         .collect()
-}
-
-pub(crate) async fn describe(
-    db: &PgPool,
-    site: Uuid,
-    m: Option<&Manifest>,
-) -> sqlx::Result<Described> {
-    describe_in(db, site, m, None).await
 }
 
 /// Every content type's (machine name, label) on `site` among `names`.
