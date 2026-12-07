@@ -11,7 +11,7 @@
 {%- endif %}
 <form class="mw" method="post" action="/admin/media/collections/{{ id }}/who" novalidate>
   {#- Enter in the search box means Add, not the first Remove. -#}
-  <button class="sr-only" type="submit" name="op" value="add" tabindex="-1" aria-hidden="true">Add</button>
+  <button class="sr-only" type="submit" name="op" value="{% if matches.is_empty() %}add{% else %}search{% endif %}" tabindex="-1" aria-hidden="true">{% if matches.is_empty() %}Add{% else %}Search{% endif %}</button>
   <fieldset class="mw-part">
     <legend class="mw-h">Roles</legend>
     <p class="help mw-help">Everyone with a ticked role can add.</p>
@@ -42,15 +42,20 @@
       <label class="lbl" for="mw-q"><span class="lbl-text">Add a person or agent</span></label>
       <div class="mw-add-row">
         {% call ui::inp("mw-q", "q", value = q, placeholder = "Search by name", itype = "search", icon = "search", described = q_described, invalid = !error.is_empty(), autocomplete = "off") %}
+        {%- if matches.is_empty() %}
         {% call ui::btn("Add", icon = "plus", variant = "outline", name = "op", value = "add") %}
+        {%- else %}
+        {% call ui::btn("Search", icon = "search", variant = "outline", name = "op", value = "search") %}
+        {%- endif %}
       </div>
       {%- if !error.is_empty() %}<p class="fld-error" id="mw-q-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
+      {%- if !hint.is_empty() %}<p class="help" id="mw-q-hint">{{ hint }}</p>{% endif %}
       {%- if !matches.is_empty() %}
       <fieldset class="mw-matches">
         <legend class="lbl-text">Which one?</legend>
         <input type="hidden" name="asked" value="{{ q }}">
         {%- for m in matches %}
-        <label class="mw-match" for="pick-{{ m.id }}">{% call ui::radio("pick-" ~ m.id, "pick", m.id, checked = loop.first) %}<span class="mw-who-text"><span class="mw-who-name">{{ m.name }}</span>{% if !m.detail.is_empty() %}<span class="help">{{ m.detail }}</span>{% endif %}</span></label>
+        <label class="mw-match" for="pick-{{ m.id }}">{% call ui::radio("pick-" ~ m.id, "pick", m.id) %}<span class="mw-who-text"><span class="mw-who-name">{{ m.name }}</span>{% if !m.detail.is_empty() %}<span class="help">{{ m.detail }}</span>{% endif %}</span></label>
         {%- endfor %}
         {% call ui::sbtn("Add the one chosen", icon = "plus", name = "op", value = "add") %}
       </fieldset>

@@ -467,3 +467,29 @@ async fn the_theme_choice_is_on_the_page() {
         }
     }
 }
+
+/// M05-who lists roles from least to most access: fewest permissions that change anything first,
+/// then fewest in all.
+#[tokio::test]
+async fn who_can_add_roles_go_least_first() {
+    let t = two().await;
+    let me = Actor::new(Uuid::now_v7(), vec!["media.view".into()]);
+    for (slug, name, perms) in [
+        ("w_big", "Builder", vec!["a.edit", "b.edit", "c.view"]),
+        ("w_one", "Changer", vec!["a.edit"]),
+        ("w_look", "Looker", vec!["a.view", "b.view", "c.view"]),
+    ] {
+        sqlx::query("INSERT INTO role (id, slug, name, permissions) VALUES ($1, $2, $3, $4)")
+            .bind(Uuid::now_v7())
+            .bind(slug)
+            .bind(name)
+            .bind(perms)
+            .execute(&t.db)
+            .await
+            .unwrap();
+    }
+    let roles = scope(t.a, coll::role_choices(&t.db, &me)).await.unwrap();
+    let at = |n: &str| roles.iter().position(|r| r.name == n).unwrap();
+    assert!(at("Lookers") < at("Changers") && at("Changers") < at("Builders"));
+    assert!(roles.iter().all(|r| r.name != "Site administrators"));
+}
