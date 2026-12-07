@@ -1,0 +1,72 @@
+{#- E04 Extend › Updates (built to E04-access): the backup banner, then Baseline and each extension
+    with a newer release. A row opens (<details>) on what changes and its access changes; one
+    that asks for more access has a tick box, checked on the server, and Update all leaves it out
+    until it is ticked. One form holds every button and box, so it all works without JavaScript. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Updates{% endblock %}
+{% block main %}
+<form method="post" action="/admin/extend/updates" id="up-form" novalidate></form>
+{% call ui::header_open("Updates", "refresh-cw") %}
+  {%- if !rows.is_empty() %}{% call ui::btn(all_label.as_str(), icon = "refresh-cw", form = "up-form", name = "only", value = "") %}{% endif %}
+{% call ui::header_close() %}
+<div class="ex-tabs">{% call ui::chips(chips, label = "Show extensions") %}</div>
+{% call ui::error_summary(errors) %}
+{%- if !run_words.is_empty() %}<p class="rp-notice up-run" role="status">{% call ui::status(run_kind, label = run_words.clone()) %}</p>{% endif %}
+<div class="box up-banner">{{ baseline_ui::icon_stroke("database-backup", 22, "2.2") }}<p>Baseline takes a backup of the whole site before it updates anything.</p></div>
+{%- if !rows.is_empty() %}
+<div class="up-list">
+  <div class="up-th hide-m-any" aria-hidden="true"><span>Update</span><span>Version</span></div>
+  <ul class="up-rows" aria-label="Updates">
+  {%- for r in rows %}
+    {%- let rid = format!("read-{}", r.u.name) %}
+    <li class="up-row" id="up-{{ r.u.name }}">
+      <div class="up-head">
+        <span class="ex-tile">{{ baseline_ui::icon(r.u.icon, 22) }}</span>
+        <p class="up-name"><strong>{{ r.u.title }}</strong><span class="up-kind"><span class="hide-m-any">{{ r.kind_label }}</span><span class="hide-d">{{ r.kind_label }} · {{ r.u.from }} to {{ r.u.to }}</span></span></p>
+        <p class="up-ver hide-m-any">{{ r.u.from }} to {{ r.u.to }}</p>
+        <p class="up-flag">
+          {%- if !r.u.blocked.is_empty() %}{% call ui::mark("warning") %}<span>Can't update yet</span>
+          {%- else if r.u.adds_access %}{% call ui::mark("warning") %}<span>Asks for more access</span>
+          {%- else if r.u.security %}{% call ui::mark("warning") %}<span>Includes a security fix</span>{% endif %}</p>
+        {%- if r.u.blocked.is_empty() %}
+        <button class="btn btn-s btn-outline up-btn" type="submit" form="up-form" name="only" value="{{ r.u.name }}"><span class="btn-label">Update<span class="sr-only"> {{ r.u.title }}</span></span></button>
+        {%- endif %}
+      </div>
+      <details class="up-more"{% if r.open %} open{% endif %}>
+        <summary class="up-chev"><span class="sr-only">What changes in {{ r.u.title }} {{ r.u.to }}</span><span class="chev-down">{{ baseline_ui::icon_stroke("chevron-down", 22, "2.4") }}</span><span class="chev-up">{{ baseline_ui::icon_stroke("chevron-up", 22, "2.4") }}</span></summary>
+        <div class="up-body">
+          <h2 class="up-h">What changes</h2>
+          <ul class="up-changes">
+          {%- for c in r.u.changes %}<li>{{ c }}</li>{% endfor %}
+          </ul>
+          {%- if !r.u.url.is_empty() %}<p class="up-notes"><a href="{{ r.u.url }}">Release notes for Baseline {{ r.u.to }}</a>. Baseline itself is installed by whoever runs your server; Update takes the backup first.</p>{% endif %}
+          {%- if !r.u.access.is_empty() %}
+          <h2 class="up-h">Access changes</h2>
+          <ul class="up-access">
+          {%- for a in r.added %}<li><strong>Added</strong>{{ baseline_ui::icon_stroke(a.icon, 20, "2.2") }}<span>{{ a.words }}</span></li>{% endfor %}
+          {%- for a in r.removed %}<li><strong>Removed</strong>{{ baseline_ui::icon_stroke(a.icon, 20, "2.2") }}<span>{{ a.words }}</span></li>{% endfor %}
+          </ul>
+          <p class="up-same">Everything else it can access stays the same.</p>
+          {%- endif %}
+          {%- if !r.u.blocked.is_empty() %}
+          <p class="up-blocked">{% call ui::mark("warning") %}<span>{{ r.u.blocked }}</span></p>
+          {%- else if r.u.adds_access %}
+          <div class="fld up-read">
+            <label class="check" for="{{ rid }}"><input class="checkbox{% if !errors.get(rid).is_empty() %} is-error{% endif %}" type="checkbox" id="{{ rid }}" name="read" value="{{ r.u.name }}" form="up-form"{% if r.ticked %} checked{% endif %}{% if !errors.get(rid).is_empty() %} aria-invalid="true" aria-describedby="{{ rid }}-error"{% endif %}><span class="check-text"><span>I have read what this update can access</span></span></label>
+            {%- if !errors.get(rid).is_empty() %}<p class="fld-error" id="{{ rid }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get(rid) }}</p>{% endif %}
+          </div>
+          {%- endif %}
+        </div>
+        {%- if r.u.blocked.is_empty() %}
+        <p class="up-btn-m hide-d"><button class="btn btn-s btn-outline" type="submit" form="up-form" name="only" value="{{ r.u.name }}"><span class="btn-label">Update<span class="sr-only"> {{ r.u.title }}</span></span></button></p>
+        {%- endif %}
+      </details>
+    </li>
+  {%- endfor %}
+  </ul>
+</div>
+{%- endif %}
+{%- if !foot.is_empty() %}<p class="up-foot">{{ foot }}</p>{% endif %}
+{%- if !note.is_empty() %}<p class="ex-note">{{ note }}</p>{% endif %}
+{% endblock %}

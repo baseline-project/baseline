@@ -1,13 +1,12 @@
-{#- E01 Extend › Extensions: installed extensions and Baseline's own. Each row's switch is a
+{#- E01 Extend › Extensions, the Installed tab: installed extensions and Baseline's own. Each row's switch is a
     one-button form, so it works without JavaScript; turning off something in use asks first. -#}
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
 {% block title %}Extensions{% endblock %}
 {% block inert %}{% if off.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-<div class="header">
-  <div class="header-title ex-head">{{ baseline_ui::icon_stroke("puzzle", 38, "2.4") }}<h1>Extensions</h1><p class="ex-count">{{ count }}</p></div>
-</div>
+{% call ui::header("Extensions", "puzzle") %}
+<div class="ex-tabs">{% call ui::chips(chips, label = "Show extensions") %}</div>
 {%- if !done.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
 <table class="tbl ex-tbl">
   <caption class="sr-only">Installed extensions, with a switch to turn each on or off</caption>

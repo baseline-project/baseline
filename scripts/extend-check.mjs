@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The Extend screens' design check (E01, E02 and their dialogs), for pages behind sign-in.
+// The Extend screens' design check (E01 to E04 and their dialogs), for pages behind sign-in.
 //
 // 1. For every state at 320, 375 and 1440: print document.documentElement.scrollWidth and fail
 //    if it is wider than the window (the page scrolls sideways).
@@ -9,8 +9,10 @@
 //
 // Usage: node scripts/extend-check.mjs <base url> <screenshot dir> [pages.json]
 //   Without pages.json it checks the states below, which need the sample extension (Hello,
-//   examples/ext-hello) installed with its job run at least once, an Event item, and the
-//   Drupal importer turned off (see docs/extensions.md).
+//   examples/ext-hello) installed from a file with its job run at least once, an Event item, the
+//   Drupal importer turned off, and a registry (BASELINE_EXT_REGISTRY) listing Maps, with
+//   Meeting agendas installed from it, in use, and a newer release of it that asks for more
+//   access (see docs/extensions.md).
 //   BASELINE_SESSION_COOKIE=name=value (from `baseline session-cookie`) signs the browser in.
 // Exit code 1 on any sideways scroll, clipped text or axe violation.
 import { createRequire } from 'node:module';
@@ -30,7 +32,17 @@ const STATES = [
   { code: 'e02-job-queued', path: '/admin/extend/hello?done=queued' },
   { code: 'e02-settings-saved', path: '/admin/extend/hello?done=settings' },
   { code: 'e02-off-hello', path: '/admin/extend/hello/off?back=page', viewport: true },
-  { code: 'e02-remove-blocked', path: '/admin/extend/hello/remove', viewport: true },
+  { code: 'e02-remove-hello', path: '/admin/extend/hello/remove', viewport: true },
+  // Phase 3: the registry, installing from it, updates, Remove with the 30-day hold.
+  { code: 'e01-available', path: '/admin/extend/available' },
+  { code: 'e03-install', path: '/admin/extend/available/maps/install', viewport: true },
+  { code: 'e03-install-error', path: '/admin/extend/available/maps/install', viewport: true,
+    actions: [{ submit: 'button[form="install-form"]' }] },
+  { code: 'e02-registry', path: '/admin/extend/meetings' },
+  { code: 'e03-remove', path: '/admin/extend/meetings/remove', viewport: true },
+  { code: 'e04', path: '/admin/extend/updates' },
+  { code: 'e04-access-error', path: '/admin/extend/updates',
+    actions: [{ submit: '#up-meetings button[value="meetings"] >> visible=true' }] },
 ];
 
 const here = path.dirname(fileURLToPath(import.meta.url));

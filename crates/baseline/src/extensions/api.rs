@@ -9,6 +9,11 @@
 //! | `POST /api/v1/extensions/{name}/disable` | `extensions.disable`: turn it off |
 //! | `DELETE /api/v1/extensions/{name}` | `extensions.remove`: remove it |
 //! | `POST /api/v1/extensions/{name}/jobs/{job}/run` | `extensions.jobs.run`: run a scheduled job now |
+//! | `GET /api/v1/extensions/available` | `extensions.available`: the registry's extensions not installed here |
+//! | `POST /api/v1/extensions/{name}/install` | `extensions.registry.install`: install one from the registry |
+//! | `GET /api/v1/extensions/updates` | `extensions.updates`: updates waiting, with what changes and access changes |
+//! | `POST /api/v1/extensions/{name}/update` | `extensions.update`: back up, then update one |
+//! | `POST /api/v1/extensions/update-all` | `extensions.update_all`: back up, then update all that may go now |
 use crate::AppState;
 use crate::auth::{ApiError, CurrentPrincipal, permissions};
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
@@ -105,6 +110,57 @@ pub fn routes(r: Routes) -> Routes {
         },
         delete(remove),
     )
+    .add(
+        Route {
+            path: "/api/v1/extensions/available",
+            auth: Auth::Admin,
+            kind: Kind::Json,
+            ..Route::GET
+        },
+        get(available),
+    )
+    .add(
+        Route {
+            path: "/api/v1/extensions/updates",
+            auth: Auth::Admin,
+            kind: Kind::Json,
+            ..Route::GET
+        },
+        get(updates),
+    )
+    .add(
+        Route {
+            params: NO_SUCH,
+            ..write_route(
+                Method::Post,
+                "/api/v1/extensions/{name}/install",
+                "{\"read_access\":true}",
+                503,
+            )
+        },
+        post(install_listed),
+    )
+    .add(
+        Route {
+            params: NO_SUCH,
+            ..write_route(
+                Method::Post,
+                "/api/v1/extensions/{name}/update",
+                "{\"read_access\":true}",
+                503,
+            )
+        },
+        post(update),
+    )
+    .add(
+        write_route(
+            Method::Post,
+            "/api/v1/extensions/update-all",
+            "{\"read_access\":[]}",
+            503,
+        ),
+        post(update_all),
+    )
 }
 
 fn name_arg() -> Value {
@@ -114,6 +170,71 @@ fn name_arg() -> Value {
 }
 
 pub const OPS: &[Op] = &[
+    Op {
+        name: "extensions.available",
+        title: "List extensions in the registry",
+        description: "The registry's extensions that aren't installed on this site, newest release this Baseline can run: name, title, version, its verified publisher, what it adds and what it can access (show the person what it can access before installing). held is true for one removed in the last 30 days: installing it brings its content back.",
+        path: "/api/v1/extensions/available",
+        permission: P,
+        ..Op::GET
+    },
+    Op {
+        name: "extensions.registry.install",
+        title: "Install an extension from the registry",
+        description: "Installs an extension from the registry on this site, after checking the registry's signature and its publisher's. read_access must be true: the person has read what it can access (extensions.available). Pass version, the one they were shown, so a newer release with other access isn't installed by mistake.",
+        method: Method::Post,
+        path: "/api/v1/extensions/{name}/install",
+        permission: P,
+        input: || {
+            obj(
+                json!({"name": string("The extension's name in the registry, e.g. maps"),
+                       "read_access": {"type": "boolean", "description": "The person has read what it can access"},
+                       "version": string("The version they were shown, e.g. 2.0.1")}),
+                &["name", "read_access"],
+            )
+        },
+        ..Op::write(Effect::Admin, "create")
+    },
+    Op {
+        name: "extensions.updates",
+        title: "List updates",
+        description: "Updates waiting on this site: Baseline itself (core) and each extension from the registry with a newer release, with from and to versions, a security-fix flag, what changes, access added or removed, whether it asks for more access (adds_access: it needs read_access to update) and why it is blocked, if it is. running is the latest update and how it went.",
+        path: "/api/v1/extensions/updates",
+        permission: P,
+        ..Op::GET
+    },
+    Op {
+        name: "extensions.update",
+        title: "Update an extension",
+        description: "Takes a backup of the whole site, then updates one extension (or core: the backup only; Baseline itself is installed by whoever runs the server) to the release extensions.updates shows. An update that asks for more access needs read_access true. One that removes a section type still on pages is refused. Runs in the background: extensions.updates shows how it went.",
+        method: Method::Post,
+        path: "/api/v1/extensions/{name}/update",
+        permission: P,
+        input: || {
+            obj(
+                json!({"name": string("The extension's name, or core"),
+                       "read_access": {"type": "boolean", "description": "The person has read what this update can access"}}),
+                &["name"],
+            )
+        },
+        ..Op::write(Effect::Admin, "change")
+    },
+    Op {
+        name: "extensions.update_all",
+        title: "Update everything that can go now",
+        description: "Takes one backup of the whole site, then applies every update waiting that isn't blocked. Updates that ask for more access are left out unless named in read_access (the person has read what each can access). Returns what it will update and what waits.",
+        method: Method::Post,
+        path: "/api/v1/extensions/update-all",
+        permission: P,
+        input: || {
+            obj(
+                json!({"read_access": {"type": "array", "items": {"type": "string"},
+                                       "description": "Names of updates asking for more access whose access the person has read"}}),
+                &[],
+            )
+        },
+        ..Op::write(Effect::Admin, "change")
+    },
     Op {
         name: "extensions.jobs.run",
         title: "Run an extension's job now",
@@ -184,7 +305,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "extensions.remove",
         title: "Remove an extension",
-        description: "Removes an installed extension from this site. Its sections stop showing on pages but stay in them, and come back if it is installed again. Baseline's own modules can't be removed; turn them off instead.",
+        description: "Removes an installed extension from this site, keeping everything for 30 days: items of its content types come off the site and are held (not in the trash), its sections stop showing, its listings and tools go. Installing it again within 30 days brings it all back; after that the held items are deleted for good. Baseline's own modules can't be removed; turn them off instead.",
         method: Method::Delete,
         path: "/api/v1/extensions/{name}",
         permission: P,
@@ -281,5 +402,103 @@ async fn run_job(
     let queued = super::cron::run_now(&s.db, site, &name, &job).await?;
     Ok(Json(
         json!({ "job": job, "queued": queued, "already_waiting": !queued }),
+    ))
+}
+
+fn registry_json(k: &super::registry::Kept) -> Value {
+    json!({
+        "set_up": !k.none,
+        "checked_at": k.fetched_at,
+        "error": k.error,
+    })
+}
+
+async fn available(
+    State(s): State<AppState>,
+    me: CurrentPrincipal,
+) -> Result<Json<Value>, ApiError> {
+    me.require(permissions::SETTINGS_CHANGE)?;
+    let site = crate::sites::id(&s.db).await?;
+    let (all, kept) = super::updates::available(&s.db, site, true).await?;
+    Ok(Json(
+        json!({ "extensions": all, "registry": registry_json(&kept) }),
+    ))
+}
+
+async fn updates(State(s): State<AppState>, me: CurrentPrincipal) -> Result<Json<Value>, ApiError> {
+    me.require(permissions::SETTINGS_CHANGE)?;
+    let site = crate::sites::id(&s.db).await?;
+    let (rows, kept) = super::updates::updates(&s.db, site).await?;
+    let running = super::updates::latest_run(&s.db, site).await?;
+    Ok(Json(json!({
+        "updates": rows,
+        "running": running,
+        "registry": registry_json(&kept),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct InstallListed {
+    #[serde(default)]
+    read_access: bool,
+    #[serde(default)]
+    version: Option<String>,
+}
+
+async fn install_listed(
+    State(s): State<AppState>,
+    me: CurrentPrincipal,
+    Path(name): Path<String>,
+    Json(b): Json<InstallListed>,
+) -> Result<Json<Value>, ApiError> {
+    me.require(permissions::SETTINGS_CHANGE)?;
+    let v =
+        super::updates::install_listed(&s.db, me.id, &name, b.read_access, b.version.as_deref())
+            .await?;
+    Ok(Json(json!(v)))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateOne {
+    #[serde(default)]
+    read_access: bool,
+}
+
+async fn update(
+    State(s): State<AppState>,
+    me: CurrentPrincipal,
+    Path(name): Path<String>,
+    Json(b): Json<UpdateOne>,
+) -> Result<(axum::http::StatusCode, Json<Value>), ApiError> {
+    me.require(permissions::SETTINGS_CHANGE)?;
+    let ticked = if b.read_access {
+        vec![name.clone()]
+    } else {
+        Vec::new()
+    };
+    let (id, go, _) =
+        super::updates::start(&s.db, me.id, std::slice::from_ref(&name), false, &ticked).await?;
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({ "id": id, "updating": go, "waiting": [] })),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateAll {
+    #[serde(default)]
+    read_access: Vec<String>,
+}
+
+async fn update_all(
+    State(s): State<AppState>,
+    me: CurrentPrincipal,
+    Json(b): Json<UpdateAll>,
+) -> Result<(axum::http::StatusCode, Json<Value>), ApiError> {
+    me.require(permissions::SETTINGS_CHANGE)?;
+    let (id, go, waiting) = super::updates::start(&s.db, me.id, &[], true, &b.read_access).await?;
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({ "id": id, "updating": go, "waiting": waiting })),
     ))
 }

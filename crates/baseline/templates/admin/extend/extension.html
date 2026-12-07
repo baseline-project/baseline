@@ -113,15 +113,11 @@
 {% call ui::overlay_open() %}
 <form method="post" action="/admin/extend/{{ v.name }}/remove" id="rm-form" novalidate></form>
 {% call ui::dialog_open("rm", remove_title) %}
-  {%- if !remove_blocked %}
   <h3 class="ex-dlg-h">What happens to your content</h3>
-  {%- endif %}
-  <ul class="ex-dlg-lines{% if remove_blocked %} ex-dlg-plain{% endif %}">
+  <ul class="ex-dlg-lines">
   {%- for l in remove_lines %}<li>{{ l }}</li>{% endfor %}
   </ul>
-  {%- for l in remove_links %}
-  <p class="ex-see"><a href="{{ l.href }}">{{ l.name }}</a></p>
-  {%- endfor %}
+  <p class="ex-dlg-after">{{ remove_after }}</p>
   {%- if v.enabled %}
   <form method="post" action="/admin/extend/{{ v.name }}/toggle" class="ex-instead">
     <input type="hidden" name="on" value="0">
@@ -130,7 +126,7 @@
   {%- endif %}
 {% call ui::dialog_foot() %}
   <a class="btn btn-outline" href="/admin/extend/{{ v.name }}" autofocus><span class="btn-label">Keep it</span></a>
-  {%- if !remove_blocked %}{% call ui::btn(remove_label.as_str(), icon = "trash-2", danger = true, form = "rm-form") %}{% endif %}
+  {% call ui::btn(remove_label.as_str(), icon = "trash-2", danger = true, form = "rm-form") %}
 {% call ui::dialog_close() %}
 {% call ui::overlay_close() %}
 {%- endif %}

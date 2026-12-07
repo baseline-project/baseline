@@ -480,7 +480,8 @@ async fn off_and_removed_extensions_keep_their_sections_in_pages() {
     assert_eq!(s, StatusCode::OK);
     let (s, _) = t.get(A, "/api/v1/extensions/hello").await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-    assert_eq!(count(&t, "SELECT count(*) FROM extension_section").await, 0);
+    let (_, types) = t.get(A, "/api/v1/section-types").await;
+    assert!(!types.contains("hello.greeting"));
     // Installed again, the section shows again.
     install(&t, A, &fixture("hello.bext")).await;
     let item: Uuid = id.parse().unwrap();
@@ -743,9 +744,12 @@ async fn turning_off_what_is_in_use_asks_first() {
     .await;
     let (_, import) = t.get(A, "/admin/extend/import").await;
     assert!(!import.contains("ex-add-link\" href=\"/admin/content/import\""));
-    // E01: the count beside the heading, the names link to E02, no lone tab.
+    // E01: the three tabs with their counts; the names link to E02.
     let (_, e01) = t.get(A, "/admin/extend").await;
-    assert!(e01.contains("6 installed"), "{e01}");
+    assert!(
+        e01.contains("Installed</span><span class=\"chip-count\">6</span>"),
+        "{e01}"
+    );
+    assert!(e01.contains("href=\"/admin/extend/updates\""));
     assert!(e01.contains("href=\"/admin/extend/hello\""));
-    assert!(!e01.contains("class=\"chips\""));
 }

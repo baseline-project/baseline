@@ -139,28 +139,21 @@ async fn a_content_type_with_a_field_type_a_check_and_an_after_publish_hook() {
     .unwrap();
     assert_eq!(drafts, 1);
 
-    // Structure can't change what the extension declared; removing it waits for its items.
+    // Structure can't change what the extension declared.
     let (s, body) = t
         .send("DELETE", A, "/api/v1/content-types/hello.event", None)
         .await;
     assert_eq!(s, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("from_extension"), "{body}");
-    let (s, body) = t.send("DELETE", A, "/api/v1/extensions/hello", None).await;
-    assert_eq!(s, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("in_use"), "{body}");
-    // The Remove dialog says why, and where those items are (no JavaScript).
+    // Removing it holds its items for 30 days (E03-remove); the dialog says so.
     let (_, dlg) = t.get(A, "/admin/extend/hello/remove").await;
     assert!(
-        dlg.contains("Hello can&#39;t be removed yet")
-            || dlg.contains("Hello can't be removed yet"),
+        dlg.contains("1 Event comes off the site and is kept, hidden, for 30 days."),
         "{dlg}"
     );
-    assert!(
-        dlg.contains("1 Event is still on the site or in the trash. Delete it for good first.")
-    );
-    assert!(dlg.contains("href=\"/admin/content?type=hello.event\">See the 1 Event</a>"));
-    assert!(!dlg.contains("What happens to your content"));
-    assert!(!dlg.contains("form=\"rm-form\""));
+    assert!(dlg.contains("After that the Events are deleted for good."));
+    assert!(dlg.contains("The Upcoming events listing and 2 agent tools are removed."));
+    assert!(dlg.contains("form=\"rm-form\""));
     // The editor's form groups the field type's parts.
     let (_, form) = t.get(A, &format!("/admin/content/{id}")).await;
     assert!(form.contains("<fieldset class=\"fld-group\"><legend class=\"lbl\"><span class=\"lbl-text\">Place</span></legend>"), "{form}");

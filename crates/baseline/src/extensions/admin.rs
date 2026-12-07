@@ -1,4 +1,4 @@
-//! Extend › Extensions: the Installed list (E01) and one extension (E02), phase 1.
+//! Extend › Extensions: the Installed list (E01) and one extension (E02), with Remove (E03-remove).
 //!
 //! | Route | |
 //! |---|---|
@@ -8,9 +8,8 @@
 //! | `GET /admin/extend/{name}/off` | The "Turn it off?" dialog: what stops (E01, or E02 with `back=page`) |
 //! | `GET /admin/extend/{name}/remove`, `POST …/remove` | Remove it, after a dialog |
 //!
-//! Later phases' parts of the frames (the Available and Updates tabs, content types, listings
-//! and tools in "What it adds", the install dialog) are not drawn until they exist. The switch
-//! is a submit button in a small form per row, so it works without JavaScript.
+//! The Available tab, the install dialog and Updates are `admin_registry`. The switch is a
+//! submit button in a small form per row, so it works without JavaScript.
 use super::View;
 use crate::AppState;
 use crate::admin::account::form;
@@ -163,8 +162,8 @@ pub struct Row {
 #[template(path = "admin/extend/list.html")]
 struct ListPage {
     shell: Shell,
-    /// "6 installed", beside the heading (one tab: no chips until a second exists).
-    count: String,
+    /// Installed, Available and Updates, with counts.
+    chips: Vec<baseline_ui::Chip>,
     rows: Vec<Row>,
     done: String,
     off: Option<OffDialog>,
@@ -206,10 +205,16 @@ async fn list_page(
         Err(e) => return gate::internal(e),
     };
     let done = match done_of(q).as_str() {
-        "removed" => "Removed. Its sections no longer show on pages.".to_owned(),
+        "removed" => format!(
+            "Removed. Install it again within {} days to bring everything back.",
+            super::HOLD_DAYS
+        ),
         _ => String::new(),
     };
-    let count = format!("{} installed", all.len());
+    let chips = match super::admin_registry::tabs(&state.db, site, "installed").await {
+        Ok(c) => c,
+        Err(e) => return gate::internal(e),
+    };
     let rows = all
         .into_iter()
         .map(|v| Row {
@@ -219,7 +224,7 @@ async fn list_page(
         .collect();
     gate::render(&ListPage {
         shell: shell(state, me, None).await,
-        count,
+        chips,
         rows,
         done,
         off,
@@ -252,15 +257,19 @@ pub struct AddsLine {
     pub codes: Vec<String>,
 }
 
-fn adds_lines(v: &View) -> Vec<AddsLine> {
+pub(crate) fn adds_lines(v: &View) -> Vec<AddsLine> {
+    adds_lines_of(&v.adds)
+}
+
+/// "What it adds" (E02) and "This will add" (E03), from its parts.
+pub(crate) fn adds_lines_of(adds: &[super::Adds]) -> Vec<AddsLine> {
     let href = |kind: &str, name: &str| match kind {
         "content_type" => format!("/admin/structure/content-types/{name}"),
         "listing" => format!("/admin/structure/listings/{name}"),
         _ => String::new(),
     };
     let of = |kind: &str| -> Vec<NameLink> {
-        v.adds
-            .iter()
+        adds.iter()
             .filter(|a| a.kind == kind)
             .map(|a| NameLink {
                 name: a.label.clone(),
@@ -271,6 +280,7 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
     let mut out = Vec::new();
     for (kind, one, many) in [
         ("content_type", "content type", "content types"),
+        ("field_type", "field type", "field types"),
         ("section", "section", "sections"),
         ("listing", "listing", "listings"),
     ] {
@@ -283,8 +293,7 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
             });
         }
     }
-    let tools: Vec<String> = v
-        .adds
+    let tools: Vec<String> = adds
         .iter()
         .filter(|a| a.kind == "tool")
         .map(|a| a.name.clone())
@@ -298,8 +307,7 @@ fn adds_lines(v: &View) -> Vec<AddsLine> {
         });
     }
     out.extend(
-        v.adds
-            .iter()
+        adds.iter()
             .filter(|a| a.kind == "feature")
             .map(|a| AddsLine {
                 lead: a.lead.clone(),
@@ -327,15 +335,13 @@ struct OnePage {
     remove_title: String,
     remove_label: String,
     remove_href: String,
-    /// Removing is refused while items of its content types exist.
-    remove_blocked: bool,
+    /// Under the list: what bringing it back takes (E03-remove).
+    remove_after: String,
     off: Option<OffDialog>,
     settings: Vec<SettingField>,
     settings_errors: baseline_ui::FormErrors,
     /// "Saved your settings." at the top of the Settings panel.
     settings_saved: bool,
-    /// Blocked Remove: links to the items in the way ("See the 1 Event").
-    remove_links: Vec<NameLink>,
     /// Scheduled jobs and how they last went.
     jobs: Vec<JobRow>,
 }
@@ -489,111 +495,34 @@ async fn page(
         (_, true) => "With Baseline".to_owned(),
         (Some(at), false) => {
             let day = crate::admin::content::fmt::day(*at, chrono::Utc::now());
+            let from = if v.from_registry {
+                "from the registry"
+            } else {
+                "from a file"
+            };
             match &v.installed_by {
-                Some(who) => format!("{day}, from a file, by {who}"),
-                None => format!("{day}, from a file"),
+                Some(who) => format!("{day}, {from}, by {who}"),
+                None => format!("{day}, {from}"),
             }
         }
         (None, false) => String::new(),
     };
     let done = match done_of(q).as_str() {
         "on" => format!("{} is on.", v.title),
+        "installed" => format!("{} is installed and on.", v.title),
         "off" => format!("{} is off. Nothing was removed.", v.title),
         "queued" => "The job will run in a moment.".to_owned(),
         "waiting" => "The job is already waiting to run.".to_owned(),
         _ => String::new(),
     };
-    let mut remove_lines = Vec::new();
-    let mut remove_blocked = false;
-    let mut remove_links = Vec::new();
-    if confirm_remove {
-        let types: Vec<String> = v
-            .adds
-            .iter()
-            .filter(|a| a.kind == "content_type")
-            .map(|a| a.name.clone())
-            .collect();
-        if !types.is_empty() {
-            let items: i64 = match sqlx::query_scalar(
-                "SELECT count(*) FROM content_item WHERE site_id = $1 AND type = ANY ($2)",
-            )
-            .bind(site)
-            .bind(&types)
-            .fetch_one(&state.db)
-            .await
-            {
-                Ok(n) => n,
-                Err(e) => return gate::internal(e),
-            };
-            if items > 0 {
-                remove_blocked = true;
-                let per: Vec<(String, i64)> = match sqlx::query_as(
-                    "SELECT t.machine_name, count(i.id) FROM content_type t
-                       JOIN content_item i ON i.site_id = t.site_id AND i.type = t.machine_name
-                      WHERE t.site_id = $1 AND t.machine_name = ANY ($2)
-                      GROUP BY t.machine_name ORDER BY t.machine_name",
-                )
-                .bind(site)
-                .bind(&types)
-                .fetch_all(&state.db)
-                .await
-                {
-                    Ok(r) => r,
-                    Err(e) => return gate::internal(e),
-                };
-                let words = |name: &str, n: i64| {
-                    let label = v
-                        .adds
-                        .iter()
-                        .find(|a| a.name == name)
-                        .map_or(name.to_owned(), |a| a.label.clone());
-                    let label = if n == 1 { label } else { super::plural(&label) };
-                    format!("{} {label}", crate::admin::content::fmt::num(n))
-                };
-                let parts: Vec<String> = per.iter().map(|(t, n)| words(t, *n)).collect();
-                let one = items == 1;
-                remove_lines.push(format!(
-                    "{} {} still on the site or in the trash. Delete {} for good first.",
-                    super::and_list(&parts),
-                    if one { "is" } else { "are" },
-                    if one { "it" } else { "them" },
-                ));
-                remove_links = per
-                    .iter()
-                    .map(|(t, n)| NameLink {
-                        name: format!("See the {}", words(t, *n)),
-                        href: format!("/admin/content?type={t}"),
-                    })
-                    .collect();
-            }
-        }
-    }
-    if confirm_remove && !remove_blocked {
-        let pages = match super::usage(&state.db, site, &v.name).await {
-            Ok(n) => n,
+    let (remove_lines, remove_after) = if confirm_remove {
+        match remove_words(&state.db, site, &v).await {
+            Ok(w) => w,
             Err(e) => return gate::internal(e),
-        };
-        let names: Vec<String> = v
-            .adds
-            .iter()
-            .filter(|a| a.kind == "section")
-            .map(|a| a.label.clone())
-            .collect();
-        let what = format!("{} sections", super::and_list(&names));
-        remove_lines.push(if names.is_empty() {
-            "Its content types, listings and tools go. No page shows its sections.".to_owned()
-        } else if pages == 0 {
-            format!("No page uses {what} yet.")
-        } else {
-            format!(
-                "{what} stop showing on {}. The rest of each page stays.",
-                crate::admin::content::fmt::count(pages, "page", "pages")
-            )
-        });
-        remove_lines.push(
-            "The sections stay in the pages: install it again and they show again.".to_owned(),
-        );
-    }
+        }
+    } else {
+        (Vec::new(), String::new())
+    };
     let (settings, settings_errors) = if v.built_in {
         (Vec::new(), baseline_ui::FormErrors::new())
     } else {
@@ -623,19 +552,14 @@ async fn page(
             done,
             confirm_remove,
             remove_lines,
-            remove_title: if remove_blocked {
-                format!("{title} can't be removed yet")
-            } else {
-                format!("Remove {title}?")
-            },
+            remove_title: format!("Remove {title}?"),
+            remove_after,
             remove_label: format!("Remove {title}"),
             remove_href: format!("/admin/extend/{}/remove", v.name),
-            remove_blocked,
             off,
             settings,
             settings_errors,
             settings_saved: done_of(q) == "settings",
-            remove_links,
             jobs: job_rows(&v),
             v,
         },
@@ -865,4 +789,124 @@ async fn run_job(
         )),
         Err(e) => gate::api_problem(e),
     }
+}
+
+/// The Remove dialog's words (E03-remove): what comes off the site and is kept for 30 days,
+/// which sections stop showing, what is removed; then how to bring it back.
+async fn remove_words(
+    db: &sqlx::PgPool,
+    site: uuid::Uuid,
+    v: &View,
+) -> sqlx::Result<(Vec<String>, String)> {
+    use crate::admin::content::fmt::{count, num};
+    let mut lines = Vec::new();
+    let types: Vec<&super::Adds> = v.adds.iter().filter(|a| a.kind == "content_type").collect();
+    let names: Vec<String> = types.iter().map(|a| a.name.clone()).collect();
+    let per: Vec<(String, i64)> = if names.is_empty() {
+        Vec::new()
+    } else {
+        crate::timing::db(
+            sqlx::query_as(
+                "SELECT type, count(*) FROM content_item
+                  WHERE site_id = $1 AND type = ANY ($2) AND trashed_at IS NULL
+                  GROUP BY type ORDER BY type",
+            )
+            .bind(site)
+            .bind(&names)
+            .fetch_all(db),
+        )
+        .await?
+    };
+    let label = |t: &str, n: i64| {
+        let l = types
+            .iter()
+            .find(|a| a.name == t)
+            .map_or(t.to_owned(), |a| a.label.clone());
+        if n == 1 { l } else { super::plural(&l) }
+    };
+    let items: i64 = per.iter().map(|(_, n)| n).sum();
+    if items > 0 {
+        let parts: Vec<String> = per
+            .iter()
+            .map(|(t, n)| format!("{} {}", num(*n), label(t, *n)))
+            .collect();
+        lines.push(if items == 1 {
+            format!(
+                "{} comes off the site and is kept, hidden, for {} days.",
+                super::and_list(&parts),
+                super::HOLD_DAYS
+            )
+        } else {
+            format!(
+                "{} come off the site and are kept, hidden, for {} days.",
+                super::and_list(&parts),
+                super::HOLD_DAYS
+            )
+        });
+    }
+    let sections: Vec<String> = v
+        .adds
+        .iter()
+        .filter(|a| a.kind == "section")
+        .map(|a| a.label.clone())
+        .collect();
+    if !sections.is_empty() {
+        let pages = super::usage(db, site, &v.name).await?;
+        if pages > 0 {
+            let (what, verb) = if sections.len() == 1 {
+                (format!("The {} section", sections[0]), "stops")
+            } else {
+                (format!("{} sections", super::and_list(&sections)), "stop")
+            };
+            lines.push(format!(
+                "{what} {verb} showing on {}. The rest of each page stays.",
+                count(pages, "page", "pages")
+            ));
+        }
+    }
+    let listings: Vec<String> = v
+        .adds
+        .iter()
+        .filter(|a| a.kind == "listing")
+        .map(|a| a.label.clone())
+        .collect();
+    let tools = v.adds.iter().filter(|a| a.kind == "tool").count() as i64;
+    let mut gone = Vec::new();
+    if !listings.is_empty() {
+        gone.push(format!(
+            "The {} {}",
+            super::and_list(&listings),
+            if listings.len() == 1 {
+                "listing"
+            } else {
+                "listings"
+            }
+        ));
+    }
+    if tools > 0 {
+        gone.push(count(tools, "agent tool", "agent tools"));
+    }
+    if !gone.is_empty() {
+        let one = listings.len() + tools as usize == 1;
+        lines.push(format!(
+            "{} {} removed.",
+            super::and_list(&gone),
+            if one { "is" } else { "are" }
+        ));
+    }
+    if lines.is_empty() {
+        lines.push("Nothing on the site uses it yet.".into());
+    }
+    let mut after = format!(
+        "Install it again within {} days and everything comes back.",
+        super::HOLD_DAYS
+    );
+    if items > 0 {
+        let what: Vec<String> = per.iter().map(|(t, _)| label(t, 2)).collect();
+        after.push_str(&format!(
+            " After that the {} are deleted for good.",
+            super::and_list(&what)
+        ));
+    }
+    Ok((lines, after))
 }
