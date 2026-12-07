@@ -172,6 +172,18 @@ async fn installing_from_the_registry_checks_signatures_and_the_tick() {
             "{e01}"
         );
         assert!(e01.contains("href=\"/admin/extend/available/hello/install\""));
+        // Its name opens its page: what it adds and can access, before the dialog.
+        assert!(e01.contains("href=\"/admin/extend/available/hello\""));
+        let (s, page) = t.get(A, "/admin/extend/available/hello").await;
+        assert_eq!(s, StatusCode::OK);
+        for want in [
+            "What it adds",
+            "What it can access",
+            "Not installed",
+            "Baseline project",
+        ] {
+            assert!(page.contains(want), "{want} missing");
+        }
 
         // E03: what it adds, what it can access, and the tick box.
         let (s, e03) = t.get(A, "/admin/extend/available/hello/install").await;
@@ -194,6 +206,10 @@ async fn installing_from_the_registry_checks_signatures_and_the_tick() {
             .await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(page.contains("Tick the box to say you have read what it can access."));
+        assert!(
+            page.contains("Hello was not installed. Fix this:"),
+            "{page}"
+        );
         assert!(page.contains("aria-invalid=\"true\""));
         let (s, body) = install_api(&t, A, "hello", json!({})).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -223,7 +239,7 @@ async fn installing_from_the_registry_checks_signatures_and_the_tick() {
         assert_eq!(ext["publisher"], "Baseline project");
         let (_, e02) = t.get(A, "/admin/extend/hello?done=installed").await;
         assert!(e02.contains("Hello is installed and on."));
-        assert!(e02.contains("from the registry, by"));
+        assert!(e02.contains("from the extension list, by"));
         assert!(!e02.contains("Unsigned"));
         // Gone from Available here, still there on B.
         let (_, avail) = t.get(A, "/api/v1/extensions/available").await;
@@ -414,7 +430,10 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
         // E04: counts, flags, the open row with its tick box, and what Update all does.
         let (_, e04) = t.get(A, "/admin/extend/updates").await;
         for want in [
-            "Update all 3",
+            "Update all 2",
+            "How to update",
+            "Baseline cannot replace itself. Take a backup, then follow the release notes.",
+            "Take a backup now",
             "Updates</span><span class=\"chip-count\">3</span>",
             "Baseline takes a backup of the whole site before it updates anything.",
             "Includes a security fix",
@@ -423,7 +442,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
             "Access changes",
             "Everything else it can access stays the same.",
             "I have read what this update can access",
-            "Update all updates Baseline and Greet now. Hello waits until its box is ticked.",
+            "Update all updates Greet now. Hello waits until its box is ticked.",
             "1.2.0 to 1.3.0",
         ] {
             assert!(e04.contains(want), "{want} missing");
@@ -443,6 +462,13 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
         let (s, page) = t.send_form(A, "/admin/extend/updates", "only=hello").await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(page.contains("Tick the box to say you have read what this update can access."));
+        assert!(page.contains("Hello was not updated. Fix this:"));
+        // Baseline can't replace itself.
+        let (s, body) = t
+            .send("POST", A, "/api/v1/extensions/core/update", Some(json!({})))
+            .await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains("core_self"));
 
         // Update all: Baseline (the backup) and Greet go; Hello waits.
         let (s, body) = t
@@ -450,7 +476,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
             .await;
         assert_eq!(s, StatusCode::ACCEPTED, "{body}");
         let started = v(&body);
-        assert_eq!(started["updating"], json!(["core", "greet"]));
+        assert_eq!(started["updating"], json!(["greet"]));
         assert_eq!(started["waiting"], json!(["hello"]));
         // A second one waits for the first.
         let (s, _) = t
@@ -458,9 +484,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
             .await;
         assert_eq!(s, StatusCode::CONFLICT);
         let (_, e04) = t.get(A, "/admin/extend/updates").await;
-        assert!(
-            e04.contains("Taking a backup of the whole site, then updating Baseline and Greet.")
-        );
+        assert!(e04.contains("Taking a backup of the whole site, then updating Greet."));
 
         let id: Uuid = started["id"].as_str().unwrap().parse().unwrap();
         super::updates::run(&t.db, id).await.unwrap();
@@ -478,10 +502,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
         let (_, hello) = t.get(A, "/api/v1/extensions/hello").await;
         assert_eq!(v(&hello)["version"], "1.2.0");
         let (_, e04) = t.get(A, "/admin/extend/updates").await;
-        assert!(
-            e04.contains("Backup made, then updated Baseline and Greet."),
-            "{e04}"
-        );
+        assert!(e04.contains("Backup made, then updated Greet."), "{e04}");
 
         // Ticked, Hello updates too; its new host is in what it can reach.
         let (s, form) = t
@@ -631,6 +652,22 @@ async fn remove_holds_everything_for_30_days_and_installing_again_brings_it_back
     let (_, e01) = t.get(A, "/admin/extend?done=removed").await;
     assert!(e01.contains("Install it again within 30 days to bring everything back."));
     assert!(!e01.contains("href=\"/admin/extend/hello\""));
+    // Its types are out of Structure, listings and the New content picker for the hold.
+    let (_, types) = t.get(A, "/api/v1/content-types").await;
+    assert!(!types.contains("hello.event"), "{types}");
+    let (_, structure) = t.get(A, "/admin/structure/content-types").await;
+    assert!(!structure.contains("hello.event"));
+    let (_, listings) = t.get(A, "/api/v1/listings").await;
+    assert!(!listings.contains("hello.upcoming"), "{listings}");
+    // The Available tab shows it, with when it was removed and how long it is kept.
+    let (_, avail) = t.get(A, "/admin/extend/available").await;
+    let today = chrono::Utc::now();
+    let words = format!(
+        "Removed {}. Its content is kept until {}.",
+        today.format("%b %-d"),
+        (today + chrono::Duration::days(30)).format("%b %-d")
+    );
+    assert!(avail.contains(&words), "{avail}");
     let (s, _) = t.get(A, "/api/v1/extensions/hello").await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     // The event is off the site, not in the trash, and the trash doesn't empty it.
@@ -652,8 +689,21 @@ async fn remove_holds_everything_for_30_days_and_installing_again_brings_it_back
             .unwrap();
     assert_eq!(held.as_deref(), Some("hello"));
 
-    // Installed again: everything comes back.
-    install().await;
+    // Installed again from the Available tab (from the package it kept): everything comes back.
+    let (s, page) = t
+        .send_form(A, "/admin/extend/available/hello/install", "version=1.2.0")
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    let (s, page) = t
+        .send_form(
+            A,
+            "/admin/extend/available/hello/install",
+            "read=1&version=1.2.0",
+        )
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER, "{page}");
+    let (_, types) = t.get(A, "/api/v1/content-types").await;
+    assert!(types.contains("hello.event"));
     let (s, body) = t.get(A, "/api/v1/extensions/hello").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v(&body)["enabled"], true);

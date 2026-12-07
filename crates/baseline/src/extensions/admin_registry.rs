@@ -32,6 +32,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 const T_AVAILABLE: &[&str] = &["crates/baseline/templates/admin/extend/available.html"];
+const T_LISTED: &[&str] = &["crates/baseline/templates/admin/extend/listed.html"];
 const T_UPDATES: &[&str] = &["crates/baseline/templates/admin/extend/updates.html"];
 
 pub fn routes(r: Routes) -> Routes {
@@ -51,6 +52,16 @@ pub fn routes(r: Routes) -> Routes {
             ..GET
         },
         get(available),
+    )
+    .add(
+        Route {
+            path: "/admin/extend/available/{name}",
+            params: &[("name", "nosuch")],
+            templates: T_LISTED,
+            expect_status: 404,
+            ..GET
+        },
+        get(listed_page),
     )
     .add(
         Route {
@@ -80,6 +91,14 @@ pub fn routes(r: Routes) -> Routes {
             ..GET
         },
         get(updates_page),
+    )
+    .add(
+        Route {
+            path: "/admin/extend/updates/backup",
+            body: form(""),
+            ..POST
+        },
+        post(backup_now),
     )
     .add(
         Route {
@@ -262,6 +281,53 @@ async fn dialog(
     })
 }
 
+#[derive(Template)]
+#[template(path = "admin/extend/listed.html")]
+struct ListedPage {
+    shell: Shell,
+    l: Listed,
+    adds: Vec<AddsLine>,
+    install_href: String,
+}
+
+/// `GET /admin/extend/available/{name}`: what an extension that isn't installed adds and can
+/// access, before its install dialog (E02's layout).
+async fn listed_page(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    Path(name): Path<String>,
+) -> Response {
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    let site = match crate::sites::id(&state.db).await {
+        Ok(s) => s,
+        Err(e) => return gate::internal(e),
+    };
+    let l = match updates::listed_one(&state.db, site, &name).await {
+        Ok(l) => l,
+        Err(e) if e.status == StatusCode::NOT_FOUND => return gate::not_found(),
+        Err(e) => return gate::api_problem(e),
+    };
+    let title = l.title.clone();
+    gate::render(&ListedPage {
+        shell: shell(
+            &state,
+            &me,
+            "Extensions",
+            vec![
+                Crumb::link("Extend", "/admin/extend"),
+                Crumb::link("Available", "/admin/extend/available"),
+                Crumb::here(&title),
+            ],
+        )
+        .await,
+        adds: adds_lines_of(&l.adds),
+        install_href: format!("/admin/extend/available/{}/install", l.name),
+        l,
+    })
+}
+
 async fn install_page(
     State(state): State<AppState>,
     SignedIn(me): SignedIn,
@@ -308,8 +374,10 @@ async fn install(
                 "read-access",
                 "Tick the box to say you have read what it can access.",
             );
-            match dialog(&state, &name, errs.finish()).await {
-                Ok(d) => {
+            match dialog(&state, &name, errs).await {
+                Ok(mut d) => {
+                    d.errors.title = format!("{} was not installed. Fix this:", d.title);
+                    d.errors = std::mem::take(&mut d.errors).finish();
                     available_page(&state, &me, Some(d), StatusCode::UNPROCESSABLE_ENTITY).await
                 }
                 Err(r) => r,
@@ -353,19 +421,51 @@ pub struct Row {
 async fn updates_page(
     State(state): State<AppState>,
     SignedIn(me): SignedIn,
-    RawQuery(_q): RawQuery,
+    RawQuery(q): RawQuery,
 ) -> Response {
     if let Err(r) = allowed(&state, &me).await {
         return r;
     }
+    let arg = |k: &str| -> String {
+        q.as_deref()
+            .unwrap_or("")
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(&format!("{k}=")))
+            .unwrap_or("")
+            .to_owned()
+    };
     render_updates(
         &state,
         &me,
         &[],
         baseline_ui::FormErrors::new(),
         StatusCode::OK,
+        &arg("open"),
+        &arg("done"),
     )
     .await
+}
+
+/// `POST /admin/extend/updates/backup`: the core row's "Take a backup now".
+async fn backup_now(
+    State(state): State<AppState>,
+    SignedIn(me): SignedIn,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = gate::same_origin(&headers, &state) {
+        return r;
+    }
+    if let Err(r) = allowed(&state, &me).await {
+        return r;
+    }
+    let site = match crate::sites::id(&state.db).await {
+        Ok(s) => s,
+        Err(e) => return gate::internal(e),
+    };
+    match crate::backups::start(&state.db, site, "manual", Some(me.id)).await {
+        Ok(_) => gate::see_other("/admin/extend/updates?open=core&done=backup#up-core"),
+        Err(e) => gate::internal(e),
+    }
 }
 
 async fn titles(db: &sqlx::PgPool, site: Uuid, names: &[String]) -> sqlx::Result<Vec<String>> {
@@ -396,6 +496,8 @@ async fn render_updates(
     ticked: &[String],
     errors: baseline_ui::FormErrors,
     status: StatusCode,
+    open: &str,
+    done: &str,
 ) -> Response {
     let site = match crate::sites::id(&state.db).await {
         Ok(s) => s,
@@ -443,13 +545,24 @@ async fn render_updates(
         }
         None => ("", String::new()),
     };
+    let (run_kind, run_words) = if done == "backup" {
+        (
+            "working",
+            "Baseline is making a backup of the whole site. When it is done, follow the release notes."
+                .to_owned(),
+        )
+    } else {
+        (run_kind, run_words)
+    };
     let running = run.as_ref().is_some_and(|r| r.running());
     let go: Vec<&UpdateRow> = rows
         .iter()
+        .filter(|r| r.kind != "core")
         .filter(|r| r.blocked.is_empty() && (!r.adds_access || ticked.contains(&r.name)))
         .collect();
     let waits: Vec<&UpdateRow> = rows
         .iter()
+        .filter(|r| r.kind != "core")
         .filter(|r| r.blocked.is_empty() && r.adds_access && !ticked.contains(&r.name))
         .collect();
     let foot = if waits.is_empty() || go.is_empty() || running {
@@ -473,7 +586,13 @@ async fn render_updates(
     if note.is_empty() && rows.is_empty() {
         note = format!("Everything is up to date. {}", checked_words(&kept));
     }
-    let all_label = format!("Update all {}", rows.len());
+    // Baseline itself is never part of Update all (it can't replace itself).
+    let extensions = rows.iter().filter(|r| r.kind != "core").count();
+    let all_label = if extensions == 0 {
+        String::new()
+    } else {
+        format!("Update all {extensions}")
+    };
     let rows = rows
         .into_iter()
         .map(|u| Row {
@@ -483,6 +602,7 @@ async fn render_updates(
                 "Extension"
             },
             open: u.adds_access
+                || u.name == open
                 || !u.blocked.is_empty()
                 || !errors.get(&format!("read-{}", u.name)).is_empty(),
             ticked: ticked.contains(&u.name),
@@ -558,12 +678,21 @@ async fn update(
                 &format!("read-{only}"),
                 "Tick the box to say you have read what this update can access.",
             );
+            let site = crate::sites::id(&state.db).await.unwrap_or_default();
+            let title = titles(&state.db, site, std::slice::from_ref(&only))
+                .await
+                .ok()
+                .and_then(|t| t.into_iter().next())
+                .unwrap_or_else(|| only.clone());
+            errs.title = format!("{title} was not updated. Fix this:");
             render_updates(
                 &state,
                 &me,
                 &ticked,
                 errs.finish(),
                 StatusCode::UNPROCESSABLE_ENTITY,
+                &only,
+                "",
             )
             .await
         }

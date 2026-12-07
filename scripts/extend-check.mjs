@@ -12,7 +12,8 @@
 //   examples/ext-hello) installed from a file with its job run at least once, an Event item, the
 //   Drupal importer turned off, and a registry (BASELINE_EXT_REGISTRY) listing Maps, with
 //   Meeting agendas installed from it, in use, and a newer release of it that asks for more
-//   access (see docs/extensions.md).
+//   access; Public notices installed, its Greeting section on a page and a release that drops
+//   it (blocked); and an extension removed in the last 30 days (see docs/extensions.md).
 //   BASELINE_SESSION_COOKIE=name=value (from `baseline session-cookie`) signs the browser in.
 // Exit code 1 on any sideways scroll, clipped text or axe violation.
 import { createRequire } from 'node:module';
@@ -40,7 +41,10 @@ const STATES = [
     actions: [{ submit: 'button[form="install-form"]' }] },
   { code: 'e02-registry', path: '/admin/extend/meetings' },
   { code: 'e03-remove', path: '/admin/extend/meetings/remove', viewport: true },
+  { code: 'e01-available-maps', path: '/admin/extend/available/maps' },
   { code: 'e04', path: '/admin/extend/updates' },
+  { code: 'e04-core', path: '/admin/extend/updates?open=core#up-core' },
+  { code: 'e04-blocked', path: '/admin/extend/updates#up-notices' },
   { code: 'e04-access-error', path: '/admin/extend/updates',
     actions: [{ submit: '#up-meetings button[value="meetings"] >> visible=true' }] },
 ];

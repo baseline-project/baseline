@@ -13,9 +13,10 @@
 //! - **Backup, then update.** Update and Update all record an `extension_update` and queue
 //!   [`UPDATE_JOB`], which makes a backup of the whole site (`backups`) and, only once it is
 //!   complete, installs each release that was shown, by version. Baseline's own release is
-//!   installed by whoever runs the server; the update takes the backup for it.
+//!   installed by whoever runs the server: its row says so and offers a backup, and Update and
+//!   Update all never include it.
 use super::registry::{self, Kept};
-use super::{AccessLine, Prepared, Signer, bad, describe, full_types, labels};
+use super::{AccessLine, Prepared, Signer, bad, full_types, labels};
 use crate::auth::ApiError;
 use crate::jobs::{self, Handlers, Job};
 use crate::timing;
@@ -35,6 +36,10 @@ pub const UPDATE_JOB: &str = "extensions.update";
 
 /// The core row's name.
 pub const CORE: &str = "core";
+
+/// Why the core row has no Update (CHECK-v11-ext3 ruling 1).
+pub const CORE_WORDS: &str =
+    "Baseline cannot replace itself. Take a backup, then follow the release notes.";
 
 fn access_not_read(what: &str) -> ApiError {
     ApiError::new(
@@ -65,7 +70,8 @@ fn no_registry(k: &Kept) -> ApiError {
 
 // ---- Available (E01) and install (E03) -----------------------------------------------------
 
-/// One extension of the registry that isn't installed here.
+/// One extension that can be installed here: from the registry, or one removed from this site
+/// in the last 30 days (installing it again brings its content back).
 #[derive(Clone, Debug, Serialize)]
 pub struct Listed {
     pub name: String,
@@ -73,10 +79,16 @@ pub struct Listed {
     pub description: String,
     pub icon: String,
     pub version: String,
-    /// Its publisher, as the registry vouches for it.
+    /// Its publisher, as the registry vouches for it (or as its manifest says, for a file).
     pub publisher: String,
+    pub licence: String,
     /// Removed here in the last 30 days: installing it brings its content back.
     pub held: bool,
+    /// When it was removed, and until when its content is kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept_until: Option<DateTime<Utc>>,
     /// What it adds and can access (E03), when asked for.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub adds: Vec<super::Adds>,
@@ -84,21 +96,56 @@ pub struct Listed {
     pub access: Vec<AccessLine>,
 }
 
-/// Names on `site`: installed, and removed in the last 30 days.
-async fn names_here(db: &PgPool, site: Uuid) -> sqlx::Result<(Vec<String>, Vec<String>)> {
-    let rows: Vec<(String, bool)> = timing::db(
-        sqlx::query_as("SELECT name, removed_at IS NOT NULL FROM extension WHERE site_id = $1")
+impl Listed {
+    /// "Removed Dec 7. Its content is kept until Jan 6." Empty unless it was removed here.
+    pub fn removed_words(&self) -> String {
+        match (self.removed_at, self.kept_until) {
+            (Some(at), Some(until)) => format!(
+                "Removed {}. Its content is kept until {}.",
+                at.format("%b %-d"),
+                until.format("%b %-d")
+            ),
+            _ => String::new(),
+        }
+    }
+}
+
+/// An extension removed from a site and still held.
+#[derive(sqlx::FromRow)]
+struct HeldRow {
+    name: String,
+    title: String,
+    description: String,
+    icon: String,
+    version: String,
+    publisher: String,
+    licence: String,
+    manifest: Value,
+    removed_at: DateTime<Utc>,
+}
+
+/// Names installed on `site`, and the extensions removed from it in the last 30 days.
+async fn names_here(db: &PgPool, site: Uuid) -> sqlx::Result<(Vec<String>, Vec<HeldRow>)> {
+    let installed: Vec<String> = timing::db(
+        sqlx::query_scalar("SELECT name FROM extension WHERE site_id = $1 AND removed_at IS NULL")
             .bind(site)
             .fetch_all(db),
     )
     .await?;
-    Ok((
-        rows.iter().filter(|r| !r.1).map(|r| r.0.clone()).collect(),
-        rows.iter().filter(|r| r.1).map(|r| r.0.clone()).collect(),
-    ))
+    let held: Vec<HeldRow> = timing::db(
+        sqlx::query_as(
+            "SELECT name, title, description, icon, version, publisher, licence, manifest,
+                    removed_at
+               FROM extension WHERE site_id = $1 AND removed_at IS NOT NULL",
+        )
+        .bind(site)
+        .fetch_all(db),
+    )
+    .await?;
+    Ok((installed, held))
 }
 
-fn listed(r: &Runnable<'_>, held: bool) -> Listed {
+fn listed(r: &Runnable<'_>, held: Option<&HeldRow>) -> Listed {
     let m = &r.manifest.extension;
     Listed {
         name: r.entry.name.clone(),
@@ -107,23 +154,41 @@ fn listed(r: &Runnable<'_>, held: bool) -> Listed {
         icon: super::icon_or_puzzle(&m.icon),
         version: r.release.version.clone(),
         publisher: r.publisher.name.clone(),
-        held,
+        licence: m.licence.clone(),
+        held: held.is_some(),
+        removed_at: held.map(|h| h.removed_at),
+        kept_until: held.map(|h| h.removed_at + chrono::Duration::days(super::HOLD_DAYS)),
         adds: Vec::new(),
         access: Vec::new(),
     }
 }
 
-/// The registry's extensions not installed here, by title. `full` adds what each adds and can
-/// access (more queries: the API and E03 only).
+fn listed_held(h: &HeldRow) -> Listed {
+    Listed {
+        name: h.name.clone(),
+        title: h.title.clone(),
+        description: h.description.clone(),
+        icon: super::icon_or_puzzle(&h.icon),
+        version: h.version.clone(),
+        publisher: h.publisher.clone(),
+        licence: h.licence.clone(),
+        held: true,
+        removed_at: Some(h.removed_at),
+        kept_until: Some(h.removed_at + chrono::Duration::days(super::HOLD_DAYS)),
+        adds: Vec::new(),
+        access: Vec::new(),
+    }
+}
+
+/// What can be installed here, by title: the registry's extensions not installed, and those
+/// removed in the last 30 days (from the registry's newest release, or as they were). `full`
+/// adds what each adds and can access (the API and E03).
 pub async fn available(
     db: &PgPool,
     site: Uuid,
     full: bool,
 ) -> Result<(Vec<Listed>, Kept), ApiError> {
     let kept = registry::index(db).await?;
-    let Some(ix) = kept.index.clone() else {
-        return Ok((Vec::new(), kept));
-    };
     let (installed, held) = names_here(db, site).await?;
     let known: Vec<(String, String)> = if full {
         timing::db(
@@ -136,16 +201,31 @@ pub async fn available(
         Vec::new()
     };
     let mut out = Vec::new();
-    for e in &ix.extensions {
-        if installed.contains(&e.name) || super::builtin::find(&e.name).is_some() {
+    if let Some(ix) = kept.index.clone() {
+        for e in &ix.extensions {
+            if installed.contains(&e.name) || super::builtin::find(&e.name).is_some() {
+                continue;
+            }
+            let Some(r) = ix.latest(&e.name) else {
+                continue;
+            };
+            let mut l = listed(&r, held.iter().find(|h| h.name == e.name));
+            if full {
+                let d = super::describe_in(db, site, Some(&*r.manifest), Some(&known)).await?;
+                l.adds = d.adds;
+                l.access = d.access;
+            }
+            out.push(l);
+        }
+    }
+    for h in &held {
+        if out.iter().any(|l| l.name == h.name) {
             continue;
         }
-        let Some(r) = ix.latest(&e.name) else {
-            continue;
-        };
-        let mut l = listed(&r, held.contains(&e.name));
+        let mut l = listed_held(h);
         if full {
-            let d = super::describe_in(db, site, Some(&*r.manifest), Some(&known)).await?;
+            let m: Option<Manifest> = serde_json::from_value(h.manifest.clone()).ok();
+            let d = super::describe_in(db, site, m.as_ref(), Some(&known)).await?;
             l.adds = d.adds;
             l.access = d.access;
         }
@@ -202,21 +282,15 @@ pub async fn counts(db: &PgPool, site: Uuid) -> sqlx::Result<(usize, usize, usiz
     Ok((installed, available, updates))
 }
 
-/// One extension of the registry with what it adds and can access (E03).
+/// One extension that can be installed here, with what it adds and can access (E03, and its
+/// page on the Available tab).
 pub async fn listed_one(db: &PgPool, site: Uuid, name: &str) -> Result<Listed, ApiError> {
-    let (all, kept) = available(db, site, false).await?;
-    if kept.index.is_none() {
-        return Err(no_registry(&kept));
+    let (all, kept) = available(db, site, true).await?;
+    match all.into_iter().find(|l| l.name == name) {
+        Some(l) => Ok(l),
+        None if kept.index.is_none() => Err(no_registry(&kept)),
+        None => Err(ApiError::not_found("That extension in the registry")),
     }
-    let Some(mut l) = all.into_iter().find(|l| l.name == name) else {
-        return Err(ApiError::not_found("That extension in the registry"));
-    };
-    let ix = kept.index.as_ref().expect("checked");
-    let r = ix.latest(name).expect("listed");
-    let d = describe(db, site, Some(&*r.manifest)).await?;
-    l.adds = d.adds;
-    l.access = d.access;
-    Ok(l)
 }
 
 fn signer(r: &Runnable<'_>) -> Signer {
@@ -258,12 +332,12 @@ pub async fn install_listed(
     version: Option<&str>,
 ) -> Result<super::View, ApiError> {
     let kept = registry::index(db).await?;
-    let Some(ix) = kept.index.clone() else {
-        return Err(no_registry(&kept));
+    let listed = kept.index.clone().filter(|ix| ix.latest(name).is_some());
+    let Some(ix) = listed else {
+        // Not in the registry (or no registry): one removed here lately comes back as it was.
+        return restore_kept(db, actor, name, read_access, version, &kept).await;
     };
-    let Some(r) = ix.latest(name) else {
-        return Err(ApiError::not_found("That extension in the registry"));
-    };
+    let r = ix.latest(name).expect("listed");
     if let Some(v) = version.filter(|v| !v.is_empty())
         && v != r.release.version
     {
@@ -280,6 +354,51 @@ pub async fn install_listed(
     }
     let (pkg, bytes) = fetch(&r).await?;
     super::install_package(db, actor, &pkg, &bytes, Some(signer(&r))).await
+}
+
+/// Installs again, from the package kept on its row, an extension removed from this site in
+/// the last 30 days that the registry doesn't list.
+async fn restore_kept(
+    db: &PgPool,
+    actor: Uuid,
+    name: &str,
+    read_access: bool,
+    version: Option<&str>,
+    kept: &Kept,
+) -> Result<super::View, ApiError> {
+    let site = crate::sites::id(db).await?;
+    type KeptRow = (Vec<u8>, String, bool, String, String);
+    let row: Option<KeptRow> = timing::db(
+        sqlx::query_as(
+            "SELECT package, version, signed, publisher, publisher_key FROM extension
+              WHERE site_id = $1 AND name = $2 AND removed_at IS NOT NULL",
+        )
+        .bind(site)
+        .bind(name)
+        .fetch_optional(db),
+    )
+    .await?;
+    let Some((bytes, kept_version, signed, publisher, key_id)) = row else {
+        return Err(if kept.index.is_none() {
+            no_registry(kept)
+        } else {
+            ApiError::not_found("That extension in the registry")
+        });
+    };
+    if let Some(v) = version.filter(|v| !v.is_empty())
+        && v != kept_version
+    {
+        return Err(ApiError::conflict(
+            "changed",
+            format!("It was removed at {kept_version}, not {v}."),
+        ));
+    }
+    if !read_access {
+        return Err(access_not_read("extension"));
+    }
+    let pkg = Package::read(&bytes).map_err(|e| bad("invalid_package", e.to_string()))?;
+    let signer = signed.then_some(Signer { publisher, key_id });
+    super::install_package(db, actor, &pkg, &bytes, signer).await
 }
 
 // ---- Updates (E04) -------------------------------------------------------------------------
@@ -675,7 +794,7 @@ pub async fn start(
     let mut waiting = Vec::new();
     if all {
         for r in &rows {
-            if !r.blocked.is_empty() {
+            if !r.blocked.is_empty() || r.name == CORE {
                 continue;
             }
             if r.adds_access && !ticked.contains(&r.name) {
@@ -696,6 +815,9 @@ pub async fn start(
         }
     } else {
         for n in names {
+            if n == CORE {
+                return Err(ApiError::conflict("core_self", CORE_WORDS));
+            }
             let Some(r) = rows.iter().find(|r| &r.name == n) else {
                 return Err(ApiError::not_found(&format!("An update for {n}")));
             };

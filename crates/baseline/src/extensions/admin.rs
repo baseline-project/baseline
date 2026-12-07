@@ -496,7 +496,7 @@ async fn page(
         (Some(at), false) => {
             let day = crate::admin::content::fmt::day(*at, chrono::Utc::now());
             let from = if v.from_registry {
-                "from the registry"
+                "from the extension list"
             } else {
                 "from a file"
             };

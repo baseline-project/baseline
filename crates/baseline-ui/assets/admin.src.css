@@ -3482,7 +3482,7 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .up-row:has(> .up-more[open]) .up-head .up-btn { display: none; }
 .up-foot { margin: 16px 0 0; font-size: var(--text-sm); color: var(--color-ink-2); }
 @media (width >= 48rem) {
-  .up-head { grid-template-columns: 64px minmax(0, 1fr) 170px 260px auto; grid-template-areas: "ico name ver flag btn"; column-gap: 0; padding-right: 52px; min-height: 44px; }
+  .up-head { grid-template-columns: 64px minmax(0, 1fr) 170px 260px 152px; grid-template-areas: "ico name ver flag btn"; column-gap: 0; padding-right: 52px; min-height: 44px; }
   .up-head .ex-tile { margin-right: 20px; }
   .up-head .up-btn { justify-self: end; }
   .up-flag:empty { display: block; }
@@ -3490,3 +3490,17 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
   .up-body { margin-left: 64px; padding: 20px; }
   .up-access li { grid-template-columns: 96px auto minmax(0, 1fr); }
 }
+/* v11-ext3-b: CHECK-v11-ext3 fixes. The install dialog's tick box sits in the pinned foot, over a 2px rule */
+#install .dialog-body { padding-bottom: 16px; }
+#install .dialog-foot { border-top: 2px solid var(--color-black); padding-top: 16px; }
+#install .dialog-foot > .ex-read { flex-basis: 100%; order: -1; margin: 0; }
+@media (width < 48rem) {
+  #install .dialog-foot > .ex-read { order: 99; }
+}
+.ex-held { display: inline-block; margin-right: 16px; font-size: var(--text-sm); color: var(--color-ink-2); vertical-align: middle; }
+@media (width >= 48rem) {
+  .ex-avail .ex-act:has(.ex-held) { width: auto; white-space: nowrap; }
+}
+.up-core-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.up-core-acts form { margin: 0; }
+.up-notes-link { display: inline-flex; align-items: center; min-height: var(--target); }
