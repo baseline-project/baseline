@@ -1,7 +1,7 @@
 {#- H05 hand-over: shown for a moment while switching site, then the admin home. -#}
 {%- import "kit/ui.html" as ui -%}
 <!doctype html>
-<html lang="en">
+<html lang="en"{{ baseline_ui::theme_attr()|safe }}>
 <head>
 {% include "kit/head.html" %}
 <meta http-equiv="refresh" content="0; url=/admin">

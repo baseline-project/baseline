@@ -10,7 +10,7 @@
 //! |---|---|
 //! | list, get | `media.view` |
 //! | create, rename | `media.edit` (rename: and may add to it) |
-//! | change who can add | `settings.change` |
+//! | change who can add (M05-who) | `settings.change` |
 //! | delete | `media.delete`, and may add to it |
 //! | add or remove files | `media.edit`, and may add to it |
 
@@ -66,7 +66,18 @@ pub enum Grant {
 pub fn role_plural(name: &str) -> String {
     let n = name.trim();
     let last = n.rsplit(' ').next().unwrap_or(n).to_lowercase();
-    let uncounted = ["staff", "team", "people", "personnel", "council", "board"];
+    // Group nouns, and names that end in a word with no plural ("Read only", "Full access").
+    let uncounted = [
+        "staff",
+        "team",
+        "people",
+        "personnel",
+        "council",
+        "board",
+        "only",
+        "access",
+        "content",
+    ];
     if n.is_empty() || n.ends_with('s') || uncounted.contains(&last.as_str()) {
         return n.to_string();
     }
@@ -342,6 +353,44 @@ async fn check_name(
     Ok(name)
 }
 
+/// Every person or agent in `grants` is on this site: a person holding a role here, or an agent
+/// made here. Another site's is a missing one (404), as for collections themselves.
+async fn on_this_site(conn: &mut PgConnection, grants: &[Grant]) -> Result<()> {
+    let ids: Vec<Uuid> = grants
+        .iter()
+        .filter_map(|g| match g {
+            Grant::Principal { id, .. } => Some(*id),
+            Grant::Role { .. } => None,
+        })
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let here: i64 = timing::db(
+        sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM principal p WHERE p.id = ANY ($1) AND {ON_SITE}"
+        ))
+        .bind(&ids)
+        .bind(crate::sites::current())
+        .fetch_one(&mut *conn),
+    )
+    .await?;
+    let mut unique = ids;
+    unique.sort();
+    unique.dedup();
+    if here != unique.len() as i64 {
+        return Err(Problem::not_found("Person or agent"));
+    }
+    Ok(())
+}
+
+/// `p` (a principal) is on the request's site (`$2`).
+const ON_SITE: &str = "(EXISTS (SELECT 1 FROM principal_role pr
+                         WHERE pr.principal_id = p.id
+                           AND pr.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only()))
+         OR EXISTS (SELECT 1 FROM agent a
+                     WHERE a.id = p.id AND a.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())))";
+
 /// Replace the access list, checking each role and principal exists.
 async fn set_access(conn: &mut PgConnection, id: Uuid, grants: &[Grant]) -> Result<()> {
     timing::db(
@@ -410,6 +459,9 @@ pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Co
     }
     let mut tx = db.begin().await?;
     let site = site(&mut tx).await?;
+    if let Some(g) = &input.can_add {
+        on_this_site(&mut tx, g).await?;
+    }
     let name = check_name(&mut tx, site, &input.name, None).await?;
     let id = Uuid::now_v7();
     timing::db(
@@ -500,6 +552,7 @@ pub async fn update(
         .await?;
     }
     if let Some(g) = &input.can_add {
+        on_this_site(&mut tx, g).await?;
         set_access(&mut tx, id, g).await?;
         timing::db(
             sqlx::query(
@@ -686,6 +739,155 @@ async fn change_items(
     })
 }
 
+// --- M05-who: the choices -------------------------------------------------------------------
+
+/// A role on M05-who: "Editors", "12 people".
+#[derive(Clone, Debug, Serialize)]
+pub struct RoleChoice {
+    pub id: Uuid,
+    /// In the plural ("Editors"), so a role does not read as a person.
+    pub name: String,
+    /// People and agents holding it on this site.
+    pub holders: i64,
+}
+
+/// A person or agent on M05-who.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct Who {
+    pub id: Uuid,
+    pub name: String,
+    pub agent: bool,
+    /// Under the name: a person's roles here ("Author"), or "Agent, suggests only".
+    pub detail: String,
+}
+
+/// Every role that can be ticked: all but those holding every permission (administrators always
+/// can add), with how many hold each on this site.
+pub async fn role_choices(db: &PgPool, actor: &Actor) -> Result<Vec<RoleChoice>> {
+    actor.require(perm::MEDIA_VIEW)?;
+    let rows: Vec<(Uuid, String, i64)> = timing::db(
+        sqlx::query_as(
+            "SELECT r.id, r.name,
+                    (SELECT count(DISTINCT pr.principal_id) FROM principal_role pr
+                      WHERE pr.role_id = r.id
+                        AND pr.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()))
+               FROM role r
+              WHERE NOT ('*' = ANY (r.permissions))
+              ORDER BY r.created_at, r.name",
+        )
+        .bind(crate::sites::current())
+        .fetch_all(db),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, holders)| RoleChoice {
+            id,
+            name: role_plural(&name),
+            holders,
+        })
+        .collect())
+}
+
+fn agent_words(policy: &str) -> &'static str {
+    match policy {
+        "act_alone" => "Agent, acts alone",
+        "draft" => "Agent, drafts only",
+        "read_only" => "Agent, read only",
+        _ => "Agent, suggests only",
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct WhoRow {
+    id: Uuid,
+    name: String,
+    agent: bool,
+    detail: String,
+}
+
+/// People and agents of this site: `ids` given (in that order, others dropped), or else those
+/// whose name or email holds `q`, by name, at most `limit`.
+async fn who_rows(db: &PgPool, ids: Option<&[Uuid]>, q: &str, limit: i64) -> Result<Vec<Who>> {
+    let rows: Vec<WhoRow> = timing::db(
+        sqlx::query_as(&format!(
+            "SELECT p.id,
+                    coalesce(nullif(pe.name, ''), a.name, pe.email, '') AS name,
+                    a.id IS NOT NULL AS agent,
+                    coalesce(a.policy,
+                             (SELECT string_agg(r.name, ', ' ORDER BY r.name) FROM principal_role pr
+                                JOIN role r ON r.id = pr.role_id
+                               WHERE pr.principal_id = p.id
+                                 AND pr.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())),
+                             '') AS detail
+               FROM principal p
+               LEFT JOIN person pe ON pe.id = p.id
+               LEFT JOIN agent a ON a.id = p.id
+              WHERE {ON_SITE}
+                AND ($1::uuid[] IS NULL OR p.id = ANY ($1))
+                AND ($3 = '' OR coalesce(pe.name, a.name, '') ILIKE '%' || $3 || '%'
+                             OR coalesce(pe.email, '') ILIKE '%' || $3 || '%')
+                AND ($1::uuid[] IS NOT NULL OR coalesce(pe.status, a.status) <> 'suspended')
+              ORDER BY lower(coalesce(nullif(pe.name, ''), a.name, pe.email, '')), p.id
+              LIMIT $4"
+        ))
+        .bind(ids.map(<[Uuid]>::to_vec))
+        .bind(crate::sites::current())
+        .bind(q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
+        .bind(limit)
+        .fetch_all(db),
+    )
+    .await?;
+    let mut out: Vec<Who> = rows
+        .into_iter()
+        .map(|r| Who {
+            detail: if r.agent {
+                agent_words(&r.detail).to_string()
+            } else {
+                r.detail
+            },
+            id: r.id,
+            name: r.name,
+            agent: r.agent,
+        })
+        .collect();
+    if let Some(ids) = ids {
+        out.sort_by_key(|w| ids.iter().position(|i| *i == w.id));
+    }
+    Ok(out)
+}
+
+/// These people and agents, if they are on this site, in the order given.
+pub async fn who(db: &PgPool, actor: &Actor, ids: &[Uuid]) -> Result<Vec<Who>> {
+    actor.require(perm::MEDIA_VIEW)?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    who_rows(db, Some(ids), "", ids.len() as i64).await
+}
+
+/// "Search by name": people and agents of this site whose name (or a person's email) holds `q`,
+/// leaving out `except`. At most `limit`.
+pub async fn find_who(
+    db: &PgPool,
+    actor: &Actor,
+    q: &str,
+    except: &[Uuid],
+    limit: usize,
+) -> Result<Vec<Who>> {
+    actor.require(perm::SETTINGS_CHANGE)?;
+    let q = q.split_whitespace().collect::<Vec<_>>().join(" ");
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let found = who_rows(db, None, &q, (limit + except.len()) as i64).await?;
+    Ok(found
+        .into_iter()
+        .filter(|w| !except.contains(&w.id))
+        .take(limit)
+        .collect())
+}
+
 #[cfg(test)]
 mod plural_tests {
     #[test]
@@ -696,5 +898,7 @@ mod plural_tests {
         assert_eq!(role_plural("Parks staff"), "Parks staff");
         assert_eq!(role_plural("Publishers"), "Publishers");
         assert_eq!(role_plural("Deputy"), "Deputies");
+        assert_eq!(role_plural("Read only"), "Read only");
+        assert_eq!(role_plural("Site builder"), "Site builders");
     }
 }

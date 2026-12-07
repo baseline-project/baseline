@@ -16,6 +16,9 @@
 //   :focus-visible), "anon" (not signed in) and "nojs" (script off). The shot is named after
 //   "code", e.g. "C09-error" → C09-error_375.png.
 //   BASELINE_SESSION_COOKIE=name=value (from `baseline session-cookie`) signs the browser in.
+//   SCHEMES=light,dark (the default) runs everything with the system in light, then in dark
+//   (prefers-color-scheme); dark shots are named "<code>-dark_<width>.png". A page's "scheme"
+//   ("light" or "dark") limits it to one.
 // Needs Playwright and axe-core; set PLAYWRIGHT and AXE to override the paths below.
 // Exit code 1 on any axe violation or sideways scroll.
 import { createRequire } from 'node:module';
@@ -35,6 +38,7 @@ const out = process.argv[3] || 'content-shots';
 const pages = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
 const cookie = process.env.BASELINE_SESSION_COOKIE || '';
 const widths = [320, 375, 1440];
+const SCHEMES = (process.env.SCHEMES || 'light,dark').split(',').filter(Boolean);
 const shotWidths = new Set([375, 1440]);
 const INTERACTIVE = 'a[href], button, input, select, textarea, summary, label';
 const STATES = [[], ['hover'], ['focus', 'focus-visible']];
@@ -45,12 +49,12 @@ const browser = await chromium.launch({
   args: ['--use-mock-keychain', '--password-store=basic'],
 });
 let failures = 0;
-for (const width of widths) {
+for (const scheme of SCHEMES) for (const width of widths) {
   const contexts = {};
   const context = async (anon, nojs) => {
     const key = `${anon}-${nojs}`;
     if (!contexts[key]) {
-      const c = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, javaScriptEnabled: !nojs });
+      const c = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, javaScriptEnabled: !nojs, colorScheme: scheme });
       if (cookie && !anon) {
         const [name, ...rest] = cookie.split('=');
         await c.addCookies([{ name, value: rest.join('='), url: base }]);
@@ -59,8 +63,9 @@ for (const width of widths) {
     }
     return contexts[key];
   };
-  for (const { code, path: p, only, click, viewport, actions, hover, focus, anon, nojs } of pages) {
+  for (const { code, path: p, only, click, viewport, actions, hover, focus, anon, nojs, scheme: just } of pages) {
     if (only && !only.includes(width)) continue;
+    if (just && just !== scheme) continue;
     const ctx = await context(!!anon, !!nojs);
     const page = await ctx.newPage();
     let res = await page.goto(base + p, { waitUntil: 'networkidle' });
@@ -76,7 +81,7 @@ for (const width of widths) {
       }
     }
     if (click) { await page.click(click); await page.waitForTimeout(200); }
-    const name = `${code}_${width}`;
+    const name = `${code}${scheme === 'dark' ? '-dark' : ''}_${width}`;
     if (res.status() >= 400) {
       failures += 1;
       console.log(`FAIL ${name} answered ${res.status()}`);

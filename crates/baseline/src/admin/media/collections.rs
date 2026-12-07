@@ -1,4 +1,5 @@
-//! M05 collections: the list, with New collection, Rename and Delete in place. Each change is a
+//! M05 collections: the list, with New collection, Rename and Delete in place, and Who can add
+//! (M05-who, `who.rs`) from each row's Actions menu. Each change is a
 //! plain link to this page in a mode (`?new=1`, `?rename=<id>`, `?delete=<id>`) and a form post,
 //! so nothing needs a script. Also the two ways files go in and out of collections: M01's
 //! selection bar (`POST /admin/media/collections/items`) and M03's Collections panel
@@ -106,6 +107,7 @@ async fn draw(
     let clock = clock?;
     let can_edit = me.can(media::MEDIA_EDIT);
     let can_delete = me.can(media::MEDIA_DELETE);
+    let can_who = me.can(crate::auth::permissions::SETTINGS_CHANGE);
     let rows = list
         .iter()
         .map(|c| {
@@ -120,6 +122,13 @@ async fn draw(
                     "Rename",
                     "pencil",
                     &format!("/admin/media/collections?rename={}#c-{}", c.id, c.id),
+                ));
+            }
+            if can_who {
+                actions.push(baseline_ui::ActionItem::link(
+                    "Who can add",
+                    "users",
+                    &format!("/admin/media/collections/{}/who", c.id),
                 ));
             }
             if can_delete && c.you_can_add {
@@ -173,6 +182,7 @@ fn notice_for(done: &str, name: &str) -> String {
         "new" => format!("Made {name}. Add files from the library or a file's page."),
         "rename" => format!("Renamed to {name}."),
         "delete" => format!("Deleted {name}. Its files are still in the library."),
+        "who" => format!("Saved who can add to {name}."),
         _ => String::new(),
     }
 }

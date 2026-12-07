@@ -1,0 +1,71 @@
+/* Baseline admin: dark tokens (Bauhaus DARK.md, approved by Matt 2026-12-06).
+   Same names as tokens.css, so components need no dark rules of their own: "black" means ink and
+   "white" means ground, and in dark they swap roles.
+   Which theme: the person's choice in My account (Light, Dark, Match system), set by the server
+   as data-theme on <html>; with Match system (no data-theme) the system setting decides. */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-white: #121212;   /* ground */
+  --color-black: #f5f5f5;   /* ink: text, borders, 4px rules, filled buttons, selected. 17.2:1 on ground */
+  --color-ink-2: #b8b8b8;   /* secondary text. 9.4:1 on ground, 8.3:1 on soft */
+  --color-hair:  #3a3a3a;   /* row dividers only, never a control border */
+  --color-soft:  #1f1f1f;   /* row being edited, selected rows, editor canvas */
+  --color-link:  #8fb0ff;   /* links and the focus ring. 8.8:1 on ground */
+  --color-green: #3fbf6f;   /* status mark: Published, Active, On */
+  --color-blue:  #8fb0ff;   /* status mark: Scheduled */
+  --color-yellow:#fccc0a;   /* status mark: In review. Keeps its 2px ink ring */
+  --color-red:   #ff6b6b;   /* errors and destructive actions. 6.8:1 on ground */
+  --color-grey:  #8a8a8a;   /* status mark fill only */
+  --color-scrim: #050505;
+  --color-band:  #000000;
+  --color-on-band: #f5f5f5;
+  --band-rule: 1px solid var(--color-hair);
+  --ground: #121212;
+  --ink: #f5f5f5;
+  --shadow-menu:   6px 6px 0 rgb(255 255 255 / 0.16);
+  --shadow-dialog: 8px 8px 0 rgb(255 255 255 / 0.20);
+  --img-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23121212' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --img-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23f5f5f5' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --scrim-fill: rgb(5 5 5 / 0.55);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-white: #121212;
+    --color-black: #f5f5f5;
+    --color-ink-2: #b8b8b8;
+    --color-hair:  #3a3a3a;
+    --color-soft:  #1f1f1f;
+    --color-link:  #8fb0ff;
+    --color-green: #3fbf6f;
+    --color-blue:  #8fb0ff;
+    --color-yellow:#fccc0a;
+    --color-red:   #ff6b6b;
+    --color-grey:  #8a8a8a;
+    --color-scrim: #050505;
+    --color-band:  #000000;
+    --color-on-band: #f5f5f5;
+    --band-rule: 1px solid var(--color-hair);
+    --ground: #121212;
+    --ink: #f5f5f5;
+    --shadow-menu:   6px 6px 0 rgb(255 255 255 / 0.16);
+    --shadow-dialog: 8px 8px 0 rgb(255 255 255 / 0.20);
+    --img-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23121212' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+    --img-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23f5f5f5' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    --scrim-fill: rgb(5 5 5 / 0.55);
+  }
+}
+
+/* Rule 2: the band, the editor band and phone sheet heads stay black. Inside them black and white
+   are the band's own (a no-op in light), so buttons on the band are ink-filled with black text and
+   focus is --color-on-band. Menus that open from the band get the page's ground and ink back. */
+:is(.band, .edit-band, .bare-band, .sheet-head) {
+  --color-black: var(--color-band);
+  --color-white: var(--color-on-band);
+  border-bottom: var(--band-rule);
+}
+:is(.band, .edit-band, .bare-band, .sheet-head) :is(.dd-panel, .sw-panel, .menu-box, dialog) {
+  --color-black: var(--ink);
+  --color-white: var(--ground);
+}

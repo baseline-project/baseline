@@ -2,7 +2,7 @@
     `shell: baseline_ui::Shell`. Blocks: title, main. -#}
 {%- import "kit/ui.html" as ui -%}
 <!doctype html>
-<html lang="en">
+<html lang="en"{{ baseline_ui::theme_attr()|safe }}>
 <head>
 {% include "kit/head.html" %}
 <title>{% block title %}{% endblock %} · {{ shell.site_name }}</title>

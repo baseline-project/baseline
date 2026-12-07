@@ -1,0 +1,65 @@
+{#- M05-who: who can add to a collection. One form; Remove and Add post it back and draw it again,
+    Save who can add saves. Works without script. -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}Who can add to {{ name }}{% endblock %}
+{% block main %}
+{% call ui::header("Who can add to " ~ name, "folder") %}
+<p class="mw-lede">Everyone who can use media can use what is in {{ name }}. This sets who can put files into it and take them out. Site administrators always can.</p>
+{%- if !notice.is_empty() %}
+<div class="mw-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>
+{%- endif %}
+<form class="mw" method="post" action="/admin/media/collections/{{ id }}/who" novalidate>
+  {#- Enter in the search box means Add, not the first Remove. -#}
+  <button class="sr-only" type="submit" name="op" value="add" tabindex="-1" aria-hidden="true">Add</button>
+  <fieldset class="mw-part">
+    <legend class="mw-h">Roles</legend>
+    <p class="help mw-help">Everyone with a ticked role can add.</p>
+    <ul class="mw-roles">
+      {%- for r in roles %}
+      <li><label class="mw-role" for="role-{{ r.id }}">{% call ui::checkbox("role-" ~ r.id, "role", value = r.id, checked = r.ticked) %}<span class="mw-role-name">{{ r.name }}</span><span class="mw-count">{{ r.holders }}</span></label></li>
+      {%- endfor %}
+    </ul>
+  </fieldset>
+  <section class="mw-part" aria-labelledby="mw-who-h">
+    <h2 class="mw-h" id="mw-who-h">People and agents</h2>
+    <p class="help mw-help">As well as the roles above.</p>
+    {%- if who.is_empty() %}
+    <p class="mw-none">Nobody by name yet.</p>
+    {%- else %}
+    <ul class="mw-list">
+      {%- for w in who %}
+      <li class="mw-who">
+        <input type="hidden" name="who" value="{{ w.id }}">
+        {%- if w.agent %}{{ baseline_ui::icon_stroke("bot", 20, "2.2") }}{% else %}{{ baseline_ui::icon_stroke("user", 20, "2.2") }}{% endif %}
+        <span class="mw-who-text"><span class="mw-who-name">{{ w.name }}</span>{% if !w.detail.is_empty() %}<span class="help">{{ w.detail }}</span>{% endif %}</span>
+        <button class="btn btn-s btn-outline btn-danger mw-remove" type="submit" name="remove" value="{{ w.id }}"><span class="btn-label">Remove<span class="sr-only"> {{ w.name }}</span></span></button>
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+    <div class="mw-add">
+      <label class="lbl" for="mw-q"><span class="lbl-text">Add a person or agent</span></label>
+      <div class="mw-add-row">
+        {% call ui::inp("mw-q", "q", value = q, placeholder = "Search by name", itype = "search", icon = "search", described = q_described, invalid = !error.is_empty(), autocomplete = "off") %}
+        {% call ui::btn("Add", icon = "plus", variant = "outline", name = "op", value = "add") %}
+      </div>
+      {%- if !error.is_empty() %}<p class="fld-error" id="mw-q-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ error }}</p>{% endif %}
+      {%- if !matches.is_empty() %}
+      <fieldset class="mw-matches">
+        <legend class="lbl-text">Which one?</legend>
+        <input type="hidden" name="asked" value="{{ q }}">
+        {%- for m in matches %}
+        <label class="mw-match" for="pick-{{ m.id }}">{% call ui::radio("pick-" ~ m.id, "pick", m.id, checked = loop.first) %}<span class="mw-who-text"><span class="mw-who-name">{{ m.name }}</span>{% if !m.detail.is_empty() %}<span class="help">{{ m.detail }}</span>{% endif %}</span></label>
+        {%- endfor %}
+        {% call ui::sbtn("Add the one chosen", icon = "plus", name = "op", value = "add") %}
+      </fieldset>
+      {%- endif %}
+    </div>
+  </section>
+  <div class="mw-foot">
+    {% call ui::btn("Save who can add", icon = "check", name = "op", value = "save") %}
+    {% call ui::btn("Cancel", href = "/admin/media/collections", variant = "outline") %}
+  </div>
+</form>
+{% endblock %}

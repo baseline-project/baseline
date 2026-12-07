@@ -3,7 +3,7 @@
     work: sections link to their settings, and "Edit as a form" is always there. -#}
 {%- import "kit/ui.html" as ui -%}
 <!doctype html>
-<html lang="en">
+<html lang="en"{{ baseline_ui::theme_attr()|safe }}>
 <head>
 {% include "kit/head.html" %}
 <title>Edit {{ title }} · Baseline</title>

@@ -673,3 +673,184 @@ async fn collections_screens_and_api() {
     .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+/// A person (with a role of `role_name` on the one site) or an agent, for M05-who.
+async fn principal(db: &PgPool, name: &str, role: Option<Uuid>) -> Uuid {
+    let id = Uuid::now_v7();
+    let kind = if role.is_some() { "person" } else { "agent" };
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, $2)")
+        .bind(id)
+        .bind(kind)
+        .execute(db)
+        .await
+        .unwrap();
+    if let Some(role) = role {
+        sqlx::query("INSERT INTO person (id, name, email, status) VALUES ($1, $2, $3, 'active')")
+            .bind(id)
+            .bind(name)
+            .bind(format!("{id}@example.org"))
+            .execute(db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO principal_role (principal_id, role_id) VALUES ($1, $2)")
+            .bind(id)
+            .bind(role)
+            .execute(db)
+            .await
+            .unwrap();
+    } else {
+        sqlx::query("INSERT INTO agent (id, name, policy) VALUES ($1, $2, 'suggest')")
+            .bind(id)
+            .bind(name)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    id
+}
+
+#[tokio::test]
+async fn who_can_add_works_without_script() {
+    use crate::media::collections as coll;
+    let db = test_db().await;
+    seed::ensure_site(&db).await.unwrap();
+    let app = router(&db);
+    let me = Uuid::now_v7();
+    let admin = crate::content::Actor::system(me);
+    let harbor = coll::create(
+        &db,
+        &admin,
+        coll::CreateInput {
+            name: "Harbor".into(),
+            can_add: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let editor = Uuid::now_v7();
+    sqlx::query("INSERT INTO role (id, slug, name, permissions) VALUES ($1, 'harbor_editor', 'Editor', '{media.view,media.edit}')")
+        .bind(editor)
+        .execute(&db)
+        .await
+        .unwrap();
+    let dana = principal(&db, "Dana Tanaka", Some(editor)).await;
+    let permit = principal(&db, "Permit Desk agent", None).await;
+    let uri = format!("/admin/media/collections/{harbor}/who");
+
+    // From the row's Actions menu.
+    let r = get(&app, me, "/admin/media/collections").await;
+    assert!(r.body.contains(&uri), "{}", r.body);
+
+    let r = get(&app, me, &uri).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.body.contains("Who can add to Harbor"));
+    assert!(r.body.contains(">Editors<"), "a role in the plural");
+    assert!(
+        !r.body.contains(">Site administrators<"),
+        "administrators always can"
+    );
+    assert!(r.body.contains("Nobody by name yet."));
+
+    // Add by name: one match goes straight on the list, not yet saved.
+    let r = form(&app, me, &uri, &format!("role={editor}&q=dana+tan&op=add")).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.body.contains("Added Dana Tanaka. Save to keep this."));
+    assert!(r.body.contains(&format!(r#"name="who" value="{dana}""#)));
+    assert!(
+        r.body.contains(&format!(r#"value="{editor}" checked"#)),
+        "ticks kept"
+    );
+    assert!(r.body.contains(">Editor<"), "her role under her name");
+    assert_eq!(
+        coll::get(&db, &admin, harbor).await.unwrap().can_add_words,
+        "Admins only"
+    );
+    // Enter in the search box: the hidden first button is Add.
+    let r = form(&app, me, &uri, &format!("who={dana}&q=permit")).await;
+    assert!(r.body.contains("Agent, suggests only"), "{}", r.body);
+    assert!(r.body.contains(&format!(r#"name="who" value="{permit}""#)));
+    // Remove takes one off, still unsaved.
+    let r = form(
+        &app,
+        me,
+        &uri,
+        &format!("who={dana}&who={permit}&remove={dana}"),
+    )
+    .await;
+    assert!(r.body.contains("Took Dana Tanaka off the list."));
+    assert!(!r.body.contains(&format!(r#"name="who" value="{dana}""#)));
+    // Nobody found, and no name at all.
+    let r = form(&app, me, &uri, "q=zzzz&op=add").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.contains("Nobody on this site is called zzzz."));
+    assert!(r.body.contains(r#"aria-invalid="true""#));
+    let r = form(&app, me, &uri, "q=&op=add").await;
+    assert!(r.body.contains("Type a name to search for."));
+    // More than one: "Which one?", and the pick adds it while the search is unchanged.
+    principal(&db, "Dana Okafor", Some(editor)).await;
+    let r = form(&app, me, &uri, "q=dana&op=add").await;
+    assert!(r.body.contains("Which one?"));
+    let r = form(
+        &app,
+        me,
+        &uri,
+        &format!("q=dana&asked=dana&pick={dana}&op=add"),
+    )
+    .await;
+    assert!(r.body.contains("Added Dana Tanaka."));
+
+    // Save.
+    let r = form(
+        &app,
+        me,
+        &uri,
+        &format!("role={editor}&who={permit}&q=&op=save"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        r.location,
+        format!("/admin/media/collections?done=who&name=Harbor#c-{harbor}")
+    );
+    assert_eq!(
+        coll::get(&db, &admin, harbor).await.unwrap().can_add_words,
+        "Editors, Permit Desk agent"
+    );
+    let r = get(&app, me, "/admin/media/collections?done=who&name=Harbor").await;
+    assert!(r.body.contains("Saved who can add to Harbor."));
+    let r = get(&app, me, &uri).await;
+    assert!(r.body.contains(&format!(r#"value="{editor}" checked"#)));
+    assert!(r.body.contains("Permit Desk agent"));
+
+    // It needs settings.change; a missing collection is a missing page.
+    let r = send(
+        &app,
+        me,
+        Some("media.view,media.edit"),
+        Request::get(&uri),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = send(
+        &app,
+        me,
+        Some("media.view,media.edit,media.delete"),
+        Request::get("/admin/media/collections"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        !r.body.contains(&uri),
+        "no Who can add without settings.change"
+    );
+    let r = get(
+        &app,
+        me,
+        &format!("/admin/media/collections/{}/who", Uuid::now_v7()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}

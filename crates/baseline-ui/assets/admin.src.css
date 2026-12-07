@@ -4,6 +4,7 @@
    `a` and `:focus-visible` unlayered, and these rules must win over them by specificity.
    `.is-hover`, `.is-focus` and `.is-active` force a state for the gallery at /_kit. */
 @import "./tokens.css";
+@import "./tokens-dark.css";
 @source not "../src";
 @source not "../icons";
 @source "../../baseline/templates";
@@ -480,7 +481,7 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 }
 .sel {
   appearance: none; padding-right: 44px; cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23000000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: var(--img-chevron);
   background-repeat: no-repeat; background-position: right 14px center;
 }
 .area { padding: 11px 16px; line-height: 26px; min-height: calc(26px * 3 + 26px); resize: vertical; }
@@ -510,7 +511,7 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 }
 .radio { border-radius: var(--radius-full); }
 .checkbox:checked {
-  background: var(--color-black) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px no-repeat;
+  background: var(--color-black) var(--img-tick) center / 16px no-repeat;
 }
 .radio:checked { background: radial-gradient(circle, var(--color-black) 0 4.5px, var(--color-white) 5.5px); }
 .checkbox:hover, .radio:hover, .checkbox.is-hover, .radio.is-hover, .check:hover .checkbox, .check:hover .radio, .radio-row:hover .radio { box-shadow: 0 0 0 2px var(--color-black); }
@@ -590,14 +591,14 @@ html:has(.sheet:popover-open), html:has(.sheet-demo), html:has(.overlay:not(.ove
 /* The scrim darkens the page behind exactly as multiplying by --color-scrim (#8c8c8c) would.
    (mix-blend-mode can't be used: the overlay is its own stacking context, so the blend saw
    nothing behind it and drew flat grey.) */
-.overlay::before { content: ""; position: fixed; inset: 0; background: rgb(0 0 0 / 0.451); }
+.overlay::before { content: ""; position: fixed; inset: 0; background: var(--scrim-fill); }
 .overlay > form { display: contents; }
 /* With JS (kit.js) the same dialog opens as a modal <dialog> over the live page. */
 dialog.modal {
   width: fit-content; max-width: calc(100% - 2 * var(--gutter) + 8px); max-height: none;
   margin: 96px auto auto; padding: 0 8px 8px 0; border: 0; background: transparent; color: inherit; overflow: visible;
 }
-dialog.modal::backdrop { background: rgb(0 0 0 / 0.451); }
+dialog.modal::backdrop { background: var(--scrim-fill); }
 dialog.modal > form { display: contents; }
 html:has(dialog.modal[open]) { overflow: hidden; }
 .overlay-demo { position: relative; inset: auto; z-index: auto; min-height: 520px; align-items: center; padding: 40px var(--gutter); }
@@ -1560,6 +1561,42 @@ audio.md-media { background: none; margin: 24px; }
 .md-coll-add { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
 .md-coll-add .sel { flex: 1; min-width: 0; }
 .md-targets { margin: 0; padding: 0; border: 0; min-width: 0; }
+/* M05-who: who can add to a collection (`mw-`). One column, 720px at most. Phone first. */
+.mw-lede { max-width: 45rem; margin: 0 0 24px; font-size: var(--text-md); line-height: 1.55; }
+.mw-notice { max-width: 45rem; margin-bottom: 20px; }
+.mw { display: flex; flex-direction: column; gap: 28px; max-width: 45rem; margin: 0; }
+.mw-part { margin: 0; padding: 14px 0 0; border: 0; border-top: var(--rule); min-width: 0; }
+.mw-h { float: left; width: 100%; margin: 0; padding: 0; font-size: var(--text-lg); font-weight: 800; }
+.mw-help { clear: both; margin: 2px 0 10px; }
+.mw-roles, .mw-list { margin: 0; padding: 0; list-style: none; }
+.mw-role {
+  display: flex; align-items: center; gap: 12px; min-height: 45px; padding: 4px 0;
+  border-bottom: var(--divider); cursor: pointer;
+}
+.mw-role-name { flex: 1; min-width: 0; font-size: var(--text-md); }
+.mw-count { flex-shrink: 0; font-size: var(--text-sm); color: var(--color-ink-2); }
+.mw-role:hover .checkbox { box-shadow: 0 0 0 2px var(--color-black); }
+.mw-none { margin: 6px 0 0; padding: 0 0 14px; border-bottom: var(--divider); color: var(--color-ink-2); }
+.mw-who { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 9px 0; border-bottom: var(--divider); }
+.mw-who > .icon { align-self: center; }
+.mw-who-text { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mw-who-name { font-weight: 700; font-size: var(--text-md); }
+.mw-remove { flex-shrink: 0; min-width: 96px; }
+.mw-add { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+.mw-add-row { display: flex; flex-direction: column; gap: 10px; }
+.mw-add-row .inp-wrap { flex: 1; min-width: 0; }
+.mw-add .fld-error { margin: 0; }
+.mw-matches { display: flex; flex-direction: column; gap: 0; margin: 4px 0 0; padding: 0; border: 0; min-width: 0; }
+.mw-matches legend { margin-bottom: 4px; }
+.mw-match { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 0; border-bottom: var(--divider); cursor: pointer; }
+.mw-matches .btn { align-self: flex-start; margin-top: 12px; }
+.mw-foot { display: flex; flex-direction: column; gap: 10px; }
+@media (width >= 48rem) {
+  .mw-lede { font-size: var(--text-md); }
+  .mw-add-row { flex-direction: row; }
+  .mw-add-row .btn { flex-shrink: 0; min-width: 110px; }
+  .mw-foot { flex-direction: row; }
+}
 @media (width >= 48rem) {
   .mc-tbl td.mc-items, .mc-tbl th.mc-items { width: 100px; }
   .mc-tbl td.mc-who, .mc-tbl th.mc-who { width: 340px; }

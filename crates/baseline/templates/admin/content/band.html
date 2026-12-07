@@ -2,7 +2,7 @@
     edit_href, item_title, status, status_label. Blocks: title, here, band_actions, main. -#}
 {%- import "kit/ui.html" as ui -%}
 <!doctype html>
-<html lang="en">
+<html lang="en"{{ baseline_ui::theme_attr()|safe }}>
 <head>
 {% include "kit/head.html" %}
 <title>{% block title %}{% endblock %} · Baseline</title>

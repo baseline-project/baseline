@@ -12,11 +12,14 @@
 //   --only-changed    PR mode: only routes whose templates changed (see docs/performance.md)
 //   --urls LIST       comma-separated extra URLs or paths to scan
 //   --json FILE       write violations as JSON
+//   --schemes LIST    colour schemes to scan each page in (default light,dark): the admin follows the
+//                     system setting (prefers-color-scheme), so dark mode must pass contrast too
 import { readFileSync, writeFileSync } from 'node:fs';
 import { RAW_THEME_EXEMPT_RULES, htmlRoutes, isRawTheme, launchChromium, loadManifest, parseArgs, resolvePackageFile, sessionCookie, waitReady } from '../lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['only-changed']);
 const baseUrl = args['base-url'] || 'http://127.0.0.1:8090';
+const SCHEMES = (args.schemes || 'light,dark').split(',').filter(Boolean);
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
 const INTERACTIVE = [
   'a[href]', 'area[href]', 'button', 'input:not([type=hidden])', 'select', 'textarea', 'summary', 'label',
@@ -65,13 +68,14 @@ const runAxe = (page, off = []) =>
 const browser = await launchChromium();
 const found = [];
 try {
-  for (const { route, url } of targets) {
-    const ctx = await browser.newContext({ reducedMotion: 'no-preference' });
+  for (const { route, url } of targets) for (const scheme of SCHEMES) {
+    const ctx = await browser.newContext({ reducedMotion: 'no-preference', colorScheme: scheme });
     const cookie = url.startsWith('http') ? sessionCookie(route, baseUrl) : null;
     if (cookie) await ctx.addCookies([cookie]);
     const page = await ctx.newPage();
     const res = await page.goto(url, { waitUntil: 'load' });
-    if (res && res.status() >= 400) throw new Error(`${url} answered ${res.status()}`);
+    // A route that answers an error on purpose (404, 410 pages) is scanned as that page.
+    if (res && res.status() >= 400 && res.status() !== route.expect_status) throw new Error(`${url} answered ${res.status()}`);
     await page.addScriptTag({ content: axeSource });
     const cdp = await ctx.newCDPSession(page);
     await cdp.send('DOM.enable');
@@ -90,22 +94,22 @@ try {
       await settle(page);
       for (const v of await runAxe(page, isRawTheme(route) ? RAW_THEME_EXEMPT_RULES : [])) {
         for (const target of v.targets) {
-          const key = `${v.id}|${target}`;
+          const key = `${v.id}|${scheme}|${target}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          found.push({ url, state, rule: v.id, impact: v.impact, help: v.help, helpUrl: v.helpUrl, target, summary: v.summary });
+          found.push({ url, scheme, state, rule: v.id, impact: v.impact, help: v.help, helpUrl: v.helpUrl, target, summary: v.summary });
         }
       }
     }
     await forceAll(cdp, nodeIds, []);
-    console.log(`${seen.size ? 'FAIL' : 'PASS'}  ${url}  (${nodeIds.length} interactive elements, ${seen.size} violations)`);
+    console.log(`${seen.size ? 'FAIL' : 'PASS'}  ${url} [${scheme}]  (${nodeIds.length} interactive elements, ${seen.size} violations)`);
     await ctx.close();
   }
 } finally {
   await browser.close();
 }
 
-for (const f of found) console.log(`\n[${f.impact}] ${f.rule} (${f.state}) ${f.url}\n  ${f.target}\n  ${f.help}\n  ${f.helpUrl}`);
+for (const f of found) console.log(`\n[${f.impact}] ${f.rule} (${f.scheme}, ${f.state}) ${f.url}\n  ${f.target}\n  ${f.help}\n  ${f.helpUrl}`);
 if (args.json) writeFileSync(args.json, JSON.stringify({ pass: !found.length, violations: found }, null, 2));
-console.log(`\naxe: ${targets.length} pages, ${found.length} WCAG 2.2 A/AA violations. ${found.length ? 'FAIL' : 'PASS'}`);
+console.log(`\naxe: ${targets.length} pages x ${SCHEMES.join('+')}, ${found.length} WCAG 2.2 A/AA violations. ${found.length ? 'FAIL' : 'PASS'}`);
 process.exit(found.length ? 1 : 0);

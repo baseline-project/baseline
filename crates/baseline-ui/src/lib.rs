@@ -31,11 +31,13 @@ pub mod assets;
 pub mod gallery;
 mod icons;
 mod shell;
+pub mod theme;
 
 pub use icons::{Icon, icon, icon_body, icon_names, icon_stroke};
 pub use shell::{
     ADMIN, Crumb, MenuPage, MenuSection, SITES_PAGE, Section, Shell, SiteChoice, initials, slug,
 };
+pub use theme::{Theme, theme_attr};
 
 /// A filter chip (and the same choice in the phone "Show" control).
 #[derive(Clone, Debug)]

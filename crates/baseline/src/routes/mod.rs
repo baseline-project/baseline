@@ -56,7 +56,17 @@ pub fn router(state: AppState) -> Router {
             state,
             crate::sites::middleware,
         ))
+        .layer(middleware::from_fn(theme_scope))
         .layer(middleware::from_fn(crate::timing::server_timing))
+}
+
+/// Room for the signed-in person's Theme choice, which the kit draws as `data-theme` on `<html>`
+/// (see `baseline_ui::theme`). Set where the session is looked up.
+async fn theme_scope(
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    baseline_ui::theme::scope(next.run(req)).await
 }
 
 #[cfg(test)]

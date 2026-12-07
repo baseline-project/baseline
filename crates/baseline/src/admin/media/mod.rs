@@ -9,6 +9,7 @@
 //! | M03 media item: alt text, focal point, crops, where it is used | `GET, POST /admin/media/{id}` |
 //! | M04 replace file, over M03 | `GET, POST /admin/media/{id}/replace` |
 //! | M05 collections: new, rename, delete in place | `GET, POST /admin/media/collections`, `POST …/{id}`, `POST …/{id}/delete` |
+//! | M05-who: who can add to a collection | `GET, POST /admin/media/collections/{id}/who` |
 //! | Files in and out of collections: M01's selection bar, M03's panel | `POST /admin/media/collections/items`, `POST /admin/media/{id}/collections` |
 //! | X04 delete, over M03 | `GET, POST /admin/media/{id}/delete` |
 //! | M06 media picker, for content fields (`?return_to&field`) | `GET, POST /admin/media/picker` |
@@ -21,6 +22,7 @@ mod item;
 mod library;
 mod picker;
 mod upload;
+mod who;
 
 #[cfg(test)]
 mod tests;
@@ -65,6 +67,11 @@ const T_ITEM: &[&str] = &[
 ];
 const T_COLLECTIONS: &[&str] = &[
     "crates/baseline/templates/admin/media/collections.html",
+    KIT[0],
+    KIT[1],
+];
+const T_WHO: &[&str] = &[
+    "crates/baseline/templates/admin/media/who.html",
     KIT[0],
     KIT[1],
 ];
@@ -148,6 +155,24 @@ pub fn routes(r: Routes) -> Routes {
             ..post(collections::BASE, FORM)
         },
         axum::routing::post(collections::create),
+    )
+    .add(
+        Route {
+            path: "/admin/media/collections/{id}/who",
+            params: &[media::api::SAMPLE_COLLECTION],
+            templates: T_WHO,
+            ..SCREEN
+        },
+        page_get(who::page),
+    )
+    .add(
+        Route {
+            params: NO_COLLECTION,
+            kind: crate::manifest::Kind::Html,
+            expect_status: 404,
+            ..post("/admin/media/collections/{id}/who", FORM)
+        },
+        axum::routing::post(who::save),
     )
     .add(
         post("/admin/media/collections/items", FORM),
@@ -295,6 +320,7 @@ fn no_access(permission: &str) -> Response {
         media::MEDIA_UPLOAD => "upload files",
         media::MEDIA_EDIT => "change media",
         media::MEDIA_DELETE => "delete media",
+        crate::auth::permissions::SETTINGS_CHANGE => "change who can add to collections",
         _ => "see media",
     };
     gate::problem(

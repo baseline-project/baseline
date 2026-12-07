@@ -321,3 +321,149 @@ async fn upload_queues_show_this_sites_files() {
         .unwrap();
     assert_eq!(left, 1);
 }
+
+/// M05-who on two sites: another site's collection is missing on its page and its form, and a
+/// person or agent of another site can be neither found nor granted (404).
+#[tokio::test]
+async fn who_can_add_stays_on_its_site() {
+    let t = two().await;
+    t.admin_of(t.b).await;
+    let (s, body) = t
+        .send(
+            "POST",
+            B,
+            "/api/v1/media/collections",
+            Some(json!({"name": "Shelters"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    let cb = serde_json::from_str::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_, body) = t
+        .send(
+            "POST",
+            A,
+            "/api/v1/media/collections",
+            Some(json!({"name": "Harbor"})),
+        )
+        .await;
+    let ca = serde_json::from_str::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let who_b = format!("/admin/media/collections/{cb}/who");
+    let (s, _) = t.get(A, &who_b).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = t.send_form(A, &who_b, "op=save").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, body) = t.get(B, &who_b).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+
+    // Ranger Rosa holds a role on B only; the Trail agent was made on B.
+    let rosa = Uuid::now_v7();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'person')")
+        .bind(rosa)
+        .execute(&t.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO person (id, name, email, status) VALUES ($1, 'Ranger Rosa', 'rosa@parks.example', 'active')",
+    )
+    .bind(rosa)
+    .execute(&t.db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO principal_role (principal_id, role_id, site_id) VALUES ($1, $2, $3)")
+        .bind(rosa)
+        .bind(crate::auth::people::ADMIN_ROLE_ID)
+        .bind(t.b)
+        .execute(&t.db)
+        .await
+        .unwrap();
+    let trail = Uuid::now_v7();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'agent')")
+        .bind(trail)
+        .execute(&t.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agent (id, name, site_id) VALUES ($1, 'Trail agent', $2)")
+        .bind(trail)
+        .bind(t.b)
+        .execute(&t.db)
+        .await
+        .unwrap();
+
+    for id in [rosa, trail] {
+        let (s, body) = t
+            .send(
+                "PATCH",
+                A,
+                &format!("/api/v1/media/collections/{ca}"),
+                Some(json!({"can_add": [{"kind": "principal", "id": id}]})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{body}");
+        let (s, body) = t
+            .send(
+                "PATCH",
+                B,
+                &format!("/api/v1/media/collections/{cb}"),
+                Some(json!({"can_add": [{"kind": "principal", "id": id}]})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+    }
+    let (_, body) = t.get(A, &format!("/api/v1/media/collections/{ca}")).await;
+    assert!(body.contains("Admins only"), "{body}");
+
+    // The search on A finds neither; on B it finds both.
+    let (s, body) = t
+        .send_form(
+            A,
+            &format!("/admin/media/collections/{ca}/who"),
+            "q=Rosa&op=add",
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!body.contains(&rosa.to_string()), "{body}");
+    let (_, body) = t
+        .send_form(
+            A,
+            &format!("/admin/media/collections/{ca}/who"),
+            "q=Trail&op=add",
+        )
+        .await;
+    assert!(!body.contains(&trail.to_string()), "{body}");
+    let (s, body) = t.send_form(B, &who_b, "q=Rosa&op=add").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Ranger Rosa"), "{body}");
+}
+
+/// Dark mode: the person's Theme choice is drawn as data-theme on <html>; Match system draws none.
+#[tokio::test]
+async fn the_theme_choice_is_on_the_page() {
+    let t = two().await;
+    let me = crate::auth::dev::LOADTEST_ADMIN_ID;
+    for (theme, attr) in [
+        ("dark", r#"<html lang="en" data-theme="dark">"#),
+        ("light", r#"<html lang="en" data-theme="light">"#),
+        ("system", r#"<html lang="en">"#),
+    ] {
+        sqlx::query(
+            "INSERT INTO account_preference (person_id, theme) VALUES ($1, $2)
+             ON CONFLICT (person_id) DO UPDATE SET theme = EXCLUDED.theme",
+        )
+        .bind(me)
+        .bind(theme)
+        .execute(&t.db)
+        .await
+        .unwrap();
+        for uri in ["/admin/media/collections", "/admin/account"] {
+            let (s, body) = t.get(A, uri).await;
+            assert_eq!(s, StatusCode::OK, "{uri}");
+            assert!(body.contains(attr), "{theme} on {uri}");
+        }
+    }
+}

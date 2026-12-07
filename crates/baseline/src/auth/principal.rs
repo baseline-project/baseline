@@ -73,6 +73,8 @@ struct SessionRow {
     email: Option<String>,
     status: String,
     permissions: Vec<String>,
+    /// My account's Theme: light, dark or system (None: never chosen).
+    theme: Option<String>,
 }
 
 async fn lookup(parts: &mut Parts, app: &AppState) -> ApiResult<Option<CurrentPrincipal>> {
@@ -104,7 +106,8 @@ async fn lookup(parts: &mut Parts, app: &AppState) -> ApiResult<Option<CurrentPr
                               CROSS JOIN LATERAL unnest(r.permissions) AS perm
                               WHERE pr.principal_id = s.principal_id
                                 AND pr.site_id IS NOT DISTINCT FROM COALESCE($3, site_only())),
-                             '{}') AS permissions
+                             '{}') AS permissions,
+                    (SELECT theme FROM account_preference WHERE person_id = s.principal_id) AS theme
              FROM auth_session s
              JOIN principal p ON p.id = s.principal_id
              LEFT JOIN person pe ON pe.id = s.principal_id
@@ -132,6 +135,8 @@ async fn lookup(parts: &mut Parts, app: &AppState) -> ApiResult<Option<CurrentPr
         )
         .await?;
     }
+    // The kit draws `data-theme` on this request's pages from it.
+    baseline_ui::theme::set(baseline_ui::Theme::parse(r.theme.as_deref().unwrap_or("")));
     let p = CurrentPrincipal {
         id: r.principal_id,
         kind: if r.kind == "agent" {

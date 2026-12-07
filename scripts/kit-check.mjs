@@ -9,6 +9,8 @@
 //        python3 -m http.server -d /tmp/kit 8765 &
 //        node scripts/kit-check.mjs http://127.0.0.1:8765 /tmp/kit-shots
 // Needs Playwright and axe-core; set PLAYWRIGHT and AXE to override the paths below.
+// SCHEMES=light,dark (the default) runs it all with the system in light, then in dark; dark shots
+// end "-dark".
 // Exit code 1 if axe finds any violation or a page scrolls sideways.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -25,6 +27,7 @@ const base = (process.argv[2] || 'http://127.0.0.1:8765').replace(/\/$/, '');
 const out = process.argv[3] || 'kit-shots';
 const pages = (process.env.PAGES || ',n01,c02,x01,x02,x03,x04,x05,x06,g08').split(',');
 const widths = [320, 375, 1440];
+const SCHEMES = (process.env.SCHEMES || 'light,dark').split(',').filter(Boolean);
 const INTERACTIVE = 'a[href], button, input, select, textarea, summary, label';
 const STATES = [[], ['hover'], ['focus', 'focus-visible'], ['active']];
 fs.mkdirSync(out, { recursive: true });
@@ -34,14 +37,14 @@ const browser = await chromium.launch({
   args: ['--use-mock-keychain', '--password-store=basic'],
 });
 let failures = 0;
-for (const width of widths) {
-  const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1 });
+for (const scheme of SCHEMES) for (const width of widths) {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, colorScheme: scheme });
   for (const slug of pages) {
     const page = await ctx.newPage();
     const url = `${base}/_kit${slug ? '/' + slug : ''}`;
     await page.goto(url, { waitUntil: 'networkidle' });
     await page.evaluate(() => document.fonts.ready);
-    const name = `${slug || 'index'}_${width}`;
+    const name = `${slug || 'index'}${scheme === 'dark' ? '-dark' : ''}_${width}`;
     await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
     await page.screenshot({ path: path.join(out, `${name}_view.png`) });
     const sw = await page.evaluate(() => document.documentElement.scrollWidth);

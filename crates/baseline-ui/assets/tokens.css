@@ -1,5 +1,5 @@
-/* Baseline admin: design tokens. Tailwind v4 theme. Light only (dark mode is not designed yet).
-   Designer: Bauhaus. Approved by Matt 2026-12-04. Values are read from the approved Paper frames. */
+/* Baseline admin: design tokens. Tailwind v4 theme. Light here; dark in tokens-dark.css.
+   Designer: Bauhaus. Approved by Matt 2026-12-04 (dark 2026-12-06). Values are read from the approved Paper frames. */
 @import "tailwindcss";
 
 @theme {
@@ -60,10 +60,24 @@
   --control: 3rem;          /* 48px inputs and primary buttons */
   --gutter: 1rem;           /* phone page padding */
   --gutter-lg: 2.5rem;      /* desktop page padding */
+  /* Named so dark mode can keep them black (DARK.md rule 2). */
+  --color-band: #000000;    /* the band, the editor band, phone sheet heads */
+  --color-on-band: #ffffff; /* text, icons and the search box border on the band */
+  --band-rule: 0;           /* dark: a 1px line under the band */
+  /* The ground and ink again, for menus that open from the band (which re-scopes black and white). */
+  --ground: #ffffff;
+  --ink: #000000;
+  /* Pictures drawn in ink or ground. A data: URI cannot read a variable, so each theme names its own. */
+  --img-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --img-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23000000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  /* The page behind a dialog: multiplying by --color-scrim (#8c8c8c). */
+  --scrim-fill: rgb(0 0 0 / 0.451);
 }
 
 /* Focus and hover are not drawn in the frames. Build them like this. */
 :focus-visible { outline: 3px solid var(--color-link); outline-offset: 2px; }
+/* In dark the band re-scopes --color-white to --color-on-band (tokens-dark.css), so this is the
+   on-band colour there and the ground on the (inverted) selection bar. */
 .on-black :focus-visible { outline-color: var(--color-white); }
 a { color: var(--color-link); font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
 a:hover { text-decoration-thickness: 3px; }
