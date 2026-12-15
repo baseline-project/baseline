@@ -68,6 +68,11 @@ impl Mailer for ConsoleMailer {
     fn send(&self, email: Email) -> BoxFuture<'_, anyhow::Result<()>> {
         tracing::info!(to = %email.to, subject = %email.subject, "mail (console):\n{}", email.text);
         if let Ok(mut o) = self.outbox.lock() {
+            // The last hundred: a server without SMTP would otherwise keep every message
+            // it ever "sent" in memory.
+            if o.len() >= 100 {
+                o.remove(0);
+            }
             o.push(email);
         }
         Box::pin(async { Ok(()) })

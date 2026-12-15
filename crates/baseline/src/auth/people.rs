@@ -1298,6 +1298,9 @@ pub async fn request_reset(
     throttle::check(&state.db, &key, 5, state.auth.config.throttle_window).await?;
     throttle::check_both(&state, None, client.ip.as_deref()).await?;
     throttle::fail(&state.db, &key, state.auth.config.throttle_window).await?;
+    // Every request counts against the address too, whoever it names: otherwise one address
+    // could ask for a reset for every email it can think of.
+    throttle::fail_both(&state, None, client.ip.as_deref()).await?;
     let person = crate::timing::db(
         sqlx::query!(
             "SELECT id FROM person WHERE lower(email) = $1 AND status = 'active'",
@@ -1337,7 +1340,16 @@ pub async fn request_reset(
         subject,
         text,
     };
-    if let Err(e) = state.auth.mailer.send(mail).await {
+    if state.auth.config.smtp_url.is_some() {
+        // Not waited for: talking to the mail server takes long enough to tell, from how
+        // long the answer took, that the address has an account.
+        let auth = state.auth.clone();
+        tokio::spawn(async move {
+            if let Err(e) = auth.mailer.send(mail).await {
+                tracing::error!(error = %e, "could not send reset mail");
+            }
+        });
+    } else if let Err(e) = state.auth.mailer.send(mail).await {
         tracing::error!(error = %e, "could not send reset mail");
     }
     Ok(StatusCode::ACCEPTED)
