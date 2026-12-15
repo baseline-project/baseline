@@ -21,6 +21,12 @@ cargo run -p baseline
 
 Then open http://localhost:8090.
 
+## Run it in production
+
+- [Install](docs/install.md): Docker Compose with Caddy and PostgreSQL, the first run, every setting.
+- [Upgrade](docs/upgrade.md): what a deploy does, and how to go back.
+- [Back up and restore](docs/backup-restore.md).
+
 ## Layout
 
 | Crate | What |
@@ -28,6 +34,7 @@ Then open http://localhost:8090.
 | `crates/baseline` | The server: routes, database, migrations, page templates |
 | `crates/baseline-ui` | Admin components (Askama), styles from the design tokens, fonts and icons |
 | `crates/baseline-a11y` | The built-in accessibility checker for rendered HTML |
+| `deploy/` | The production stack and the scripts the server runs on each deploy |
 
 ## Licence
 
