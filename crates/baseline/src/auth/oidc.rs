@@ -597,11 +597,9 @@ pub async fn methods(State(state): State<AppState>) -> ApiResult<Json<Value>> {
 
 /// Only same-site paths, so the callback cannot be used as an open redirect.
 pub fn safe_return_to(s: &str) -> String {
-    if s.starts_with('/') && !s.starts_with("//") && !s.contains('\\') && !s.contains("://") {
-        s.to_string()
-    } else {
-        "/".to_string()
-    }
+    // The rule every other `next` goes through. The one that was here let `/<tab>/evil.example`
+    // pass, which a browser reads as `//evil.example`: another site.
+    crate::admin::gate::safe_next(s).unwrap_or_else(|| "/".to_string())
 }
 
 // ---- Metadata cache --------------------------------------------------------
@@ -1552,4 +1550,27 @@ pub async fn check_person(
         "access": n > 0,
         "summary": summary,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_return_to;
+
+    /// After single sign-on the browser goes to `return_to`: only ever a path on this site.
+    #[test]
+    fn return_to_stays_on_this_site() {
+        assert_eq!(safe_return_to("/admin/content?x=1"), "/admin/content?x=1");
+        assert_eq!(safe_return_to("/"), "/");
+        for bad in [
+            "/\t/evil.example",
+            "/\n/evil.example",
+            "//evil.example",
+            "/\\evil.example",
+            "https://evil.example/",
+            "javascript:alert(1)",
+            "",
+        ] {
+            assert_eq!(safe_return_to(bad), "/", "{bad:?}");
+        }
+    }
 }
