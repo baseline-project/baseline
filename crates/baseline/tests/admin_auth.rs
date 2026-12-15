@@ -18,7 +18,13 @@ use tower::ServiceExt;
 const ORIGIN: &str = "http://localhost:8090";
 
 fn router(db: PgPool) -> Router {
+    router_with(db, None)
+}
+
+/// `install_token`: `BASELINE_INSTALL_TOKEN`, as the server reads it.
+fn router_with(db: PgPool, install_token: Option<&str>) -> Router {
     let mut cfg = AuthConfig::new(ORIGIN).unwrap();
+    cfg.install_token = install_token.map(str::to_owned);
     cfg.argon2 = argon2::Params::new(8, 1, 1, None).unwrap();
     cfg.secret_key = Some([7u8; 32]);
     let state = AppState {
@@ -155,6 +161,54 @@ fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs()
+}
+
+/// With `BASELINE_INSTALL_TOKEN` set, step 1 asks for it: nobody becomes the owner without it.
+#[tokio::test]
+async fn install_needs_the_install_code_when_one_is_set() {
+    let db = baseline::db::test_database().await;
+    let mut b = Browser {
+        app: router_with(db.clone(), Some("s3cret-install-code")),
+        jar: HashMap::new(),
+    };
+    let p = b.get("/install").await;
+    assert_eq!(p.status, StatusCode::OK);
+    assert!(p.html.contains("name=\"install_code\""), "{}", p.html);
+    assert!(!p.html.contains("s3cret-install-code"));
+
+    let form = |code: &'static str| {
+        [
+            ("site_name", "Port Alder"),
+            ("site_address", "https://portalder.gov/"),
+            ("name", "Dana Okafor"),
+            ("email", "dana@portalder.gov"),
+            ("install_code", code),
+        ]
+    };
+    for wrong in ["", "guess", "s3cret-install-code-and-more"] {
+        let p = b.post("/install", &form(wrong)).await;
+        assert_eq!(p.status, StatusCode::BAD_REQUEST, "{wrong:?}");
+        assert!(p.html.contains("Enter the install code"), "{}", p.html);
+        assert!(p.html.contains("value=\"Port Alder\""), "keeps the answers");
+        assert!(
+            !p.html.contains("s3cret-install-code"),
+            "never echoes a code"
+        );
+    }
+    let people: i64 = sqlx::query_scalar("SELECT count(*) FROM person")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(people, 0, "a wrong code makes nobody");
+
+    let p = b.post("/install", &form("s3cret-install-code")).await;
+    assert_eq!(p.status, StatusCode::SEE_OTHER, "{}", p.html);
+    assert_eq!(p.location(), "/install/checks");
+
+    // Without a token set, the field is not there (the other install test covers the rest).
+    let db2 = baseline::db::test_database().await;
+    let p = Browser::new(db2).get("/install").await;
+    assert!(!p.html.contains("install_code"));
 }
 
 /// G05 → G06 → G07 → G04 (password) → G02 (app) → recovery codes → signed in,

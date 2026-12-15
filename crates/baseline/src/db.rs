@@ -8,7 +8,11 @@ pub async fn connect(url: &str) -> anyhow::Result<PgPool> {
 }
 
 pub async fn migrate(db: &PgPool) -> anyhow::Result<()> {
-    sqlx::migrate!("./migrations").run(db).await?;
+    let mut migrator = sqlx::migrate!("./migrations");
+    // A database that is ahead of this build is not an error: after a release is rolled back,
+    // the earlier build starts against the tables the later one left (docs/upgrade.md).
+    migrator.set_ignore_missing(true);
+    migrator.run(db).await?;
     Ok(())
 }
 

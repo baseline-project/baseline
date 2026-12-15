@@ -5,6 +5,11 @@ usage: baseline [command]
 
 commands:
   serve     run the server (default)
+  migrate   apply database updates and exit (the server also does this as it starts);
+            needs DATABASE_URL
+  healthcheck
+            ask the server on this machine (BASELINE_BIND's port) for /healthz.json, print
+            the answer, and exit 0 only if it is healthy; for container health checks
   routes    print the route manifest as JSON (see docs/performance.md)
   version   print version and git sha
   session-cookie
@@ -52,6 +57,14 @@ async fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
+        Some("migrate") => {
+            let config = baseline::Config::from_env()?;
+            let db = baseline::db::connect(&config.database_url).await?;
+            baseline::db::migrate(&db).await?;
+            println!("database is up to date");
+            Ok(())
+        }
+        Some("healthcheck") => healthcheck(),
         Some("session-cookie") => {
             let config = baseline::Config::from_env()?;
             let db = baseline::db::connect(&config.database_url).await?;
@@ -258,11 +271,60 @@ async fn serve() -> anyhow::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
     // Counts the public search keeps in memory for a moment (`search::terms::record`).
     baseline::search::terms::flush_all().await;
+    Ok(())
+}
+
+/// Ctrl-C, or SIGTERM (what `docker stop` and a deploy send): stop taking connections and let
+/// the requests in flight finish.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+    tracing::info!("shutting down");
+}
+
+/// `baseline healthcheck`: one plain HTTP request to this machine's server, no async runtime
+/// work and no extra dependency, so the distroless image (no shell, no curl) can check itself.
+fn healthcheck() -> anyhow::Result<()> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let bind = std::env::var("BASELINE_BIND").unwrap_or_else(|_| "127.0.0.1:8090".into());
+    let port = bind
+        .parse::<SocketAddr>()
+        .map_err(|_| anyhow::anyhow!("BASELINE_BIND is not an address"))?
+        .port();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
+    s.set_read_timeout(Some(Duration::from_secs(3)))?;
+    s.set_write_timeout(Some(Duration::from_secs(2)))?;
+    s.write_all(b"GET /healthz.json HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+    let mut answer = String::new();
+    s.read_to_string(&mut answer)?;
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
+    println!("{}", body.trim());
+    let status = head.split_whitespace().nth(1).unwrap_or("");
+    if status != "200" {
+        anyhow::bail!("unhealthy: /healthz.json answered {status}");
+    }
     Ok(())
 }

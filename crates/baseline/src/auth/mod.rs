@@ -29,6 +29,7 @@
 //! | `BASELINE_TRUST_PROXY` | `false` | Read the client IP from `X-Forwarded-For` (rate limits, session list). |
 //! | `BASELINE_SMTP_URL` | none | e.g. `smtps://user:pass@smtp.example.org:465`. Unset: mail is logged to the console. |
 //! | `BASELINE_MAIL_FROM` | `Baseline <noreply@localhost>` | Sender for invitations and resets. |
+//! | `BASELINE_INSTALL_TOKEN` | none | When set, the installer's first step asks for it ("Install code"). Set it on any server the internet can reach: without it, whoever opens `/install` first becomes the administrator. Make one with `openssl rand -hex 16`. |
 //! | `BASELINE_SITE_NAME` | `Baseline` | Shown in passkey prompts, authenticator apps and mail. |
 //!
 //! # Budgets

@@ -26,7 +26,13 @@ struct App {
 const ORIGIN: &str = "http://localhost:8090";
 
 fn app(db: PgPool) -> App {
+    app_with(db, None)
+}
+
+/// `install_token`: `BASELINE_INSTALL_TOKEN`, as the server reads it.
+fn app_with(db: PgPool, install_token: Option<&str>) -> App {
     let mut cfg = AuthConfig::new(ORIGIN).unwrap();
+    cfg.install_token = install_token.map(str::to_owned);
     cfg.argon2 = argon2::Params::new(8, 1, 1, None).unwrap();
     cfg.secret_key = Some([7u8; 32]);
     let mailer = Arc::new(ConsoleMailer::default());
@@ -569,6 +575,38 @@ async fn bootstrap_only_once() {
         )
         .await;
     assert_eq!(r.code(), "already_installed");
+}
+
+/// With `BASELINE_INSTALL_TOKEN` set, the JSON door needs the install code too: a stranger who
+/// skips the install screen still cannot make themselves the owner.
+#[tokio::test]
+async fn bootstrap_needs_the_install_code_when_one_is_set() {
+    let db = baseline::db::test_database().await;
+    let app = app_with(db, Some("s3cret-install-code"));
+    for body in [
+        json!({ "name": "Mallory", "email": "m@example.org" }),
+        json!({ "name": "Mallory", "email": "m@example.org", "install_code": "guess" }),
+        // Checked before anything else, so a bad request learns nothing either.
+        json!({ "name": "Mallory", "email": "not an email" }),
+    ] {
+        let r = app.post("/api/v1/auth/bootstrap", None, body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.body);
+        assert_eq!(r.code(), "install_code");
+        assert!(r.body.to_string().find("invitation").is_none());
+    }
+    let people: i64 = sqlx::query_scalar("SELECT count(*) FROM person")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(people, 0, "a wrong code makes nobody");
+    let r = app
+        .post(
+            "/api/v1/auth/bootstrap",
+            None,
+            json!({ "name": "Priya Raman", "email": "priya@example.org", "install_code": "s3cret-install-code" }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
 }
 
 /// The 15ms budget: the endpoints that run on every page stay far below it.
