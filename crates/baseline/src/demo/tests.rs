@@ -268,7 +268,11 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
     assert!(home.contains("Cabot Cove is a fictional town. This is a demonstration of Baseline."));
     // The news and events listings are filled, the main menu is there, no alert bar.
     assert!(home.contains("A little care for our working waterfront"));
-    assert!(home.contains("Harbor Harvest Market"));
+    assert!(home.contains("<a href=\"/events/market\">Harbor Market</a>"));
+    // The footer says what this is, and nothing else.
+    assert!(home.contains(
+        "<p>Cabot Cove is a fictional town. This is a demonstration of Baseline.</p><p>Not an official municipal site.</p>"
+    ));
     assert!(home.contains("<a href=\"/government\">Government</a>"));
     assert!(!home.contains("site-alert"));
     // The picture keeps the source's description.
@@ -542,7 +546,7 @@ async fn dates_are_set_at_loading_and_moved_only_by_reset() {
     );
     let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
     assert!(
-        home.contains("Fall harbor cleanup · Saturday, October 10 ·"),
+        home.contains("Harbor cleanup · Saturday, October 10 ·"),
         "{home}"
     );
 
@@ -586,7 +590,7 @@ async fn dates_are_set_at_loading_and_moved_only_by_reset() {
     assert!(news.iter().all(|d| day(d) <= later));
     let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
     assert!(
-        home.contains("Fall harbor cleanup · Saturday, March 20 ·"),
+        home.contains("Harbor cleanup · Saturday, March 20 ·"),
         "{home}"
     );
     assert!(home.contains("<dd>Mar 6, 2027</dd>"), "{home}");
@@ -611,6 +615,160 @@ async fn dates_are_set_at_loading_and_moved_only_by_reset() {
         "2027-03-13"
     );
     assert_eq!(dates_of(&t.db, "news", "date").await, news);
+}
+
+/// A site as an earlier version of the demo left it: two pages at the addresses they had
+/// then, other words in the footer notice and on a page.
+async fn make_earlier(t: &Site) {
+    let admin: Uuid = owner(&t.db).await.unwrap();
+    for (now, before) in [
+        ("/news/outside", "/news/autumn"),
+        ("/events/market", "/events/harvest"),
+    ] {
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM content_item WHERE path = $1")
+            .bind(now)
+            .fetch_one(&t.db)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE content_item SET path = $2 WHERE id = $1")
+            .bind(id)
+            .bind(before)
+            .execute(&t.db)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM rendered_page WHERE item_id = $1")
+            .bind(id)
+            .execute(&t.db)
+            .await
+            .unwrap();
+    }
+    let library: Uuid = sqlx::query_scalar("SELECT id FROM content_item WHERE path = '/library'")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    let notice: Uuid = sqlx::query_scalar("SELECT id FROM frame_block WHERE kind = 'text'")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    sites::scope(t.id, async {
+        let actor = Actor::system(admin);
+        items::save_draft(
+            &t.db,
+            &actor,
+            library,
+            SaveInput {
+                values: serde_json::from_value(serde_json::json!({"title": "The library, as it was"}))
+                    .unwrap(),
+                sections: Vec::new(),
+                message: String::new(),
+                base_revision_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let (_, purge) = items::transition(
+            &t.db,
+            &actor,
+            library,
+            TransitionInput::action(Action::Publish),
+        )
+        .await
+        .unwrap();
+        purge.send();
+        let mut conn = t.db.acquire().await.unwrap();
+        frame::update_block(
+            &mut conn,
+            t.id,
+            &actor,
+            notice,
+            frame::BlockInput {
+                kind: "text".into(),
+                body: "<p>Cabot Cove is a fictional town. This is a demonstration of Baseline.</p><p>An earlier line.</p>".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .send();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reset_brings_a_site_loaded_by_an_earlier_version_up_to_date() {
+    let t = installed().await;
+    load(&t.db, t.id, QUICK).await.unwrap();
+    make_earlier(&t).await;
+    let (s, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(home.contains("<p>An earlier line.</p>"), "{home}");
+    let (s, _, _) = send(&t.router, "GET", "/news/autumn", None, "").await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Loading again moves the two pages to where they are now, and leaves the words alone.
+    let plain = load(&t.db, t.id, QUICK).await.unwrap();
+    assert_eq!(plain.made["pages moved"], 2);
+    assert_eq!(plain.put_back, 0);
+    assert_eq!(plain.kept["pages"], 36);
+    assert!(
+        plain.notes.iter().any(|n| n.contains("footer notice")),
+        "{:?}",
+        plain.notes
+    );
+    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert!(home.contains("<p>An earlier line.</p>"));
+    let (_, library, _) = send(&t.router, "GET", "/library", None, "").await;
+    assert!(library.contains("<h1>The library, as it was</h1>"));
+
+    // Reset: the page with other words and the footer notice are put back.
+    let reset = Options {
+        reset: true,
+        ..QUICK
+    };
+    let report = load(&t.db, t.id, reset).await.unwrap();
+    assert_eq!(report.put_back, 1);
+    assert_eq!(report.made["footer notices put back"], 1);
+    assert!(report.problems.is_empty(), "{}", report.problems.join("\n"));
+    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert!(!home.contains("An earlier line."), "{home}");
+    assert!(home.contains("<p>Not an official municipal site.</p>"));
+    let (_, library, _) = send(&t.router, "GET", "/library", None, "").await;
+    assert!(
+        library.contains("<h1>A good story starts here.</h1>"),
+        "{library}"
+    );
+    assert!(library.contains("Our imagined Ada Wendlow reading corner"));
+    // One notice, not two.
+    let notices: i64 = sqlx::query_scalar("SELECT count(*) FROM frame_block WHERE kind = 'text'")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert_eq!(notices, 1);
+    // The addresses the pages had send visitors on; every page and link still answers.
+    for (before, now) in [
+        ("/news/autumn", "/news/outside"),
+        ("/events/harvest", "/events/market"),
+    ] {
+        let (s, _, _) = send(&t.router, "GET", before, None, "").await;
+        assert_eq!(s, StatusCode::MOVED_PERMANENTLY, "{before}");
+        let (s, _, _) = send(&t.router, "GET", now, None, "").await;
+        assert_eq!(s, StatusCode::OK, "{now}");
+    }
+    for path in &report.pages {
+        let (s, html, _) = send(&t.router, "GET", path, None, "").await;
+        assert_eq!(s, StatusCode::OK, "{path}");
+        for h in hrefs(&html).filter(|h| h.starts_with('/')) {
+            let (s, _, _) = send(&t.router, "GET", h, None, "").await;
+            assert_eq!(s, StatusCode::OK, "{h} on {path}");
+        }
+    }
+
+    // And again: nothing is left to do.
+    let before = counts(&t.db).await;
+    let again = load(&t.db, t.id, reset).await.unwrap();
+    assert!(!again.changed(), "{again}");
+    assert!(again.notes.is_empty(), "{:?}", again.notes);
+    assert_eq!(counts(&t.db).await, before);
 }
 
 #[tokio::test]

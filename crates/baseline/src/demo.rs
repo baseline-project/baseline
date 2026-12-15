@@ -18,8 +18,11 @@
 //!   when it is there.
 //! - **It refuses a site that has other pages**, unless forced. A page is the demo's when its
 //!   first revision carries [`MARK`].
+//! - **`reset` brings a site loaded earlier up to date**: each of the demo's pages that
+//!   differs from the data gets a new revision, a page whose address has changed is moved (the
+//!   old address redirects), and the footer notice is put back.
 //! - **Its dates follow the day it is loaded.** The events, the meeting and the news stories
-//!   are dated in the data as the sample had them (autumn 2026); [`Dates`] moves them by whole
+//!   are dated in the data as the sample had them (late 2026); [`Dates`] moves them by whole
 //!   weeks so the first event is a few days ahead and the newest story is this week's. A date
 //!   in a sentence moves with them. Only `reset` moves the dates of pages that are there
 //!   already.
@@ -148,7 +151,8 @@ pub struct Options {
     /// is taken is left out.
     pub force: bool,
     /// Put the demo's own pages back to the words in `demo/cabot/`, with dates for the day it
-    /// is run: a new revision for each page that differs, none for a page that does not.
+    /// is run: a new revision for each page that differs, none for a page that does not. The
+    /// footer notice is put back too.
     pub reset: bool,
     /// Make the pictures' derivatives now, rather than leaving them to the server's worker.
     pub derivatives: bool,
@@ -889,11 +893,43 @@ async fn load_scoped(
     let blocks = frame::blocks(&mut conn, default.id)
         .await
         .explain("the page frame's blocks")?;
-    if blocks
+    // The demo's notice is the footer text that opens with the notice's first line; what
+    // follows that line has changed between versions of the demo.
+    let first_line = s
+        .footer_notice
+        .split_inclusive("</p>")
+        .next()
+        .unwrap_or(&s.footer_notice);
+    let ours_now = blocks
         .iter()
-        .any(|b| b.kind == "text" && b.body == s.footer_notice)
-    {
-        report.kept("footer notices");
+        .find(|b| b.region == "footer" && b.kind == "text" && b.body.starts_with(first_line));
+    if let Some(block) = ours_now {
+        if block.body == s.footer_notice {
+            report.kept("footer notices");
+        } else if opts.reset {
+            // An earlier version's words (or someone's edit): put back, like a page.
+            let purge = frame::update_block(
+                &mut conn,
+                site,
+                &actor,
+                block.id,
+                frame::BlockInput {
+                    kind: "text".into(),
+                    heading: block.heading.clone(),
+                    body: s.footer_notice.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .explain("the footer notice")?;
+            purge.send();
+            report.made("footer notices put back");
+        } else {
+            report.kept("footer notices");
+            report.notes.push(
+                "the footer notice is not as the demo ships it now; --reset puts it back".into(),
+            );
+        }
     } else {
         let (_, purge) = frame::add_block(
             &mut conn,
