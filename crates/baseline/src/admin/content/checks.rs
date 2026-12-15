@@ -46,7 +46,10 @@ fn head_html(title: &str, values: &Map<String, Value>) -> String {
     let summary = values.get("summary").and_then(Value::as_str).unwrap_or("");
     let mut h = format!("<header class=\"page-head\">\n<h1>{}</h1>\n", escape(title));
     if !summary.is_empty() {
-        h.push_str(&format!("<div class=\"summary\">{summary}</div>\n"));
+        h.push_str(&format!(
+            "<div class=\"summary\">{}</div>\n",
+            crate::content::html::trusted(summary)
+        ));
     }
     h.push_str("</header>\n");
     h

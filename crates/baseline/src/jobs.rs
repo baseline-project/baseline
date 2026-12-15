@@ -176,11 +176,25 @@ pub async fn claim(
     kinds: &[String],
     cfg: &WorkerConfig,
 ) -> sqlx::Result<Option<Claimed>> {
+    // A job whose worker died mid-run (killed, out of memory) never reached `finish`, so
+    // its attempts were never checked: left alone it would be taken over and kill the next
+    // worker too, for ever. Once it has used its attempts, it has failed.
+    sqlx::query(
+        "UPDATE job SET failed_at = now(), locked_at = NULL, locked_by = NULL,
+                last_error = 'The server stopped while running this, each time it was tried.'
+          WHERE kind = ANY ($1) AND failed_at IS NULL AND attempts >= max_attempts
+            AND locked_at < now() - make_interval(secs => $2)",
+    )
+    .bind(kinds)
+    .bind(cfg.stale.as_secs_f64())
+    .execute(db)
+    .await?;
     let row: Option<(i64, String, Value, i32, i32, Option<Uuid>)> = sqlx::query_as(
         "UPDATE job SET locked_at = now(), locked_by = $3, attempts = attempts + 1
           WHERE id = (
                 SELECT id FROM job
                  WHERE kind = ANY ($1) AND failed_at IS NULL AND run_at <= now()
+                   AND attempts < max_attempts
                    AND (locked_at IS NULL OR locked_at < now() - make_interval(secs => $2))
                  ORDER BY run_at, id
                  FOR UPDATE SKIP LOCKED
@@ -380,6 +394,41 @@ mod tests {
         assert!(failed);
         assert_eq!(err.as_deref(), Some("not yet"));
         assert_eq!(RUNS.load(Ordering::SeqCst), 2);
+        sqlx::query("DELETE FROM job WHERE kind = $1")
+            .bind(&kind)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    /// A job that takes the server down with it (out of memory, say) never reaches `finish`.
+    /// It used to be taken over again after every restart; now its attempts run out.
+    #[tokio::test]
+    async fn a_job_whose_worker_dies_runs_out_of_attempts() {
+        let Some(db) = db().await else { return };
+        let kind = format!("test.{}", uuid::Uuid::now_v7());
+        enqueue(&db, Job::new(&kind, serde_json::json!({})).attempts(2))
+            .await
+            .unwrap();
+        let kinds = vec![kind.clone()];
+        // Stale at once, as if each worker that claimed it had died.
+        let cfg = WorkerConfig {
+            stale: Duration::ZERO,
+            ..WorkerConfig::default()
+        };
+        assert!(claim(&db, &kinds, &cfg).await.unwrap().is_some());
+        assert!(claim(&db, &kinds, &cfg).await.unwrap().is_some());
+        assert!(claim(&db, &kinds, &cfg).await.unwrap().is_none());
+        // The next look marks it failed, for people to see.
+        assert!(claim(&db, &kinds, &cfg).await.unwrap().is_none());
+        let (failed, attempts): (bool, i32) =
+            sqlx::query_as("SELECT failed_at IS NOT NULL, attempts FROM job WHERE kind = $1")
+                .bind(&kind)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert!(failed);
+        assert_eq!(attempts, 2);
         sqlx::query("DELETE FROM job WHERE kind = $1")
             .bind(&kind)
             .execute(&db)

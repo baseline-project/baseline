@@ -177,6 +177,8 @@ pub struct Inner {
     /// For outbound OIDC calls. Never follows redirects.
     pub http: reqwest::Client,
     pub oidc_cache: oidc::MetadataCache,
+    /// The security headers on every response (`routes::guard`).
+    pub headers: crate::routes::guard::Headers,
 }
 
 impl std::ops::Deref for AuthState {
@@ -202,6 +204,7 @@ impl AuthState {
             .rp_name(&config.site_name)
             .build()?;
         let secrets = config.secret_key.as_ref().map(crypto::SecretBox::new);
+        let headers = crate::routes::guard::Headers::new(config.origin.scheme() == "https");
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
@@ -213,6 +216,7 @@ impl AuthState {
             secrets,
             http,
             oidc_cache: oidc::MetadataCache::default(),
+            headers,
         })))
     }
 

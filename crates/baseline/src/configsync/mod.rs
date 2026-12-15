@@ -1130,6 +1130,16 @@ async fn put_link(
     } else {
         None
     };
+    // The same rule as the menu screen: http(s), mailto, tel or a path on this site.
+    if let Some(u) = &url
+        && !crate::content::html::safe_href(u)
+    {
+        notes.push(format!(
+            "Menu {key}: left out “{}”: {u} is not an address a menu can link to.",
+            s(l, "label")
+        ));
+        return Ok(None);
+    }
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO menu_link (id, menu_id, parent_id, label, item_id, url, weight) VALUES ($1, $2, $3, $4, $5, $6, $7)",

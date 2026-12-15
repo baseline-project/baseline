@@ -108,6 +108,25 @@ fn target_type(path: &str) -> Option<&'static str> {
     })
 }
 
+/// A name the query string and the body both give, with different values. The policy is
+/// decided on one set of arguments ([`args_of`]) and the handler reads its own (most read
+/// the body), so a call that says two things is refused rather than judged on one and run
+/// on the other.
+fn conflicting_arg(uri: &axum::http::Uri, body: Option<&Value>) -> Option<String> {
+    let Some(Value::Object(b)) = body else {
+        return None;
+    };
+    let q = uri.query()?;
+    url::form_urlencoded::parse(q.as_bytes())
+        .find(|(k, v)| {
+            b.get(k.as_ref()).is_some_and(|bv| match bv {
+                Value::String(s) => s != v.as_ref(),
+                other => other.to_string() != v.as_ref(),
+            })
+        })
+        .map(|(k, _)| k.into_owned())
+}
+
 /// The arguments of an HTTP call, as a tool would have sent them: path parameters, then the
 /// query, then the body's fields.
 fn args_of(op: &Op, uri: &axum::http::Uri, body: Option<&Value>) -> Map<String, Value> {
@@ -284,6 +303,15 @@ async fn run(
     } else {
         serde_json::from_slice(&bytes).ok()
     };
+    if let Some(name) = conflicting_arg(&parts.uri, body_json.as_ref()) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "conflicting_arguments",
+            format!(
+                "{name} is given in the address and in the body, with different values. Send it once."
+            ),
+        );
+    }
     let args = args_of(op, &parts.uri, body_json.as_ref());
     let class: Class = op.class(&args);
     let target_type = target_type(op.path);

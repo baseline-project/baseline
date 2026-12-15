@@ -4,6 +4,7 @@ use axum::{Router, middleware};
 
 pub mod auth;
 pub mod content;
+pub mod guard;
 pub mod health;
 pub mod kit;
 
@@ -52,11 +53,14 @@ pub fn router(state: AppState) -> Router {
             crate::checks::traffic::record,
         ));
     // Outside everything but timing: the site for the request's host (see crate::sites).
+    // The security layer sits outside the site lookup: a refused request costs no query, and
+    // every answer, whoever made it, carries the security headers (see `guard`).
     crate::mcp::wire(routes, state.clone())
         .layer(middleware::from_fn_with_state(
-            state,
+            state.clone(),
             crate::sites::middleware,
         ))
+        .layer(middleware::from_fn_with_state(state, guard::guard))
         .layer(middleware::from_fn(theme_scope))
         .layer(middleware::from_fn(crate::timing::server_timing))
 }
@@ -236,6 +240,78 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         assert!(res.headers().contains_key("server-timing"));
+    }
+
+    /// Every answer carries the security headers, whoever made it (here, the 404).
+    #[tokio::test]
+    async fn every_answer_carries_the_security_headers() {
+        let res = router(state().await)
+            .oneshot(Request::get("/no-such-page").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let h = res.headers();
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert!(csp.contains("script-src 'self' 'sha256-"), "{csp}");
+        assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
+        assert!(csp.contains("frame-ancestors 'self'"));
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        assert_eq!(h["x-frame-options"], "SAMEORIGIN");
+        assert_eq!(h["referrer-policy"], "strict-origin-when-cross-origin");
+        assert!(h.contains_key("permissions-policy"));
+        // http://localhost: no HSTS. An https origin sends it (`guard::Headers::new`).
+        assert!(!h.contains_key("strict-transport-security"));
+    }
+
+    /// A change that carries the session cookie from another site's page is refused before
+    /// any handler runs, whatever the route and body: JSON, a form, or a multipart upload.
+    #[tokio::test]
+    async fn cross_site_changes_with_a_session_are_refused() {
+        let app = router(state().await);
+        for (path, content_type) in [
+            ("/api/v1/content", "application/json"),
+            ("/api/v1/content", "text/plain"),
+            ("/admin/media/upload", "multipart/form-data; boundary=x"),
+            ("/admin/content/bulk", "application/x-www-form-urlencoded"),
+            ("/api/v1/auth/sign-out", "text/plain"),
+        ] {
+            for (name, value) in [
+                ("origin", "https://evil.example"),
+                ("sec-fetch-site", "cross-site"),
+                ("origin", "null"),
+            ] {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        Request::post(path)
+                            .header("cookie", "baseline_session=anything")
+                            .header("content-type", content_type)
+                            .header(name, value)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    res.status(),
+                    StatusCode::FORBIDDEN,
+                    "{path} {name}: {value}"
+                );
+                assert!(res.headers().contains_key("content-security-policy"));
+            }
+        }
+        // Our own pages get through to the handler (which here has no session to find).
+        let res = app
+            .oneshot(
+                Request::post("/api/v1/auth/sign-out")
+                    .header("cookie", "baseline_session=anything")
+                    .header("origin", "http://localhost")
+                    .header("sec-fetch-site", "same-origin")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_ne!(res.status(), StatusCode::FORBIDDEN);
     }
 
     #[test]

@@ -54,6 +54,13 @@ pub async fn import(db: &PgPool, items: &[Value], by: Uuid) -> anyhow::Result<us
         let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
         let (ty, title, path) = (s("type"), s("title"), s("path"));
         let live = s("status") == "published";
+        // A page's address is a path on this site. (What is inside the item is not checked
+        // here: formatted text that would not pass the editor's check is shown as text when
+        // the page is drawn, `content::html::trusted`.)
+        anyhow::ensure!(
+            path.starts_with('/') && crate::content::html::safe_href(&path),
+            "item {id}: {path:?} is not a path on this site"
+        );
         let fields = it
             .get("fields")
             .cloned()

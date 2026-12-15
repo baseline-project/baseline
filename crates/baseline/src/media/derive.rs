@@ -264,11 +264,28 @@ fn key_for(sha: &str, spec: &Spec, format: &str) -> String {
     super::keys::derivative(&store::hex(&h)[..32], format)
 }
 
-/// Decode, turned upright by its EXIF orientation.
+/// The most pixels an image may have. A small file can claim any size: a 2 MB PNG of
+/// 20,000 × 20,000 pixels decodes to 1.6 GB. Fifty megapixels covers phone and camera
+/// photos, and is 200 MB decoded.
+pub const MAX_PIXELS: u64 = 50_000_000;
+
+/// Whether an image of this size is small enough to decode ([`MAX_PIXELS`]).
+pub fn fits(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) <= MAX_PIXELS
+}
+
+/// Decode, turned upright by its EXIF orientation. Refuses an image over [`MAX_PIXELS`]
+/// before any pixel is decoded.
 pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     let mut dec = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()?
         .into_decoder()?;
+    let (w, h) = dec.dimensions();
+    anyhow::ensure!(
+        fits(w, h),
+        "the image is {w} × {h} pixels, over the limit of {} megapixels",
+        MAX_PIXELS / 1_000_000
+    );
     let orientation = dec.orientation()?;
     let mut img = DynamicImage::from_decoder(dec)?;
     img.apply_orientation(orientation);
@@ -472,6 +489,28 @@ pub async fn run(db: &PgPool, payload: &Value) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A small file that claims a huge picture (a decompression bomb) is refused from its
+    /// header, at upload and again before decoding.
+    #[tokio::test]
+    async fn an_image_with_too_many_pixels_is_refused() {
+        assert!(fits(8000, 6000));
+        assert!(!fits(20_000, 20_000));
+        assert!(!fits(u32::MAX, u32::MAX));
+        // 9000 × 6000 of one grey: 54 megapixels in a few kilobytes of PNG.
+        let mut png = Vec::new();
+        image::GrayImage::new(9000, 6000)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(png.len() < 1 << 20, "{} bytes", png.len());
+        let e = decode(&png).unwrap_err().to_string();
+        assert!(e.contains("9000 × 6000"), "{e}");
+        let e = crate::media::service::check_file(&png.into())
+            .await
+            .err()
+            .expect("refused at upload");
+        assert_eq!(e.errors[0].code, "too_many_pixels");
+    }
 
     #[test]
     fn focal_crops_stay_inside_and_follow_the_point() {

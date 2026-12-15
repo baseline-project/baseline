@@ -85,11 +85,10 @@ async fn lookup(parts: &mut Parts, app: &AppState) -> ApiResult<Option<CurrentPr
         return Ok(None);
     };
     if token.starts_with(crate::agents::tokens::PREFIX) {
-        // Agent tokens (normally resolved earlier by crate::agents::gate).
-        return Ok(crate::agents::tokens::resolve(&app.db, &token)
-            .await
-            .ok()
-            .map(|(p, _)| p));
+        // An agent is only ever let in by `crate::agents::gate`, which checks its policy,
+        // limits and approvals and leaves the principal in the request (found above). A token
+        // that reaches here went round the gate (sent as the session cookie, say): it is no one.
+        return Ok(None);
     }
     let idle = app.auth.config.session_idle.num_seconds() as f64;
     // Permissions are the roles held on this request's site (`crate::sites`).

@@ -1129,6 +1129,12 @@ pub async fn nav(
             }
             _ => l.link.href.clone(),
         };
+        // Checked on save; a link that got in another way (an import) goes nowhere.
+        let href = if crate::content::html::safe_href(&href) {
+            href
+        } else {
+            "#".to_owned()
+        };
         let nl = NavLink {
             label,
             lang: label_lang,

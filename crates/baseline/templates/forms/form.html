@@ -11,7 +11,7 @@
 {%- endfor %}
 </ul>
 </div>
-<script>document.getElementById('form-{{ id }}-errors').focus()</script>
+<script>document.currentScript.previousElementSibling.focus()</script>
 {%- endif %}
 <form method="post" action="/forms/{{ id }}" novalidate{% if multipart %} enctype="multipart/form-data"{% endif %}{% if rules %} data-rules{% endif %}>
 {%- if say_required %}

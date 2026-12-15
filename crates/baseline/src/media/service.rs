@@ -484,7 +484,26 @@ pub async fn check_file(bytes: &Bytes) -> Result<Checked> {
         (sha, dims)
     })
     .await
-    .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?;
+    .map_err(|e| {
+        tracing::error!(error = %e, "checking an upload failed");
+        Problem::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "Something went wrong on our side. Try again.",
+        )
+    })?;
+    if let Some((w, h)) = dims
+        && !derive::fits(w, h)
+    {
+        return Err(Problem::validation(vec![FieldError::new(
+            "file",
+            "too_many_pixels",
+            format!(
+                "This image is {w} × {h} pixels. The most Baseline takes is {} megapixels: make it smaller and upload it again.",
+                derive::MAX_PIXELS / 1_000_000
+            ),
+        )]));
+    }
     Ok(Checked {
         sniffed,
         sha256: sha,
