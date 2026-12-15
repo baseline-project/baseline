@@ -1,6 +1,7 @@
-# Push to main (or a manual pipeline on main), after ci passes: build the container image,
-# ship it to the server over SSH (no registry), check the live site, then gate on browser
-# time to first byte. docs/upgrade.md describes what the server does with a release;
+# Push to main (or a manual pipeline on main), after ci passes: build the release binary,
+# make the container image from it, ship the image to the server over SSH (no registry),
+# check the live site, then gate on browser time to first byte. No step runs privileged or
+# needs a Docker daemon. docs/upgrade.md describes what the server does with a release;
 # deploy/BOOTSTRAP.md sets the server up; docs/performance.md covers the ttfb gate.
 #
 # Secrets (repository secrets, available to push and manual events):
@@ -16,9 +17,9 @@
 #
 # Shell variables are written $${VAR} so Woodpecker leaves them for the shell.
 variables:
-  # The server's CPU: linux/amd64 or linux/arm64. The one place to change it. Server and
-  # runners are amd64 today; if they ever differ, the build runs under emulation and takes
-  # far longer.
+  # The server's CPU: linux/amd64 or linux/arm64. The one place to change it. The binary is
+  # built for the CPU of the runner it builds on, so that runner must have the server's CPU;
+  # the image step stops on a mismatch. Server and runners are amd64 today.
   - &platform linux/amd64
   - &ssh_env
     DEPLOY_KEY:
@@ -40,20 +41,29 @@ depends_on:
   - ci
 
 steps:
-  # Builds the image and writes it to image.tar in the workspace (what `docker save` would
-  # write) instead of pushing it anywhere.
+  # The release binary, built as the Dockerfile's build stage builds it: same image, same
+  # command. build.rs takes the commit from CI_COMMIT_SHA. Nothing is cached between
+  # pipelines, so every deploy compiles from scratch. Two crates at a time: the runner has
+  # 8 GB and also runs the Woodpecker server, and rustc has peaked at 6.4 GB on this build.
+  - name: build
+    image: rust:1.99-bookworm
+    environment:
+      CARGO_BUILD_JOBS: "2"
+    commands:
+      - cargo build --release --locked -p baseline
+      - ./target/release/baseline version | grep -F "$${CI_COMMIT_SHA}"
+
+  # The image, from that binary, with no Docker daemon: deploy/image-from-binary.sh puts it on
+  # the Dockerfile's runtime base with the same settings, using crane, and writes image.tar
+  # (what `docker save` would write), tagged baseline:<commit>. Nothing is pushed anywhere.
+  # The image's only shell is /busybox/sh, hence the entrypoint.
   - name: image
-    image: woodpeckerci/plugin-docker-buildx:6.0.0
-    settings:
-      repo: baseline
-      dockerfile: Dockerfile
-      tags:
-        - ${CI_COMMIT_SHA}
-      platforms: *platform
-      build_args:
-        - BASELINE_GIT_SHA=${CI_COMMIT_SHA}
-      dry_run: true
-      output: type=docker,dest=image.tar
+    image: gcr.io/go-containerregistry/crane/debug:v0.22.1@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b
+    entrypoint: ["/busybox/sh", "-c", "echo $$CI_SCRIPT | base64 -d | /busybox/sh -e"]
+    environment:
+      PLATFORM: *platform
+    commands:
+      - sh deploy/image-from-binary.sh target/release/baseline "$${CI_COMMIT_SHA}" image.tar
 
   # Streams deploy/ and the image to the server. The key can only run the forced command
   # deploy/baseline-release there, which runs this release's deploy/release-steps: load the

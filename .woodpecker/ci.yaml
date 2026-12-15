@@ -31,8 +31,12 @@ steps:
       - cargo clippy --workspace --all-targets --locked -- -D warnings
       - cargo test --workspace --locked
 
+  # Two crates at a time, as in deploy.yaml: the runner has 8 GB and the release build has
+  # peaked at 6.4 GB.
   - name: build-release
     image: rust:1.99-bookworm
+    environment:
+      CARGO_BUILD_JOBS: "2"
     commands:
       - cargo build --release --locked -p baseline -p baseline-loadtest
       - ./target/release/baseline version

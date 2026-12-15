@@ -2,7 +2,8 @@
 # The steps of one deploy, run by baseline-release from the release's own folder:
 #   load the image -> dump the database -> apply database updates -> start the new build
 #   beside the live one and health-check it -> check Caddy's settings -> switch ->
-#   health-check again -> tidy up.
+#   health-check again -> give the site the stylesheet kept on the server, if any ->
+#   tidy up.
 # Any failure before the switch leaves the live release untouched. A failure after it puts the
 # previous release back. Either way this exits non-zero, which fails the Woodpecker step.
 #
@@ -196,7 +197,18 @@ if ! switch "$dir"; then
 fi
 ln -sfn "$dir" "$root/current.new" && mv -Tf "$root/current.new" "$root/current"
 
-# ---- 5. Housekeeping ----------------------------------------------------------------------
+# ---- 5. The stylesheet kept on the server, if there is one --------------------------------
+# Optional (docs/upgrade.md): $root/demo-theme/ holds site.css, and fonts/ beside it. The new
+# release gives it to the site with Baseline's own command, in a one-off container with the
+# folder read-only. The same stylesheet again changes nothing, and nothing else is touched.
+# The release is live by now, so a failure here is a warning, not a failed deploy.
+if [[ -f "$root/demo-theme/site.css" ]]; then
+  say "the site's stylesheet, from $root/demo-theme"
+  dc run --rm --no-deps -T -v "$root/demo-theme:/demo-theme:ro" baseline demo theme /demo-theme \
+    || echo "WARNING: $sha is live, but the site did not get the stylesheet in $root/demo-theme (see the message above)" >&2
+fi
+
+# ---- 6. Housekeeping ----------------------------------------------------------------------
 # The forced command itself, refreshed from this release (atomic replace).
 install -d "$root/bin"
 install -m 0755 "$dir/baseline-release" "$root/bin/baseline-release.new"
