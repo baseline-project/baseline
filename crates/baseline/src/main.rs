@@ -31,6 +31,10 @@ commands:
             loads beside other pages, --reset puts the demo's pages back to their first
             words, --no-derivatives leaves picture sizes to the server (docs/demo.md);
             needs DATABASE_URL and the server's media settings
+  demo routes
+            print the demo's public pages as a route manifest, for the gates' --manifest
+            option (tools/axe, tools/lhci, baseline-loadtest run) against a site that has
+            the demo loaded
 ";
 
 #[tokio::main]
@@ -98,10 +102,18 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-/// `baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives]`.
+/// `baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives]` and
+/// `baseline demo routes`.
 async fn demo_cli() -> anyhow::Result<()> {
     const FLAGS: &[&str] = &["--force", "--reset", "--no-derivatives"];
     let args: Vec<String> = std::env::args().skip(2).collect();
+    if args.len() == 1 && args[0] == "routes" {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&baseline::demo::routes()?)?
+        );
+        return Ok(());
+    }
     let host = args
         .iter()
         .position(|a| a == "--site")
@@ -110,7 +122,9 @@ async fn demo_cli() -> anyhow::Result<()> {
         FLAGS.contains(&a.as_str()) || (a == "--site" && host.is_some()) || args[i - 1] == "--site"
     });
     if args.first().map(String::as_str) != Some("load") || !known {
-        eprintln!("usage: baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives]");
+        eprintln!(
+            "usage: baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives]\n       baseline demo routes"
+        );
         std::process::exit(2);
     }
     let has = |flag: &str| args.iter().any(|a| a == flag);

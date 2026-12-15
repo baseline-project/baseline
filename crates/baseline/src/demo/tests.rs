@@ -120,6 +120,25 @@ fn hrefs(html: &str) -> impl Iterator<Item = &str> {
         .filter_map(|rest| rest.split('"').next())
 }
 
+#[test]
+fn the_route_manifest_lists_every_page_and_a_search() {
+    let routes = routes().unwrap();
+    let routes = routes.as_array().unwrap();
+    assert_eq!(routes.len(), 37);
+    let samples: BTreeSet<&str> = routes
+        .iter()
+        .map(|r| r["sample_path"].as_str().unwrap())
+        .collect();
+    assert_eq!(samples.len(), 37, "each address once");
+    for path in ["/", "/contact", "/news/wharf", "/search?q=harbor"] {
+        assert!(samples.contains(path), "{path}");
+    }
+    assert!(routes.iter().all(|r| r["kind"] == "html"
+        && r["method"] == "GET"
+        && r["auth"] == "public"
+        && r["expect_status"] == 200));
+}
+
 #[tokio::test]
 async fn loads_once_and_then_changes_nothing() {
     let t = installed().await;
@@ -142,6 +161,23 @@ async fn loads_once_and_then_changes_nothing() {
     assert!(first.kept.is_empty(), "{:?}", first.kept);
     assert!(first.notes.is_empty(), "{:?}", first.notes);
     assert_eq!(first.pages.len(), 36);
+    // The route manifest names exactly these addresses (and a search).
+    let manifest = routes().unwrap();
+    let listed: BTreeSet<&str> = manifest
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .filter(|p| *p != "/search")
+        .collect();
+    assert_eq!(
+        listed,
+        first
+            .pages
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>()
+    );
     // The product's own accessibility checker, on every published page as visitors get it.
     assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
 

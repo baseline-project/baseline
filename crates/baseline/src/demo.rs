@@ -288,6 +288,32 @@ async fn owner(db: &PgPool) -> anyhow::Result<Uuid> {
         })
 }
 
+/// The demo's public pages as a route manifest, in the shape `baseline routes` prints: one
+/// entry per page (and one search), each drawn by the public theme. `tools/axe`, `tools/lhci`
+/// and `baseline-loadtest run` take it with `--manifest`, so the gates can be pointed at a
+/// site that has the demo loaded (docs/demo.md).
+pub fn routes() -> anyhow::Result<Value> {
+    let pages: Vec<PageIn> = serde_json::from_str(PAGES).context("demo/cabot/pages.json")?;
+    let entry = |path: &str, sample: &str| {
+        serde_json::json!({
+            "method": "GET",
+            "path": path,
+            "sample_path": sample,
+            "params": {},
+            "body": null,
+            "auth": "public",
+            "kind": "html",
+            // The raw theme's template: the tools size-check its pages as the browser's own.
+            "templates": ["crates/baseline/templates/theme/default/page.html"],
+            "load_test": true,
+            "expect_status": 200,
+        })
+    };
+    let mut out: Vec<Value> = pages.iter().map(|p| entry(&p.path, &p.path)).collect();
+    out.push(entry("/search", "/search?q=harbor"));
+    Ok(Value::Array(out))
+}
+
 /// Loads Cabot Cove into `site`. See the module docs for what it will and will not do.
 pub async fn load(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<Report> {
     sites::scope(site, load_scoped(db, site, opts)).await
