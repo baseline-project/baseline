@@ -620,3 +620,36 @@ async fn registering_oauth_clients_is_limited() {
         assert_eq!(r.status, StatusCode::BAD_REQUEST);
     }
 }
+
+/// Changing a password left every other session of that person signed in, including the
+/// one that made them change it.
+#[tokio::test]
+async fn changing_a_password_ends_the_other_sessions() {
+    let app = app().await;
+    let role = app.role("Reader", &["content.view"]).await;
+    let (id, here) = app.person("Pat", &role).await;
+    let elsewhere = dev::mint_session_cookie(&app.db, &AuthConfig::new(ORIGIN).unwrap(), id)
+        .await
+        .unwrap();
+    let me = |cookie: &str| {
+        let cookie = cookie.to_owned();
+        let app = &app;
+        async move {
+            app.send(Method::GET, "/api/v1/auth/me", ("cookie", &cookie), None)
+                .await
+                .status
+        }
+    };
+    assert_eq!(me(&elsewhere).await, StatusCode::OK);
+    let r = app
+        .send(
+            Method::PUT,
+            "/api/v1/auth/me/password",
+            ("cookie", &here),
+            Some(json!({"new_password": "a long new password"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:#}", r.body);
+    assert_eq!(me(&here).await, StatusCode::OK, "this session stays");
+    assert_eq!(me(&elsewhere).await, StatusCode::UNAUTHORIZED);
+}

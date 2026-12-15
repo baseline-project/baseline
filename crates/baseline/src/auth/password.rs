@@ -259,6 +259,15 @@ pub async fn change(
         .execute(&state.db),
     )
     .await?;
+    // Whoever else was signed in as this person (the reason people change a password) is
+    // signed out; this session stays.
+    crate::timing::db(
+        sqlx::query("DELETE FROM auth_session WHERE principal_id = $1 AND id <> $2")
+            .bind(me.id)
+            .bind(me.session_id)
+            .execute(&state.db),
+    )
+    .await?;
     super::audit::record(&state.db, me.id, "password.change", "person", me.id, None).await?;
     Ok(StatusCode::NO_CONTENT)
 }
