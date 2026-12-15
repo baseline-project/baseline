@@ -575,6 +575,9 @@ impl Runtime {
                     .memory_size(limits.memory)
                     .instances(8)
                     .tables(16)
+                    // A table is the host's memory, outside `memory_size`: without a limit a
+                    // guest could grow one to billions of entries.
+                    .table_elements(100_000)
                     .memories(4)
                     .trap_on_grow_failure(true)
                     .build(),
