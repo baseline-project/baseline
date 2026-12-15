@@ -82,6 +82,9 @@ const fn write(method: Method, path: &'static str, data: &'static str) -> Route 
     }
 }
 
+/// Content types and section types are the Structure screens' to change.
+const STRUCTURE_CHANGE: &str = crate::auth::permissions::STRUCTURE_CHANGE;
+
 pub fn routes(r: Routes) -> Routes {
     let item = &[ITEM][..];
     r.add(
@@ -399,6 +402,7 @@ async fn create_content_type(
     a: Actor,
     Json(t): Json<ContentType>,
 ) -> ApiResult {
+    a.require(STRUCTURE_CHANGE)?;
     let mut tx = s.db.begin().await?;
     let (t, purge) = types::save_content_type(&mut tx, a.id, t, false).await?;
     tx.commit().await?;
@@ -417,6 +421,7 @@ async fn put_content_type(
             "The machine name in the body must match the address.",
         ));
     }
+    a.require(STRUCTURE_CHANGE)?;
     let mut tx = s.db.begin().await?;
     let (t, purge) = types::save_content_type(&mut tx, a.id, t, true).await?;
     tx.commit().await?;
@@ -449,6 +454,7 @@ async fn get_section_type(
 /// Section types are every site's: with several sites only an install administrator changes
 /// them (`crate::sites::may_change_shared`).
 async fn may_change_shared(s: &AppState, a: &Actor) -> ApiResult<()> {
+    a.require(STRUCTURE_CHANGE)?;
     if crate::sites::may_change_shared(&s.db, a.id).await? {
         Ok(())
     } else {
