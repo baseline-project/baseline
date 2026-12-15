@@ -1,7 +1,7 @@
 //! Baseline server.
 //!
 //! Module ownership (one owner per module, so parallel work doesn't collide):
-//! - `config`, `db`: core
+//! - `config`, `db`: core; `net`: the guard on outbound requests to addresses someone else chose
 //! - `timing`, `manifest`, `routes::health`: performance (Server-Timing, route manifest)
 //! - `admin::content`: the Content admin screens (C01–C16) and the accessibility report (R04)
 //! - `admin::account`, `admin::install`, `admin::sso`: sign-in, install, problem pages, My account
@@ -60,6 +60,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod media;
 pub mod menus;
+pub mod net;
 pub mod notifications;
 pub mod routes;
 pub mod scim;

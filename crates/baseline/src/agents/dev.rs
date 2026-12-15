@@ -57,6 +57,7 @@ pub async fn ensure_loadtest_agent(db: &PgPool) -> anyhow::Result<Uuid> {
 
 /// A fresh one-day token for the load-test agent.
 pub async fn loadtest_token(db: &PgPool) -> anyhow::Result<String> {
+    crate::auth::dev::refuse_on_this_site_if_live()?;
     let id = ensure_loadtest_agent(db).await?;
     let (_, token, _) = tokens::mint(db, id, None, chrono::Duration::days(1), "api", None, None)
         .await

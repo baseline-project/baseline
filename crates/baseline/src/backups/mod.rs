@@ -1075,9 +1075,15 @@ async fn copy_to(
     let key = secret_key.ok_or_else(|| anyhow::anyhow!("BASELINE_SECRET_KEY is not set"))?;
     let token_enc = token_enc.ok_or_else(|| anyhow::anyhow!("no token is set"))?;
     let token = String::from_utf8(crate::auth::crypto::SecretBox::new(&key).decrypt(&token_enc)?)?;
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
-        .build()?;
+    // To the address an administrator set, and nowhere it redirects to: the request carries
+    // the site's configuration and content (`crate::net`).
+    let guard = crate::net::Guard::inside();
+    guard
+        .check_str(&url)
+        .map_err(|why| anyhow::anyhow!("{why}"))?;
+    let http = guard.client_without_redirects(
+        reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)),
+    )?;
     let mut c = db.acquire().await?;
     let files = crate::configsync::files_of(&crate::configsync::snapshot(&mut c, site).await?)?;
     drop(c);

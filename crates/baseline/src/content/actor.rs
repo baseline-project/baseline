@@ -123,6 +123,12 @@ pub fn action_permission(action: Action) -> &'static str {
     }
 }
 
+#[cfg(all(feature = "dev-principal", not(debug_assertions)))]
+compile_error!(
+    "the dev-principal feature lets a request header act as anyone with every permission; \
+     it is for development builds and cannot be compiled into a release"
+);
+
 /// Dev and test builds only: the placeholder headers.
 #[cfg(any(test, feature = "dev-principal"))]
 pub fn dev_actor(headers: &axum::http::HeaderMap) -> Option<Actor> {

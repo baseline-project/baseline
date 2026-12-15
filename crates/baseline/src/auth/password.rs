@@ -31,9 +31,22 @@ pub fn check_new_password(pw: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// How many passwords are hashed at once. Each hash takes 64 MiB and a core for about 50ms,
+/// on purpose, and anyone can ask for one by trying to sign in: without a limit, a few
+/// hundred tries sent together would take tens of gigabytes. The rest wait their turn
+/// (four at a time is about fifty sign-ins a second).
+const HASHES_AT_ONCE: usize = 4;
+static HASHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(HASHES_AT_ONCE);
+
+/// A turn at hashing. The semaphore is never closed, so this only waits.
+async fn turn() -> ApiResult<tokio::sync::SemaphorePermit<'static>> {
+    HASHING.acquire().await.map_err(ApiError::internal)
+}
+
 pub async fn hash(state: &AppState, pw: &str) -> ApiResult<String> {
     let params = state.auth.config.argon2.clone();
     let pw = pw.to_string();
+    let _turn = turn().await?;
     tokio::task::spawn_blocking(move || crypto::hash_password(&params, &pw))
         .await
         .map_err(ApiError::internal)?
@@ -43,6 +56,7 @@ pub async fn hash(state: &AppState, pw: &str) -> ApiResult<String> {
 pub async fn verify(state: &AppState, stored: Option<String>, pw: &str) -> ApiResult<bool> {
     let params = state.auth.config.argon2.clone();
     let pw = pw.to_string();
+    let _turn = turn().await?;
     tokio::task::spawn_blocking(move || crypto::verify_password(&params, stored.as_deref(), &pw))
         .await
         .map_err(ApiError::internal)
@@ -259,6 +273,35 @@ pub async fn change(
         .execute(&state.db),
     )
     .await?;
+    // Whoever else was signed in as this person (the reason people change a password) is
+    // signed out; this session stays.
+    crate::timing::db(
+        sqlx::query("DELETE FROM auth_session WHERE principal_id = $1 AND id <> $2")
+            .bind(me.id)
+            .bind(me.session_id)
+            .execute(&state.db),
+    )
+    .await?;
     super::audit::record(&state.db, me.id, "password.change", "person", me.id, None).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a few hashes run at once, however many are asked for together.
+    #[tokio::test]
+    async fn hashing_takes_turns() {
+        let held: Vec<_> = futures_util::future::join_all((0..HASHES_AT_ONCE).map(|_| turn()))
+            .await
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(HASHING.available_permits(), 0);
+        let waiting = tokio::time::timeout(std::time::Duration::from_millis(50), turn()).await;
+        assert!(waiting.is_err(), "the next one waits");
+        drop(held);
+        assert!(turn().await.is_ok());
+    }
 }

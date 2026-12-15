@@ -171,17 +171,30 @@ fn classify(status: u16) -> Verdict {
     }
 }
 
+/// Why a site did not answer, in a few plain words (never the error's own text, which can
+/// name addresses and ports).
+fn no_answer_words(e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        "timed out".into()
+    } else if e.is_redirect() {
+        "redirects too many times, or to an address that is not public".into()
+    } else if e.is_connect() {
+        "could not connect".into()
+    } else {
+        "no answer".into()
+    }
+}
+
 async fn check_external(http: &reqwest::Client, url: &str) -> Verdict {
     match http.head(url).send().await {
         Ok(r) if r.status().as_u16() == 405 || r.status().as_u16() == 501 => {
             match http.get(url).send().await {
                 Ok(r) => classify(r.status().as_u16()),
-                Err(e) => Some(("no_answer", e.to_string())),
+                Err(e) => Some(("no_answer", no_answer_words(&e))),
             }
         }
         Ok(r) => classify(r.status().as_u16()),
-        Err(e) if e.is_timeout() || e.is_connect() => Some(("no_answer", e.to_string())),
-        Err(e) => Some(("no_answer", e.to_string())),
+        Err(e) => Some(("no_answer", no_answer_words(&e))),
     }
 }
 
@@ -265,11 +278,16 @@ pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
         .into_iter()
         .collect();
     urls.sort();
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .timeout(Duration::from_secs(10))
-        .user_agent("Baseline link checker")
-        .build()?;
+    // Links are whatever an author wrote: public addresses only, names resolved and checked
+    // here, redirects checked hop by hop (`crate::net`). Otherwise the report would say which
+    // hosts and ports answer on this server's own network.
+    let guard = crate::net::Guard::public_only();
+    let http = guard.client(
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .user_agent("Baseline link checker"),
+        5,
+    )?;
     let sem = Arc::new(tokio::sync::Semaphore::new(8));
     let mut set = tokio::task::JoinSet::new();
     let mut verdicts: HashMap<String, Verdict> = HashMap::new();
@@ -285,6 +303,14 @@ pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
         }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             verdicts.insert(url.clone(), Some(("refused", "not a web address".into())));
+            continue;
+        }
+        if guard.check_str(url).is_err() {
+            // An address on a private or local network: visitors cannot follow it either.
+            verdicts.insert(
+                url.clone(),
+                Some(("refused", "not a public web address".into())),
+            );
             continue;
         }
         let (http, sem, url) = (http.clone(), sem.clone(), url.clone());

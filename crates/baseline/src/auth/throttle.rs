@@ -90,3 +90,75 @@ pub async fn fail_both(
     }
     Ok(())
 }
+
+/// Counts in this process's memory, for anonymous endpoints where a database round trip per
+/// request would itself be the cost: so many per key in a window, and a cap on how many
+/// keys are remembered. With several app servers each keeps its own count.
+pub struct Window {
+    max: u32,
+    per: std::time::Duration,
+    seen: std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, u32)>>,
+}
+
+impl Window {
+    /// The most keys remembered; past it the table starts again rather than grow.
+    const KEYS: usize = 20_000;
+
+    pub fn new(max: u32, per: std::time::Duration) -> Self {
+        Self {
+            max,
+            per,
+            seen: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// Counts one for `key`; `Err(seconds to wait)` once it is over the limit.
+    pub fn count(&self, key: &str) -> Result<(), i64> {
+        let now = std::time::Instant::now();
+        let Ok(mut seen) = self.seen.lock() else {
+            return Ok(());
+        };
+        if seen.len() >= Self::KEYS {
+            seen.retain(|_, (start, _)| now.duration_since(*start) < self.per);
+            if seen.len() >= Self::KEYS {
+                seen.clear();
+            }
+        }
+        let e = seen.entry(key.to_owned()).or_insert((now, 0));
+        if now.duration_since(e.0) >= self.per {
+            *e = (now, 0);
+        }
+        e.1 += 1;
+        if e.1 <= self.max {
+            Ok(())
+        } else {
+            Err((self.per.saturating_sub(now.duration_since(e.0)).as_secs() as i64).max(1))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Window;
+    use std::time::Duration;
+
+    #[test]
+    fn a_window_counts_per_key_and_starts_again() {
+        let w = Window::new(2, Duration::from_millis(40));
+        assert!(w.count("a").is_ok());
+        assert!(w.count("a").is_ok());
+        assert!(w.count("a").is_err());
+        assert!(w.count("b").is_ok());
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(w.count("a").is_ok());
+    }
+
+    #[test]
+    fn a_window_does_not_grow_without_end() {
+        let w = Window::new(1, Duration::from_secs(600));
+        for i in 0..(Window::KEYS + 10) {
+            let _ = w.count(&i.to_string());
+        }
+        assert!(w.seen.lock().unwrap().len() <= Window::KEYS);
+    }
+}

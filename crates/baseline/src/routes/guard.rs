@@ -68,7 +68,12 @@ fn csp_hash(script: &str) -> String {
 ///   (a media CDN, images in imported content).
 /// - Frames: only our own pages may frame us, and we frame only ourselves (the editor's
 ///   canvas and the live preview).
-/// - Forms post only to us; `<base>` cannot be repointed; no plugins.
+/// - `<base>` cannot be repointed; no plugins.
+///
+/// There is no `form-action`. Chrome applies it to the redirects that follow a form too, and
+/// three of our forms end on another origin by design: sign-in by email (on to the identity
+/// provider), switching site (on to the other site's address) and the agent consent page (on
+/// to the agent's own address). `form-action 'self'` stops all three.
 fn content_security_policy() -> String {
     let mut hashes: Vec<String> = INLINE_SCRIPT_TEMPLATES
         .iter()
@@ -81,8 +86,8 @@ fn content_security_policy() -> String {
     format!(
         "default-src 'self'; script-src 'self' {}; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; \
-         connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; \
-         base-uri 'self'; object-src 'none'",
+         connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; \
+         object-src 'none'",
         hashes.join(" ")
     )
 }
@@ -92,14 +97,6 @@ pub struct Headers(Vec<(HeaderName, HeaderValue)>);
 
 static CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
     HeaderValue::from_str(&content_security_policy()).expect("the policy is ASCII")
-});
-
-/// The policy for the OAuth consent page: its form answers with a redirect to the agent's
-/// own address (a desktop app on this computer, or the agent's service), which
-/// `form-action 'self'` would stop.
-static CSP_CONSENT: LazyLock<HeaderValue> = LazyLock::new(|| {
-    HeaderValue::from_str(&content_security_policy().replace(" form-action 'self';", ""))
-        .expect("the policy is ASCII")
 });
 
 impl Headers {
@@ -146,16 +143,11 @@ impl Headers {
         Self(h)
     }
 
-    fn apply(&self, res: &mut Response, consent: bool) {
+    fn apply(&self, res: &mut Response) {
         let headers = res.headers_mut();
         for (name, value) in &self.0 {
             if !headers.contains_key(name) {
-                let value = if consent && name == header::CONTENT_SECURITY_POLICY {
-                    CSP_CONSENT.clone()
-                } else {
-                    value.clone()
-                };
-                headers.insert(name.clone(), value);
+                headers.insert(name.clone(), value.clone());
             }
         }
     }
@@ -246,8 +238,6 @@ fn plain(status: StatusCode, text: &'static str) -> Response {
 pub async fn guard(State(app): State<AppState>, req: Request, next: Next) -> Response {
     let cfg = &app.auth.config;
     let changes = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    // The consent page sends the browser on to the agent's own address after its form.
-    let consent = req.uri().path() == crate::admin::agents::authorize::PAGE;
     let mut res = if changes
         && crate::auth::session::read_cookie(req.headers(), crate::auth::session::cookie_name(cfg))
             .is_some()
@@ -281,7 +271,7 @@ pub async fn guard(State(app): State<AppState>, req: Request, next: Next) -> Res
             }
         }
     };
-    app.auth.headers.apply(&mut res, consent);
+    app.auth.headers.apply(&mut res);
     res
 }
 
@@ -371,6 +361,9 @@ mod tests {
         assert!(!csp.contains("unsafe-eval"));
         assert!(csp.contains("frame-ancestors 'self'"));
         assert!(csp.contains("object-src 'none'"));
+        // Sign-in by email, switching site and agent consent post a form and are then sent to
+        // another origin; Chrome applies form-action to those redirects and would stop them.
+        assert!(!csp.contains("form-action"));
         // The beacon and each listed template's scripts are there by hash.
         assert!(csp.contains(&csp_hash(
             inline_scripts(crate::checks::traffic::BEACON_JS)[0]

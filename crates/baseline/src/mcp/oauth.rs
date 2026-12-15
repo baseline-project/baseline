@@ -28,7 +28,7 @@ use crate::agents::{
 };
 use crate::auth::{
     ApiError, ApiResult, CurrentPrincipal, PrincipalKind, audit, crypto,
-    permissions::AGENTS_CONNECT,
+    permissions::AGENTS_CONNECT, session::ClientInfo, throttle::Window,
 };
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
 use crate::mcp::registry::{Effect, Op, obj, one_of, string, uuid};
@@ -46,6 +46,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::sync::LazyLock;
+use std::time::Duration as StdDuration;
 use uuid::Uuid;
 
 pub const ACCESS_TTL: Duration = Duration::hours(1);
@@ -343,7 +345,74 @@ pub fn redirect_matches(registered: &str, given: &str) -> bool {
     }
 }
 
-async fn register(State(app): State<AppState>, body: Bytes) -> Response {
+/// Anyone may register a client and start an authorization request, and each stores a row:
+/// so many per address, and so many in all, in a while. Past it the answer is 429.
+/// (Requests for a client that does not exist store nothing and are not counted.)
+static REGISTRATIONS: LazyLock<Window> =
+    LazyLock::new(|| Window::new(10, StdDuration::from_secs(3600)));
+static ALL_REGISTRATIONS: LazyLock<Window> =
+    LazyLock::new(|| Window::new(300, StdDuration::from_secs(3600)));
+static REQUESTS: LazyLock<Window> = LazyLock::new(|| Window::new(30, StdDuration::from_secs(600)));
+static ALL_REQUESTS: LazyLock<Window> =
+    LazyLock::new(|| Window::new(1200, StdDuration::from_secs(600)));
+
+/// The longest redirect address, `state`, `scope` or `resource` kept.
+const MAX_URI: usize = 2000;
+const MAX_STATE: usize = 1000;
+
+fn too_many(wait: i64) -> Response {
+    let mut res = oauth_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "temporarily_unavailable",
+        "Too many requests from your network. Wait a while and try again.",
+    );
+    if let Ok(v) = HeaderValue::from_str(&wait.to_string()) {
+        res.headers_mut().insert(header::RETRY_AFTER, v);
+    }
+    res
+}
+
+/// Counts one against the caller's address and against everyone; `Err(429)` when over.
+fn counted(per_address: &Window, all: &Window, client: &ClientInfo) -> Result<(), Response> {
+    per_address
+        .count(client.ip.as_deref().unwrap_or("unknown"))
+        .and_then(|()| all.count("*"))
+        .map_err(too_many)
+}
+
+/// Housekeeping rides along with registration: clients that were registered and never used,
+/// and requests nobody finished, go after a week and a day.
+async fn forget_unused(app: &AppState) {
+    let r = crate::timing::db(
+        sqlx::query(
+            "DELETE FROM oauth_grant
+              WHERE status IN ('pending', 'denied') AND expires_at < now() - interval '1 day'",
+        )
+        .execute(&app.db),
+    )
+    .await;
+    if let Err(e) = r {
+        tracing::warn!(error = %e, "oauth: could not forget old requests");
+    }
+    let r = crate::timing::db(
+        sqlx::query(
+            "DELETE FROM oauth_client c
+              WHERE c.created_at < now() - interval '7 days' AND c.last_used_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM oauth_grant g WHERE g.client_id = c.id)
+                AND NOT EXISTS (SELECT 1 FROM agent_token t WHERE t.oauth_client_id = c.id)",
+        )
+        .execute(&app.db),
+    )
+    .await;
+    if let Err(e) = r {
+        tracing::warn!(error = %e, "oauth: could not forget unused clients");
+    }
+}
+
+async fn register(State(app): State<AppState>, client: ClientInfo, body: Bytes) -> Response {
+    if let Err(res) = counted(&REGISTRATIONS, &ALL_REGISTRATIONS, &client) {
+        return res;
+    }
     let Ok(input) = serde_json::from_slice::<RegisterInput>(&body) else {
         return oauth_error(
             StatusCode::BAD_REQUEST,
@@ -356,6 +425,13 @@ async fn register(State(app): State<AppState>, body: Bytes) -> Response {
             StatusCode::BAD_REQUEST,
             "invalid_redirect_uri",
             "Register 1 to 10 redirect_uris.",
+        );
+    }
+    if input.redirect_uris.iter().any(|u| u.len() > MAX_URI) {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_redirect_uri",
+            "A redirect address is too long.",
         );
     }
     if let Some(bad) = input.redirect_uris.iter().find(|u| !redirect_allowed(u)) {
@@ -380,6 +456,7 @@ async fn register(State(app): State<AppState>, body: Bytes) -> Response {
         .chars()
         .take(500)
         .collect();
+    forget_unused(&app).await;
     let id = format!("blc_{}", &tokens::generate("")[..24]);
     let r = crate::timing::db(
         sqlx::query(
@@ -448,7 +525,11 @@ fn resource_ok(app: &AppState, r: &str) -> bool {
     r == resource(app) || r == app.auth.config.base()
 }
 
-async fn authorize(State(app): State<AppState>, Query(q): Query<AuthorizeQuery>) -> Response {
+async fn authorize(
+    State(app): State<AppState>,
+    caller: ClientInfo,
+    Query(q): Query<AuthorizeQuery>,
+) -> Response {
     let bad = |d: &str| oauth_error(StatusCode::BAD_REQUEST, "invalid_request", d.to_owned());
     let Some(client_id) = q.client_id.as_deref() else {
         return bad("client_id is required.");
@@ -504,6 +585,13 @@ async fn authorize(State(app): State<AppState>, Query(q): Query<AuthorizeQuery>)
             "invalid_target",
             "This server's resource is its /mcp address.",
         );
+    }
+    if state.len() > MAX_STATE || q.scope.as_deref().is_some_and(|s| s.len() > MAX_STATE) {
+        return back("invalid_request", "state or scope is too long.");
+    }
+    // A request is about to be stored: count it.
+    if let Err(res) = counted(&REQUESTS, &ALL_REQUESTS, &caller) {
+        return res;
     }
     let id = Uuid::now_v7();
     let r = crate::timing::db(

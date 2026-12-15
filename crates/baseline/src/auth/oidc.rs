@@ -166,6 +166,12 @@ fn check_url(field: &str, s: &str) -> ApiResult<String> {
             format!("The {field} must start with https://."),
         ));
     }
+    if crate::net::Guard::inside().check(&u).is_err() {
+        return Err(ApiError::bad_request(
+            "invalid_url",
+            format!("The {field} is not an address Baseline will fetch."),
+        ));
+    }
     Ok(s.trim_end_matches('/').to_string())
 }
 
@@ -591,11 +597,9 @@ pub async fn methods(State(state): State<AppState>) -> ApiResult<Json<Value>> {
 
 /// Only same-site paths, so the callback cannot be used as an open redirect.
 pub fn safe_return_to(s: &str) -> String {
-    if s.starts_with('/') && !s.starts_with("//") && !s.contains('\\') && !s.contains("://") {
-        s.to_string()
-    } else {
-        "/".to_string()
-    }
+    // The rule every other `next` goes through. The one that was here let `/<tab>/evil.example`
+    // pass, which a browser reads as `//evil.example`: another site.
+    crate::admin::gate::safe_next(s).unwrap_or_else(|| "/".to_string())
 }
 
 // ---- Metadata cache --------------------------------------------------------
@@ -625,9 +629,28 @@ impl MetadataCache {
 
 async fn discover(state: &AppState, issuer: &str) -> Result<CoreProviderMetadata, String> {
     let url = IssuerUrl::new(issuer.to_string()).map_err(|e| e.to_string())?;
-    CoreProviderMetadata::discover_async(url, &state.auth.http)
+    let md = CoreProviderMetadata::discover_async(url, &state.auth.http)
         .await
-        .map_err(|e| describe_discovery_error(issuer, &e))
+        .map_err(|e| describe_discovery_error(issuer, &e))?;
+    // The provider's document names the addresses sign-in will call. Names are checked when
+    // they are resolved; an address written as numbers is checked here.
+    let guard = crate::net::Guard::inside();
+    let endpoints = [
+        Some(md.authorization_endpoint().url()),
+        md.token_endpoint().map(|u| u.url()),
+        md.userinfo_endpoint().map(|u| u.url()),
+        Some(md.jwks_uri().url()),
+    ];
+    if let Some(bad) = endpoints
+        .into_iter()
+        .flatten()
+        .find(|u| guard.check(u).is_err())
+    {
+        return Err(format!(
+            "{issuer} points sign-in at {bad}, which is not an address Baseline will fetch."
+        ));
+    }
+    Ok(md)
 }
 
 async fn metadata(
@@ -1527,4 +1550,27 @@ pub async fn check_person(
         "access": n > 0,
         "summary": summary,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_return_to;
+
+    /// After single sign-on the browser goes to `return_to`: only ever a path on this site.
+    #[test]
+    fn return_to_stays_on_this_site() {
+        assert_eq!(safe_return_to("/admin/content?x=1"), "/admin/content?x=1");
+        assert_eq!(safe_return_to("/"), "/");
+        for bad in [
+            "/\t/evil.example",
+            "/\n/evil.example",
+            "//evil.example",
+            "/\\evil.example",
+            "https://evil.example/",
+            "javascript:alert(1)",
+            "",
+        ] {
+            assert_eq!(safe_return_to(bad), "/", "{bad:?}");
+        }
+    }
 }
