@@ -937,6 +937,30 @@ pub async fn render_section(
     })
 }
 
+/// A date field's value on a page: the day as listings write it (`Dec 14, 2026`) and, for a
+/// date with a time, the time on the clock it was given in (`Dec 14, 2026, 6:30 pm`), in a
+/// `<time>` that keeps the value itself. A value that does not read as a date is shown as it is.
+fn date_html(s: &str, with_time: bool) -> String {
+    let day = |d: &str| crate::listings::human_day(d);
+    let shown = if with_time {
+        chrono::DateTime::parse_from_rfc3339(s).ok().map(|t| {
+            format!(
+                "{}, {}",
+                day(&t.format("%Y-%m-%d").to_string()),
+                t.format("%-I:%M %P")
+            )
+        })
+    } else {
+        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+            .ok()
+            .map(|_| day(s))
+    };
+    match shown {
+        Some(shown) => format!("<time datetime=\"{}\">{}</time>", escape(s), escape(&shown)),
+        None => escape(s),
+    }
+}
+
 /// One field value as HTML (for details and site-built sections).
 async fn render_value(
     conn: &mut PgConnection,
@@ -966,7 +990,8 @@ async fn render_one(
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     Ok(match &f.kind {
-        FieldKind::Text { .. } | FieldKind::Date { .. } => escape(v.as_str().unwrap_or("")),
+        FieldKind::Text { .. } => escape(v.as_str().unwrap_or("")),
+        FieldKind::Date { with_time } => date_html(v.as_str().unwrap_or(""), *with_time),
         FieldKind::FormattedText { .. } => {
             super::html::trusted(v.as_str().unwrap_or("")).into_owned()
         }
@@ -1446,5 +1471,21 @@ mod tests {
         assert!(same_page("https://portalder.gov/about#team", "/about", o));
         assert!(!same_page("/about-us", "/about", o));
         assert!(!same_page("https://other.gov/about", "/about", o));
+    }
+
+    #[test]
+    fn a_date_reads_as_on_a_listing_and_keeps_its_value() {
+        assert_eq!(
+            date_html("2026-12-14", false),
+            "<time datetime=\"2026-12-14\">Dec 14, 2026</time>"
+        );
+        assert_eq!(
+            date_html("2026-12-09T18:30:00-05:00", true),
+            "<time datetime=\"2026-12-09T18:30:00-05:00\">Dec 9, 2026, 6:30 pm</time>",
+            "the time on the clock it was given in"
+        );
+        assert_eq!(date_html("soon", false), "soon");
+        assert_eq!(date_html("<b>", true), "&lt;b&gt;");
+        assert_eq!(date_html("", false), "");
     }
 }

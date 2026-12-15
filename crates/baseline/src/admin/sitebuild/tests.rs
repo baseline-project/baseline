@@ -677,6 +677,47 @@ async fn listings_filter_sort_and_invalidate() {
     );
 }
 
+/// A page's details write its dates as its listings do, each in a `<time>` with the value.
+#[tokio::test]
+async fn details_write_dates_as_listings_do() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    sqlx::query(
+        "INSERT INTO content_type (machine_name, label, fields) VALUES ('meeting', 'Meeting', $1)",
+    )
+    .bind(json!([
+        {"kind": "text", "name": "title", "label": "Title", "required": true},
+        {"kind": "date", "name": "meeting_date", "label": "Meeting date"},
+        {"kind": "date", "name": "starts", "label": "Starts", "with_time": true}
+    ]))
+    .execute(&a.db)
+    .await
+    .unwrap();
+    a.publish(
+        "meeting",
+        "Select Board",
+        "/m/board",
+        json!({"meeting_date": "2026-12-09", "starts": "2026-12-09T18:30:00-05:00"}),
+        json!([]),
+    )
+    .await;
+    let p = a.page("/m/board").await;
+    assert!(
+        p.body.contains(
+            "<dt>Meeting date</dt><dd><time datetime=\"2026-12-09\">Dec 9, 2026</time></dd>"
+        ),
+        "{}",
+        p.body
+    );
+    assert!(
+        p.body.contains(
+            "<dt>Starts</dt><dd><time datetime=\"2026-12-09T18:30:00-05:00\">Dec 9, 2026, 6:30 pm</time></dd>"
+        ),
+        "{}",
+        p.body
+    );
+}
+
 /// "Upcoming meetings": a rule on a date field of the type against today on the site's clock,
 /// a sort on that field, the builder, and pages rebuilt at the site's midnight.
 #[tokio::test]
