@@ -519,21 +519,30 @@ async fn content_and_section_types_need_the_structure_permission() {
 
 /// `POST /forms/{id}` took up to 52 MB into memory before checking anything, for a form
 /// without file questions or one that does not exist. Anyone could send many at once.
+/// The body here is 16 MB handed over in pieces; the server must stop asking for more soon
+/// after 256 KB, whatever the post claims to be.
 #[tokio::test]
-async fn a_big_post_to_a_form_without_files_is_refused() {
+async fn a_big_post_to_a_form_without_files_is_not_taken_into_memory() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const PIECE: usize = 64 * 1024;
     let app = app().await;
-    let body = format!("_page=%2F&answer={}", "a".repeat(1 << 20));
     for content_type in [
         "application/x-www-form-urlencoded",
         "multipart/form-data; boundary=x",
     ] {
+        let taken = Arc::new(AtomicUsize::new(0));
+        let counter = taken.clone();
+        let pieces = futures_util::stream::iter((0..256).map(move |_| {
+            counter.fetch_add(PIECE, Ordering::SeqCst);
+            Ok::<_, std::io::Error>(vec![b'a'; PIECE])
+        }));
         let res = app
             .router
             .clone()
             .oneshot(
                 Request::post(format!("/forms/{}", Uuid::now_v7()))
                     .header(header::CONTENT_TYPE, content_type)
-                    .body(Body::from(body.clone()))
+                    .body(Body::from_stream(pieces))
                     .unwrap(),
             )
             .await
@@ -543,6 +552,11 @@ async fn a_big_post_to_a_form_without_files_is_refused() {
                 || res.status() == StatusCode::BAD_REQUEST,
             "{content_type}: {}",
             res.status()
+        );
+        let taken = taken.load(Ordering::SeqCst);
+        assert!(
+            taken <= 512 * 1024,
+            "{content_type}: the server read {taken} bytes of a post it should refuse"
         );
     }
     // An ordinary post to a form that is gone still goes back to its page.
