@@ -22,6 +22,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
  && mkdir -p /out/data/media /out/data/backups /out/data/config /out/data/ext-cache
 
 # glibc + libgcc, no shell, uid 65532.
+# Woodpecker's deploys make this same image from a built binary, without Docker:
+# deploy/image-from-binary.sh. The two must stay the same: a change to this stage (base,
+# files, owners, settings) goes there too.
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /out/baseline /usr/local/bin/baseline
 # Everything Baseline writes to disk lives under /var/lib/baseline: mount one volume there.

@@ -6,10 +6,10 @@ For the person who prepares the server, once. After this, every deploy comes fro
 
 ## What the server needs
 
-- Linux, 64-bit. amd64 is what `.woodpecker/deploy.yaml` builds for (`&platform`); change it
-  there for arm64.
-- 2 GB of memory to run the site. 8 GB if images are also built on the server (a build
-  peaked near 3 GB), and disk for the database, uploaded files and 14 days of backups.
+- Linux, 64-bit. amd64 is what `.woodpecker/deploy.yaml` builds for (`&platform`). For
+  arm64, change it there and build on an arm64 runner.
+- 2 GB of memory to run the site. 8 GB if images are also built on the server (rustc has
+  peaked at 6.4 GB), and disk for the database, uploaded files and 14 days of backups.
 - Docker Engine 25 or later with the Compose plugin 2.24 or later.
 - Only if images are built on the server: buildx. Ubuntu's own `docker.io` package comes
   without it, and `docker build` then fails on the Dockerfile's cache mounts:
@@ -111,8 +111,9 @@ refuses a workflow that names a missing secret.
 | `deploy_site_url` | `https://example.org`, no trailing slash |
 | `ttfb_base_url` | The address the speed gate loads, or `off` until there is one |
 
-The Woodpecker server must let `woodpeckerci/plugin-docker-buildx` run privileged, and the
-runner needs room for a release build (about 3 GB of memory).
+No step runs privileged or needs Docker: the image is made from the release binary with
+crane (`deploy/image-from-binary.sh`). The runner needs room for a release build from
+scratch: rustc has peaked at 6.4 GB of memory.
 
 If `SITE_ALLOW_FROM` is set, add the runner's address to it, or the `smoke` step gets 403.
 

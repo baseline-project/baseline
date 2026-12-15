@@ -40,15 +40,18 @@ tools scans everything. Main always scans everything.
 
 **`deploy.yaml`: push to main (or a manual pipeline), after `ci`**
 
-1. `image`: builds the container (`Dockerfile`: multi-stage, distroless,
-   non-root) into `image.tar`. There is no registry.
-2. `deploy`: sends the image and `deploy/` to the server over SSH, where
+1. `build`: the release binary, as the `Dockerfile`'s build stage builds it.
+2. `image`: the container image from that binary, without Docker or
+   privileges (`deploy/image-from-binary.sh`, with crane): the
+   `Dockerfile`'s runtime stage, distroless and non-root, in `image.tar`.
+   There is no registry.
+3. `deploy`: sends the image and `deploy/` to the server over SSH, where
    `deploy/release-steps` applies database updates, health-checks the new
    build, switches, and goes back if the switch fails. See
    [upgrade.md](upgrade.md).
-3. `smoke`: the live site answers, its database answers, it is this commit,
+4. `smoke`: the live site answers, its database answers, it is this commit,
    the home page loads and `/admin` sends you to sign in.
-4. `ttfb`: **fails if any URL's p95 browser TTFB is over 50ms**, cold or
+5. `ttfb`: **fails if any URL's p95 browser TTFB is over 50ms**, cold or
    warm, through the CDN and origin at the URL in the `ttfb_base_url`
    secret. The runner must be in the site's region. URLs come from
    `tools/ttfb/routes.txt`. While the secret is `off` (no CDN yet), the step
