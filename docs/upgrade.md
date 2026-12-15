@@ -24,7 +24,9 @@ On the server, `deploy/baseline-release` unpacks the release into
    takes. A changed `Caddyfile` is reloaded in place.
 7. **Check again.** If the switched release is not healthy, or reports the wrong commit, the
    previous release is put back the same way and the deploy fails.
-8. Tidy up: `current` points at the new release, releases and images older than the newest 5
+8. **The stylesheet kept on the server**, only if there is one
+   ([below](#a-stylesheet-kept-on-the-server)): the site is given it.
+9. Tidy up: `current` points at the new release, releases and images older than the newest 5
    are removed, and the nightly backup's line in the deploy user's crontab is added or
    brought up to date (other entries there are kept).
 
@@ -74,6 +76,32 @@ ln -sfn /opt/baseline/releases/<commit> current
 Edit `/opt/baseline/.env`, then `docker compose up -d` there. Baseline restarts (a few
 seconds), and Caddy too if one of its settings changed. Leave the `BASELINE_IMAGE` line to
 the deploys.
+
+## A stylesheet kept on the server
+
+Optional. For a site whose stylesheet lives on the server, put it in
+`/opt/baseline/demo-theme/`: `site.css`, and beside it `fonts/` with the woff2 files it
+names ([BOOTSTRAP.md](../deploy/BOOTSTRAP.md#optional-a-stylesheet-kept-on-the-server)).
+After each successful switch, the deploy gives the site that stylesheet with
+`baseline demo theme`, in a one-off container of the new release with the folder mounted
+read-only. To do the same now, without a deploy, in `/opt/baseline`:
+
+```sh
+docker compose run --rm --no-deps -T -v /opt/baseline/demo-theme:/demo-theme:ro \
+  baseline demo theme /demo-theme
+```
+
+- The same stylesheet again changes nothing, and nothing but the stylesheet changes.
+- The files must be readable by everyone (`chmod -R a+rX /opt/baseline/demo-theme`):
+  Baseline's container runs as its own user. `/opt/baseline` itself stays closed to others.
+- Every deploy puts this stylesheet back, so a change made in Settings › Stylesheet lasts
+  until the next deploy: change the file instead. Without the folder, deploys leave the
+  site's stylesheet alone.
+- The release is live by then. If the site cannot be given the stylesheet (Baseline refuses
+  it or cannot read it, or the build has no `baseline demo theme`), the deploy log shows a
+  warning and the deploy still passes.
+
+The stylesheet stays on the server; it is not part of this repository.
 
 ## By hand, without Woodpecker
 

@@ -47,6 +47,7 @@ sudo install -d -o deploy -g deploy -m 0750 /opt/baseline /opt/baseline/bin
 | `releases/<commit>/` | One folder per release (the newest 5 are kept) |
 | `current` | Link to the live release |
 | `backups/` | Nightly and pre-deploy backups |
+| `demo-theme/` | Optional: a stylesheet kept on the server, which every deploy gives the site |
 
 ## 3. Settings and secrets
 
@@ -129,6 +130,20 @@ Push to `main`, or start a manual pipeline on `main`.
   `/opt/baseline`): nothing to move. The first deploy takes it over as it is, with the same
   settings, volumes and certificate. It records what was running as `releases/by-hand`, and
   goes back to that if the deploy fails.
+
+## Optional: a stylesheet kept on the server
+
+For a site whose stylesheet lives on the server and nowhere else:
+
+```sh
+sudo -u deploy install -d -m 0755 /opt/baseline/demo-theme /opt/baseline/demo-theme/fonts
+# site.css into demo-theme/, the woff2 fonts it names into demo-theme/fonts/, then
+# readable by everyone, since Baseline runs as its own user:
+sudo chmod -R a+rX /opt/baseline/demo-theme
+```
+
+The next deploy gives it to the site, and so does every deploy after that
+([upgrade.md](../docs/upgrade.md#a-stylesheet-kept-on-the-server)).
 
 ## Checking on it
 
