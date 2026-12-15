@@ -1,12 +1,15 @@
 //! Public themes: how a page looks to visitors.
 //!
-//! The default theme is raw HTML: semantic markup with no stylesheet and no script. The class
-//! names stay as hooks for a site's own CSS.
+//! The default theme is raw HTML: semantic markup with no stylesheet of its own and no script.
+//! The class names are hooks for a site's own stylesheet ([`stylesheet`]): a site that has one
+//! gets it linked in the `<head>` of every page; a site without one gets plain pages, in the
+//! browser's own look. docs/theme.md lists the class names.
 //!
 //! | Part | Default theme |
 //! |---|---|
 //! | Page template (the frame around every page) | `templates/theme/default/page.html` |
 //! | Section markup (`.text`, `.steps`, `.image`, …) | `content::render::render_section` |
+//! | The site's own stylesheet and fonts | [`stylesheet`]: kept, checked, served and linked |
 //!
 //! To make another theme, copy `templates/theme/default/`, add an entry to [`THEMES`] and a
 //! template struct like [`DefaultPage`]. The template gets
@@ -15,7 +18,9 @@
 //!
 //! **Rendered pages.** Every stored page records `theme:<fingerprint>`, a hash of the theme's
 //! template and the build's git sha. At start-up [`forget_stale_pages`] drops
-//! the pages built with another; they are rebuilt on their next request.
+//! the pages built with another; they are rebuilt on their next request. Every stored page
+//! also records [`stylesheet::KEY`]: setting, replacing or removing a site's stylesheet drops
+//! that site's pages the same way.
 //!
 //! **No script.** Public pages load no JavaScript: navigation is plain links, the section menu
 //! (a top-level link's children) is shown on the pages under it.
@@ -24,6 +29,7 @@ pub mod alert;
 pub mod api;
 pub mod frame;
 pub mod ops;
+pub mod stylesheet;
 pub mod words;
 
 use crate::content::error::{Problem, Result};
@@ -114,8 +120,9 @@ pub const THEMES: &[Theme] = &[Theme {
 /// drawn by a raw-HTML theme and carries no CSS at all (no stylesheet link, no `<style>`, no
 /// `style` attribute). WCAG 2.2 SC 2.5.8 (Target Size, Minimum) exempts such targets ("User
 /// agent control"), so the accessibility scan leaves axe's target-size rule out for them
-/// ([`scan_exemptions`]). This is the one place that decides it: once a site adds its own CSS,
-/// its pages carry it and the rule applies to them again.
+/// ([`scan_exemptions`]). This is the one place that decides it: a site with its own
+/// stylesheet ([`stylesheet`]) has it linked on every page, so the rule applies to its pages
+/// again.
 pub fn browser_sized_targets(html: &str) -> bool {
     THEMES[0].raw_html && !carries_css(html)
 }
@@ -176,6 +183,7 @@ pub fn site_building_routes(r: Routes) -> Routes {
     let r = crate::menus::api::routes(r);
     let r = crate::listings::api::routes(r);
     let r = alert::routes(r);
+    let r = stylesheet::routes(r);
     let r = crate::auth::templates::routes(r);
     api::routes(r)
 }

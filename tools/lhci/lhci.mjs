@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RAW_THEME_EXEMPT_RULES, chromePath, htmlRoutes, isRawTheme, loadManifest, parseArgs, repoRoot, waitReady } from '../lib/common.mjs';
+import { RAW_THEME_EXEMPT_RULES, chromePath, exemptRules, htmlRoutes, isRawTheme, loadManifest, parseArgs, repoRoot, waitReady } from '../lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['only-changed']);
 const baseUrl = args['base-url'] || 'http://127.0.0.1:8090';
@@ -39,10 +39,20 @@ const local = join(repoRoot, 'tools', 'node_modules', '.bin', 'lhci');
 const lhci = existsSync(local) ? local : 'lhci';
 
 // Two runs: raw-theme visitor pages skip Lighthouse's target-size audit (WCAG 2.5.8 exempts
-// sizes the browser sets; see common.mjs), every other page gets all of it.
+// sizes the browser sets; see common.mjs), every other page gets all of it. A raw-theme page
+// that carries CSS (its site has a stylesheet) is not exempt: each is fetched once to find out.
+const plain = new Set();
+for (const r of routes.filter(isRawTheme)) {
+  try {
+    const res = await fetch(new URL(r.sample_path, baseUrl));
+    if (exemptRules(r, await res.text()).length) plain.add(r);
+  } catch {
+    // Not reachable: Lighthouse will say so, with the full check.
+  }
+}
 const groups = [
-  ['raw-theme', routes.filter(isRawTheme), { ...settings, skipAudits: RAW_THEME_EXEMPT_RULES }],
-  ['admin', routes.filter((r) => !isRawTheme(r)), settings],
+  ['raw-theme', routes.filter((r) => plain.has(r)), { ...settings, skipAudits: RAW_THEME_EXEMPT_RULES }],
+  ['admin', routes.filter((r) => !plain.has(r)), settings],
 ].filter(([, rs]) => rs.length);
 let status = 0;
 for (const [name, rs, groupSettings] of groups) {

@@ -355,6 +355,22 @@ async fn page_html(db: &PgPool, item: Uuid) -> anyhow::Result<Option<String>> {
     Ok(page.map(|p| p.html))
 }
 
+/// Every page of `site` looks different now (its stylesheet was set, replaced or removed, see
+/// `crate::theme::stylesheet`): what a browser measured on them, the sizes of links and
+/// buttons and the contrast of text, was measured on the old look. Forgets the site's scans, so
+/// each published page is due again ([`scan_all`]) and is scanned with the rules its new look
+/// calls for ([`crate::theme::scan_exemptions`]). What the last scan found stays listed until
+/// the next one replaces it.
+pub async fn look_changed(conn: &mut sqlx::PgConnection, site: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM axe_scan WHERE item_id IN (SELECT id FROM content_item WHERE site_id = $1)",
+    )
+    .bind(site)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Stores a scan, and its violations as problems on the page (rule `axe-<id>`) beside the
 /// Rust checker's, so R04 and R09 count them.
 pub async fn record(

@@ -318,6 +318,7 @@ pub const SOURCES: &[&[Op]] = &[
     crate::listings::ops::OPS,
     crate::theme::ops::OPS,
     crate::theme::alert::OPS,
+    crate::theme::stylesheet::OPS,
     crate::auth::templates::OPS,
     crate::forms::ops::OPS,
     crate::import::api::OPS,

@@ -6,6 +6,7 @@
 //! Every page depends on `frame:<machine name>`; changing a frame's blocks invalidates exactly
 //! the pages drawn with it.
 
+use super::stylesheet::Link;
 use crate::content::error::{FieldError, Problem, Result};
 use crate::content::render::{self, Purge};
 use crate::content::{Actor, audit};
@@ -155,23 +156,52 @@ pub async fn get(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<Fram
     .ok_or_else(|| Problem::not_found("Page frame"))
 }
 
-/// The frame a content type's pages use: the one that names the type, else the default.
+/// The frame a content type's pages use (the one that names the type, else the default), and
+/// what the site's own stylesheet is linked as, if it has one (`super::stylesheet`). Both in
+/// one query: a page with a stylesheet costs no more to draw than one without.
 pub async fn frame_for(
     conn: &mut PgConnection,
     site: Uuid,
     type_name: &str,
-) -> Result<Option<Frame>> {
-    Ok(timing::db(
-        sqlx::query_as(&format!(
-            "SELECT {FRAME_COLUMNS} FROM page_frame
-              WHERE site_id = $1 AND ($2 = ANY (content_types) OR is_default)
-              ORDER BY ($2 = ANY (content_types)) DESC LIMIT 1"
-        ))
+) -> Result<(Option<Frame>, Option<Link>)> {
+    type Row = (
+        Option<Uuid>,
+        Option<String>,
+        Option<String>,
+        Option<Vec<String>>,
+        Option<bool>,
+        Option<String>,
+        Option<Vec<String>>,
+    );
+    let (id, machine_name, label, content_types, is_default, hash, preload): Row = timing::db(
+        sqlx::query_as(
+            "SELECT f.id, f.machine_name, f.label, f.content_types, f.is_default, s.hash, s.preload
+               FROM (SELECT $1::uuid AS site_id) here
+               LEFT JOIN LATERAL (
+                    SELECT id, machine_name, label, content_types, is_default FROM page_frame
+                     WHERE site_id = here.site_id AND ($2 = ANY (content_types) OR is_default)
+                     ORDER BY ($2 = ANY (content_types)) DESC LIMIT 1) f ON true
+               LEFT JOIN site_stylesheet s ON s.site_id = here.site_id",
+        )
         .bind(site)
         .bind(type_name)
-        .fetch_optional(conn),
+        .fetch_one(conn),
     )
-    .await?)
+    .await?;
+    let frame = match (id, machine_name, label, content_types, is_default) {
+        (Some(id), Some(machine_name), Some(label), Some(content_types), Some(is_default)) => {
+            Some(Frame {
+                id,
+                machine_name,
+                label,
+                content_types,
+                is_default,
+            })
+        }
+        _ => None,
+    };
+    let link = hash.map(|h| Link::new(&h, &preload.unwrap_or_default()));
+    Ok((frame, link))
 }
 
 pub async fn blocks(conn: &mut PgConnection, frame: Uuid) -> Result<Vec<Block>> {
@@ -531,6 +561,8 @@ pub struct FrameView {
     pub header: Vec<BlockView>,
     pub side: Vec<BlockView>,
     pub footer: Vec<BlockView>,
+    /// The site's own stylesheet, for the page's `<head>`; `None` when it has none.
+    pub stylesheet: Option<Link>,
 }
 
 impl FrameView {
@@ -553,7 +585,8 @@ type BlockRow = (
 );
 
 /// The frame for a page of `type_name` at `path`, recording `frame:<name>` and what its blocks
-/// show.
+/// show, and the site's stylesheet, recording [`super::stylesheet::KEY`] whether or not there
+/// is one (a page drawn before a stylesheet exists is dropped when one is set).
 pub async fn view(
     conn: &mut PgConnection,
     site: Uuid,
@@ -561,8 +594,14 @@ pub async fn view(
     path: &str,
     deps: &mut BTreeSet<String>,
 ) -> Result<FrameView> {
-    let Some(f) = frame_for(conn, site, type_name).await? else {
-        return Ok(FrameView::default());
+    let (frame, stylesheet) = frame_for(conn, site, type_name).await?;
+    deps.insert(super::stylesheet::KEY.to_owned());
+    let mut out = FrameView {
+        stylesheet,
+        ..FrameView::default()
+    };
+    let Some(f) = frame else {
+        return Ok(out);
     };
     deps.insert(format!("frame:{}", f.machine_name));
     let rows: Vec<BlockRow> = timing::db(
@@ -576,7 +615,6 @@ pub async fn view(
         .fetch_all(&mut *conn),
     )
     .await?;
-    let mut out = FrameView::default();
     let mut labels: Vec<String> = Vec::new();
     for (region, kind, heading, body, menu_id, listing, id) in rows {
         let hid = format!("b-{}", &id.simple().to_string()[20..]);

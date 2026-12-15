@@ -369,9 +369,13 @@ pub async fn create(
     Ok(id)
 }
 
-/// Paths that never touch a site's rows, so they skip the lookup.
+/// Paths that never touch a site's rows, so they skip the lookup. A site's stylesheet and
+/// fonts are found by their hash alone (`crate::theme::stylesheet`), on any host.
 fn site_free(path: &str) -> bool {
-    path == "/healthz" || path.starts_with("/assets/") || path.starts_with("/_kit/")
+    path == "/healthz"
+        || path.starts_with("/assets/")
+        || path.starts_with("/_kit/")
+        || path.starts_with(crate::theme::stylesheet::PREFIX)
 }
 
 /// Middleware (outermost): runs the request in the scope of the site at its host.

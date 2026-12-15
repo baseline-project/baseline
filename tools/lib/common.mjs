@@ -115,10 +115,27 @@ export function htmlRoutes(manifest, { onlyChanged = false } = {}) {
 // the browser's, so it is switched off on these pages only. Every admin, sign-in and kit page
 // keeps it: their targets are sized by us. The test is the template, not the route's auth, so
 // public sign-in pages (admin-styled) still get the full check.
+//
+// And only while the page carries no CSS at all. A site with its own stylesheet (Settings ›
+// Stylesheet, docs/theme.md) sizes its links and buttons itself, so its pages get the full
+// check too: the gates ask the page (`carriesCss`), as the server's own scheduled scan does
+// (`crate::theme::browser_sized_targets`).
 export const RAW_THEME_TEMPLATE = 'crates/baseline/templates/theme/default/page.html';
 export const RAW_THEME_EXEMPT_RULES = ['target-size'];
 export function isRawTheme(route) {
   return (route.templates || []).includes(RAW_THEME_TEMPLATE);
+}
+
+// Whether a page's HTML carries CSS: a stylesheet link, a <style> element or a style
+// attribute. The same test as `carries_css` in crates/baseline/src/theme/mod.rs.
+export function carriesCss(html) {
+  const h = String(html).toLowerCase();
+  return h.includes('<style') || h.includes(' style=') || /rel=["']?stylesheet/.test(h);
+}
+
+// The rules left out for this page: the raw theme's, unless the page turned out to carry CSS.
+export function exemptRules(route, html) {
+  return isRawTheme(route) && !carriesCss(html) ? RAW_THEME_EXEMPT_RULES : [];
 }
 
 // Routes that need a session get BASELINE_SESSION_COOKIE; without it they fail.

@@ -519,3 +519,116 @@ async fn an_agents_suggestion_is_drawn_with_the_bot() {
         "the agent is named and marked as one"
     );
 }
+
+/// The canvas and the preview draw the public page itself, so a site with its own stylesheet
+/// has it linked in both frames, and the admin page's policy lets it and its fonts load there.
+#[tokio::test]
+async fn the_canvas_and_the_preview_link_the_sites_stylesheet() {
+    use base64::Engine;
+    let db = crate::db::test_database().await;
+    let a = app(db.clone()).await;
+    let me = Uuid::now_v7();
+    let (id, _, _) = page(&a, me, "<p>Reviewed within 30 days.</p>").await;
+    let frames = [
+        format!("/admin/content/{id}/edit"),
+        format!("/admin/content/{id}/preview"),
+    ];
+    // As the admin page carries it: `srcdoc`, escaped.
+    let in_srcdoc = |html: &str| {
+        html.replace('<', "&#60;")
+            .replace('>', "&#62;")
+            .replace('"', "&#34;")
+    };
+
+    // A site without one: both frames are the plain page.
+    for uri in &frames {
+        let (s, html) = a.call(me, "GET", uri, None).await;
+        assert_eq!(s, StatusCode::OK, "{uri}");
+        assert!(html.contains("srcdoc=\"&#60;!doctype html&#62;"), "{uri}");
+        assert!(!html.contains("rel=&#34;stylesheet&#34;"), "{uri}");
+        assert!(!html.contains("site-theme"), "{uri}");
+    }
+
+    let mut font = b"wOF2".to_vec();
+    font.resize(1_200, 3);
+    let (s, v) = a
+        .json(
+            me,
+            "PUT",
+            "/api/v1/site-stylesheet",
+            json!({
+                "css": "/* preload: fonts/Body.woff2 */\n@font-face { font-family: Body; src: url(\"fonts/Body.woff2\") format(\"woff2\"); }\nbody { font-family: Body, sans-serif; }",
+                "fonts": [{"name": "Body.woff2", "data": base64::engine::general_purpose::STANDARD.encode(&font)}],
+            }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let href = v["stylesheet"]["url"].as_str().unwrap().to_owned();
+    let font_href = v["stylesheet"]["fonts"][0]["url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(href.starts_with("/site-theme/") && font_href.starts_with("/site-theme/"));
+
+    for uri in &frames {
+        let res = a
+            .router
+            .clone()
+            .oneshot(
+                Request::get(uri.as_str())
+                    .header(crate::content::actor::PRINCIPAL_HEADER, me.to_string())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{uri}");
+        // The frame is written into this page (`srcdoc`), so it takes this page's policy and
+        // address: styles and fonts from the site itself, nothing inline added for them.
+        let csp = res.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(csp.contains("style-src 'self'"), "{uri}: {csp}");
+        assert!(csp.contains("font-src 'self' data:"), "{uri}: {csp}");
+        assert!(csp.contains("frame-src 'self'"), "{uri}: {csp}");
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        let html = String::from_utf8_lossy(&bytes).into_owned();
+        let frame = html
+            .split("srcdoc=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_else(|| panic!("{uri} has a frame"));
+        assert!(
+            frame.contains(&in_srcdoc(&format!(
+                "<link rel=\"stylesheet\" href=\"{href}\">"
+            ))),
+            "{uri}: {frame}"
+        );
+        assert!(
+            frame.contains(&in_srcdoc(&format!(
+                "<link rel=\"preload\" href=\"{font_href}\" as=\"font\" type=\"font/woff2\" crossorigin>"
+            ))),
+            "{uri}: {frame}"
+        );
+        // Linked once, in the frame's own head, by a path on this site.
+        assert_eq!(html.matches("rel=&#34;stylesheet&#34;").count(), 1, "{uri}");
+        let head_end = frame.find(&in_srcdoc("</head>")).unwrap();
+        assert!(frame.find(&in_srcdoc(&href)).unwrap() < head_end, "{uri}");
+    }
+    // The files the frames link are there for a signed-in editor's browser to fetch.
+    for path in [&href, &font_href] {
+        let (s, _) = a.call(me, "GET", path, None).await;
+        assert_eq!(s, StatusCode::OK, "{path}");
+    }
+
+    // Removed: both frames are plain again.
+    let (s, _) = a.call(me, "DELETE", "/api/v1/site-stylesheet", None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    for uri in &frames {
+        let (_, html) = a.call(me, "GET", uri, None).await;
+        assert!(!html.contains("site-theme"), "{uri}");
+    }
+}
