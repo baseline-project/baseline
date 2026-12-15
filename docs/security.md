@@ -75,6 +75,11 @@ Uploaded files are served with a stricter policy still: nothing in them can run.
 If you add your own `<script>` to a theme or template, it must be a file served by Baseline;
 inline scripts and `onclick=""` attributes are blocked.
 
+The same goes for anything in front of Baseline that rewrites pages. A CDN feature that adds
+its own script to every page or rewrites the ones that are there (script loaders, email
+address obfuscation, analytics injected at the edge) will be blocked by the policy and can
+leave pages half working: turn such features off, or load the script as a file from the site.
+
 ## Who can do what
 
 - Everything is decided by **roles**, which are lists of permissions, held **per site**. A role
