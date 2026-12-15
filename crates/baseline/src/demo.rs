@@ -1,0 +1,785 @@
+//! The Cabot Cove demo site (`baseline demo load`, docs/demo.md).
+//!
+//! Cabot Cove is a fictional town. Its content types, taxonomies, pictures, form, listings,
+//! pages, menus and footer notice are in `demo/cabot/` and are built into the binary, so the
+//! command works wherever the server does.
+//!
+//! Everything is made through the functions the admin screens, the JSON API and the MCP tools
+//! call (`content::items`, `content::types`, `taxonomy`, `menus`, `listings`, `forms`,
+//! `media`, `theme::frame`), acting as the install's first administrator: pages get real
+//! revisions and audit entries, pictures get derivatives from the job queue, published pages
+//! are drawn into the page store and checked for accessibility, and the search index is
+//! brought up to date.
+//!
+//! - **It makes no person, password, token or secret.** The administrator comes from the
+//!   installer; without one, [`load`] refuses.
+//! - **Running it again changes nothing.** Each thing is found by its name (a type's or
+//!   listing's machine name, a term's name, a file's hash, a page's address) and left alone
+//!   when it is there.
+//! - **It refuses a site that has other pages**, unless forced. A page is the demo's when its
+//!   first revision carries [`MARK`].
+
+use crate::admin::content::checks;
+use crate::content::items::{self, CreateInput, SaveInput, TransitionInput};
+use crate::content::schema::ContentType;
+use crate::content::validate::{Section, SectionInput};
+use crate::content::workflow::Action;
+use crate::content::{Actor, Problem, render, types};
+use crate::theme::frame;
+use crate::{forms, jobs, listings, media, menus, sites, taxonomy};
+use anyhow::{Context, anyhow, bail};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use std::collections::{BTreeMap, HashMap};
+use uuid::Uuid;
+
+/// The message on the first revision of every page the demo makes.
+pub const MARK: &str = "Loaded from the Cabot Cove demo";
+const RESET_MARK: &str = "Put back by the Cabot Cove demo";
+
+const STRUCTURE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../demo/cabot/structure.json"
+));
+const PAGES: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../demo/cabot/pages.json"
+));
+
+macro_rules! picture {
+    ($name:literal) => {
+        (
+            $name,
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../demo/cabot/media/",
+                $name
+            ))
+            .as_slice(),
+        )
+    };
+}
+
+/// The demo's pictures, by file name (credits in `demo/cabot/CREDITS.md`).
+const FILES: &[(&str, &[u8])] = &[
+    picture!("harbor.jpg"),
+    picture!("boat.jpg"),
+    picture!("lighthouse.jpg"),
+    picture!("woods.jpg"),
+];
+
+#[derive(Deserialize)]
+struct Structure {
+    vocabularies: Vec<VocabularyIn>,
+    content_types: Vec<ContentType>,
+    media: Vec<MediaIn>,
+    forms: Vec<forms::Form>,
+    listings: Vec<Value>,
+    menus: Vec<MenuIn>,
+    footer_notice: String,
+}
+
+#[derive(Deserialize)]
+struct VocabularyIn {
+    machine_name: String,
+    label: String,
+    description: String,
+    terms: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct MediaIn {
+    key: String,
+    file: String,
+    alt_text: String,
+    credit: String,
+}
+
+#[derive(Deserialize)]
+struct MenuIn {
+    machine_name: String,
+    links: Vec<LinkIn>,
+}
+
+#[derive(Deserialize)]
+struct LinkIn {
+    label: String,
+    /// A page of the demo, by its address …
+    #[serde(default)]
+    path: Option<String>,
+    /// … or any address.
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    children: Vec<LinkIn>,
+}
+
+#[derive(Deserialize)]
+struct PageIn {
+    #[serde(rename = "type")]
+    type_name: String,
+    path: String,
+    values: Map<String, Value>,
+    sections: Vec<SectionInput>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// Load even though the site has pages the demo did not make. A demo page whose address
+    /// is taken is left out.
+    pub force: bool,
+    /// Put the demo's own pages back to the words in `demo/cabot/`, as a new revision each.
+    pub reset: bool,
+    /// Make the pictures' derivatives now, rather than leaving them to the server's worker.
+    pub derivatives: bool,
+}
+
+/// What a run did.
+#[derive(Debug, Default)]
+pub struct Report {
+    /// How many of each kind were made, by kind ("pages", "terms", …).
+    pub made: BTreeMap<&'static str, usize>,
+    /// How many were already there and left alone.
+    pub kept: BTreeMap<&'static str, usize>,
+    /// Pages put back by `reset`.
+    pub put_back: usize,
+    /// Things worth a line: a page left out because its address was taken.
+    pub notes: Vec<String>,
+    /// Accessibility problems the product's checker found: on the demo's published pages as
+    /// visitors get them, and section by section as the editor checks on save.
+    pub problems: Vec<String>,
+    /// The demo's published pages, by address.
+    pub pages: Vec<String>,
+}
+
+impl Report {
+    fn made(&mut self, kind: &'static str) {
+        *self.made.entry(kind).or_default() += 1;
+    }
+    fn kept(&mut self, kind: &'static str) {
+        *self.kept.entry(kind).or_default() += 1;
+    }
+    /// Whether the run changed anything.
+    pub fn changed(&self) -> bool {
+        self.made.values().any(|n| *n > 0) || self.put_back > 0
+    }
+}
+
+impl std::fmt::Display for Report {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let line = |m: &BTreeMap<&'static str, usize>| {
+            m.iter()
+                .map(|(k, n)| format!("{n} {k}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if self.made.is_empty() {
+            writeln!(f, "made: nothing")?;
+        } else {
+            writeln!(f, "made: {}", line(&self.made))?;
+        }
+        if !self.kept.is_empty() {
+            writeln!(f, "already there: {}", line(&self.kept))?;
+        }
+        if self.put_back > 0 {
+            writeln!(f, "put back: {} pages", self.put_back)?;
+        }
+        for n in &self.notes {
+            writeln!(f, "note: {n}")?;
+        }
+        writeln!(f, "published pages: {}", self.pages.len())?;
+        if self.problems.is_empty() {
+            write!(f, "accessibility: no problems")
+        } else {
+            writeln!(f, "accessibility: {} problems", self.problems.len())?;
+            write!(f, "{}", self.problems.join("\n"))
+        }
+    }
+}
+
+/// A [`Problem`] with its field errors, as an error a person can act on.
+fn why(what: impl std::fmt::Display, p: Problem) -> anyhow::Error {
+    anyhow!(
+        "{what}: {}",
+        serde_json::to_string(&p).unwrap_or_else(|_| p.to_string())
+    )
+}
+
+trait Explain<T> {
+    fn explain(self, what: impl std::fmt::Display) -> anyhow::Result<T>;
+}
+
+impl<T> Explain<T> for Result<T, Problem> {
+    fn explain(self, what: impl std::fmt::Display) -> anyhow::Result<T> {
+        self.map_err(|p| why(what, p))
+    }
+}
+
+/// What the data's references stand for: `media:harbor`, `term:topics/Services`,
+/// `item:/library`.
+#[derive(Default)]
+struct Refs {
+    media: HashMap<String, Uuid>,
+    terms: HashMap<String, Uuid>,
+    items: HashMap<String, Uuid>,
+}
+
+impl Refs {
+    fn one(&self, s: &str) -> anyhow::Result<Option<Uuid>> {
+        let (map, key) = if let Some(k) = s.strip_prefix("media:") {
+            (&self.media, k)
+        } else if let Some(k) = s.strip_prefix("term:") {
+            (&self.terms, k)
+        } else if let Some(k) = s.strip_prefix("item:") {
+            (&self.items, k)
+        } else {
+            return Ok(None);
+        };
+        map.get(key)
+            .copied()
+            .map(Some)
+            .ok_or_else(|| anyhow!("the demo data points at {s}, which is not there"))
+    }
+
+    /// Swaps every reference in `v` for the id it stands for.
+    fn resolve(&self, v: &mut Value) -> anyhow::Result<()> {
+        match v {
+            Value::String(s) => {
+                if let Some(id) = self.one(s)? {
+                    *s = id.to_string();
+                }
+            }
+            Value::Array(a) => {
+                for x in a {
+                    self.resolve(x)?;
+                }
+            }
+            Value::Object(o) => {
+                for x in o.values_mut() {
+                    self.resolve(x)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The install's first administrator: who the demo's pages are written by.
+async fn owner(db: &PgPool) -> anyhow::Result<Uuid> {
+    sqlx::query_scalar("SELECT id FROM person WHERE install_admin ORDER BY created_at, id LIMIT 1")
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| {
+            anyhow!(
+                "this install has no administrator yet: open /install in a browser, finish \
+                 the installer (choose a blank site), then run this again"
+            )
+        })
+}
+
+/// Loads Cabot Cove into `site`. See the module docs for what it will and will not do.
+pub async fn load(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<Report> {
+    sites::scope(site, load_scoped(db, site, opts)).await
+}
+
+async fn load_scoped(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<Report> {
+    let s: Structure = serde_json::from_str(STRUCTURE).context("demo/cabot/structure.json")?;
+    let pages: Vec<PageIn> = serde_json::from_str(PAGES).context("demo/cabot/pages.json")?;
+    let actor = Actor::system(owner(db).await?);
+    let mut report = Report::default();
+    let mut refs = Refs::default();
+    let mut conn = db.acquire().await?;
+
+    let others: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM content_item i
+           JOIN content_revision r ON r.item_id = i.id AND r.number = 1
+          WHERE i.site_id = $1 AND r.message <> $2",
+    )
+    .bind(site)
+    .bind(MARK)
+    .fetch_one(&mut *conn)
+    .await?;
+    if others > 0 && !opts.force {
+        bail!(
+            "this site already has {others} pages the demo did not make (pages in the trash \
+             count). The demo is for an empty site: choose a blank site in the installer. To \
+             load it beside what is here, run again with --force"
+        );
+    }
+
+    // Taxonomies and their terms.
+    for v in &s.vocabularies {
+        let vocabulary = match taxonomy::get(&mut conn, site, &v.machine_name).await {
+            Ok(found) => {
+                report.kept("taxonomies");
+                found
+            }
+            Err(p) if p.status == StatusCode::NOT_FOUND => {
+                report.made("taxonomies");
+                taxonomy::create(
+                    &mut conn,
+                    site,
+                    &actor,
+                    taxonomy::VocabularyInput {
+                        machine_name: v.machine_name.clone(),
+                        label: v.label.clone(),
+                        description: v.description.clone(),
+                    },
+                )
+                .await
+                .explain(format_args!("taxonomy {}", v.machine_name))?
+            }
+            Err(p) => return Err(why(format_args!("taxonomy {}", v.machine_name), p)),
+        };
+        let mut have: HashMap<String, Uuid> = taxonomy::tree(&mut conn, vocabulary.id)
+            .await
+            .explain("terms")?
+            .into_iter()
+            .map(|t| (t.term.name, t.term.id))
+            .collect();
+        for name in &v.terms {
+            let id = match have.remove(name) {
+                Some(id) => {
+                    report.kept("terms");
+                    id
+                }
+                None => {
+                    let (term, purge) = taxonomy::add_term(
+                        &mut conn,
+                        site,
+                        &actor,
+                        &v.machine_name,
+                        taxonomy::TermInput {
+                            name: name.clone(),
+                            parent_id: None,
+                        },
+                    )
+                    .await
+                    .explain(format_args!("term {name}"))?;
+                    purge.send();
+                    report.made("terms");
+                    term.id
+                }
+            };
+            refs.terms.insert(format!("{}/{name}", v.machine_name), id);
+        }
+    }
+
+    // Content types: made, or given the demo's fields when they are there already (Page and
+    // News come with every site).
+    for ty in &s.content_types {
+        match types::content_type(&mut conn, &ty.machine_name)
+            .await
+            .explain("content type")?
+        {
+            None => {
+                let (_, purge) = types::save_content_type(&mut conn, actor.id, ty.clone(), false)
+                    .await
+                    .explain(format_args!("content type {}", ty.machine_name))?;
+                purge.send();
+                report.made("content types");
+            }
+            Some(mut current) => {
+                let missing: Vec<_> = ty
+                    .fields
+                    .iter()
+                    .filter(|f| !current.fields.iter().any(|c| c.name == f.name))
+                    .cloned()
+                    .collect();
+                if missing.is_empty() {
+                    report.kept("content types");
+                } else {
+                    report.made("content types given fields");
+                    current.fields.extend(missing);
+                    let (_, purge) = types::save_content_type(&mut conn, actor.id, current, true)
+                        .await
+                        .explain(format_args!("content type {}", ty.machine_name))?;
+                    purge.send();
+                }
+            }
+        }
+    }
+
+    // Pictures: uploaded like any file, then their derivatives from the job queue.
+    for m in &s.media {
+        let bytes = FILES
+            .iter()
+            .find(|(name, _)| *name == m.file)
+            .map(|(_, b)| *b)
+            .ok_or_else(|| anyhow!("{} is not built in", m.file))?;
+        let found: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM media WHERE site_id = $1 AND sha256 = $2 ORDER BY created_at LIMIT 1",
+        )
+        .bind(site)
+        .bind(sha256(bytes))
+        .fetch_optional(&mut *conn)
+        .await?;
+        let id = match found {
+            Some(id) => {
+                report.kept("pictures");
+                id
+            }
+            None => {
+                report.made("pictures");
+                media::upload(
+                    db,
+                    &actor,
+                    media::UploadInput {
+                        filename: m.file.clone(),
+                        bytes: axum::body::Bytes::from_static(bytes),
+                        alt_text: m.alt_text.clone(),
+                        credit: m.credit.clone(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .explain(format_args!("picture {}", m.file))?
+                .id
+            }
+        };
+        refs.media.insert(m.key.clone(), id);
+    }
+    // Only for pictures this run uploaded: a later run has nothing to make. Jobs it leaves
+    // (`derivatives` off) are the server's worker's, as for any upload.
+    if opts.derivatives && report.made.contains_key("pictures") {
+        jobs::drain(db, &media::handlers(jobs::Handlers::new())).await?;
+    }
+
+    // Forms.
+    for f in &s.forms {
+        if forms::find(&mut conn, site, &f.machine_name)
+            .await
+            .explain("form")?
+            .is_some()
+        {
+            report.kept("forms");
+            continue;
+        }
+        let (_, purge) = forms::save(&mut conn, site, &actor, f.clone(), false)
+            .await
+            .explain(format_args!("form {}", f.machine_name))?;
+        purge.send();
+        report.made("forms");
+    }
+
+    // Listings (their rules name terms).
+    for l in &s.listings {
+        let mut l = l.clone();
+        refs.resolve(&mut l)?;
+        let l: listings::Listing = serde_json::from_value(l).context("a listing")?;
+        if listings::find(&mut conn, site, &l.machine_name)
+            .await
+            .explain("listing")?
+            .is_some()
+        {
+            report.kept("listings");
+            continue;
+        }
+        let name = l.machine_name.clone();
+        let (_, purge) = listings::save(&mut conn, site, &actor, l, false)
+            .await
+            .explain(format_args!("listing {name}"))?;
+        purge.send();
+        report.made("listings");
+    }
+    drop(conn);
+
+    // Pages: created as a draft, then published, as an editor would.
+    let mut ours: Vec<Uuid> = Vec::new();
+    for page in pages {
+        let existing: Option<(Uuid, String, bool)> = sqlx::query_as(
+            "SELECT i.id, r.message, i.trashed_at IS NOT NULL OR i.status = 'archived'
+               FROM content_item i
+               JOIN content_revision r ON r.item_id = i.id AND r.number = 1
+              WHERE i.site_id = $1 AND i.path = $2",
+        )
+        .bind(site)
+        .bind(&page.path)
+        .fetch_optional(db)
+        .await?;
+        let mut values = Value::Object(page.values);
+        refs.resolve(&mut values)?;
+        let Value::Object(values) = values else {
+            unreachable!("resolve keeps an object an object")
+        };
+        let mut sections = page.sections;
+        for sec in &mut sections {
+            let mut v = Value::Object(std::mem::take(&mut sec.values));
+            refs.resolve(&mut v)?;
+            if let Value::Object(m) = v {
+                sec.values = m;
+            }
+        }
+        let id = match existing {
+            Some((_, message, _)) if message != MARK => {
+                report.notes.push(format!(
+                    "{} is used by a page the demo did not make; the demo's page was left out",
+                    page.path
+                ));
+                continue;
+            }
+            Some((id, _, away)) if !opts.reset || away => {
+                if opts.reset {
+                    report.notes.push(format!(
+                        "{} is in the trash or archived, so it was not put back",
+                        page.path
+                    ));
+                }
+                report.kept("pages");
+                id
+            }
+            Some((id, ..)) => {
+                items::save_draft(
+                    db,
+                    &actor,
+                    id,
+                    SaveInput {
+                        values,
+                        sections,
+                        message: RESET_MARK.into(),
+                        base_revision_id: None,
+                    },
+                )
+                .await
+                .explain(format_args!("putting {} back", page.path))?;
+                let (_, purge) =
+                    items::transition(db, &actor, id, TransitionInput::action(Action::Publish))
+                        .await
+                        .explain(format_args!("publishing {}", page.path))?;
+                purge.send();
+                report.put_back += 1;
+                id
+            }
+            None => {
+                let item = items::create(
+                    db,
+                    &actor,
+                    CreateInput {
+                        type_name: page.type_name.clone(),
+                        values,
+                        sections: Some(sections),
+                        path: Some(page.path.clone()),
+                        message: MARK.into(),
+                    },
+                )
+                .await
+                .explain(format_args!("page {}", page.path))?;
+                let (_, purge) = items::transition(
+                    db,
+                    &actor,
+                    item.id,
+                    TransitionInput::action(Action::Publish),
+                )
+                .await
+                .explain(format_args!("publishing {}", page.path))?;
+                purge.send();
+                report.made("pages");
+                item.id
+            }
+        };
+        refs.items.insert(page.path, id);
+        ours.push(id);
+    }
+
+    // Menus: the links that are not there yet, by their words.
+    let mut conn = db.acquire().await?;
+    for m in &s.menus {
+        let menu = menus::get(&mut conn, site, &m.machine_name)
+            .await
+            .explain(format_args!("menu {}", m.machine_name))?;
+        let have = menus::links(&mut conn, menu.id).await.explain("links")?;
+        let find = |label: &str, parent: Option<Uuid>| {
+            have.iter()
+                .find(|l| l.link.label == label && l.link.parent_id == parent)
+                .map(|l| l.link.id)
+        };
+        for top in &m.links {
+            let top_id = match find(&top.label, None) {
+                Some(id) => {
+                    report.kept("menu links");
+                    Some(id)
+                }
+                None => add_link(&mut conn, site, &actor, m, top, None, &refs, &mut report).await?,
+            };
+            let Some(top_id) = top_id else { continue };
+            for child in &top.children {
+                if find(&child.label, Some(top_id)).is_some() {
+                    report.kept("menu links");
+                } else {
+                    add_link(
+                        &mut conn,
+                        site,
+                        &actor,
+                        m,
+                        child,
+                        Some(top_id),
+                        &refs,
+                        &mut report,
+                    )
+                    .await?;
+                }
+            }
+        }
+    }
+
+    // The footer line that says what this site is.
+    let default = frame::get(&mut conn, site, "default")
+        .await
+        .explain("the default page frame")?;
+    let blocks = frame::blocks(&mut conn, default.id)
+        .await
+        .explain("the page frame's blocks")?;
+    if blocks
+        .iter()
+        .any(|b| b.kind == "text" && b.body == s.footer_notice)
+    {
+        report.kept("footer notices");
+    } else {
+        let (_, purge) = frame::add_block(
+            &mut conn,
+            site,
+            &actor,
+            "default",
+            "footer",
+            frame::BlockInput {
+                kind: "text".into(),
+                body: s.footer_notice.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .explain("the footer notice")?;
+        purge.send();
+        report.made("footer notices");
+    }
+
+    // Draw the pages that are not in the page store (a published page is checked for
+    // accessibility as it is drawn), then say what the checker found.
+    let stale: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT i.id FROM content_item i
+          WHERE i.id = ANY ($1) AND i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM rendered_page p
+                             WHERE p.item_id = i.id AND p.lang = ''
+                               AND p.revision_id = i.published_revision_id)",
+    )
+    .bind(&ours)
+    .fetch_all(&mut *conn)
+    .await?;
+    for id in stale {
+        render::render_item(&mut conn, id)
+            .await
+            .explain("drawing a page")?;
+    }
+    report.pages = sqlx::query_scalar(
+        "SELECT path FROM content_item
+          WHERE id = ANY ($1) AND published_revision_id IS NOT NULL AND trashed_at IS NULL
+          ORDER BY path",
+    )
+    .bind(&ours)
+    .fetch_all(&mut *conn)
+    .await?;
+    let found: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT i.path, a.rule, a.message FROM a11y_issue a
+           JOIN content_item i ON i.id = a.item_id
+          WHERE a.item_id = ANY ($1) ORDER BY i.path, a.n",
+    )
+    .bind(&ours)
+    .fetch_all(&mut *conn)
+    .await?;
+    report.problems = found
+        .into_iter()
+        .map(|(path, rule, message)| format!("{path}: {rule}: {message}"))
+        .collect();
+    // And the editor's check, as on every save: each section of the latest revision on its
+    // own (a page can pass as a whole while one long section does not).
+    let section_types = types::section_types(&mut conn)
+        .await
+        .explain("section types")?;
+    for id in &ours {
+        let item = items::view(&mut conn, *id).await.explain("a page")?;
+        let values: Map<String, Value> = serde_json::from_value(item.latest_revision.values)?;
+        let sections: Vec<Section> = serde_json::from_value(item.latest_revision.sections)?;
+        let (html, _) = crate::theme::CURRENT_ITEM
+            .scope(
+                *id,
+                checks::render_sections(
+                    &mut conn,
+                    site,
+                    &item.latest_revision.title,
+                    &values,
+                    &sections,
+                    &section_types,
+                ),
+            )
+            .await
+            .explain(format_args!("drawing {} for the editor's check", item.path))?;
+        let checked = checks::check_sections(&html);
+        for issue in checked.problems() {
+            let line = format!("{}: {}: {}", item.path, issue.rule, issue.message);
+            if !report.problems.contains(&line) {
+                report.problems.push(line);
+            }
+        }
+    }
+    drop(conn);
+
+    // Findable by their words now, not in a minute.
+    crate::search::index::sync(db).await?;
+    Ok(report)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn add_link(
+    conn: &mut sqlx::PgConnection,
+    site: Uuid,
+    actor: &Actor,
+    menu: &MenuIn,
+    link: &LinkIn,
+    parent: Option<Uuid>,
+    refs: &Refs,
+    report: &mut Report,
+) -> anyhow::Result<Option<Uuid>> {
+    let item_id = match &link.path {
+        Some(path) => match refs.items.get(path) {
+            Some(id) => Some(*id),
+            None => {
+                // Its page was left out (the address was taken): so is the link.
+                report.notes.push(format!(
+                    "the {} menu's link \"{}\" was left out: the demo has no page at {path} here",
+                    menu.machine_name, link.label
+                ));
+                return Ok(None);
+            }
+        },
+        None => None,
+    };
+    let (made, purge) = menus::add_link(
+        conn,
+        site,
+        actor,
+        &menu.machine_name,
+        menus::LinkInput {
+            label: link.label.clone(),
+            item_id,
+            url: link.url.clone(),
+            parent_id: parent,
+            translations: None,
+        },
+    )
+    .await
+    .explain(format_args!("menu link {}", link.label))?;
+    purge.send();
+    report.made("menu links");
+    Ok(Some(made.id))
+}

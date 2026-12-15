@@ -37,6 +37,9 @@
 //! (`configsync`, T09), backups and environments (`backups`, T10).
 //! 0920–0939 SCIM provisioning (`scim`): `/scim/v2` and its section on T12.
 //! 0940–0959 extensions (`extensions` and the `baseline-ext` crate, E01–E04).
+//!
+//! `demo` loads the Cabot Cove demo site (`baseline demo load`, docs/demo.md); it has no
+//! migrations and no routes.
 
 pub mod admin;
 pub mod agents;
@@ -47,6 +50,7 @@ pub mod config;
 pub mod configsync;
 pub mod content;
 pub mod db;
+pub mod demo;
 pub mod extensions;
 pub mod forms;
 pub mod import;
