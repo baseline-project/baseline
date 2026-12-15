@@ -27,7 +27,7 @@
         "type": "callout",
         "values": {
           "heading": "Around town",
-          "message": "<p>Fall harbor cleanup · Saturday, October 10 · Everyone’s welcome.</p>",
+          "message": "<p>Fall harbor cleanup · {{weekday:2026-10-10}} · Everyone’s welcome.</p>",
           "tone": "notice",
           "link": {
             "url": "/events/shore",
@@ -117,7 +117,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Find a town service</h2><ul><li><a href=\"/payments\">Pay a bill</a>. Property taxes, harbor fees &amp; more</li><li><a href=\"/permits\">Permits &amp; applications</a>. Your next project starts here</li><li><a href=\"/trash-recycling\">Trash &amp; recycling</a>. Pickup days &amp; what goes where</li><li><a href=\"/harbor\">Harbor &amp; moorings</a>. A place on the waterfront</li><li><a href=\"/library\">Library services</a>. Books, programs &amp; a little inspiration</li><li><a href=\"/contact\">Contact the town</a>. We’ll help you find your way</li><li><a href=\"/public-safety\">Public safety</a>. Meet the sheriff &amp; volunteer crew</li><li><a href=\"/parks\">Parks &amp; recreation</a>. Trails, shoreline &amp; open spaces</li><li><a href=\"/departments\">Town departments</a>. Find the right person to ask</li></ul><p>New to the Cove? <a href=\"/community\">Our community guide</a>is a good place to begin.</p>"
+          "body": "<h2>Find a town service</h2><ul><li><a href=\"/payments\">Pay a bill</a>. Property taxes, harbor fees &amp; more</li><li><a href=\"/permits\">Permits &amp; applications</a>. Your next project starts here</li><li><a href=\"/trash-recycling\">Trash &amp; recycling</a>. Pickup days &amp; what goes where</li><li><a href=\"/harbor\">Harbor &amp; moorings</a>. A place on the waterfront</li><li><a href=\"/library\">Library services</a>. Books, programs &amp; a little inspiration</li><li><a href=\"/contact\">Contact the town</a>. We’ll help you find your way</li><li><a href=\"/public-safety\">Public safety</a>. Meet the sheriff &amp; volunteer crew</li><li><a href=\"/parks\">Parks &amp; recreation</a>. Trails, shoreline &amp; open spaces</li><li><a href=\"/departments\">Town departments</a>. Find the right person to ask</li></ul><p>New to the Cove? <a href=\"/community\">Our community guide</a> is a good place to begin.</p>"
         }
       }
     ]
@@ -543,7 +543,7 @@
         "type": "callout",
         "values": {
           "heading": "Autumn wharf improvements",
-          "message": "<p>Sample deck and handrail repairs begin October 5. Follow the signed pedestrian route and leave room for the crew. See the town news page for details.</p>",
+          "message": "<p>Sample deck and handrail repairs begin {{day:2026-10-05}}. Follow the signed pedestrian route and leave room for the crew. See the town news page for details.</p>",
           "tone": "notice",
           "link": {
             "url": "/news/wharf",
@@ -680,7 +680,7 @@
         "type": "callout",
         "values": {
           "heading": "An evening of mystery",
-          "message": "<p>Friday, October 2 · 6:00 pm</p><p>Bring your curiosity. We’ll put the kettle on.</p><p>Join our sample autumn reading circle for favorite openings, well-kept secrets, and the pleasures of a cleverly told story. No registration is required for this fictional event.</p>",
+          "message": "<p>{{weekday:2026-10-02}} · 6:00 pm</p><p>Bring your curiosity. We’ll put the kettle on.</p><p>Join our sample autumn reading circle for favorite openings, well-kept secrets, and the pleasures of a cleverly told story. No registration is required for this fictional event.</p>",
           "tone": "notice",
           "link": {
             "url": "/events/mystery",
@@ -848,7 +848,7 @@
         "type": "callout",
         "values": {
           "heading": "Lend the shore a hand",
-          "message": "<p>Our next sample shoreline cleanup is October 10 at Lighthouse Point. Choose a paved section or an uneven shore route, work at your own pace, and enjoy some time outdoors with the neighbors.</p>",
+          "message": "<p>Our next sample shoreline cleanup is {{day:2026-10-10}} at Lighthouse Point. Choose a paved section or an uneven shore route, work at your own pace, and enjoy some time outdoors with the neighbors.</p>",
           "tone": "notice",
           "link": {
             "url": "/events/shore",
@@ -1220,8 +1220,8 @@
     "path": "/news/wharf",
     "values": {
       "title": "A little care for our working waterfront",
-      "summary": "<p>Autumn repairs to the public wharf begin October 5. The project will replace worn deck boards and improve the handrail along the shore entrance. The harbor office will keep a signed pedestrian route open during the work.</p>",
-      "date": "2026-09-21",
+      "summary": "<p>Autumn repairs to the public wharf begin {{day:2026-10-05}}. The project will replace worn deck boards and improve the handrail along the shore entrance. The harbor office will keep a signed pedestrian route open during the work.</p>",
+      "date": "{{news:2026-09-21}}",
       "category": "term:news_categories/Town improvements"
     },
     "sections": [
@@ -1260,8 +1260,8 @@
     "path": "/news/reading",
     "values": {
       "title": "Fall into a good mystery at the library",
-      "summary": "<p>Shorter days call for longer books. The library’s autumn reading circle opens October 2. The first evening is devoted to the art of a very good mystery, inspired by Cabot Cove’s best-known storyteller.</p>",
-      "date": "2026-09-18",
+      "summary": "<p>Shorter days call for longer books. The library’s autumn reading circle opens {{day:2026-10-02}}. The first evening is devoted to the art of a very good mystery, inspired by Cabot Cove’s best-known storyteller.</p>",
+      "date": "{{news:2026-09-18}}",
       "category": "term:news_categories/Library & community"
     },
     "sections": [
@@ -1295,7 +1295,7 @@
     "values": {
       "title": "An autumn invitation to get outside",
       "summary": "<p>The leaves are turning along the woodland loop, and the parks team has refreshed the wayfinding signs. It’s a lovely time to explore a familiar path or discover a new bench by the water.</p>",
-      "date": "2026-09-15",
+      "date": "{{news:2026-09-15}}",
       "category": "term:news_categories/Parks & recreation"
     },
     "sections": [
@@ -1331,11 +1331,11 @@
   },
   {
     "type": "meeting",
-    "path": "/meetings/select-board-2026-09-29",
+    "path": "/meetings/select-board",
     "values": {
       "title": "Sample Select Board meeting agenda",
       "summary": "<p>On the agenda: public wharf repairs, autumn road maintenance, and the library’s winter program.</p>",
-      "meeting_date": "2026-09-29",
+      "meeting_date": "{{date:2026-09-29}}",
       "time": "6:30–8:00 pm Eastern",
       "place": "Town Hall meeting room, 1 Harbor Square (fictional address)"
     },
@@ -1374,7 +1374,7 @@
     "values": {
       "title": "Harbor Harvest Market",
       "summary": "<p>Gather by the water for late-season produce, local makers, and something warm from the bakery. Bring a basket and linger for live acoustic music. Step-free access is from Wharf Street. Seating and an accessible restroom are beside the green.</p>",
-      "event_date": "2026-09-26",
+      "event_date": "{{date:2026-09-26}}",
       "time": "9:00 am–1:00 pm Eastern",
       "place": "Harbor Green",
       "category": "term:event_categories/Community"
@@ -1392,7 +1392,7 @@
     "values": {
       "title": "Select Board meeting",
       "summary": "<p>Join the conversation about the public wharf repair plan, autumn road work, and the library’s winter program. Public comment begins after the opening business. The room has step-free access and reserved accessible seating.</p>",
-      "event_date": "2026-09-29",
+      "event_date": "{{date:2026-09-29}}",
       "time": "6:30–8:00 pm Eastern",
       "place": "Town Hall meeting room",
       "category": "term:event_categories/Town meetings"
@@ -1408,7 +1408,7 @@
           "heading": "Related",
           "links": [
             {
-              "url": "/meetings/select-board-2026-09-29",
+              "url": "/meetings/select-board",
               "title": "Read the meeting information and sample agenda"
             }
           ]
@@ -1422,7 +1422,7 @@
     "values": {
       "title": "An evening of mystery",
       "summary": "<p>Pull up a chair for a mystery reading circle inspired by our own Jessica Fletcher. Bring a favorite first chapter or simply listen. No spoilers, no homework, and plenty of tea. Free to attend in this fictional program; the library reading room is step-free.</p>",
-      "event_date": "2026-10-02",
+      "event_date": "{{date:2026-10-02}}",
       "time": "6:00–7:30 pm Eastern",
       "place": "Cabot Cove Public Library",
       "category": "term:event_categories/Library & arts"
@@ -1440,7 +1440,7 @@
     "values": {
       "title": "Love your shoreline",
       "summary": "<p>Neighbors of all ages join the parks team for an autumn shoreline cleanup. Bags and litter pickers are provided. Wear sturdy shoes and bring water. Choose the paved promenade or the uneven shore path; children should come with an adult.</p>",
-      "event_date": "2026-10-10",
+      "event_date": "{{date:2026-10-10}}",
       "time": "10:00 am–noon Eastern",
       "place": "Lighthouse Point trailhead",
       "category": "term:event_categories/Community"
@@ -1458,7 +1458,7 @@
     "values": {
       "title": "Stories from the working waterfront",
       "summary": "<p>The historical society opens its photo albums for an afternoon of boatbuilding memories and family stories. Bring a photo to talk about, or come to listen. Large-print notes are at the table.</p>",
-      "event_date": "2026-10-17",
+      "event_date": "{{date:2026-10-17}}",
       "time": "2:00–3:00 pm Eastern",
       "place": "Library local history room",
       "category": "term:event_categories/Library & arts"

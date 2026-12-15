@@ -120,6 +120,25 @@ fn hrefs(html: &str) -> impl Iterator<Item = &str> {
         .filter_map(|rest| rest.split('"').next())
 }
 
+#[test]
+fn the_route_manifest_lists_every_page_and_a_search() {
+    let routes = routes().unwrap();
+    let routes = routes.as_array().unwrap();
+    assert_eq!(routes.len(), 37);
+    let samples: BTreeSet<&str> = routes
+        .iter()
+        .map(|r| r["sample_path"].as_str().unwrap())
+        .collect();
+    assert_eq!(samples.len(), 37, "each address once");
+    for path in ["/", "/contact", "/news/wharf", "/search?q=harbor"] {
+        assert!(samples.contains(path), "{path}");
+    }
+    assert!(routes.iter().all(|r| r["kind"] == "html"
+        && r["method"] == "GET"
+        && r["auth"] == "public"
+        && r["expect_status"] == 200));
+}
+
 #[tokio::test]
 async fn loads_once_and_then_changes_nothing() {
     let t = installed().await;
@@ -142,6 +161,23 @@ async fn loads_once_and_then_changes_nothing() {
     assert!(first.kept.is_empty(), "{:?}", first.kept);
     assert!(first.notes.is_empty(), "{:?}", first.notes);
     assert_eq!(first.pages.len(), 36);
+    // The route manifest names exactly these addresses (and a search).
+    let manifest = routes().unwrap();
+    let listed: BTreeSet<&str> = manifest
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .filter(|p| *p != "/search")
+        .collect();
+    assert_eq!(
+        listed,
+        first
+            .pages
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>()
+    );
     // The product's own accessibility checker, on every published page as visitors get it.
     assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
 
@@ -180,6 +216,31 @@ async fn loads_once_and_then_changes_nothing() {
             .await
             .unwrap();
     assert_eq!(unclean, 0);
+    // On the site's own clock today: every event and the meeting are still to come (the
+    // first in 3 to 9 days), and no story is dated in the future.
+    let today: NaiveDate =
+        sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM site WHERE id = $1")
+            .bind(t.id)
+            .fetch_one(&t.db)
+            .await
+            .unwrap();
+    let events = dates_of(&t.db, "event", "event_date").await;
+    assert_eq!(events.len(), 5);
+    assert!(
+        (3..=9).contains(&(day(&events[0]) - today).num_days()),
+        "{events:?}"
+    );
+    assert_eq!(
+        dates_of(&t.db, "meeting", "meeting_date").await,
+        [events[1].clone()]
+    );
+    let news = dates_of(&t.db, "news", "date").await;
+    assert!(news.iter().all(|d| day(d) <= today), "{news:?}");
+    assert!(
+        (0..=6).contains(&(today - day(&news[2])).num_days()),
+        "{news:?}"
+    );
+
     // The alert bar is off until someone sets one.
     let alerts: i64 = sqlx::query_scalar("SELECT count(*) FROM site_alert")
         .fetch_one(&t.db)
@@ -355,7 +416,9 @@ async fn reset_puts_an_edited_page_back_as_a_new_revision() {
     )
     .await
     .unwrap();
-    assert_eq!(report.put_back, 36);
+    // Only the page that differs is written; the other 35 are as shipped already.
+    assert_eq!(report.put_back, 1);
+    assert_eq!(report.kept["pages"], 35);
     assert!(report.problems.is_empty(), "{}", report.problems.join("\n"));
     let (s, html, _) = send(&t.router, "GET", "/parks", None, "").await;
     assert_eq!(s, StatusCode::OK);
@@ -368,4 +431,228 @@ async fn reset_puts_an_edited_page_back_as_a_new_revision() {
             .await
             .unwrap();
     assert_eq!(revisions, 3);
+
+    // Again, the same day: there is nothing to put back, and nothing is written.
+    let before = counts(&t.db).await;
+    let again = load(
+        &t.db,
+        t.id,
+        Options {
+            reset: true,
+            ..QUICK
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!again.changed(), "{again}");
+    assert_eq!(again.kept["pages"], 36);
+    assert_eq!(counts(&t.db).await, before);
+}
+
+fn day(s: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+}
+
+#[test]
+fn dates_keep_their_weekday_and_follow_the_day_of_loading() {
+    use chrono::{Datelike, Weekday};
+    // The sample's own week: nothing moves.
+    let home = Dates::on(day("2026-09-21")).unwrap();
+    assert_eq!((home.events.num_days(), home.news.num_days()), (0, 0));
+    assert_eq!(
+        home.fill(
+            "{{date:2026-09-26}} {{day:2026-10-05}} {{weekday:2026-10-10}} {{news:2026-09-21}}"
+        )
+        .unwrap(),
+        "2026-09-26 October 5 Saturday, October 10 2026-09-21"
+    );
+
+    // Any day for more than two years: the first event (a Saturday) is 3 to 9 days ahead,
+    // the newest story (a Monday) is today or up to 6 days back, both by whole weeks.
+    let (first_event, newest_story) = (day("2026-09-26"), day("2026-09-21"));
+    let mut today = day("2026-01-01");
+    for _ in 0..800 {
+        let d = Dates::on(today).unwrap();
+        let event = first_event + d.events;
+        assert_eq!(event.weekday(), Weekday::Sat, "{today}");
+        assert!((3..=9).contains(&(event - today).num_days()), "{today}");
+        let story = newest_story + d.news;
+        assert_eq!(story.weekday(), Weekday::Mon, "{today}");
+        assert!((0..=6).contains(&(today - story).num_days()), "{today}");
+        assert_eq!(d.events.num_days() % 7, 0);
+        assert_eq!(d.news.num_days() % 7, 0);
+        today = today.succ_opt().unwrap();
+    }
+
+    // A Monday in December: the market is that Saturday, the cleanup two weeks after it.
+    let d = Dates::on(day("2026-12-14")).unwrap();
+    assert_eq!(
+        d.fill("<p>{{date:2026-09-26}}, then {{weekday:2026-10-10}}; news {{news:2026-09-21}}</p>")
+            .unwrap(),
+        "<p>2026-12-19, then Saturday, January 2; news 2026-12-14</p>"
+    );
+    assert!(d.fill("{{week:2026-09-26}}").is_err());
+    assert!(d.fill("{{date:2026-09-26").is_err());
+    assert!(d.fill("{{date:tomorrow}}").is_err());
+}
+
+/// A content type's published values of one date field, in order.
+async fn dates_of(db: &PgPool, type_name: &str, field: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT r.field_values ->> $2 FROM content_item i
+           JOIN content_revision r ON r.id = i.published_revision_id
+          WHERE i.type = $1 ORDER BY 1",
+    )
+    .bind(type_name)
+    .bind(field)
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn dates_are_set_at_loading_and_moved_only_by_reset() {
+    use chrono::Datelike;
+    let t = installed().await;
+    let reset = Options {
+        reset: true,
+        ..QUICK
+    };
+
+    // Loaded in the sample's own week: its dates, and the checker passes with them.
+    let first = load_on(&t.db, t.id, QUICK, day("2026-09-21"))
+        .await
+        .unwrap();
+    assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
+    let sample_events = [
+        "2026-09-26",
+        "2026-09-29",
+        "2026-10-02",
+        "2026-10-10",
+        "2026-10-17",
+    ];
+    assert_eq!(dates_of(&t.db, "event", "event_date").await, sample_events);
+    assert_eq!(
+        dates_of(&t.db, "meeting", "meeting_date").await,
+        ["2026-09-29"]
+    );
+    assert_eq!(
+        dates_of(&t.db, "news", "date").await,
+        ["2026-09-15", "2026-09-18", "2026-09-21"]
+    );
+    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert!(
+        home.contains("Fall harbor cleanup · Saturday, October 10 ·"),
+        "{home}"
+    );
+
+    // Months later, loading again leaves every page as it is, dates included.
+    let later = day("2027-03-03");
+    let before = counts(&t.db).await;
+    let again = load_on(&t.db, t.id, QUICK, later).await.unwrap();
+    assert!(!again.changed(), "{again}");
+    assert_eq!(counts(&t.db).await, before);
+    assert_eq!(dates_of(&t.db, "event", "event_date").await, sample_events);
+
+    // Reset moves them: the 5 events, the meeting, the 3 stories and the 4 pages with a date
+    // in a sentence get a new revision; the other 23 pages are not written.
+    let moved = load_on(&t.db, t.id, reset, later).await.unwrap();
+    assert_eq!(moved.put_back, 13);
+    assert_eq!(moved.kept["pages"], 23);
+    assert!(moved.problems.is_empty(), "{}", moved.problems.join("\n"));
+    let events = dates_of(&t.db, "event", "event_date").await;
+    assert_eq!(
+        events,
+        [
+            "2027-03-06",
+            "2027-03-09",
+            "2027-03-12",
+            "2027-03-20",
+            "2027-03-27"
+        ]
+    );
+    // Each on its weekday, as far apart as before, and all still to come.
+    for (was, is) in sample_events.iter().zip(&events) {
+        assert_eq!(day(was).weekday(), day(is).weekday());
+        assert_eq!(day(is) - day(&events[0]), day(was) - day(sample_events[0]));
+        assert!(day(is) > later);
+    }
+    assert_eq!(
+        dates_of(&t.db, "meeting", "meeting_date").await,
+        ["2027-03-09"]
+    );
+    let news = dates_of(&t.db, "news", "date").await;
+    assert_eq!(news, ["2027-02-23", "2027-02-26", "2027-03-01"]);
+    assert!(news.iter().all(|d| day(d) <= later));
+    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert!(
+        home.contains("Fall harbor cleanup · Saturday, March 20 ·"),
+        "{home}"
+    );
+    assert!(home.contains("<dd>Mar 6, 2027</dd>"), "{home}");
+
+    // Reset again the same day: the dates are the same, so nothing is written.
+    let before = counts(&t.db).await;
+    let same = load_on(&t.db, t.id, reset, later).await.unwrap();
+    assert!(!same.changed(), "{same}");
+    assert_eq!(same.kept["pages"], 36);
+    assert_eq!(counts(&t.db).await, before);
+
+    // The next day the first event would be only 2 days off, so the calendar moves a week on:
+    // the 5 events, the meeting, and the 6 pages that name one of their dates in a sentence.
+    // The stories keep their dates until the next Monday.
+    let next = load_on(&t.db, t.id, reset, day("2027-03-04"))
+        .await
+        .unwrap();
+    assert_eq!(next.put_back, 12);
+    assert!(next.problems.is_empty(), "{}", next.problems.join("\n"));
+    assert_eq!(
+        dates_of(&t.db, "event", "event_date").await[0],
+        "2027-03-13"
+    );
+    assert_eq!(dates_of(&t.db, "news", "date").await, news);
+}
+
+#[tokio::test]
+async fn a_page_at_an_address_the_demo_used_before_is_moved() {
+    let t = installed().await;
+    load(&t.db, t.id, QUICK).await.unwrap();
+    // As an earlier version of the demo left it: the meeting at an address with its date.
+    let old = "/meetings/select-board-2026-09-29";
+    let admin: Uuid = owner(&t.db).await.unwrap();
+    let id: Uuid =
+        sqlx::query_scalar("SELECT id FROM content_item WHERE path = '/meetings/select-board'")
+            .fetch_one(&t.db)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE content_item SET path = $2 WHERE id = $1")
+        .bind(id)
+        .bind(old)
+        .execute(&t.db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM rendered_page WHERE item_id = $1")
+        .bind(id)
+        .execute(&t.db)
+        .await
+        .unwrap();
+
+    let report = load(&t.db, t.id, QUICK).await.unwrap();
+    assert_eq!(report.made["pages moved"], 1);
+    assert_eq!(report.kept["pages"], 36, "moved, not made again");
+    assert!(report.problems.is_empty(), "{}", report.problems.join("\n"));
+    let (s, _, _) = send(&t.router, "GET", "/meetings/select-board", None, "").await;
+    assert_eq!(s, StatusCode::OK);
+    // The old address sends visitors on, as for any page whose address an editor changes.
+    let (s, _, _) = send(&t.router, "GET", old, None, "").await;
+    assert_eq!(s, StatusCode::MOVED_PERMANENTLY);
+    let by: Uuid = sqlx::query_scalar("SELECT created_by FROM redirect WHERE from_path = $1")
+        .bind(old)
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert_eq!(by, admin);
+    // And once moved, there is nothing left to move.
+    let again = load(&t.db, t.id, QUICK).await.unwrap();
+    assert!(!again.changed(), "{again}");
 }

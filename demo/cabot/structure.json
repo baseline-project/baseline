@@ -603,5 +603,11 @@
       ]
     }
   ],
+  "moved": [
+    {
+      "from": "/meetings/select-board-2026-09-29",
+      "to": "/meetings/select-board"
+    }
+  ],
   "footer_notice": "<p>Cabot Cove is a fictional town. This is a demonstration of Baseline.</p><p>A fictional sample inspired by <em>Murder, She Wrote</em>. Not an official municipal site.</p>"
 }
