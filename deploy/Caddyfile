@@ -1,0 +1,34 @@
+# Baseline behind Caddy. SITE_ADDRESS comes from .env (default: SITE_HOST); more than one
+# site on the install is a comma-separated list: "example.org, parks.example.org".
+# Caddy gets and renews the certificates itself; HTTP/3 is on by default (443/udp).
+{$SITE_ADDRESS} {
+	# Optional: only these addresses may use the site (SITE_ALLOW_FROM in .env, addresses or
+	# ranges separated by spaces). Everyone else gets 403. Without it, every address matches.
+	# Certificates are not affected: the certificate authority's checks are answered during
+	# the TLS handshake and on port 80, before this rule is ever looked at. Keep ports 80 and
+	# 443 open to everyone in the firewall and restrict here instead.
+	# The answer names the address Caddy saw, which is the one to add to the list.
+	@outside not remote_ip {$SITE_ALLOW_FROM}
+	respond @outside "This site is not open yet. Your address: {remote_host}" 403
+
+	# Baseline compresses only a few of its own assets; Caddy does the rest and leaves
+	# answers that are already compressed alone.
+	encode zstd gzip
+
+	# Baseline sets none of these on its pages (it sends nosniff and a policy on uploaded
+	# files only). "?" fills a header in only when Baseline did not send it, so anything it
+	# starts sending later wins. The editor frames its own pages, hence SAMEORIGIN.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		?X-Content-Type-Options nosniff
+		?X-Frame-Options SAMEORIGIN
+		?Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	reverse_proxy baseline:8090 {
+		# While a deploy swaps the Baseline container, hold requests instead of answering 502.
+		lb_try_duration 20s
+		lb_try_interval 250ms
+	}
+}

@@ -5,3 +5,6 @@ tools
 docs
 *.local
 .env
+deploy
+.woodpecker
+corgi.toml
