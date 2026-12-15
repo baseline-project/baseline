@@ -1,5 +1,9 @@
 //! Bakes the git sha into the binary for `/healthz.json`.
 //! Order: `BASELINE_GIT_SHA`, Woodpecker's `CI_COMMIT_SHA`, `git rev-parse HEAD`.
+//!
+//! Also writes `$OUT_DIR/demo_theme.rs` for `src/demo.rs`: the demo site's stylesheet and
+//! fonts, when `demo/cabot/theme/` is there at build time, and nothing when it is not.
+use std::path::Path;
 use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
@@ -10,7 +14,48 @@ fn git(args: &[&str]) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// `demo/cabot/theme/site.css` and `demo/cabot/theme/fonts/*.woff2`, as code that includes
+/// them by path. The folder may not be there (the build works without it): then the demo has
+/// no stylesheet of its own unless one is named when it is loaded.
+fn demo_theme() {
+    // The folder above it, which is always there: a path that does not exist would run this
+    // script, and build the crate, every time.
+    println!("cargo:rerun-if-changed=../../demo/cabot");
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+    let theme = Path::new(&manifest).join("../../demo/cabot/theme");
+    let mut code = String::from(
+        "/// What `demo/cabot/theme/` held when this was built: the stylesheet, and each font's\n\
+         /// file name and bytes. Written by build.rs.\n",
+    );
+    if theme.join("site.css").is_file() {
+        let mut fonts: Vec<String> = std::fs::read_dir(theme.join("fonts"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".woff2"))
+            .collect();
+        fonts.sort();
+        code.push_str("const BUILT_IN_THEME: Option<BuiltInTheme> = Some((\n");
+        code.push_str(
+            "    include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../demo/cabot/theme/site.css\")),\n    &[\n",
+        );
+        for name in fonts {
+            code.push_str(&format!(
+                "        ({name:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../demo/cabot/theme/fonts/\", {name:?})).as_slice()),\n"
+            ));
+        }
+        code.push_str("    ],\n));\n");
+    } else {
+        code.push_str("const BUILT_IN_THEME: Option<BuiltInTheme> = None;\n");
+    }
+    let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR for build scripts");
+    std::fs::write(Path::new(&out).join("demo_theme.rs"), code).expect("write demo_theme.rs");
+}
+
 fn main() {
+    demo_theme();
     println!("cargo:rerun-if-env-changed=BASELINE_GIT_SHA");
     println!("cargo:rerun-if-env-changed=CI_COMMIT_SHA");
     let sha = std::env::var("BASELINE_GIT_SHA")
