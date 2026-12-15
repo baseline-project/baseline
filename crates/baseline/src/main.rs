@@ -27,10 +27,11 @@ commands:
             website_feedback), for BASELINE_FORM_TOKEN in the gates; needs DATABASE_URL
   demo load [--site HOST] [--force] [--reset] [--no-derivatives]
             load the Cabot Cove demo site (a fictional town) into an installed, empty
-            site, as its first administrator; running it again changes nothing. --force
-            loads beside other pages, --reset puts the demo's pages back to their first
-            words, --no-derivatives leaves picture sizes to the server (docs/demo.md);
-            needs DATABASE_URL and the server's media settings
+            site, as its first administrator; running it again changes nothing. Events and
+            news are dated from the day it runs. --force loads beside other pages, --reset
+            puts the demo's pages back to their first words and brings their dates up to
+            the day it runs, --no-derivatives leaves picture sizes to the server
+            (docs/demo.md); needs DATABASE_URL and the server's media settings
   demo routes
             print the demo's public pages as a route manifest, for the gates' --manifest
             option (tools/axe, tools/lhci, baseline-loadtest run) against a site that has

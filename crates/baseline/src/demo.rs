@@ -18,17 +18,24 @@
 //!   when it is there.
 //! - **It refuses a site that has other pages**, unless forced. A page is the demo's when its
 //!   first revision carries [`MARK`].
+//! - **Its dates follow the day it is loaded.** The events, the meeting and the news stories
+//!   are dated in the data as the sample had them (autumn 2026); [`Dates`] moves them by whole
+//!   weeks so the first event is a few days ahead and the newest story is this week's. A date
+//!   in a sentence moves with them. Only `reset` moves the dates of pages that are there
+//!   already.
 
 use crate::admin::content::checks;
 use crate::content::items::{self, CreateInput, SaveInput, TransitionInput};
 use crate::content::schema::ContentType;
-use crate::content::validate::{Section, SectionInput};
+use crate::content::schema::SectionType;
+use crate::content::validate::{self, Section, SectionInput};
 use crate::content::workflow::Action;
 use crate::content::{Actor, Problem, render, types};
 use crate::theme::frame;
 use crate::{forms, jobs, listings, media, menus, sites, taxonomy};
 use anyhow::{Context, anyhow, bail};
 use axum::http::StatusCode;
+use chrono::{Duration, NaiveDate};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -79,7 +86,16 @@ struct Structure {
     forms: Vec<forms::Form>,
     listings: Vec<Value>,
     menus: Vec<MenuIn>,
+    /// Addresses the demo used before, and where those pages are now.
+    #[serde(default)]
+    moved: Vec<MovedIn>,
     footer_notice: String,
+}
+
+#[derive(Deserialize)]
+struct MovedIn {
+    from: String,
+    to: String,
 }
 
 #[derive(Deserialize)]
@@ -131,7 +147,8 @@ pub struct Options {
     /// Load even though the site has pages the demo did not make. A demo page whose address
     /// is taken is left out.
     pub force: bool,
-    /// Put the demo's own pages back to the words in `demo/cabot/`, as a new revision each.
+    /// Put the demo's own pages back to the words in `demo/cabot/`, with dates for the day it
+    /// is run: a new revision for each page that differs, none for a page that does not.
     pub reset: bool,
     /// Make the pictures' derivatives now, rather than leaving them to the server's worker.
     pub derivatives: bool,
@@ -144,7 +161,7 @@ pub struct Report {
     pub made: BTreeMap<&'static str, usize>,
     /// How many were already there and left alone.
     pub kept: BTreeMap<&'static str, usize>,
-    /// Pages put back by `reset`.
+    /// Pages `reset` put back: the ones whose words or dates differed.
     pub put_back: usize,
     /// Things worth a line: a page left out because its address was taken.
     pub notes: Vec<String>,
@@ -218,10 +235,95 @@ impl<T> Explain<T> for Result<T, Problem> {
     }
 }
 
+/// Days between loading and the first event, at least.
+const LEAD_DAYS: i64 = 3;
+
+/// How far the demo's dates are moved from the ones written in `demo/cabot/pages.json`, so a
+/// loaded demo is current. Always whole weeks: every date keeps its weekday, and the days
+/// between two dates stay the same.
+///
+/// The data marks each date: `{{date:2026-09-26}}` (an event's or meeting's date field) and,
+/// in sentences, `{{day:2026-10-05}}` ("October 5") and `{{weekday:2026-10-10}}` ("Saturday,
+/// October 10") move together; `{{news:2026-09-21}}` (a story's date field) moves on its own.
+///
+/// - Events and the meeting: the earliest `date` falls [`LEAD_DAYS`] to `LEAD_DAYS + 6` days
+///   after the day of loading, so everything on the calendar is still to come.
+/// - News: the latest `news` date is the day of loading or up to 6 days before it, so no
+///   story is dated in the future.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Dates {
+    events: Duration,
+    news: Duration,
+}
+
+/// Rewrites every `{{kind:YYYY-MM-DD}}` in `s` with what `f` gives for it.
+fn each_date(
+    s: &str,
+    mut f: impl FnMut(&str, NaiveDate) -> anyhow::Result<String>,
+) -> anyhow::Result<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after
+            .find("}}")
+            .ok_or_else(|| anyhow!("a date in the demo data is not closed with }}}}"))?;
+        let (kind, day) = after[..end]
+            .split_once(':')
+            .ok_or_else(|| anyhow!("{{{{{}}}}} is not a date the demo knows", &after[..end]))?;
+        let day = NaiveDate::parse_from_str(day, "%Y-%m-%d")
+            .with_context(|| format!("{{{{{}}}}} in the demo data", &after[..end]))?;
+        out.push_str(&f(kind, day)?);
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+impl Dates {
+    /// The moves for a demo loaded (or put back) on `today`.
+    fn on(today: NaiveDate) -> anyhow::Result<Dates> {
+        let (mut first_event, mut newest_story) = (None::<NaiveDate>, None::<NaiveDate>);
+        each_date(PAGES, |kind, day| {
+            match kind {
+                "date" => first_event = Some(first_event.map_or(day, |d| d.min(day))),
+                "news" => newest_story = Some(newest_story.map_or(day, |d| d.max(day))),
+                _ => {}
+            }
+            Ok(String::new())
+        })?;
+        let first_event = first_event.context("the demo data has no event date")?;
+        let newest_story = newest_story.context("the demo data has no news date")?;
+        // The fewest weeks that put the first event at least LEAD_DAYS ahead …
+        let ahead = (today + Duration::days(LEAD_DAYS) - first_event).num_days();
+        // … and the most weeks that keep the newest story no later than today.
+        let behind = (today - newest_story).num_days();
+        Ok(Dates {
+            events: Duration::weeks((ahead + 6).div_euclid(7)),
+            news: Duration::weeks(behind.div_euclid(7)),
+        })
+    }
+
+    /// `s` with its dates moved and written out: a date field's as `2026-12-19`, a sentence's
+    /// as `December 28` or `Saturday, December 26`.
+    fn fill(&self, s: &str) -> anyhow::Result<String> {
+        each_date(s, |kind, day| {
+            Ok(match kind {
+                "date" => (day + self.events).format("%Y-%m-%d").to_string(),
+                "day" => (day + self.events).format("%B %-d").to_string(),
+                "weekday" => (day + self.events).format("%A, %B %-d").to_string(),
+                "news" => (day + self.news).format("%Y-%m-%d").to_string(),
+                other => bail!("{{{{{other}:…}}}} is not a date the demo knows"),
+            })
+        })
+    }
+}
+
 /// What the data's references stand for: `media:harbor`, `term:topics/Services`,
-/// `item:/library`.
-#[derive(Default)]
+/// `item:/library`; and its dates, moved to follow the day of loading ([`Dates`]).
 struct Refs {
+    dates: Dates,
     media: HashMap<String, Uuid>,
     terms: HashMap<String, Uuid>,
     items: HashMap<String, Uuid>,
@@ -244,12 +346,15 @@ impl Refs {
             .ok_or_else(|| anyhow!("the demo data points at {s}, which is not there"))
     }
 
-    /// Swaps every reference in `v` for the id it stands for.
+    /// Swaps every reference in `v` for the id it stands for, and every marked date for the
+    /// day it falls on.
     fn resolve(&self, v: &mut Value) -> anyhow::Result<()> {
         match v {
             Value::String(s) => {
                 if let Some(id) = self.one(s)? {
                     *s = id.to_string();
+                } else if s.contains("{{") {
+                    *s = self.dates.fill(s)?;
                 }
             }
             Value::Array(a) => {
@@ -316,15 +421,78 @@ pub fn routes() -> anyhow::Result<Value> {
 
 /// Loads Cabot Cove into `site`. See the module docs for what it will and will not do.
 pub async fn load(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<Report> {
-    sites::scope(site, load_scoped(db, site, opts)).await
+    // Today on the site's clock, as listings reckon it.
+    let today: NaiveDate =
+        sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM site WHERE id = $1")
+            .bind(site)
+            .fetch_optional(db)
+            .await?
+            .context("there is no such site")?;
+    load_on(db, site, opts, today).await
 }
 
-async fn load_scoped(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<Report> {
+/// [`load`], with the day the demo's dates follow given.
+async fn load_on(
+    db: &PgPool,
+    site: Uuid,
+    opts: Options,
+    today: NaiveDate,
+) -> anyhow::Result<Report> {
+    sites::scope(site, load_scoped(db, site, opts, today)).await
+}
+
+/// Whether the page's latest revision is the live one and already holds these values and
+/// sections (section ids apart): `reset` has nothing to put back.
+async fn as_shipped(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    ct: &ContentType,
+    section_types: &HashMap<String, SectionType>,
+    values: &Map<String, Value>,
+    sections: &[SectionInput],
+) -> anyhow::Result<bool> {
+    // What saving these would store.
+    let Ok(wanted) = validate::check_revision(
+        ct,
+        section_types,
+        values.clone(),
+        sections.to_vec(),
+        validate::Mode::Draft,
+    ) else {
+        return Ok(false);
+    };
+    let item = items::view(conn, id).await.explain("a page")?;
+    let live = item
+        .published_revision
+        .as_ref()
+        .is_some_and(|r| r.id == item.latest_revision.id);
+    let saved: Vec<Section> = serde_json::from_value(item.latest_revision.sections)?;
+    Ok(live
+        && item.trashed_at.is_none()
+        && item.latest_revision.values == Value::Object(wanted.values)
+        && saved.len() == wanted.sections.len()
+        && saved
+            .iter()
+            .zip(&wanted.sections)
+            .all(|(a, b)| a.section_type == b.section_type && a.values == b.values))
+}
+
+async fn load_scoped(
+    db: &PgPool,
+    site: Uuid,
+    opts: Options,
+    today: NaiveDate,
+) -> anyhow::Result<Report> {
     let s: Structure = serde_json::from_str(STRUCTURE).context("demo/cabot/structure.json")?;
     let pages: Vec<PageIn> = serde_json::from_str(PAGES).context("demo/cabot/pages.json")?;
     let actor = Actor::system(owner(db).await?);
     let mut report = Report::default();
-    let mut refs = Refs::default();
+    let mut refs = Refs {
+        dates: Dates::on(today)?,
+        media: HashMap::new(),
+        terms: HashMap::new(),
+        items: HashMap::new(),
+    };
     let mut conn = db.acquire().await?;
 
     let others: i64 = sqlx::query_scalar(
@@ -519,7 +687,47 @@ async fn load_scoped(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<R
         purge.send();
         report.made("listings");
     }
+    // What saving a page checks it against (to tell whether one needs putting back).
+    let section_types = types::section_types(&mut conn)
+        .await
+        .explain("section types")?;
+    let mut content_types: HashMap<String, ContentType> = HashMap::new();
+    for ty in &s.content_types {
+        if let Some(ct) = types::content_type(&mut conn, &ty.machine_name)
+            .await
+            .explain("content type")?
+        {
+            content_types.insert(ty.machine_name.clone(), ct);
+        }
+    }
     drop(conn);
+
+    // A page the demo kept at another address before moves to where it is now; the old
+    // address sends visitors on.
+    for m in &s.moved {
+        let found: Option<(Uuid, String, bool)> = sqlx::query_as(
+            "SELECT i.id, r.message,
+                    EXISTS (SELECT 1 FROM content_item t WHERE t.site_id = i.site_id AND t.path = $3)
+               FROM content_item i
+               JOIN content_revision r ON r.item_id = i.id AND r.number = 1
+              WHERE i.site_id = $1 AND i.path = $2",
+        )
+        .bind(site)
+        .bind(&m.from)
+        .bind(&m.to)
+        .fetch_optional(db)
+        .await?;
+        if let Some((id, message, taken)) = found
+            && message == MARK
+            && !taken
+        {
+            let (_, purge) = items::set_path(db, &actor, id, &m.to)
+                .await
+                .explain(format_args!("moving {} to {}", m.from, m.to))?;
+            purge.send();
+            report.made("pages moved");
+        }
+    }
 
     // Pages: created as a draft, then published, as an editor would.
     let mut ours: Vec<Uuid> = Vec::new();
@@ -536,9 +744,14 @@ async fn load_scoped(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<R
         .await?;
         let mut values = Value::Object(page.values);
         refs.resolve(&mut values)?;
-        let Value::Object(values) = values else {
+        let Value::Object(mut values) = values else {
             unreachable!("resolve keeps an object an object")
         };
+        let ct = content_types
+            .get(&page.type_name)
+            .ok_or_else(|| anyhow!("the demo has no content type called {}", page.type_name))?;
+        // As a new page gets them, so a page put back is saved the same way.
+        validate::apply_defaults(&ct.fields, &mut values);
         let mut sections = page.sections;
         for sec in &mut sections {
             let mut v = Value::Object(std::mem::take(&mut sec.values));
@@ -566,6 +779,16 @@ async fn load_scoped(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<R
                 id
             }
             Some((id, ..)) => {
+                let mut conn = db.acquire().await?;
+                let same =
+                    as_shipped(&mut conn, id, ct, &section_types, &values, &sections).await?;
+                drop(conn);
+                if same {
+                    report.kept("pages");
+                    refs.items.insert(page.path, id);
+                    ours.push(id);
+                    continue;
+                }
                 items::save_draft(
                     db,
                     &actor,
@@ -729,9 +952,6 @@ async fn load_scoped(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<R
         .collect();
     // And the editor's check, as on every save: each section of the latest revision on its
     // own (a page can pass as a whole while one long section does not).
-    let section_types = types::section_types(&mut conn)
-        .await
-        .explain("section types")?;
     for id in &ours {
         let item = items::view(&mut conn, *id).await.explain("a page")?;
         let values: Map<String, Value> = serde_json::from_value(item.latest_revision.values)?;
