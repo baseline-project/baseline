@@ -4,10 +4,10 @@ Cabot Cove is a fictional town. `baseline demo load` fills a new, empty site wit
 so there is something real to look at, edit and break: content types with fields, taxonomies,
 menus, listings, a form, pictures and 36 published pages.
 
-The town is the fictional Maine community from the television series *Murder, She Wrote*. The
-demo is an independent sample: it is not affiliated with the series or with any real town, and
-every address, office, schedule and event in it is invented. Every public page says so in its
-footer: "Cabot Cove is a fictional town. This is a demonstration of Baseline."
+Everything in it is invented: every address, office, schedule and event, and every person,
+Ada Wendlow included (the local author its library corner and literary trail are named for).
+It is not the site of any real town. Every public page says so in its footer: "Cabot Cove is a
+fictional town. This is a demonstration of Baseline."
 
 ## Load it on a fresh install
 
@@ -121,17 +121,22 @@ the calendar moves a week on when the first event is less than 3 days off, and t
 Mondays. To keep a long-lived demo current, run it once a week, or every night. Remember that
 it also puts back every demo page someone has edited.
 
-The words are the sample's, and they are autumn's ("Harvest Market", "Fall harbor cleanup").
-The dates move; the season in the words does not.
+The words name no season of their own (the market is the Harbor Market, the cleanup a harbor
+cleanup), so they read right whichever month the dates land in.
 
 ## Put it back, or start again
 
 - **Put the demo's pages back to their first words:** `baseline demo load --reset`. Each demo
   page that differs from the words in `demo/cabot/` (or whose dates have moved, see above)
-  gets a new revision and is published again; a page that is as shipped is not written.
-  Nothing is deleted, and the edits stay in each page's history. Pages in the trash or archived
-  are left alone. It does not undo changes to menus, listings, forms, content types or
-  pictures, and it does not remove pages people added.
+  gets a new revision and is published again; a page that is as shipped is not written. The
+  footer notice is put back the same way. Nothing is deleted, and the edits stay in each
+  page's history. Pages in the trash or archived are left alone. It does not undo changes to
+  menus, listings, forms, content types or pictures, and it does not remove pages people added.
+- **Bring a site up to date after the demo itself has changed** (a new build with other words
+  in `demo/cabot/`): the same command. Besides the pages and the footer notice, a page whose
+  address the demo has changed is moved to the new one, and the old address redirects. The
+  earlier words stay in each page's history, where only editors see them; start again from
+  nothing if they must be gone.
 - **Start again from nothing:** make a new, empty database (and an empty media directory or
   bucket), start the server, go through `/install` and load the demo. On a development machine:
 
@@ -161,8 +166,9 @@ like any registered page of the public theme.
 The tests assert the counts above, that a second load changes no table (the audit log and the
 job queue included), that the checker finds nothing, that every page answers 200 and so does
 every address on the site that any page links to, the two refusals, `--reset` (only what
-differs, nothing the second time), and the dates: the arithmetic over 800 days, weekdays and
-spacing kept, moved only by `--reset`.
+differs, nothing the second time; a site left by an earlier version of the demo is brought up
+to date, moved addresses and footer notice included), and the dates: the arithmetic over 800
+days, weekdays and spacing kept, moved only by `--reset`.
 
 ## Change it
 
@@ -188,6 +194,10 @@ the latest `news` is the one that lands on or just before it. Do not put a date 
 address: the loader finds a page by its address, so the address must not change from day to
 day. If a page's address has to change, list the old and new ones under `moved` in
 `structure.json`; the loader moves the page, and the old address redirects.
+
+The footer notice is `footer_notice` in `structure.json`. Keep its first paragraph as it is:
+that line is how the loader knows the demo's notice on a site loaded earlier, so that
+`--reset` can put the rest back.
 
 When you change the words, keep them passing the checker: `baseline demo load` (and the
 tests) fail on any problem, a section that reads above grade 8 included. Use real alt text
@@ -216,3 +226,10 @@ things changed on the way:
   (`demo/cabot/CREDITS.md`).
 - The sample's dates were fixed (September and October 2026). Here they follow the day of
   loading. The meeting's address lost its date for the same reason.
+- The sample's named people are gone. The town keeps its name; its sheriff, its board chair
+  and its storyteller, Ada Wendlow, are invented here, and the section and outside link about
+  the sample's background were dropped.
+- The sample was written for autumn. Words that only fit one season were changed (the Harbor
+  Harvest Market is the Harbor Market), and two addresses with them: `/news/autumn` is
+  `/news/outside` and `/events/harvest` is `/events/market`. Both old addresses are under
+  `moved`.

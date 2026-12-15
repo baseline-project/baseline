@@ -1,9 +1,9 @@
 # Cabot Cove demo: credits
 
-Cabot Cove is a fictional town. This is a demonstration of Baseline. The town is the
-fictional Maine community from the television series *Murder, She Wrote*; the demo is an
-independent sample and is not affiliated with the series or with any real municipality.
-Every address, office, schedule, amount, trail and event in it is invented.
+Cabot Cove is a fictional town. This is a demonstration of Baseline. Every address, office,
+person, schedule, amount, trail and event in it is invented, and it is not the site of any
+real municipality. Ada Wendlow, the local author its library corner and literary trail are
+named for, is invented too; no person or author of that name was found when it was chosen.
 
 ## Words
 

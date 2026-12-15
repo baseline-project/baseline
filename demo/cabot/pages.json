@@ -27,7 +27,7 @@
         "type": "callout",
         "values": {
           "heading": "Around town",
-          "message": "<p>Fall harbor cleanup · {{weekday:2026-10-10}} · Everyone’s welcome.</p>",
+          "message": "<p>Harbor cleanup · {{weekday:2026-10-10}} · Everyone’s welcome.</p>",
           "tone": "notice",
           "link": {
             "url": "/events/shore",
@@ -140,7 +140,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Small-town government. Open doors.</h2><p>In Cabot Cove, local decisions happen around a table. There is always room for another chair. In this imagined town, an elected Select Board sets priorities. Town staff handle the day-to-day work.</p><p>Mayor Sam Booth is a familiar face at ribbon cuttings and town gatherings. The Select Board’s public meetings are the place to hear proposals, ask questions, and share ideas.</p>"
+          "body": "<h2>Small-town government. Open doors.</h2><p>In Cabot Cove, local decisions happen around a table. There is always room for another chair. In this imagined town, an elected Select Board sets priorities. Town staff handle the day-to-day work.</p><p>The board’s chair is a familiar face at ribbon cuttings and town gatherings. The Select Board’s public meetings are the place to hear proposals, ask questions, and share ideas.</p>"
         }
       },
       {
@@ -159,14 +159,14 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Town priorities for the season</h2><p>Illustrative autumn work plan</p><ul><li><strong>Public wharf:</strong> Deck and handrail improvements (Harbor office)</li><li><strong>Library programs:</strong> Evening reading circle and local history talks (Public library)</li><li><strong>Open spaces:</strong> Trail signs and shoreline cleanup (Parks &amp; recreation)</li></ul>"
+          "body": "<h2>Town priorities for the season</h2><p>Illustrative work plan</p><ul><li><strong>Public wharf:</strong> Deck and handrail improvements (Harbor office)</li><li><strong>Library programs:</strong> Evening reading circle and local history talks (Public library)</li><li><strong>Open spaces:</strong> Trail signs and shoreline cleanup (Parks &amp; recreation)</li></ul>"
         }
       },
       {
         "type": "callout",
         "values": {
           "heading": "A note about this town",
-          "message": "<p>Cabot Cove and these civic arrangements are fictional. The sample combines familiar characters with invented departments, dates, and town business.</p>",
+          "message": "<p>Cabot Cove and these civic arrangements are fictional. The sample uses invented people, departments, dates, and town business.</p>",
           "tone": "notice"
         }
       },
@@ -328,13 +328,13 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>About this sample</h2><p>Cabot Cove is the made-up Maine town from <em>Murder, She Wrote</em>. This sample is inspired by the sea, by Jessica Fletcher’s life as a writer, and by her neighbors. It is not part of the television series. It is not a real town.</p><p>Every address, office, schedule, amount, trail, and event here is made up. You cannot pay a bill, ask for a service, book a place, or call for help here.</p>"
+          "body": "<h2>About this sample</h2><p>Cabot Cove is a made-up town on the Maine coast. This sample imagines its harbor, its library, and the people who live there. It is not a real town, and no real town runs this site.</p><p>Every address, office, schedule, amount, trail, and event here is made up. You cannot pay a bill, ask for a service, book a place, or call for help here.</p>"
         }
       },
       {
         "type": "text",
         "values": {
-          "body": "<h2>Photography credits</h2><p>The photos are used under the <a href=\"https://unsplash.com/license\">Unsplash License</a>. They show real places on the coast, not Cabot Cove.</p><ul><li><a href=\"https://unsplash.com/photos/a-boat-docked-at-a-pier-wzHLQbwQ7Zs\">Harbor photo by Trent Erwin</a>. Boats in Kennebunkport, Maine.</li><li><a href=\"https://unsplash.com/photos/white-boat-on-dock-near-building-during-daytime-oJWjldYWJUs\">Working wharf photo by Jeana Bala</a>. Boats in Portland, Maine.</li><li><a href=\"https://unsplash.com/photos/white-lighthouse-Sah7aFQzZOM\">Lighthouse photo by Adam Bixby</a>. A winter view of the Maine coast.</li><li><a href=\"https://unsplash.com/photos/sp-p7uuT0tw\">Woods photo by Sebastian Unrau</a>. Sunlight between tall trees.</li></ul><p>Show background: <a href=\"https://interviews.televisionacademy.com/shows/murder-she-wrote\">Television Academy’s series archive</a>.</p>"
+          "body": "<h2>Photography credits</h2><p>The photos are used under the <a href=\"https://unsplash.com/license\">Unsplash License</a>. They show real places on the coast, not Cabot Cove.</p><ul><li><a href=\"https://unsplash.com/photos/a-boat-docked-at-a-pier-wzHLQbwQ7Zs\">Harbor photo by Trent Erwin</a>. Boats in Kennebunkport, Maine.</li><li><a href=\"https://unsplash.com/photos/white-boat-on-dock-near-building-during-daytime-oJWjldYWJUs\">Working wharf photo by Jeana Bala</a>. Boats in Portland, Maine.</li><li><a href=\"https://unsplash.com/photos/white-lighthouse-Sah7aFQzZOM\">Lighthouse photo by Adam Bixby</a>. A winter view of the Maine coast.</li><li><a href=\"https://unsplash.com/photos/sp-p7uuT0tw\">Woods photo by Sebastian Unrau</a>. Sunlight between tall trees.</li></ul>"
         }
       },
       {
@@ -400,13 +400,13 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Give a little time. Make a real connection.</h2><p>The Cove runs on neighborly effort. Our imagined volunteer program includes shoreline cleanups, book-sale sorting, trail stewardship, and helping at the harvest market. There are seated tasks and outdoor roles, so people can choose what works for them.</p><p><a href=\"/contact\">Ask about volunteering</a></p>"
+          "body": "<h2>Give a little time. Make a real connection.</h2><p>The Cove runs on neighborly effort. Our imagined volunteer program includes shoreline cleanups, book-sale sorting, trail stewardship, and helping at the harbor market. There are seated tasks and outdoor roles, so people can choose what works for them.</p><p><a href=\"/contact\">Ask about volunteering</a></p>"
         }
       },
       {
         "type": "text",
         "values": {
-          "body": "<h2>A familiar cast of neighbors</h2><p>The spirit of Jessica Fletcher’s hometown is all here: a library with an excellent mystery shelf, a working harbor, and neighbors who notice when someone needs a hand. Dr. Seth Hazlitt would likely remind us that a walk and a good conversation are fine ways to spend an afternoon.</p>"
+          "body": "<h2>A town of good neighbors</h2><p>The spirit of a small harbor town is all here: a library with an excellent mystery shelf, a working harbor, and neighbors who notice when someone needs a hand. Longtime residents would likely remind us that a walk and a good conversation are fine ways to spend an afternoon.</p>"
         }
       },
       {
@@ -542,7 +542,7 @@
       {
         "type": "callout",
         "values": {
-          "heading": "Autumn wharf improvements",
+          "heading": "Wharf improvements",
           "message": "<p>Sample deck and handrail repairs begin {{day:2026-10-05}}. Follow the signed pedestrian route and leave room for the crew. See the town news page for details.</p>",
           "tone": "notice",
           "link": {
@@ -604,13 +604,13 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>A story shaped by the sea</h2><p>Imagine a sheltered harbor, a cluster of homes above the shore, and a wharf that never quite stands still. Fishing, boatbuilding, and neighborly exchange form the backdrop to our version of Cabot Cove.</p><p>This is an invented local history for a fictional place. Its spirit comes from the coastal town at the heart of Murder, She Wrote. There, everyday life and unusual stories share the same streets.</p>"
+          "body": "<h2>A story shaped by the sea</h2><p>Imagine a sheltered harbor, a cluster of homes above the shore, and a wharf that never quite stands still. Fishing, boatbuilding, and neighborly exchange form the backdrop to our version of Cabot Cove.</p><p>This is an invented local history for a fictional place. Its spirit comes from the small harbor towns of the Maine coast. There, everyday life and good stories share the same streets.</p>"
         }
       },
       {
         "type": "text",
         "values": {
-          "body": "<h2>The chapters of a town</h2><h3>The working waterfront</h3><p>Generations of imagined fishing families bring their boats alongside weathered wharves. The harbor becomes the town’s center of work and conversation.</p><h3>A village gathers</h3><p>Main Street grows into a place for shops, civic life, and a library. Neighbors build the traditions that turn a settlement into a community.</p><h3>A storyteller calls it home</h3><p>Jessica Fletcher gives the Cove its best-known link to books. Her curiosity and care for her neighbors inspire the voice of this sample site.</p><h3>The next chapter</h3><p>Today’s imagined town keeps its working waterfront and invests in public places. It makes room for new neighbors and new stories.</p>"
+          "body": "<h2>The chapters of a town</h2><h3>The working waterfront</h3><p>Generations of imagined fishing families bring their boats alongside weathered wharves. The harbor becomes the town’s center of work and conversation.</p><h3>A village gathers</h3><p>Main Street grows into a place for shops, civic life, and a library. Neighbors build the traditions that turn a settlement into a community.</p><h3>A storyteller calls it home</h3><p>Ada Wendlow, our imagined local author, gives the Cove its best-known link to books. Her curiosity and care for her neighbors shape the voice of this sample site.</p><h3>The next chapter</h3><p>Today’s imagined town keeps its working waterfront and invests in public places. It makes room for new neighbors and new stories.</p>"
         }
       },
       {
@@ -622,13 +622,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>The real inspiration</h2><p>Learn more about the television series and Jessica Fletcher through the <a href=\"https://interviews.televisionacademy.com/shows/murder-she-wrote\">Television Academy’s Murder, She Wrote archive</a>. The town services, history, and events on this site are new sample content. They are not claims about the show’s story.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Follow the story</h2><p>Take a gentle walk through the imagined places of Jessica Fletcher’s hometown.</p><p><a href=\"/literary-trail\">Explore the literary trail</a></p>"
+          "body": "<h2>Follow the story</h2><p>Take a gentle walk through the imagined places in Ada Wendlow’s stories.</p><p><a href=\"/literary-trail\">Explore the literary trail</a></p>"
         }
       },
       {
@@ -667,7 +661,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Your next chapter is waiting</h2><p>There are mysteries on the shelf, local stories in the archive, and a warm welcome at the desk. Cabot Cove Public Library is a place to borrow, learn, work, and spend a little unhurried time.</p><p>Our imagined Jessica Fletcher reading corner honors the town’s most curious writer. Settle in with a classic whodunit. Or find a new voice to keep you up past bedtime.</p>"
+          "body": "<h2>Your next chapter is waiting</h2><p>There are mysteries on the shelf, local stories in the archive, and a warm welcome at the desk. Cabot Cove Public Library is a place to borrow, learn, work, and spend a little unhurried time.</p><p>Our imagined Ada Wendlow reading corner honors the town’s most curious writer. Settle in with a classic whodunit. Or find a new voice to keep you up past bedtime.</p>"
         }
       },
       {
@@ -680,7 +674,7 @@
         "type": "callout",
         "values": {
           "heading": "An evening of mystery",
-          "message": "<p>{{weekday:2026-10-02}} · 6:00 pm</p><p>Bring your curiosity. We’ll put the kettle on.</p><p>Join our sample autumn reading circle for favorite openings, well-kept secrets, and the pleasures of a cleverly told story. No registration is required for this fictional event.</p>",
+          "message": "<p>{{weekday:2026-10-02}} · 6:00 pm</p><p>Bring your curiosity. We’ll put the kettle on.</p><p>Join our sample reading circle for favorite openings, well-kept secrets, and the pleasures of a cleverly told story. No registration is required for this fictional event.</p>",
           "tone": "notice",
           "link": {
             "url": "/events/mystery",
@@ -741,7 +735,7 @@
     "path": "/literary-trail",
     "values": {
       "title": "In the footsteps of a storyteller.",
-      "summary": "<p>Take a leisurely turn around Jessica Fletcher’s Cabot Cove. A fictional walking trail for readers, daydreamers, and the delightfully curious.</p>",
+      "summary": "<p>Take a leisurely turn around Ada Wendlow’s Cabot Cove. A fictional walking trail for readers, daydreamers, and the delightfully curious.</p>",
       "topics": [
         "term:topics/Visit Cabot Cove"
       ]
@@ -754,21 +748,21 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>A walk best taken with curiosity</h2><p>A keen eye, a comfortable pair of shoes, and time for a detour: that’s all our imaginary literary trail asks of you. This self-guided route celebrates Jessica Fletcher’s love of books and her interest in the people around her.</p>"
+          "body": "<h2>A walk best taken with curiosity</h2><p>A keen eye, a comfortable pair of shoes, and time for a detour: that’s all our imaginary literary trail asks of you. This self-guided route celebrates Ada Wendlow’s love of books and her interest in the people around her.</p>"
         }
       },
       {
         "type": "callout",
         "values": {
           "heading": "An imagined itinerary",
-          "message": "<p>This is an original tribute to Murder, She Wrote. Stops and distances are fictional and are not a map of filming locations or directions to a private home.</p>",
+          "message": "<p>Ada Wendlow and her books are invented for this sample. Stops and distances are fictional and are not directions to a real place or a private home.</p>",
           "tone": "notice"
         }
       },
       {
         "type": "text",
         "values": {
-          "body": "<h2>Five stops. Plenty of stories.</h2><ol><li><strong>The library reading corner.</strong> Begin at the public library and browse the imaginary mystery display. Think about the clues a writer leaves in a first sentence. <a href=\"/library\">Explore the library</a>.</li><li><strong>Main Street.</strong> Picture the shop windows, chance encounters, and familiar faces of a close-knit town. Even an ordinary errand might begin a story.</li><li><strong>The garden gate.</strong> Pause at an imagined cottage garden, a tribute to Jessica’s quiet home life and busy typewriter. There is no real address or private property to visit.</li><li><strong>The working wharf.</strong> Listen to the rhythm of the harbor. A conversation between old friends can be as absorbing as the best chapter. <a href=\"/harbor\">Meet the waterfront</a>.</li><li><strong>A seat on Harbor Green.</strong> Finish with a bench, a harbor view, and a writing prompt: a neighbor finds a letter that was never sent. What happens next?</li></ol>"
+          "body": "<h2>Five stops. Plenty of stories.</h2><ol><li><strong>The library reading corner.</strong> Begin at the public library and browse the imaginary mystery display. Think about the clues a writer leaves in a first sentence. <a href=\"/library\">Explore the library</a>.</li><li><strong>Main Street.</strong> Picture the shop windows, chance encounters, and familiar faces of a close-knit town. Even an ordinary errand might begin a story.</li><li><strong>The garden gate.</strong> Pause at an imagined cottage garden, a nod to the writer’s quiet home life and busy typewriter. There is no real address or private property to visit.</li><li><strong>The working wharf.</strong> Listen to the rhythm of the harbor. A conversation between old friends can be as absorbing as the best chapter. <a href=\"/harbor\">Meet the waterfront</a>.</li><li><strong>A seat on Harbor Green.</strong> Finish with a bench, a harbor view, and a writing prompt: a neighbor finds a letter that was never sent. What happens next?</li></ol>"
         }
       },
       {
@@ -1032,7 +1026,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>A familiar face when you need one</h2><p>Sheriff Mort Metzger and the imagined Cabot Cove team keep the town safe in a neighborly way. They answer everyday questions, look after lost property, and help people find the right town service.</p><p>Longtime viewers will remember Sheriff Amos Tupper, too. This page borrows the warmth of those well-known faces. It does not retell their cases.</p>"
+          "body": "<h2>A familiar face when you need one</h2><p>The sheriff and the imagined Cabot Cove team keep the town safe in a neighborly way. They answer everyday questions, look after lost property, and help people find the right town service.</p><p>You may meet a deputy on a walk down Main Street. Stop and say hello. This page describes everyday help. It is not a record of real cases.</p>"
         }
       },
       {
@@ -1166,13 +1160,13 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Make a day of it</h2><ul><li><a href=\"/harbor\">Start at the waterfront</a>. Watch the fishing boats come home and enjoy a quiet turn along the public wharf.</li><li><a href=\"/parks\">Take the scenic route</a>. A coastal stroll, a woodland loop, or a bench with a very good view.</li><li><a href=\"/literary-trail\">Follow a good story</a>. Explore the imagined places and literary spirit of Jessica Fletcher’s hometown.</li></ul>"
+          "body": "<h2>Make a day of it</h2><ul><li><a href=\"/harbor\">Start at the waterfront</a>. Watch the fishing boats come home and enjoy a quiet turn along the public wharf.</li><li><a href=\"/parks\">Take the scenic route</a>. A coastal stroll, a woodland loop, or a bench with a very good view.</li><li><a href=\"/literary-trail\">Follow a good story</a>. Explore the imagined places and literary spirit of Ada Wendlow’s hometown.</li></ul>"
         }
       },
       {
         "type": "text",
         "values": {
-          "body": "<h2>Your perfectly unhurried itinerary</h2><h3>Morning · Meet the harbor</h3><p>Begin on Harbor Green with a warm drink. Walk the promenade and watch the working waterfront wake up.</p><h3>Midday · Browse Main Street</h3><p>Leave time for a bookshop browse and a bowl of chowder. The fictional Hill House is our nod to classic Cabot Cove hospitality.</p><h3>Afternoon · One more chapter</h3><p>Visit the library’s local history corner, then follow our literary trail. End with a shoreline view and no particular plans.</p>"
+          "body": "<h2>Your perfectly unhurried itinerary</h2><h3>Morning · Meet the harbor</h3><p>Begin on Harbor Green with a warm drink. Walk the promenade and watch the working waterfront wake up.</p><h3>Midday · Browse Main Street</h3><p>Leave time for a bookshop browse and a bowl of chowder. A fictional inn on Main Street is our nod to classic small-town hospitality.</p><h3>Afternoon · One more chapter</h3><p>Visit the library’s local history corner, then follow our literary trail. End with a shoreline view and no particular plans.</p>"
         }
       },
       {
@@ -1184,7 +1178,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Before you go</h2><h3>Is Cabot Cove a real destination?</h3><p>Cabot Cove is the fictional Maine town from Murder, She Wrote. This is an imagined civic website, not a travel booking service. The photographs show real places used to evoke the coast; they are not photographs of Cabot Cove.</p><h3>Are the walks accessible?</h3><p>Each route on the parks page includes a sample surface and access description. The literary trail includes a shorter, step-free imagined route. These are fictional routes, not real navigation instructions.</p><h3>Where can I find things to do?</h3><p>Browse the community calendar for sample markets, reading circles, talks, and volunteer days.</p>"
+          "body": "<h2>Before you go</h2><h3>Is Cabot Cove a real destination?</h3><p>Cabot Cove is a fictional town on the Maine coast. This is an imagined civic website, not a travel booking service. The photographs show real places used to evoke the coast; they are not photographs of Cabot Cove.</p><h3>Are the walks accessible?</h3><p>Each route on the parks page includes a sample surface and access description. The literary trail includes a shorter, step-free imagined route. These are fictional routes, not real navigation instructions.</p><h3>Where can I find things to do?</h3><p>Browse the community calendar for sample markets, reading circles, talks, and volunteer days.</p>"
         }
       },
       {
@@ -1208,7 +1202,7 @@
             },
             {
               "url": "/literary-trail",
-              "title": "Jessica Fletcher literary trail"
+              "title": "The literary trail"
             }
           ]
         }
@@ -1220,7 +1214,7 @@
     "path": "/news/wharf",
     "values": {
       "title": "A little care for our working waterfront",
-      "summary": "<p>Autumn repairs to the public wharf begin {{day:2026-10-05}}. The project will replace worn deck boards and improve the handrail along the shore entrance. The harbor office will keep a signed pedestrian route open during the work.</p>",
+      "summary": "<p>Repairs to the public wharf begin {{day:2026-10-05}}. The project will replace worn deck boards and improve the handrail along the shore entrance. The harbor office will keep a signed pedestrian route open during the work.</p>",
       "date": "{{news:2026-09-21}}",
       "category": "term:news_categories/Town improvements"
     },
@@ -1259,8 +1253,8 @@
     "type": "news",
     "path": "/news/reading",
     "values": {
-      "title": "Fall into a good mystery at the library",
-      "summary": "<p>Shorter days call for longer books. The library’s autumn reading circle opens {{day:2026-10-02}}. The first evening is devoted to the art of a very good mystery, inspired by Cabot Cove’s best-known storyteller.</p>",
+      "title": "Get lost in a good mystery at the library",
+      "summary": "<p>Any day is a good day for a book. The library’s reading circle opens {{day:2026-10-02}}. The first evening is devoted to the art of a very good mystery. Come and hear how one begins.</p>",
       "date": "{{news:2026-09-18}}",
       "category": "term:news_categories/Library & community"
     },
@@ -1272,7 +1266,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Everyone is welcome. Your reading pile may be towering, or you may not have picked up a novel in years. Bring a favorite passage, borrow something from the display, or enjoy a cup of tea. The evening is part of our made-up Jessica Fletcher season of books.</p>"
+          "body": "<p>Everyone is welcome. Your reading pile may be towering, or you may not have picked up a novel in years. Bring a favorite passage, borrow something from the display, or enjoy a cup of tea. The evening is part of our made-up Ada Wendlow season of books.</p>"
         }
       },
       {
@@ -1291,10 +1285,10 @@
   },
   {
     "type": "news",
-    "path": "/news/autumn",
+    "path": "/news/outside",
     "values": {
-      "title": "An autumn invitation to get outside",
-      "summary": "<p>The leaves are turning along the woodland loop, and the parks team has refreshed the wayfinding signs. It’s a lovely time to explore a familiar path or discover a new bench by the water.</p>",
+      "title": "An invitation to get outside",
+      "summary": "<p>The woodland loop is looking its best, and the parks team has refreshed the wayfinding signs. It’s a lovely time to explore a familiar path or discover a new bench by the water.</p>",
       "date": "{{news:2026-09-15}}",
       "category": "term:news_categories/Parks & recreation"
     },
@@ -1334,7 +1328,7 @@
     "path": "/meetings/select-board",
     "values": {
       "title": "Sample Select Board meeting agenda",
-      "summary": "<p>On the agenda: public wharf repairs, autumn road maintenance, and the library’s winter program.</p>",
+      "summary": "<p>On the agenda: public wharf repairs, road maintenance, and the library’s next program.</p>",
       "meeting_date": "{{date:2026-09-29}}",
       "time": "6:30–8:00 pm Eastern",
       "place": "Town Hall meeting room, 1 Harbor Square (fictional address)"
@@ -1347,7 +1341,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Fictional demonstration document. Not an official public notice.</p><h2>Agenda</h2><ol><li>Call to order and introductions, 6:30 pm</li><li>Review of previous sample meeting notes, 6:35 pm</li><li>Public comment, 6:40 pm</li><li>Public wharf deck and handrail repair plan, 6:55 pm</li><li>Autumn road maintenance schedule, 7:20 pm</li><li>Public library winter programming, 7:40 pm</li><li>Closing comments and adjournment, 8:00 pm</li></ol><p>Sample access information: the entrance from Harbor Square is step-free. Seats are kept for people who need them. Large-print agendas are at the door. All times, locations, and town business are illustrative.</p>"
+          "body": "<p>Fictional demonstration document. Not an official public notice.</p><h2>Agenda</h2><ol><li>Call to order and introductions, 6:30 pm</li><li>Review of previous sample meeting notes, 6:35 pm</li><li>Public comment, 6:40 pm</li><li>Public wharf deck and handrail repair plan, 6:55 pm</li><li>Road maintenance schedule, 7:20 pm</li><li>Public library programming, 7:40 pm</li><li>Closing comments and adjournment, 8:00 pm</li></ol><p>Sample access information: the entrance from Harbor Square is step-free. Seats are kept for people who need them. Large-print agendas are at the door. All times, locations, and town business are illustrative.</p>"
         }
       },
       {
@@ -1370,10 +1364,10 @@
   },
   {
     "type": "event",
-    "path": "/events/harvest",
+    "path": "/events/market",
     "values": {
-      "title": "Harbor Harvest Market",
-      "summary": "<p>Gather by the water for late-season produce, local makers, and something warm from the bakery. Bring a basket and linger for live acoustic music. Step-free access is from Wharf Street. Seating and an accessible restroom are beside the green.</p>",
+      "title": "Harbor Market",
+      "summary": "<p>Gather by the water for fresh produce, local makers, and something warm from the bakery. Bring a basket and linger for live acoustic music. Step-free access is from Wharf Street. Seating and an accessible restroom are beside the green.</p>",
       "event_date": "{{date:2026-09-26}}",
       "time": "9:00 am–1:00 pm Eastern",
       "place": "Harbor Green",
@@ -1391,7 +1385,7 @@
     "path": "/events/select-board",
     "values": {
       "title": "Select Board meeting",
-      "summary": "<p>Join the conversation about the public wharf repair plan, autumn road work, and the library’s winter program. Public comment begins after the opening business. The room has step-free access and reserved accessible seating.</p>",
+      "summary": "<p>Join the conversation about the public wharf repair plan, road work, and the library’s next program. Public comment begins after the opening business. The room has step-free access and reserved accessible seating.</p>",
       "event_date": "{{date:2026-09-29}}",
       "time": "6:30–8:00 pm Eastern",
       "place": "Town Hall meeting room",
@@ -1421,7 +1415,7 @@
     "path": "/events/mystery",
     "values": {
       "title": "An evening of mystery",
-      "summary": "<p>Pull up a chair for a mystery reading circle inspired by our own Jessica Fletcher. Bring a favorite first chapter or simply listen. No spoilers, no homework, and plenty of tea. Free to attend in this fictional program; the library reading room is step-free.</p>",
+      "summary": "<p>Pull up a chair for a mystery reading circle in our Ada Wendlow reading corner. Bring a favorite first chapter or simply listen. No spoilers, no homework, and plenty of tea. Free to attend in this fictional program; the library reading room is step-free.</p>",
       "event_date": "{{date:2026-10-02}}",
       "time": "6:00–7:30 pm Eastern",
       "place": "Cabot Cove Public Library",
@@ -1439,7 +1433,7 @@
     "path": "/events/shore",
     "values": {
       "title": "Love your shoreline",
-      "summary": "<p>Neighbors of all ages join the parks team for an autumn shoreline cleanup. Bags and litter pickers are provided. Wear sturdy shoes and bring water. Choose the paved promenade or the uneven shore path; children should come with an adult.</p>",
+      "summary": "<p>Neighbors of all ages join the parks team for a shoreline cleanup. Bags and litter pickers are provided. Wear sturdy shoes and bring water. Choose the paved promenade or the uneven shore path; children should come with an adult.</p>",
       "event_date": "{{date:2026-10-10}}",
       "time": "10:00 am–noon Eastern",
       "place": "Lighthouse Point trailhead",
@@ -1663,7 +1657,7 @@
     "path": "/departments/sheriffs-office",
     "values": {
       "title": "Sheriff’s office",
-      "summary": "<p>Sheriff Mort Metzger and the team help keep the town safe. They answer questions that are not urgent.</p>",
+      "summary": "<p>The sheriff and the team help keep the town safe. They answer questions that are not urgent.</p>",
       "services_page": "item:/public-safety",
       "topics": [
         "term:topics/Government"
