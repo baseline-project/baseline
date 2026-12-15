@@ -15,6 +15,7 @@ pub const LOADTEST_EMAIL: &str = "loadtest-scim@baseline.invalid";
 
 /// A fresh token for the load-test provider on the only site (or the scoped one).
 pub async fn loadtest_token(db: &PgPool) -> anyhow::Result<String> {
+    crate::auth::dev::refuse_on_this_site_if_live()?;
     ensure_loadtest_admin(db).await?;
     let site = crate::sites::id(db).await?;
     let mut tx = db.begin().await?;

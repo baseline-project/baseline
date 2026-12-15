@@ -16,6 +16,33 @@ pub const LOADTEST_ADMIN_EMAIL: &str = "loadtest-admin@baseline.invalid";
 pub const LOADTEST_PROVIDER_ID_STR: &str = "01938a00-0000-7000-8000-00000000a002";
 pub const LOADTEST_PROVIDER_ID: Uuid = Uuid::from_u128(0x01938a00_0000_7000_8000_00000000a002);
 
+/// The commands that print working credentials (`session-cookie`, `agent-token`,
+/// `scim-token`) are for the test gates. On a site served over https they refuse, unless
+/// `BASELINE_ALLOW_TEST_CREDENTIALS=1` says this really is a test server: one slip on a live
+/// server would leave a "Load test" administrator with a session behind.
+pub fn refuse_on_a_live_site(origin: &str) -> anyhow::Result<()> {
+    let allowed = std::env::var("BASELINE_ALLOW_TEST_CREDENTIALS")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"));
+    refuse_unless(origin, allowed)
+}
+
+fn refuse_unless(origin: &str, allowed: bool) -> anyhow::Result<()> {
+    if origin.trim().to_ascii_lowercase().starts_with("https://") && !allowed {
+        anyhow::bail!(
+            "{origin} looks like a live site. This command makes test credentials (an administrator, an agent or a provisioning token) and is for the test gates. Set BASELINE_ALLOW_TEST_CREDENTIALS=1 if this is a test server."
+        );
+    }
+    Ok(())
+}
+
+/// [`refuse_on_a_live_site`] for the site this environment configures (`BASELINE_ORIGIN`).
+pub fn refuse_on_this_site_if_live() -> anyhow::Result<()> {
+    match std::env::var("BASELINE_ORIGIN") {
+        Ok(origin) => refuse_on_a_live_site(&origin),
+        Err(_) => Ok(()),
+    }
+}
+
 /// Create the load-test administrator and sample provider if missing.
 pub async fn ensure_loadtest_admin(db: &PgPool) -> anyhow::Result<Uuid> {
     let mut tx = crate::timing::db(db.begin()).await?;
@@ -87,6 +114,7 @@ pub async fn mint_session_cookie(
 
 /// The load-test administrator's cookie, for the server configured by this environment.
 pub async fn loadtest_cookie(db: &PgPool, origin: &str) -> anyhow::Result<String> {
+    refuse_on_a_live_site(origin)?;
     let cfg = AuthConfig::from_env(origin)?;
     let id = ensure_loadtest_admin(db).await?;
     mint_session_cookie(db, &cfg, id).await
@@ -96,9 +124,24 @@ pub async fn loadtest_cookie(db: &PgPool, origin: &str) -> anyhow::Result<String
 /// install is, so the load test reaches Settings › Sites. For the `session-cookie` command only:
 /// tests keep a plain site administrator.
 pub async fn make_loadtest_install_admin(db: &PgPool) -> anyhow::Result<()> {
+    refuse_on_this_site_if_live()?;
     sqlx::query("UPDATE person SET install_admin = true WHERE id = $1")
         .bind(LOADTEST_ADMIN_ID)
         .execute(db)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refuse_unless;
+
+    #[test]
+    fn test_credentials_are_refused_on_a_live_site() {
+        assert!(refuse_unless("https://demo.example.org", false).is_err());
+        assert!(refuse_unless(" HTTPS://demo.example.org", false).is_err());
+        assert!(refuse_unless("https://staging.example.org", true).is_ok());
+        assert!(refuse_unless("http://localhost:8090", false).is_ok());
+        assert!(refuse_unless("http://127.0.0.1:18621", false).is_ok());
+    }
 }
