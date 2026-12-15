@@ -110,6 +110,7 @@ restarts (a few seconds), and Caddy too if one of its settings changed.
 | `BASELINE_INSTALL_TOKEN` | none | Yes with Compose | The install code for the first run. `openssl rand -hex 16` |
 | `BASELINE_IMAGE` | none | Yes | The image to run, like `baseline:<commit>`. By hand, you set it. Woodpecker deploys keep it themselves |
 | `SITE_ALLOW_FROM` | everyone | No | Addresses or ranges, separated by spaces, that may use the site. Everyone else gets 403 |
+| `SITE_ROBOTS` | no header | No | Sent as `X-Robots-Tag` on every answer, like `noindex, nofollow`, to keep the whole site out of search engines. Baseline has no switch for that itself |
 | `BASELINE_SMTP_URL` | none | No | Mail server, like `smtps://user:password@smtp.example.org:465`. Without it, invitations and resets are only written to the log |
 | `BASELINE_MAIL_FROM` | `Baseline <noreply@localhost>` | With mail | Who mail comes from |
 | `BASELINE_SITE_NAME` | `Baseline` | No | The name in passkey prompts, authenticator apps and mail |

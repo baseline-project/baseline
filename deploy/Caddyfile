@@ -11,6 +11,12 @@
 	@outside not remote_ip {$SITE_ALLOW_FROM}
 	respond @outside "This site is not open yet. Your address: {remote_host}" 403
 
+	# Optional: SITE_ROBOTS in .env (for example "noindex, nofollow") goes out as X-Robots-Tag
+	# on every answer, to keep a site that is not meant for the public out of search engines.
+	# Not set: the matcher is false and no such header is added, not even an empty one.
+	@robots not vars {env.SITE_ROBOTS} ""
+	header @robots X-Robots-Tag {env.SITE_ROBOTS}
+
 	# Baseline compresses only a few of its own assets; Caddy does the rest and leaves
 	# answers that are already compressed alone.
 	encode zstd gzip
