@@ -1252,7 +1252,7 @@ fn formatted(v: Option<&Value>) -> Cell {
         .unwrap_or_default();
     Cell {
         text,
-        html: html.to_owned(),
+        html: crate::content::html::trusted(html).into_owned(),
     }
 }
 

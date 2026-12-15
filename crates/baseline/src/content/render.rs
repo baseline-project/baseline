@@ -396,7 +396,10 @@ async fn render_item_body(
                 } else {
                     String::new()
                 };
-                h.push_str(&format!("<div class=\"summary\"{lang}>{summary}</div>\n"));
+                h.push_str(&format!(
+                    "<div class=\"summary\"{lang}>{}</div>\n",
+                    super::html::trusted(summary)
+                ));
             }
             h.push_str("</header>\n");
             h
@@ -636,7 +639,13 @@ fn link_html(v: &Value) -> String {
         .and_then(Value::as_str)
         .filter(|t| !t.trim().is_empty())
         .unwrap_or(url);
-    format!("<a href=\"{}\">{}</a>", escape(url), escape(title))
+    // Checked on save; anything that got in another way goes nowhere.
+    let href = if super::html::safe_href(url) {
+        url
+    } else {
+        "#"
+    };
+    format!("<a href=\"{}\">{}</a>", escape(href), escape(title))
 }
 
 /// Whether a link's address is the page at `path` (on this site, written either way).
@@ -694,7 +703,10 @@ pub async fn render_section(
     };
     let (w, page_lang) = crate::theme::words::current();
     Ok(match s.section_type.as_str() {
-        "text" => format!("<div class=\"text\">{}</div>\n", str_of(v, "body")),
+        "text" => format!(
+            "<div class=\"text\">{}</div>\n",
+            super::html::trusted(str_of(v, "body"))
+        ),
         "steps" => {
             let items: String = v
                 .get("steps")
@@ -730,7 +742,7 @@ pub async fn render_section(
             format!(
                 "<aside class=\"callout callout-{}\"{labelled}>\n{tone_words}{h2}{}\n{link}</aside>\n",
                 escape(tone),
-                str_of(v, "message")
+                super::html::trusted(str_of(v, "message"))
             )
         }
         "contact" => {
@@ -926,7 +938,9 @@ async fn render_one(
 ) -> Result<String> {
     Ok(match &f.kind {
         FieldKind::Text { .. } | FieldKind::Date { .. } => escape(v.as_str().unwrap_or("")),
-        FieldKind::FormattedText { .. } => v.as_str().unwrap_or("").to_string(),
+        FieldKind::FormattedText { .. } => {
+            super::html::trusted(v.as_str().unwrap_or("")).into_owned()
+        }
         FieldKind::Number { decimals, show, .. } => v
             .as_f64()
             .map(|n| escape(&show.format(n, *decimals)))
