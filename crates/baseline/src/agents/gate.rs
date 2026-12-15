@@ -121,7 +121,12 @@ fn conflicting_arg(uri: &axum::http::Uri, body: Option<&Value>) -> Option<String
         .find(|(k, v)| {
             b.get(k.as_ref()).is_some_and(|bv| match bv {
                 Value::String(s) => s != v.as_ref(),
-                other => other.to_string() != v.as_ref(),
+                other => {
+                    // Compared as JSON text ("5", "true"): a query string has no types.
+                    // (`Value != str` would call every number and boolean a conflict.)
+                    let text = other.to_string();
+                    text != v.as_ref()
+                }
             })
         })
         .map(|(k, _)| k.into_owned())
