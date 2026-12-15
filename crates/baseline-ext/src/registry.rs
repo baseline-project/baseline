@@ -47,6 +47,12 @@ use std::cmp::Ordering;
 /// "Replace the root key"). A server can name another root with `BASELINE_EXT_REGISTRY_KEY`.
 pub const ROOT_KEY: &str = "Hzl70eCjh4uOa5NNnMjHhqQ2kAPf+MaU4kiT9ckJ06A=";
 
+/// The placeholder itself, by value. It is never a root of trust: [`Index::verify`] refuses it
+/// before looking at any signature, so "its private half was thrown away" is not something a
+/// server has to take on faith. It stays here, refused, after the project's real key replaces
+/// [`ROOT_KEY`].
+pub const PLACEHOLDER_ROOT_KEY: &str = "Hzl70eCjh4uOa5NNnMjHhqQ2kAPf+MaU4kiT9ckJ06A=";
+
 /// The largest index accepted.
 pub const MAX_INDEX: usize = 8 << 20;
 
@@ -54,6 +60,10 @@ pub const MAX_INDEX: usize = 8 << 20;
 pub enum RegistryError {
     #[error("The registry's index is not signed by the registry key. {0}")]
     Unsigned(SignError),
+    #[error(
+        "This server has no registry key yet: the one built in is a placeholder that nothing is signed with. Set BASELINE_EXT_REGISTRY_KEY to your registry's root key."
+    )]
+    Placeholder,
     #[error("The registry's index can't be read: {0}")]
     Format(String),
     #[error("This package is not the one the registry lists: {0}")]
@@ -146,6 +156,20 @@ fn fmt_err<T>(s: impl Into<String>) -> Result<T, RegistryError> {
 impl Index {
     /// Checks the root's `signature` over `bytes` (index.json as served), then reads it.
     pub fn verify(bytes: &[u8], signature: &str, root: &PublicKey) -> Result<Index, RegistryError> {
+        let placeholder = PublicKey::parse(PLACEHOLDER_ROOT_KEY).ok();
+        Self::verify_unless(bytes, signature, root, placeholder.as_ref())
+    }
+
+    /// [`verify`](Self::verify), refusing `never` as a root whatever it signed.
+    fn verify_unless(
+        bytes: &[u8],
+        signature: &str,
+        root: &PublicKey,
+        never: Option<&PublicKey>,
+    ) -> Result<Index, RegistryError> {
+        if never == Some(root) {
+            return Err(RegistryError::Placeholder);
+        }
         if bytes.len() > MAX_INDEX {
             return fmt_err("it is larger than 8 MB");
         }
@@ -428,6 +452,22 @@ mod tests {
         // The placeholder root shipped in the source verifies nothing it didn't sign.
         let shipped = PublicKey::parse(ROOT_KEY).unwrap();
         assert!(Index::verify(&bytes, &sig, &shipped).is_err());
+        // And nothing it did sign either: it is refused as a root before any signature is
+        // looked at. (Shown with a key we hold: an index it really signed is still refused
+        // when that key is the one named as never to be trusted.)
+        assert_eq!(
+            Index::verify(
+                &bytes,
+                &sig,
+                &PublicKey::parse(PLACEHOLDER_ROOT_KEY).unwrap()
+            ),
+            Err(RegistryError::Placeholder)
+        );
+        assert_eq!(
+            Index::verify_unless(&bytes, &sig, &root.public(), Some(&root.public())),
+            Err(RegistryError::Placeholder)
+        );
+        assert!(Index::verify_unless(&bytes, &sig, &root.public(), None).is_ok());
     }
 
     #[test]

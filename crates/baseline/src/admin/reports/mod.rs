@@ -176,11 +176,35 @@ pub fn status_ms(v: &f64) -> String {
     status::ms(*v)
 }
 
-/// A CSV cell.
+/// A CSV cell. A value that a spreadsheet would read as a formula (a page title or file name
+/// starting with `=`, `+`, `-`, `@`, a tab or a return) gets a leading `'`, so it is shown,
+/// not run.
 fn csv(s: &str) -> String {
-    if s.contains([',', '"', '\n']) {
+    let risky = s.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    if risky {
+        format!("\"'{}\"", s.replace('"', "\"\""))
+    } else if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::csv;
+
+    /// A title or file name must not run as a formula when the export is opened.
+    #[test]
+    fn formulas_are_defused() {
+        assert_eq!(csv("Budget 2026"), "Budget 2026");
+        assert_eq!(csv("Parks, pools"), "\"Parks, pools\"");
+        assert_eq!(
+            csv("=HYPERLINK(\"http://evil.example\",\"x\")"),
+            "\"'=HYPERLINK(\"\"http://evil.example\"\",\"\"x\"\")\""
+        );
+        for start in ["+1", "-1", "@SUM(A1)", "\tx", "\rx"] {
+            assert!(csv(start).starts_with("\"'"), "{start:?}");
+        }
     }
 }
