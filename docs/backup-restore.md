@@ -16,6 +16,10 @@ kept).
 `backups/backup.log` has one line per night. Run one now with
 `/opt/baseline/current/backup.sh`.
 
+Each deploy makes sure that one line is in the deploy user's crontab. Every other entry in
+that crontab is kept as it is, and when the line is already right the crontab is not
+touched.
+
 **These backups are on the same server as the site.** If the server is lost, so are they.
 Copy them somewhere else on a schedule. The deploy key can fetch the newest database dump:
 
@@ -40,10 +44,11 @@ have one now, copy the script over and add it to the deploy user's crontab:
 scp deploy/backup.sh deploy@host:/opt/baseline/backup.sh
 ssh deploy@host
 /opt/baseline/backup.sh                       # one backup now
-echo "17 3 * * * /opt/baseline/backup.sh >> /opt/baseline/backups/backup.log 2>&1" | crontab -
+(crontab -l 2>/dev/null; echo "17 3 * * * /opt/baseline/backup.sh >> /opt/baseline/backups/backup.log 2>&1") | crontab -
 ```
 
-(`crontab -` replaces that user's whole crontab.)
+The first deploy from Woodpecker turns that line into its own (`current/backup.sh`), in the
+same place, and keeps the rest of the crontab.
 
 ## Restore on the server
 

@@ -208,8 +208,44 @@ ls -1dt "$root"/releases/*/ | sed 's:/$::' | { grep -vx "$dir" || true; } | tail
   rm -rf "$old"
 done
 docker image prune -f >/dev/null
-# Nightly backup at 03:17 UTC, in the deploy user's own crontab (no root needed).
+# Nightly backup at 03:17 UTC, in the deploy user's own crontab (no root needed). The crontab
+# is merged, not replaced: every line that is not this site's backup line stays exactly as it
+# is. A backup line in an earlier form (a site started by hand runs $root/backup.sh) becomes
+# the current one, in the same place. When the crontab is already right, it is not written.
+schedule_backup() {
+  local want="17 3 * * * BASELINE_ROOT=$root $root/current/backup.sh >> $root/backups/backup.log 2>&1"
+  local have new="" line word words placed= ours
+  command -v crontab >/dev/null || { echo "crontab is not installed" >&2; return 1; }
+  # Byte for byte, final newlines included ($(...) alone would drop them). No crontab: empty.
+  have=$(crontab -l 2>/dev/null && echo .) || have=.
+  have=${have%.}
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    ours=
+    if [[ ! "$line" =~ ^[[:space:]]*# ]]; then
+      read -ra words <<<"$line" || true
+      for word in ${words[@]+"${words[@]}"}; do
+        word=${word//[\"\']/}
+        [[ "$word" != "$root/backup.sh" && "$word" != "$root/current/backup.sh" ]] || ours=1
+      done
+    fi
+    if [[ -z "$ours" ]]; then
+      new+="$line"$'\n'
+    elif [[ -z "$placed" ]]; then
+      new+="$want"$'\n'
+      placed=1
+    fi
+  done <<<"${have%$'\n'}"
+  [[ -n "$have" ]] || new=""
+  [[ -n "$placed" ]] || new+="$want"$'\n'
+  [[ "$new" != "$have" ]] || return 0
+  printf '%s' "$new" | crontab -
+}
+cron_ok=1
 if [[ -z "${BASELINE_NO_CRON:-}" ]]; then
-  echo "17 3 * * * BASELINE_ROOT=$root $root/current/backup.sh >> $root/backups/backup.log 2>&1" | crontab -
+  schedule_backup || cron_ok=
 fi
 say "deployed $sha"
+if [[ -z "$cron_ok" ]]; then
+  echo "$sha is live, but the nightly backup could NOT be scheduled in $(id -un)'s crontab. Fix cron, then deploy again." >&2
+  exit 1
+fi
