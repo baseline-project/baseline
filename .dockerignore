@@ -8,3 +8,5 @@ docs
 deploy
 .woodpecker
 corgi.toml
+# Local-only toolchain pin (not in git): the image builds with the compiler in its base image.
+rust-toolchain.toml

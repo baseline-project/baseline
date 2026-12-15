@@ -6,6 +6,9 @@ when:
   - event: pull_request
   - event: push
     branch: main
+  # A deploy started by hand (deploy.yaml) waits for this workflow too.
+  - event: manual
+    branch: main
 
 services:
   - name: postgres

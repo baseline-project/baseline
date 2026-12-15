@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# The steps of one deploy, run by baseline-release from the release's own folder:
+#   load the image -> dump the database -> apply database updates -> start the new build
+#   beside the live one and health-check it -> check Caddy's settings -> switch ->
+#   health-check again -> tidy up.
+# Any failure before the switch leaves the live release untouched. A failure after it puts the
+# previous release back. Either way this exits non-zero, which fails the Woodpecker step.
+#
+# The server's folder (/opt/baseline) is itself a compose project: compose.yaml, Caddyfile and
+# .env. A site started by hand looks exactly like that, and the first deploy takes it over
+# as it is: same settings, same volumes, same certificate.
+set -euo pipefail
+umask 077 # dumps hold password hashes: the deploy user only
+sha="$1"
+dir="$2"
+export BASELINE_ROOT="${BASELINE_ROOT:-/opt/baseline}"
+root=$BASELINE_ROOT
+keep=5 # releases (and their images) kept on the server, the live one included
+prev=
+[[ -e "$root/current" ]] && prev=$(readlink -f "$root/current")
+
+say() { echo "[$(date -u +%H:%M:%S)] $*"; }
+# This release, before it is live: its compose.yaml and its image, in the server's folder.
+dc() { "$dir/dc" "$@"; }
+# Whatever the server's folder describes right now: what an operator's `docker compose` sees.
+here() { (cd "$root" && docker compose "$@"); }
+image_of() { sed -n 's/^BASELINE_IMAGE=//p' "$1/release.env" 2>/dev/null | head -1; }
+sha_of() { sed -n 's/^RELEASE_SHA=//p' "$1/release.env" 2>/dev/null | head -1; }
+# A failed release leaves nothing behind: not its folder, and not its image unless the
+# release to go back to runs that same image (a redeploy of the live commit). The exception
+# is a switch that could not be undone (tidy is emptied below): then everything stays.
+tidy=1
+image="baseline:$sha"
+die() {
+  echo "DEPLOY FAILED ($sha): $*" >&2
+  if [[ -n "$tidy" ]]; then
+    rm -rf "$dir"
+    if [[ -z "$prev" || "$(image_of "$prev")" != "$image" ]]; then
+      docker image rm "$image" >/dev/null 2>&1 || true
+    fi
+  fi
+  exit 1
+}
+
+[[ -f "$root/.env" ]] || die "$root/.env is missing: see deploy/BOOTSTRAP.md"
+mkdir -p "$root/backups"
+# On a new server nothing is live, so this release's Caddyfile is the one. It has to be there
+# before any container is made: Docker turns a missing file it is asked to mount into a folder.
+[[ -e "$root/Caddyfile" ]] || install -m 0644 "$dir/Caddyfile" "$root/Caddyfile"
+
+# ---- 1. The image ---------------------------------------------------------------------
+say "loading the image"
+loaded=$(gunzip -c "$dir/image.tar.gz" | docker load)
+ref=$(sed -n 's/^Loaded image\( ID\)\{0,1\}: //p' <<<"$loaded" | tail -1)
+[[ -n "$ref" ]] || die "docker load named no image: $loaded"
+[[ "$ref" == "$image" ]] || docker tag "$ref" "$image"
+rm -f "$dir/image.tar.gz"
+built=$(docker run --rm --network none "$image" version) || die "the image does not run on this server (wrong CPU architecture?)"
+[[ "$built" == *"$sha"* ]] || die "the image says '$built', not $sha"
+printf 'BASELINE_IMAGE=%s\nRELEASE_SHA=%s\n' "$image" "$sha" > "$dir/release.env"
+dc config --quiet || die "compose.yaml or .env is not valid (see the message above)"
+project=$(dc config | sed -n 's/^name: //p' | head -1)
+
+# A site that was started by hand has no release folder to go back to. Make one from what is
+# there now (its compose.yaml and Caddyfile, and the image its container runs), so a failed
+# switch can put it back like any other release.
+if [[ -z "$prev" && -f "$root/compose.yaml" ]]; then
+  snap="$root/releases/by-hand"
+  rm -rf "$snap" && mkdir -p "$snap"
+  cp "$root/compose.yaml" "$snap/compose.yaml"
+  cp "$root/Caddyfile" "$snap/Caddyfile"
+  running=$(docker ps -q --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.service=baseline" --filter "label=com.docker.compose.oneoff=False" | head -1)
+  if [[ -n "$running" ]]; then
+    was=$(docker inspect -f '{{.Config.Image}}' "$running")
+  else
+    was=$(sed -n 's/^BASELINE_IMAGE=//p' "$root/.env" | head -1)
+  fi
+  if [[ -n "$was" ]]; then
+    printf 'BASELINE_IMAGE=%s\nRELEASE_SHA=\n' "$was" > "$snap/release.env"
+    prev=$snap
+    say "taking over the site that was started by hand ($was)"
+  else
+    rm -rf "$snap"
+  fi
+fi
+
+# ---- 2. Database: up, dumped, updated -----------------------------------------------------
+say "database"
+dc up -d --wait --wait-timeout 120 db || die "PostgreSQL did not start"
+# A dump first: the way back if a database update turns out wrong (docs/backup-restore.md).
+dump="$root/backups/predeploy-$sha.dump"
+dc exec -T db pg_dump -U baseline -d baseline --format=custom > "$dump.part" \
+  || { rm -f "$dump.part"; die "could not dump the database"; }
+mv -f "$dump.part" "$dump"
+ls -1t "$root"/backups/predeploy-*.dump | tail -n +$((keep + 1)) | xargs -r rm -f
+# Database updates run here, once, from the new image, while the live release keeps serving.
+# Each update is one transaction: a failed one changes nothing and stops the deploy.
+say "applying database updates"
+dc run --rm --no-deps -T baseline migrate || die "a database update failed; the live release is untouched"
+
+# ---- 3. The new build, beside the live one ------------------------------------------------
+candidate="$project-candidate"
+docker rm -f "$candidate" >/dev/null 2>&1 || true
+say "starting the new build as $candidate"
+dc run -d --no-deps --name "$candidate" baseline serve >/dev/null || die "the new build did not start"
+ok=
+for _ in $(seq 1 45); do
+  state=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$candidate" 2>/dev/null || echo gone)
+  case "$state" in
+    "running healthy") ok=1; break ;;
+    running*) sleep 2 ;;
+    *) break ;;
+  esac
+done
+if [[ -z "$ok" ]]; then
+  docker logs --tail 40 "$candidate" >&2 2>&1 || true
+  docker rm -f "$candidate" >/dev/null 2>&1 || true
+  die "the new build never became healthy ($state); the live release is untouched"
+fi
+docker rm -f "$candidate" >/dev/null
+
+# Caddy's settings are checked too, with this release's own Caddyfile and compose.yaml, so a
+# mistake in either (or in SITE_ADDRESS / SITE_ALLOW_FROM) stops the deploy here.
+dc run --rm --no-deps -T -v "$dir/Caddyfile:/tmp/Caddyfile.new:ro" caddy \
+  caddy validate --config /tmp/Caddyfile.new --adapter caddyfile >/dev/null 2>"$dir/caddy-validate.log" \
+  || { cat "$dir/caddy-validate.log" >&2; die "Caddy does not accept this release's Caddyfile with the settings in .env; the live release is untouched"; }
+rm -f "$dir/caddy-validate.log"
+
+# ---- 4. Switch, check, or put the previous release back -----------------------------------
+# To switch is to make the server's folder describe a release, then `docker compose up` there,
+# exactly as an operator would by hand:
+# - Caddyfile: Caddy's container holds that very file, so a changed one is written into it
+#   (never moved over it) and reloaded in place, which drops no connections. The containers
+#   come first, so Caddy never reads a new Caddyfile with the old settings.
+# - compose.yaml: the release's.
+# - BASELINE_IMAGE in .env: the release's image (the line is replaced, or added).
+switch() { # switch <release folder>
+  local rel="$1" img want changed= try tmp
+  img=$(image_of "$rel")
+  want=$(sha_of "$rel")
+  [[ -n "$img" ]] || return 1
+  if ! cmp -s "$rel/Caddyfile" "$root/Caddyfile"; then
+    cat "$rel/Caddyfile" > "$root/Caddyfile" && chmod 0644 "$root/Caddyfile" || return 1
+    changed=1
+  fi
+  if ! cmp -s "$rel/compose.yaml" "$root/compose.yaml"; then
+    install -m 0644 "$rel/compose.yaml" "$root/compose.yaml.new" \
+      && mv -f "$root/compose.yaml.new" "$root/compose.yaml" || return 1
+  fi
+  if ! grep -qxF "BASELINE_IMAGE=$img" "$root/.env"; then
+    # A copy with that one line changed, checked, then moved over .env in one step.
+    tmp=$(mktemp "$root/.env.XXXXXX") || return 1
+    if grep -q '^BASELINE_IMAGE=' "$root/.env"; then
+      sed "s|^BASELINE_IMAGE=.*|BASELINE_IMAGE=$img|" "$root/.env" > "$tmp" || { rm -f "$tmp"; return 1; }
+    else
+      { cat "$root/.env" && printf '\n# The image of the live release (release-steps keeps this line).\nBASELINE_IMAGE=%s\n' "$img"; } > "$tmp" \
+        || { rm -f "$tmp"; return 1; }
+    fi
+    if [[ "$(grep -vc '^BASELINE_IMAGE=' "$tmp")" -ge "$(grep -vc '^BASELINE_IMAGE=' "$root/.env")" ]] \
+      && grep -qxF "BASELINE_IMAGE=$img" "$tmp" && chmod 600 "$tmp"; then
+      mv -f "$tmp" "$root/.env" || return 1
+    else
+      rm -f "$tmp"
+      return 1
+    fi
+  fi
+  here up -d --remove-orphans --wait --wait-timeout 180 || return 1
+  if [[ -n "$changed" ]]; then
+    # A second try covers a file system that shows the container the new file a moment late.
+    for try in 1 2 3; do
+      here exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile && break
+      [[ "$try" != 3 ]] || return 1
+      sleep 1
+    done
+  fi
+  # Healthy, and the build that was asked for (a site started by hand may not know its commit).
+  here exec -T baseline /usr/local/bin/baseline healthcheck | grep -q "\"git_sha\":\"$want"
+}
+say "switching"
+if ! switch "$dir"; then
+  echo "the switch to $sha failed" >&2
+  here logs --no-color --tail 40 baseline caddy >&2 2>&1 || true
+  tidy=
+  if [[ -n "$prev" && -d "$prev" ]]; then
+    if switch "$prev"; then
+      echo "rolled back to $(basename "$prev")" >&2
+      tidy=1
+    else
+      echo "ROLLBACK FAILED: the site may be down. Check with: cd $root && docker compose ps" >&2
+    fi
+  else
+    echo "there is no earlier release to go back to. Check with: cd $root && docker compose ps" >&2
+  fi
+  die "the new release did not pass its health check after the switch"
+fi
+ln -sfn "$dir" "$root/current.new" && mv -Tf "$root/current.new" "$root/current"
+
+# ---- 5. Housekeeping ----------------------------------------------------------------------
+# The forced command itself, refreshed from this release (atomic replace).
+install -d "$root/bin"
+install -m 0755 "$dir/baseline-release" "$root/bin/baseline-release.new"
+mv -f "$root/bin/baseline-release.new" "$root/bin/baseline-release"
+# Keep the newest releases and their images.
+ls -1dt "$root"/releases/*/ | sed 's:/$::' | { grep -vx "$dir" || true; } | tail -n +"$keep" | while read -r old; do
+  old_image=$(image_of "$old")
+  [[ -z "$old_image" || "$old_image" == "$image" ]] || docker image rm "$old_image" >/dev/null 2>&1 || true
+  rm -rf "$old"
+done
+docker image prune -f >/dev/null
+# Nightly backup at 03:17 UTC, in the deploy user's own crontab (no root needed).
+if [[ -z "${BASELINE_NO_CRON:-}" ]]; then
+  echo "17 3 * * * BASELINE_ROOT=$root $root/current/backup.sh >> $root/backups/backup.log 2>&1" | crontab -
+fi
+say "deployed $sha"

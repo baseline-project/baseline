@@ -1,11 +1,12 @@
 # Baseline in production: Caddy (TLS, HTTP/3) -> baseline -> PostgreSQL 17.
 #
-# By hand: put this file, Caddyfile and .env (from env.example) in one folder, then
+# Lives in one folder on the server (/opt/baseline) with Caddyfile and .env (from
+# env.example). There, plain docker compose is all it takes:
 #   docker compose up -d --wait
 # The image's name comes from BASELINE_IMAGE in .env; nothing is pulled from a registry.
 #
-# From Woodpecker: release-steps runs this same file through ./dc, which names the server's
-# settings file and this release's image instead (BASELINE_ENV_FILE, CADDYFILE, release.env).
+# Woodpecker deploys run this same file from the same folder (release-steps), and keep the
+# copy in /opt/baseline and BASELINE_IMAGE in .env in step with the live release.
 name: ${COMPOSE_PROJECT_NAME:-baseline}
 
 # Docker's default logs never rotate: cap each container at 5 x 10 MB.
@@ -39,7 +40,7 @@ services:
     logging: *logging
     # Every line of .env reaches Baseline, so any BASELINE_* setting can go there.
     env_file:
-      - ${BASELINE_ENV_FILE:-.env}
+      - .env
     environment:
       DATABASE_URL: postgres://baseline:${PG_PASSWORD}@db:5432/baseline
       BASELINE_BIND: 0.0.0.0:8090
@@ -87,7 +88,8 @@ services:
       - "${HTTPS_PORT:-443}:443"
       - "${HTTPS_PORT:-443}:443/udp" # HTTP/3
     volumes:
-      - ${CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      # Edited in place and reloaded (`caddy reload`); never replaced by another file.
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

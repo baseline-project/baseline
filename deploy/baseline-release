@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# The only thing the deploy SSH key can run: the forced command in the deploy user's
+# authorized_keys, installed at /opt/baseline/bin/baseline-release (deploy/BOOTSTRAP.md puts
+# the first copy there; each successful deploy refreshes it from the release).
+# Kept small: it unpacks a release, then hands over to that release's own release-steps.
+#
+#   tar -cf - deploy image.tar.gz | ssh deploy@host "release <sha>"   # what Woodpecker sends
+#   ssh deploy@host status    # the live release and its containers
+#   ssh deploy@host logs      # the last 24 hours of Baseline and Caddy logs
+#   ssh deploy@host backup    # the newest nightly database dump, on stdout
+set -euo pipefail
+export BASELINE_ROOT="${BASELINE_ROOT:-/opt/baseline}"
+root=$BASELINE_ROOT
+read -r verb sha extra <<<"${SSH_ORIGINAL_COMMAND:-}"
+
+# The server's folder is itself a compose project that mirrors the live release.
+live() { [[ -f "$root/compose.yaml" ]] || { echo "nothing is deployed yet" >&2; exit 1; }; cd "$root"; }
+case "$verb" in
+  status)
+    [[ -z "${sha:-}" ]] || { echo "usage: status" >&2; exit 2; }
+    live
+    if [[ -e "$root/current" ]]; then
+      echo "live release: $(basename "$(readlink -f "$root/current")")"
+    else
+      echo "live release: started by hand"
+    fi
+    exec docker compose ps
+    ;;
+  logs)
+    [[ -z "${sha:-}" ]] || { echo "usage: logs" >&2; exit 2; }
+    live
+    exec docker compose logs --no-color --since 24h --tail 2000 baseline caddy
+    ;;
+  backup)
+    [[ -z "${sha:-}" ]] || { echo "usage: backup" >&2; exit 2; }
+    latest=$(ls -1t "$root"/backups/db-*.dump 2>/dev/null | head -1) || true
+    [[ -n "$latest" ]] || { echo "no backups yet" >&2; exit 1; }
+    basename "$latest" >&2
+    exec cat "$latest"
+    ;;
+esac
+
+[[ "$verb" == "release" && "${sha:-}" =~ ^[0-9a-f]{40}$ && -z "${extra:-}" ]] || {
+  echo "usage: release <40-hex sha> | status | logs | backup" >&2
+  exit 2
+}
+
+# One deploy at a time.
+mkdir -p "$root/releases"
+exec 9>"$root/releases/.lock"
+flock -n 9 || { echo "another deploy is running" >&2; exit 1; }
+
+dir="$root/releases/$sha"
+tmp="$dir.tmp"
+rm -rf "$tmp" && mkdir -p "$tmp"
+# The stream holds deploy/ (this folder) and image.tar.gz (`docker save | gzip`).
+tar -xf - -C "$tmp" --no-same-owner
+[[ -x "$tmp/deploy/release-steps" && -f "$tmp/image.tar.gz" ]] || {
+  echo "the release must hold deploy/release-steps and image.tar.gz" >&2
+  rm -rf "$tmp"
+  exit 2
+}
+# Redeploying the live commit unpacks it beside the live folder, never over it.
+if [[ "$(readlink -f "$root/current" 2>/dev/null)" == "$dir" ]]; then
+  dir="$dir-$(date -u +%Y%m%d%H%M%S)"
+fi
+rm -rf "$dir" && mkdir "$dir"
+mv "$tmp"/deploy/* "$dir"/ && mv "$tmp/image.tar.gz" "$dir/" && rm -rf "$tmp"
+exec "$dir/release-steps" "$sha" "$dir"
