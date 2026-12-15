@@ -231,6 +231,64 @@ async fn a_site_without_a_stylesheet_has_plain_pages() {
     assert_eq!(audited, 0);
 }
 
+/// What a stylesheet can hang its rules on in `<body>`: `home` on the home page, and the
+/// page's type on every page, pages that are no content item's included.
+#[tokio::test]
+async fn the_body_says_which_page_it_is() {
+    let t = two().await;
+    publish(&t, A, "Welcome to Port Alder", "/").await;
+    publish(&t, A, "Harbor office", "/harbor").await;
+    let (s, body) = t
+        .send(
+            "POST",
+            A,
+            "/api/v1/content",
+            Some(json!({"type": "news", "path": "/news/ferry",
+                        "values": {"title": "The ferry runs late", "summary": "<p>An hour late today.</p>"},
+                        "sections": [{"type": "text", "values": {"body": "<p>The noon ferry leaves at one.</p>"}}]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    let news = serde_json::from_str::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (s, body) = t
+        .send(
+            "POST",
+            A,
+            &format!("/api/v1/content/{news}/transitions"),
+            Some(json!({"action": "publish"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    for (path, class) in [
+        ("/", "home type-page"),
+        ("/harbor", "type-page"),
+        ("/news/ferry", "type-news"),
+        ("/search?q=harbor", "type-search"),
+        ("/no-such-page", "type-not-found"),
+    ] {
+        let html = visit(&t, A, path).await.text();
+        assert_eq!(
+            html.matches("<body").count(),
+            1,
+            "{path}: one body, with its classes"
+        );
+        assert!(
+            html.contains(&format!("<body class=\"{class}\">\n<a class=\"skip\"")),
+            "{path}: {html}"
+        );
+    }
+    // The editor's canvas draws the same page.
+    let (s, edit) = t.get(A, &format!("/admin/content/{news}/edit")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        edit.contains("&#60;body class=&#34;type-news&#34;&#62;"),
+        "{edit}"
+    );
+}
+
 #[tokio::test]
 async fn every_page_links_it_and_is_drawn_again_when_it_changes() {
     let t = two().await;

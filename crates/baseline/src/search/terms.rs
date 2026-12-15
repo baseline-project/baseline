@@ -443,7 +443,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
             site_name: &site.1,
             origin: &site.2,
             lang: &lang,
-            type_name: "page",
+            type_name: crate::theme::SEARCH_TYPE,
             title: &title,
             description: "Search this site",
             path: "/search",

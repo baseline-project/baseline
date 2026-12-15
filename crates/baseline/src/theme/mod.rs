@@ -201,6 +201,30 @@ pub fn site_building_routes(r: Routes) -> Routes {
 /// [`PageParts::type_name`] of the page for an address with nothing at it (`content::render`).
 /// Not a content type's name (those have no hyphen), so it is drawn in the default frame.
 pub const NOT_FOUND_TYPE: &str = "not-found";
+/// [`PageParts::type_name`] of the search page (`search::terms`): the default frame, unless a
+/// site makes a content type of that name.
+pub const SEARCH_TYPE: &str = "search";
+
+/// The `<body>` classes, hooks for a site's own stylesheet: `home` on the home page, and
+/// `type-<type>` on every page, the type's name in lower case with anything but letters and
+/// digits as a hyphen (`type-news`, `type-job-posting`, `type-search`, `type-not-found`).
+fn body_class(home: bool, type_name: &str) -> String {
+    let t: String = type_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if home {
+        format!("home type-{t}")
+    } else {
+        format!("type-{t}")
+    }
+}
 
 /// What the content layer hands the theme for one page.
 pub struct PageParts<'a> {
@@ -210,7 +234,8 @@ pub struct PageParts<'a> {
     pub origin: &'a str,
     pub lang: &'a str,
     /// The content type's machine name: it picks the page frame (the one that names the type,
-    /// else the default). [`NOT_FOUND_TYPE`] for the not-found page.
+    /// else the default) and gives `<body>` its `type-…` class. [`SEARCH_TYPE`] for the search
+    /// page, [`NOT_FOUND_TYPE`] for the not-found page; a form on a page of its own is a page.
     pub type_name: &'a str,
     pub title: &'a str,
     /// Plain text, for `<meta name="description">`.
@@ -298,6 +323,8 @@ pub struct DefaultPage<'a> {
     pub alert: Option<alert::AlertView>,
     pub body: &'a str,
     pub home: bool,
+    /// `<body class>`: see [`body_class`].
+    pub body_class: String,
     pub frame: &'a FrameView,
     pub crumbs: Vec<Crumb>,
     pub section: Option<SectionNav>,
@@ -467,6 +494,7 @@ pub fn draw(
         noindex: parts.not_found,
         body: parts.body,
         home,
+        body_class: body_class(home, parts.type_name),
         frame,
         crumbs: if parts.not_found {
             Vec::new()
@@ -634,6 +662,16 @@ pub async fn site_id(conn: &mut PgConnection) -> Result<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_body_names_the_home_page_and_the_type() {
+        assert_eq!(body_class(true, "page"), "home type-page");
+        assert_eq!(body_class(false, "news"), "type-news");
+        assert_eq!(body_class(false, "job_posting"), "type-job-posting");
+        assert_eq!(body_class(false, "hello.event"), "type-hello-event");
+        assert_eq!(body_class(false, NOT_FOUND_TYPE), "type-not-found");
+        assert_eq!(body_class(false, SEARCH_TYPE), "type-search");
+    }
 
     #[test]
     fn descriptions_fall_back() {
