@@ -37,7 +37,8 @@
 //! (`configsync`, T09), backups and environments (`backups`, T10).
 //! 0920–0939 SCIM provisioning (`scim`): `/scim/v2` and its section on T12.
 //! 0940–0959 extensions (`extensions` and the `baseline-ext` crate, E01–E04).
-//! 1000–1019 a site's own stylesheet and fonts (`theme::stylesheet`, Settings › Stylesheet).
+//! 1000–1019 a site's own stylesheet and fonts (`theme::stylesheet`, Settings › Stylesheet), and
+//! the not-found page drawn in the site's frame (`content::render`).
 //!
 //! `demo` loads the Cabot Cove demo site (`baseline demo load`, docs/demo.md); it has no
 //! migrations and no routes.

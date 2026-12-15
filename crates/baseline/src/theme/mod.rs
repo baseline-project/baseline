@@ -20,7 +20,9 @@
 //! template and the build's git sha. At start-up [`forget_stale_pages`] drops
 //! the pages built with another; they are rebuilt on their next request. Every stored page
 //! also records [`stylesheet::KEY`]: setting, replacing or removing a site's stylesheet drops
-//! that site's pages the same way.
+//! that site's pages the same way. The page for an address with nothing at it is drawn by the
+//! same template ([`PageParts::not_found`]) and kept once per site and language
+//! (`content::render`), under the same rules.
 //!
 //! **No script.** Public pages load no JavaScript: navigation is plain links, the section menu
 //! (a top-level link's children) is shown on the pages under it.
@@ -164,13 +166,18 @@ pub fn fingerprint_key() -> String {
     format!("theme:{}", *FINGERPRINT)
 }
 
-/// Drops stored pages built with another version of the theme. Run once at start-up.
+/// Drops stored pages built with another version of the theme, and not-found pages
+/// (`content::render`) drawn with one. Run once at start-up.
 pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
     let n = sqlx::query("DELETE FROM rendered_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
         .bind(fingerprint_key())
         .execute(db)
         .await?
         .rows_affected();
+    sqlx::query("DELETE FROM not_found_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
+        .bind(fingerprint_key())
+        .execute(db)
+        .await?;
     if n > 0 {
         tracing::info!(pages = n, "theme: dropped pages built with an older theme");
     }
@@ -191,6 +198,10 @@ pub fn site_building_routes(r: Routes) -> Routes {
 // ---------------------------------------------------------------------------------------------
 // Pages
 
+/// [`PageParts::type_name`] of the page for an address with nothing at it (`content::render`).
+/// Not a content type's name (those have no hyphen), so it is drawn in the default frame.
+pub const NOT_FOUND_TYPE: &str = "not-found";
+
 /// What the content layer hands the theme for one page.
 pub struct PageParts<'a> {
     pub site_id: Uuid,
@@ -198,6 +209,8 @@ pub struct PageParts<'a> {
     /// `https://example.org`, for the canonical link.
     pub origin: &'a str,
     pub lang: &'a str,
+    /// The content type's machine name: it picks the page frame (the one that names the type,
+    /// else the default). [`NOT_FOUND_TYPE`] for the not-found page.
     pub type_name: &'a str,
     pub title: &'a str,
     /// Plain text, for `<meta name="description">`.
@@ -211,6 +224,10 @@ pub struct PageParts<'a> {
     pub share_image: Option<Uuid>,
     /// Languages (T02, C13): `None` for a site in one language.
     pub i18n: Option<PageLang<'a>>,
+    /// The page for an address with nothing at it: no canonical address and no breadcrumbs,
+    /// `noindex` for search engines, and (drawn at no address, `path` empty) nothing in its
+    /// menus marked as the current page.
+    pub not_found: bool,
 }
 
 /// One language a page is in: an `hreflang` link and a line in the language switcher.
@@ -273,7 +290,10 @@ pub struct DefaultPage<'a> {
     /// The `<title>`: the title for search, else "Title | Site", the site's name on home.
     pub head_title: String,
     pub description: &'a str,
+    /// Empty for the not-found page: no canonical link, no `og:url`.
     pub canonical: String,
+    /// `<meta name="robots" content="noindex">`: the not-found page.
+    pub noindex: bool,
     pub share: Option<ShareImage>,
     pub alert: Option<alert::AlertView>,
     pub body: &'a str,
@@ -436,6 +456,7 @@ pub fn draw(
         alert,
         description: parts.description,
         canonical: match listing_page() {
+            _ if parts.not_found => String::new(),
             1 => format!("{}{}", parts.origin.trim_end_matches('/'), public_path),
             n => format!(
                 "{}{}?page={n}",
@@ -443,10 +464,15 @@ pub fn draw(
                 public_path
             ),
         },
+        noindex: parts.not_found,
         body: parts.body,
         home,
         frame,
-        crumbs: crumbs(nav, parts.path, parts.title),
+        crumbs: if parts.not_found {
+            Vec::new()
+        } else {
+            crumbs(nav, parts.path, parts.title)
+        },
         section: section_nav(nav),
     };
     timing::render(&page).map_err(|e| {

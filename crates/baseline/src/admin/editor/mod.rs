@@ -934,6 +934,7 @@ async fn canvas_html(
             search_title: "",
             share_image: None,
             i18n: None,
+            not_found: false,
         },
         &mut deps,
     )

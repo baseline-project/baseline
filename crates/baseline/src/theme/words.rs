@@ -1,6 +1,6 @@
-//! The theme's own words (skip link, breadcrumbs, contact labels, pager…), in the languages
-//! Baseline ships them in. A page in another language gets English, marked `lang="en"`
-//! where markup allows (WCAG 3.1.2).
+//! The theme's own words (skip link, breadcrumbs, contact labels, pager, the not-found
+//! page…), in the languages Baseline ships them in. A page in another language gets English,
+//! marked `lang="en"` where markup allows (WCAG 3.1.2).
 
 /// One language's set.
 pub struct Words {
@@ -30,6 +30,10 @@ pub struct Words {
     pub page_of_listing: &'static str,
     pub warning: &'static str,
     pub good_news: &'static str,
+    /// The not-found page: its heading, what it says, and its link home.
+    pub not_found: &'static str,
+    pub not_found_text: &'static str,
+    pub go_home: &'static str,
 }
 
 pub const EN: Words = Words {
@@ -55,6 +59,9 @@ pub const EN: Words = Words {
     page_of_listing: " page of {listing}",
     warning: "Warning",
     good_news: "Good news",
+    not_found: "Page not found",
+    not_found_text: "There is no page at this address.",
+    go_home: "Go to the home page",
 };
 
 pub const ES: Words = Words {
@@ -80,6 +87,9 @@ pub const ES: Words = Words {
     page_of_listing: " página de {listing}",
     warning: "Advertencia",
     good_news: "Buenas noticias",
+    not_found: "Página no encontrada",
+    not_found_text: "No hay ninguna página en esta dirección.",
+    go_home: "Ir a la página de inicio",
 };
 
 pub const PT: Words = Words {
@@ -105,6 +115,9 @@ pub const PT: Words = Words {
     page_of_listing: " página de {listing}",
     warning: "Atenção",
     good_news: "Boas notícias",
+    not_found: "Página não encontrada",
+    not_found_text: "Não há nenhuma página neste endereço.",
+    go_home: "Ir para a página inicial",
 };
 
 pub const FR: Words = Words {
@@ -130,6 +143,9 @@ pub const FR: Words = Words {
     page_of_listing: " page de {listing}",
     warning: "Attention",
     good_news: "Bonne nouvelle",
+    not_found: "Page introuvable",
+    not_found_text: "Il n’y a pas de page à cette adresse.",
+    go_home: "Aller à la page d’accueil",
 };
 
 pub const DE: Words = Words {
@@ -155,6 +171,9 @@ pub const DE: Words = Words {
     page_of_listing: " Seite von {listing}",
     warning: "Warnung",
     good_news: "Gute Nachricht",
+    not_found: "Seite nicht gefunden",
+    not_found_text: "Unter dieser Adresse gibt es keine Seite.",
+    go_home: "Zur Startseite",
 };
 
 /// The words for a page in `lang` (by its primary subtag), English when Baseline has none.

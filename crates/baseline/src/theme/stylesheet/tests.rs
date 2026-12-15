@@ -45,7 +45,7 @@ impl Got {
             .unwrap_or("")
     }
     /// How many queries the request made (`Server-Timing`).
-    fn queries(&self) -> u32 {
+    pub fn queries(&self) -> u32 {
         self.header("server-timing")
             .split("desc=\"")
             .nth(1)

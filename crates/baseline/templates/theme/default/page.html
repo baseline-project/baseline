@@ -7,7 +7,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ head_title }}</title>
 <meta name="description" content="{{ description }}">
+{%- if noindex %}
+<meta name="robots" content="noindex">
+{%- endif %}
+{%- if !canonical.is_empty() %}
 <link rel="canonical" href="{{ canonical }}">
+{%- endif %}
 {%- for a in alternates %}
 <link rel="alternate" hreflang="{{ a.code }}" href="{{ a.href }}">
 {%- endfor %}
@@ -18,7 +23,9 @@
 <meta property="og:site_name" content="{{ site_name }}">
 <meta property="og:title" content="{% if home %}{{ site_name }}{% else %}{{ title }}{% endif %}">
 <meta property="og:description" content="{{ description }}">
+{%- if !canonical.is_empty() %}
 <meta property="og:url" content="{{ canonical }}">
+{%- endif %}
 {%- if let Some(img) = share %}
 <meta property="og:image" content="{{ img.url }}">
 <meta property="og:image:width" content="{{ img.width }}">

@@ -451,6 +451,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
             search_title: "",
             share_image: None,
             i18n: None,
+            not_found: false,
         },
         &mut deps,
     )
