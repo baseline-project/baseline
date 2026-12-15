@@ -643,6 +643,8 @@ pub(crate) async fn request_approve(
             if !exists {
                 return Err(ApiError::not_found("That agent"));
             }
+            // Connecting a client to an agent hands it that agent's reach.
+            crate::auth::people::may_act_for(&mut tx, &me, a).await?;
             a
         }
         None => {

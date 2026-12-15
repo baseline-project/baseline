@@ -1365,6 +1365,12 @@ pub async fn put_mapping(
         shared(&state, &me).await?;
     }
     let mut tx = crate::timing::db(state.db.begin()).await?;
+    // A rule gives its role to whoever is in the group: only roles the caller could give.
+    let mut ids: Vec<Uuid> = input.rules.iter().map(|r| r.role_id).collect();
+    if provider_changes {
+        ids.extend(input.default_role_id);
+    }
+    super::people::may_give(&mut tx, &me, &ids).await?;
     crate::timing::db(
         sqlx::query!(
         "UPDATE oidc_provider SET groups_claim = COALESCE($2, groups_claim), default_role_id = $3,

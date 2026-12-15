@@ -1296,6 +1296,8 @@ pub(crate) async fn token_create(
     let input: RenewInput = optional_json(&body)?;
     let ttl = days(input.days)?;
     let mut tx = crate::timing::db(app.db.begin()).await?;
+    // A token is the agent's whole reach: only for someone who holds all of it already.
+    crate::auth::people::may_act_for(&mut tx, &me, id).await?;
     if !input.keep_others {
         tokens::revoke_all(&mut tx, id, Some(me.id)).await?;
     }

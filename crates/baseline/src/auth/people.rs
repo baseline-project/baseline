@@ -54,6 +54,78 @@ async fn person_here(state: &AppState, id: Uuid) -> ApiResult<()> {
     }
 }
 
+/// A person gives only what they hold: refuses unless `me` has every permission in each of
+/// `role_ids` (`admin::people::roles::can_give`, the rule the screens use to offer roles).
+/// Without this, anyone who may manage people or connect agents could hand out the
+/// administrator role, to themselves included.
+pub async fn may_give(
+    conn: &mut PgConnection,
+    me: &CurrentPrincipal,
+    role_ids: &[Uuid],
+) -> ApiResult<()> {
+    if role_ids.is_empty() || me.permissions.iter().any(|p| p == "*") {
+        return Ok(());
+    }
+    let roles: Vec<(String, Vec<String>)> = crate::timing::db(
+        sqlx::query_as("SELECT name, permissions FROM role WHERE id = ANY($1) ORDER BY name")
+            .bind(role_ids)
+            .fetch_all(&mut *conn),
+    )
+    .await?;
+    match roles
+        .iter()
+        .find(|(_, perms)| !crate::admin::people::roles::can_give(me, perms))
+    {
+        None => Ok(()),
+        Some((name, _)) => Err(role_too_broad(name)),
+    }
+}
+
+fn role_too_broad(name: &str) -> ApiError {
+    ApiError::forbidden(
+        "role_too_broad",
+        format!("You can't give or change the role {name}: it has permissions you don't have."),
+    )
+}
+
+/// Refuses unless `me` holds every permission `principal` (a person or an agent) holds on
+/// this site. Changing someone's email, resetting their second step or making a token for an
+/// agent is a way to act as them, so it is only for those who could already do all they can.
+/// An install administrator or emergency-access holder counts as holding everything.
+pub async fn may_act_for(
+    conn: &mut PgConnection,
+    me: &CurrentPrincipal,
+    principal: Uuid,
+) -> ApiResult<()> {
+    if me.id == principal || me.permissions.iter().any(|p| p == "*") {
+        return Ok(());
+    }
+    let (perms, owner): (Vec<String>, bool) = crate::timing::db(
+        sqlx::query_as(
+            "SELECT COALESCE((SELECT array_agg(DISTINCT perm)
+                                FROM principal_role pr
+                                JOIN role r ON r.id = pr.role_id
+                                CROSS JOIN LATERAL unnest(r.permissions) AS perm
+                               WHERE pr.principal_id = $1
+                                 AND pr.site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only())),
+                             '{}'),
+                    COALESCE((SELECT install_admin OR emergency_access FROM person WHERE id = $1),
+                             false)",
+        )
+        .bind(principal)
+        .bind(crate::sites::current())
+        .fetch_one(&mut *conn),
+    )
+    .await?;
+    if owner || !crate::admin::people::roles::can_give(me, &perms) {
+        return Err(ApiError::forbidden(
+            "outranks_you",
+            "They can do things you can't, so you can't change their account or act for them. Ask an administrator.",
+        ));
+    }
+    Ok(())
+}
+
 /// Changing a person's account (not their roles here) changes it on every site: install
 /// administrators only once there are several sites.
 async fn account_change(state: &AppState, me: &CurrentPrincipal) -> ApiResult<()> {
@@ -556,6 +628,9 @@ pub async fn update(
     .unwrap_or(false);
     if changes {
         account_change(&state, &me).await?;
+        // A new email is a way in (access reset goes to it): not for someone who outranks you.
+        let mut c = crate::timing::db(state.db.acquire()).await?;
+        may_act_for(&mut c, &me, id).await?;
     }
     if let Some(s) = &input.status {
         if s != "active" && s != "suspended" {
@@ -647,7 +722,33 @@ pub async fn set_roles(
     if !exists {
         return Err(ApiError::not_found("That person or agent"));
     }
+    // Only the roles this changes (given or taken away) need to be the caller's to give.
+    let before: Vec<Uuid> = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT role_id FROM principal_role WHERE principal_id = $1 AND source = 'manual'
+                AND site_id IS NOT DISTINCT FROM COALESCE($2, site_only())",
+        )
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_all(&mut *tx),
+    )
+    .await?;
+    let after: Vec<Uuid> = input.roles.iter().map(|r| r.role_id).collect();
+    let changed: Vec<Uuid> = before
+        .iter()
+        .filter(|r| !after.contains(r))
+        .chain(after.iter().filter(|r| !before.contains(r)))
+        .copied()
+        .collect();
+    may_give(&mut tx, &me, &changed).await?;
+    let had_admin = site_has_administrator(&mut tx).await?;
     set_manual_roles(&mut tx, id, &input.roles).await?;
+    if had_admin && !site_has_administrator(&mut tx).await? {
+        return Err(ApiError::conflict(
+            "last_administrator",
+            "This is the site's only administrator. Make someone else an administrator first.",
+        ));
+    }
     super::audit::record(
         &mut *tx,
         me.id,
@@ -659,6 +760,22 @@ pub async fn set_roles(
     .await?;
     crate::timing::db(tx.commit()).await?;
     Ok(Json(json!({ "roles": grants(&state, id).await? })))
+}
+
+/// Whether a person who is not turned off holds every permission (`*`) on this site.
+async fn site_has_administrator(conn: &mut PgConnection) -> ApiResult<bool> {
+    Ok(crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM principal_role pr
+                              JOIN role r ON r.id = pr.role_id
+                              JOIN person pe ON pe.id = pr.principal_id
+                             WHERE '*' = ANY(r.permissions) AND pe.status <> 'suspended'
+                               AND pr.site_id IS NOT DISTINCT FROM COALESCE($1::uuid, site_only()))",
+        )
+        .bind(crate::sites::current())
+        .fetch_one(&mut *conn),
+    )
+    .await?)
 }
 
 #[derive(Deserialize)]
@@ -799,6 +916,7 @@ pub async fn reset_second_step(
     person_here(&state, id).await?;
     account_change(&state, &me).await?;
     let mut tx = crate::timing::db(state.db.begin()).await?;
+    may_act_for(&mut tx, &me, id).await?;
     crate::timing::db(sqlx::query!("DELETE FROM totp WHERE person_id = $1", id).execute(&mut *tx))
         .await?;
     crate::timing::db(
@@ -870,6 +988,10 @@ pub async fn invite(
         }
     };
     if !input.roles.is_empty() {
+        if let Some(by) = invited_by {
+            let ids: Vec<Uuid> = input.roles.iter().map(|r| r.role_id).collect();
+            may_give(&mut tx, by, &ids).await?;
+        }
         set_manual_roles(&mut tx, person_id, &input.roles).await?;
     }
     // A new invitation replaces any earlier one.
@@ -1417,13 +1539,18 @@ pub async fn create_role(
         ));
     }
     let id = Uuid::now_v7();
+    let permissions = clean_permissions(input.permissions.unwrap_or_default());
+    // A role is made of permissions its maker holds: otherwise making one is a way to more.
+    if !crate::admin::people::roles::can_give(&me, &permissions) {
+        return Err(role_too_broad(name));
+    }
     crate::timing::db(sqlx::query!(
         "INSERT INTO role (id, slug, name, description, permissions) VALUES ($1, $2, $3, $4, $5)",
         id,
         slug,
         name,
         input.description.unwrap_or_default(),
-        &clean_permissions(input.permissions.unwrap_or_default())
+        &permissions
     )
     .execute(&state.db))
     .await?;
@@ -1458,6 +1585,25 @@ pub async fn update_role(
         ));
     }
     let permissions = input.permissions.map(clean_permissions);
+    if let Some(wanted) = &permissions {
+        // Neither adding to a role nor taking from it, beyond what the caller holds.
+        let (name, current): (String, Vec<String>) = crate::timing::db(
+            sqlx::query_as("SELECT name, permissions FROM role WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&state.db),
+        )
+        .await?
+        .ok_or_else(|| ApiError::not_found("That role"))?;
+        let changed: Vec<String> = wanted
+            .iter()
+            .filter(|p| !current.contains(p))
+            .chain(current.iter().filter(|p| !wanted.contains(p)))
+            .cloned()
+            .collect();
+        if !crate::admin::people::roles::can_give(&me, &changed) {
+            return Err(role_too_broad(&name));
+        }
+    }
     let n =
         crate::timing::db(
             sqlx::query!(
@@ -1579,6 +1725,8 @@ pub async fn create_agent(
             .execute(&mut *tx),
     )
     .await?;
+    let ids: Vec<Uuid> = input.roles.iter().map(|r| r.role_id).collect();
+    may_give(&mut tx, &me, &ids).await?;
     set_manual_roles(&mut tx, id, &input.roles).await?;
     super::audit::record(
         &mut *tx,
