@@ -43,7 +43,7 @@ steps:
   # Builds the image and writes it to image.tar in the workspace (what `docker save` would
   # write) instead of pushing it anywhere.
   - name: image
-    image: woodpeckerci/plugin-docker-buildx:6.1.2
+    image: woodpeckerci/plugin-docker-buildx:6.0.0
     settings:
       repo: baseline
       dockerfile: Dockerfile
