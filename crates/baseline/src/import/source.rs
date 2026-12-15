@@ -35,8 +35,13 @@ pub enum Auth {
     Bearer(String),
 }
 
+/// The most a JSON:API document may be. A page of fifty nodes is well under a megabyte.
+const MAX_DOCUMENT: usize = 32 << 20;
+
 pub struct Client {
     http: reqwest::Client,
+    /// Where requests may go: the source itself, and public addresses.
+    guard: crate::net::Guard,
     /// `https://old.portalder.gov/` (always ends in a slash).
     pub base: Url,
     auth: Auth,
@@ -65,14 +70,20 @@ impl Client {
     pub fn new(base: &str, auth: Auth) -> anyhow::Result<Self> {
         let base = Url::parse(&format!("{}/", base.trim_end_matches('/')))
             .context("the Drupal address is not a valid URL")?;
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .connect_timeout(Duration::from_secs(10))
-            .user_agent("Baseline importer (read only)")
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .build()?;
+        // The source is the administrator's choice, wherever it is. What the source points
+        // at (file addresses, images in its text, redirects) is anyone's who can write on
+        // that site: public addresses only (`crate::net`).
+        let guard = crate::net::Guard::trusting(&base);
+        let http = guard.client(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(60))
+                .connect_timeout(Duration::from_secs(10))
+                .user_agent("Baseline importer (read only)"),
+            5,
+        )?;
         Ok(Client {
             http,
+            guard,
             base,
             auth,
             last: Mutex::new(None),
@@ -124,8 +135,8 @@ impl Client {
     }
 
     async fn send(&self, u: &Url, accept: &str) -> anyhow::Result<reqwest::Response> {
-        if !matches!(u.scheme(), "http" | "https") {
-            bail!("{u} is not a web address");
+        if let Err(why) = self.guard.check(u) {
+            bail!("{why}");
         }
         for attempt in 0..4 {
             self.wait_turn().await;
@@ -168,11 +179,10 @@ impl Client {
         if !status.is_success() {
             bail!("{}", status_words(status.as_u16(), u));
         }
-        let text = res
-            .text()
+        let text = crate::net::body_up_to(res, MAX_DOCUMENT)
             .await
             .map_err(|e| anyhow!("Reading {} failed: {e}", short(u)))?;
-        serde_json::from_str(&text).map_err(|_| {
+        serde_json::from_slice(&text).map_err(|_| {
             anyhow!(
                 "{} did not answer with JSON:API. Is the JSON:API module turned on?",
                 short(u)
@@ -197,18 +207,17 @@ impl Client {
                 crate::media::human_size(max)
             );
         }
-        let bytes = res
-            .bytes()
+        // Stops reading at the limit, whatever length the source claimed (or did not).
+        let bytes = crate::net::body_up_to(res, max.max(0) as usize)
             .await
-            .map_err(|e| anyhow!("Downloading {} failed: {e}", short(u)))?;
-        if bytes.len() as i64 > max {
-            bail!(
-                "{} is over the {} limit",
-                short(u),
-                crate::media::human_size(max)
-            );
-        }
-        Ok(bytes)
+            .map_err(|e| {
+                anyhow!(
+                    "Downloading {} failed: {e} (the limit is {})",
+                    short(u),
+                    crate::media::human_size(max)
+                )
+            })?;
+        Ok(Bytes::from(bytes))
     }
 }
 

@@ -205,10 +205,11 @@ impl AuthState {
             .build()?;
         let secrets = config.secret_key.as_ref().map(crypto::SecretBox::new);
         let headers = crate::routes::guard::Headers::new(config.origin.scheme() == "https");
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(10))
-            .build()?;
+        // An identity provider is often on a private network, so that is allowed; the
+        // link-local range (the cloud metadata service) never is (`crate::net`).
+        let http = crate::net::Guard::inside().client_without_redirects(
+            reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)),
+        )?;
         Ok(Self(Arc::new(Inner {
             config,
             webauthn,

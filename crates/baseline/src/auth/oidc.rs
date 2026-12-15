@@ -166,6 +166,12 @@ fn check_url(field: &str, s: &str) -> ApiResult<String> {
             format!("The {field} must start with https://."),
         ));
     }
+    if crate::net::Guard::inside().check(&u).is_err() {
+        return Err(ApiError::bad_request(
+            "invalid_url",
+            format!("The {field} is not an address Baseline will fetch."),
+        ));
+    }
     Ok(s.trim_end_matches('/').to_string())
 }
 
@@ -625,9 +631,28 @@ impl MetadataCache {
 
 async fn discover(state: &AppState, issuer: &str) -> Result<CoreProviderMetadata, String> {
     let url = IssuerUrl::new(issuer.to_string()).map_err(|e| e.to_string())?;
-    CoreProviderMetadata::discover_async(url, &state.auth.http)
+    let md = CoreProviderMetadata::discover_async(url, &state.auth.http)
         .await
-        .map_err(|e| describe_discovery_error(issuer, &e))
+        .map_err(|e| describe_discovery_error(issuer, &e))?;
+    // The provider's document names the addresses sign-in will call. Names are checked when
+    // they are resolved; an address written as numbers is checked here.
+    let guard = crate::net::Guard::inside();
+    let endpoints = [
+        Some(md.authorization_endpoint().url()),
+        md.token_endpoint().map(|u| u.url()),
+        md.userinfo_endpoint().map(|u| u.url()),
+        Some(md.jwks_uri().url()),
+    ];
+    if let Some(bad) = endpoints
+        .into_iter()
+        .flatten()
+        .find(|u| guard.check(u).is_err())
+    {
+        return Err(format!(
+            "{issuer} points sign-in at {bad}, which is not an address Baseline will fetch."
+        ));
+    }
+    Ok(md)
 }
 
 async fn metadata(
