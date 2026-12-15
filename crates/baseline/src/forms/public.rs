@@ -448,6 +448,7 @@ async fn bare_page(db: &sqlx::PgPool, f: &Form, section: &str) -> Result<String>
             search_title: "",
             share_image: None,
             i18n: None,
+            not_found: false,
         },
         &mut deps,
     )

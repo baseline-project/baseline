@@ -221,8 +221,8 @@ impl Row {
         match &self.label {
             Some(l) if !l.trim().is_empty() => l.clone(),
             _ => match self.target_type.as_str() {
-                // Sessions and redirects have no name worth showing.
-                "auth_session" | "redirect" | "passkey" => "—".into(),
+                // Sessions and redirects have no name worth showing; a site has one stylesheet.
+                "auth_session" | "redirect" | "passkey" | "site_stylesheet" => "—".into(),
                 "content_item" => "A deleted item".into(),
                 "person" | "principal" => "A removed person".into(),
                 "agent" => "A removed agent".into(),
@@ -366,6 +366,9 @@ pub fn words(action: &str, after: Option<&Value>) -> String {
         "scim_group.create" => "Added the provisioned group",
         "scim_group.update" => "Changed the provisioned group",
         "scim_group.delete" => "Removed the provisioned group",
+        "stylesheet.create" => "Added the stylesheet",
+        "stylesheet.update" => "Changed the stylesheet",
+        "stylesheet.delete" => "Removed the stylesheet",
         _ => "",
     };
     if !fixed.is_empty() {

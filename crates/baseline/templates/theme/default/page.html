@@ -1,4 +1,5 @@
-{#- The default public theme: the frame around every page. Raw HTML: no stylesheet, no script. See crate::theme. -#}
+{#- The default public theme: the frame around every page. Raw HTML: no stylesheet of its own, no script.
+    A site with its own stylesheet (crate::theme::stylesheet) gets it linked in the head. See crate::theme. -#}
 <!doctype html>
 <html lang="{{ lang }}">
 <head>
@@ -6,7 +7,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ head_title }}</title>
 <meta name="description" content="{{ description }}">
+{%- if noindex %}
+<meta name="robots" content="noindex">
+{%- endif %}
+{%- if !canonical.is_empty() %}
 <link rel="canonical" href="{{ canonical }}">
+{%- endif %}
 {%- for a in alternates %}
 <link rel="alternate" hreflang="{{ a.code }}" href="{{ a.href }}">
 {%- endfor %}
@@ -17,7 +23,9 @@
 <meta property="og:site_name" content="{{ site_name }}">
 <meta property="og:title" content="{% if home %}{{ site_name }}{% else %}{{ title }}{% endif %}">
 <meta property="og:description" content="{{ description }}">
+{%- if !canonical.is_empty() %}
 <meta property="og:url" content="{{ canonical }}">
+{%- endif %}
 {%- if let Some(img) = share %}
 <meta property="og:image" content="{{ img.url }}">
 <meta property="og:image:width" content="{{ img.width }}">
@@ -29,9 +37,16 @@
 {%- else %}
 <meta name="twitter:card" content="summary">
 {%- endif %}
+{%- if let Some(s) = frame.stylesheet %}
+{#- The site's own stylesheet, and the fonts it marks to load early. Same origin, and cached for good: the address changes when a file does. #}
+{%- for href in s.preload %}
+<link rel="preload" href="{{ href }}" as="font" type="font/woff2" crossorigin>
+{%- endfor %}
+<link rel="stylesheet" href="{{ s.href }}">
+{%- endif %}
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%230f2350%27/%3E%3C/svg%3E">
 </head>
-<body>
+<body class="{{ body_class }}">
 <a class="skip" href="#main"{{ w_lang|safe }}>{{ w.skip }}</a>
 {%- if let Some(a) = alert %}
 {#- The alert bar (crate::theme::alert): plain text, first on the page. Static, so no role="alert". #}

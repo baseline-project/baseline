@@ -1,0 +1,65 @@
+{#- Settings › Stylesheet: the site's own stylesheet and fonts (crate::theme::stylesheet).
+    Two file inputs and a tick box for each font the site keeps; Remove asks first. -#}
+{% extends "admin/settings/frame.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block inert %}{% if confirm_remove %} inert{% endif %}{% endblock %}
+{% block page %}
+<section class="ts-sec" aria-labelledby="ss-now">
+  <h3 class="ts-h" id="ss-now">On the site now</h3>
+  {%- match now %}
+  {%- when Some with (n) %}
+  <p class="help">Every public page links this stylesheet. The editor and the preview show pages with it too.</p>
+  <dl class="ts-kv">
+    <div><dt>Stylesheet</dt><dd><a href="{{ n.url }}">site.css</a> · {{ n.size }}</dd></div>
+    <div><dt>Fonts</dt><dd>{% if n.fonts.is_empty() %}None{% else %}{% for font in n.fonts %}{{ font.label }}{% if font.preload %}, loads early{% endif %}{% if !loop.last %}<br>{% endif %}{% endfor %}{% endif %}</dd></div>
+    <div><dt>Changed</dt><dd>{{ n.changed }}</dd></div>
+  </dl>
+  {%- when None %}
+  <p class="help">This site has no stylesheet of its own. Visitors get plain pages, in the browser's own look.</p>
+  {%- endmatch %}
+</section>
+<form class="ts-form" method="post" action="/admin/settings/stylesheet" enctype="multipart/form-data" novalidate>
+  <section class="ts-sec" aria-labelledby="ss-up">
+    <h3 class="ts-h" id="ss-up">{% if now.is_some() %}Replace it{% else %}Upload a stylesheet{% endif %}</h3>
+    {% call ui::fld_open("css", "Stylesheet", help = self.css_help()) %}
+      <input class="inp" id="css" name="css" type="file" accept=".css,text/css" aria-describedby="css-help{% if !css_error.is_empty() %} css-error{% endif %}"{% if !css_error.is_empty() %} aria-invalid="true"{% endif %}>
+    {% call ui::fld_close("css", error = css_error) %}
+    {%- if let Some(n) = now %}
+    {%- if !n.fonts.is_empty() %}
+    <fieldset class="ts-checks">
+      <legend class="lbl-text">Fonts to keep</legend>
+      <input type="hidden" name="listed" value="1">
+      {%- for font in n.fonts %}
+      {% call ui::check(font.id, font.label, "keep", value = font.name, checked = font.kept) %}
+      {%- endfor %}
+    </fieldset>
+    {%- endif %}
+    {%- endif %}
+    {% call ui::fld_open("fonts", self.fonts_label(), help = self.fonts_help()) %}
+      <input class="inp" id="fonts" name="fonts" type="file" accept=".woff2,font/woff2" multiple aria-describedby="fonts-help{% if !fonts_error.is_empty() %} fonts-error{% endif %}"{% if !fonts_error.is_empty() %} aria-invalid="true"{% endif %}>
+    {% call ui::fld_close("fonts", error = fonts_error) %}
+    <div class="ts-save">{% call ui::btn(self.save_label()) %}</div>
+  </section>
+</form>
+{%- if now.is_some() %}
+<section class="ts-sec" aria-labelledby="ss-rm">
+  <h3 class="ts-h" id="ss-rm">Remove it</h3>
+  <p class="help">Takes the stylesheet and its fonts off the site. Every public page goes back to plain HTML at once.</p>
+  <div class="ts-save">{% call ui::btn("Remove stylesheet", icon = "trash-2", href = "/admin/settings/stylesheet?remove=ask", variant = "outline", danger = true) %}</div>
+</section>
+{%- endif %}
+{% endblock %}
+{% block after %}
+{%- if confirm_remove %}
+{% call ui::overlay_open() %}
+<form method="post" action="/admin/settings/stylesheet/remove">
+{% call ui::dialog_open("x04", "Remove the stylesheet?") %}
+  <p class="x04-p">The stylesheet and its fonts are deleted. Every public page goes back to plain HTML at once. To have them again, upload them again.</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="/admin/settings/stylesheet" autofocus><span class="btn-label">Keep the stylesheet</span></a>
+  {% call ui::btn("Remove stylesheet", danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

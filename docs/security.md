@@ -49,7 +49,8 @@ run one on the public internet. To report a security problem, see `SECURITY.md`.
 
 With **Settings › Site basics › Only signed-in people**, pages and search send visitors
 without a session to sign in. Uploaded files are still reachable by anyone who has a file's
-address; the address is made from the file's contents and cannot be guessed.
+address; the address is made from the file's contents and cannot be guessed. The same goes
+for the site's own stylesheet and fonts.
 
 ## Requests from other sites
 
@@ -80,6 +81,26 @@ its own script to every page or rewrites the ones that are there (script loaders
 address obfuscation, analytics injected at the edge) will be blocked by the policy and can
 leave pages half working: turn such features off, or load the script as a file from the site.
 
+**A site's own stylesheet and fonts** (Settings › Stylesheet, [theme.md](theme.md)) are files
+the site itself serves, so they load under the policy as it was: nothing was added to it for
+them, `unsafe-inline` included.
+
+- The policy already lets styles and fonts load from the site's own address and from no other
+  site (`style-src 'self' 'unsafe-inline'`, where inline styles were allowed already, and
+  `font-src 'self' data:`). That covers public pages, and the inline editor and the preview
+  too: they show the page in a frame written into the admin page (`srcdoc`), and such a frame
+  takes the admin page's policy and address.
+- The policy does let pictures come from any https address (a media CDN, pictures in
+  imported pages). So a stylesheet is read before it is kept, and refused if it could fetch
+  anything but its own bundle: no `@import`, no `image-set()`, and `url()` only for a font
+  uploaded with it or a `data:` URI. A page with a stylesheet still asks nothing of any other
+  site.
+- The files are served as what they are (`text/css`, `font/woff2`, `nosniff`), with a policy
+  of their own under which nothing in them could run or load, even opened on their own.
+- A stylesheet cannot run script, but it decides how every page looks and what stands out
+  on it. Only people and agents whose role may change settings can set or remove it, and
+  each change is in the audit log.
+
 ## Who can do what
 
 - Everything is decided by **roles**, which are lists of permissions, held **per site**. A role
@@ -91,8 +112,8 @@ leave pages half working: turn such features off, or load the script as a file f
 - The role of a site's last administrator cannot be taken away.
 - With several sites on one install, what every site shares (accounts, role definitions,
   sign-in settings) is changed only by an **install administrator**.
-- `settings.change` covers single sign-on, provisioning, configuration import, backups and the
-  Drupal importer. Treat it as close to full control of the site.
+- `settings.change` covers single sign-on, provisioning, configuration import, backups, the
+  Drupal importer and the site's stylesheet. Treat it as close to full control of the site.
 
 ## Agents (MCP and the API)
 

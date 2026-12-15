@@ -75,6 +75,16 @@ async fn installed() -> Site {
     Site { router, db, id }
 }
 
+/// [`load`] on a given day (the demo's dates follow it), with no stylesheet to give.
+async fn load_on(
+    db: &PgPool,
+    site: Uuid,
+    opts: Options,
+    today: NaiveDate,
+) -> anyhow::Result<Report> {
+    sites::scope(site, load_scoped(db, site, opts, today, None)).await
+}
+
 /// Fast: picture sizes are left on the job queue.
 const QUICK: Options = Options {
     force: false,
@@ -813,4 +823,281 @@ async fn a_page_at_an_address_the_demo_used_before_is_moved() {
     // And once moved, there is nothing left to move.
     let again = load(&t.db, t.id, QUICK).await.unwrap();
     assert!(!again.changed(), "{again}");
+}
+
+/// A stylesheet for the demo with one font: what `demo/cabot/theme/` or `--theme` gives.
+fn theme() -> Theme {
+    let mut font = b"wOF2".to_vec();
+    font.resize(2_000, 7);
+    Theme::new(
+        "/* preload: fonts/Cabot.woff2 */\n@font-face { font-family: Cabot; src: url(\"fonts/Cabot.woff2\") format(\"woff2\"); }\nbody { font-family: Cabot, system-ui, sans-serif; }\n.site-head a { padding: 12px; }\n",
+        vec![("Cabot.woff2".into(), font)],
+    )
+}
+
+async fn stylesheet_hash(db: &PgPool) -> Option<String> {
+    sqlx::query_scalar("SELECT hash FROM site_stylesheet")
+        .fetch_optional(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_demos_stylesheet_is_installed_kept_and_put_back() {
+    use crate::theme::stylesheet;
+    let t = installed().await;
+    let theme = theme();
+    let first = load_with(&t.db, t.id, QUICK, Some(&theme)).await.unwrap();
+    assert_eq!(first.made.get("stylesheets"), Some(&1), "{first}");
+    assert_eq!(first.made["pages"], 36);
+    assert!(first.notes.is_empty(), "{:?}", first.notes);
+    assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
+    assert_eq!(stylesheet_hash(&t.db).await, Some(theme.hash()));
+
+    // Every page was drawn with it, and the files it links answer.
+    let href = format!("/site-theme/{}/site.css", theme.hash());
+    let unlinked: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM rendered_page WHERE position($1 IN html) = 0")
+            .bind(format!("<link rel=\"stylesheet\" href=\"{href}\">"))
+            .fetch_one(&t.db)
+            .await
+            .unwrap();
+    assert_eq!(unlinked, 0);
+    let (s, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert_eq!(s, StatusCode::OK);
+    let linked: Vec<&str> = hrefs(&home)
+        .filter(|h| h.starts_with("/site-theme/"))
+        .collect();
+    assert_eq!(
+        linked,
+        [
+            format!("/site-theme/{}/fonts/Cabot.woff2", theme.hash()).as_str(),
+            href.as_str()
+        ]
+    );
+    for h in linked {
+        let (s, _, _) = send(&t.router, "GET", h, None, "").await;
+        assert_eq!(s, StatusCode::OK, "{h}");
+    }
+    // Set by the administrator, as on Settings › Stylesheet.
+    let by: Uuid =
+        sqlx::query_scalar("SELECT actor_id FROM audit_event WHERE action = 'stylesheet.create'")
+            .fetch_one(&t.db)
+            .await
+            .unwrap();
+    assert_eq!(by, owner(&t.db).await.unwrap());
+
+    // Again: nothing changes, the audit log included.
+    let before = counts(&t.db).await;
+    let second = load_with(&t.db, t.id, QUICK, Some(&theme)).await.unwrap();
+    assert!(!second.changed(), "{second}");
+    assert_eq!(second.kept["stylesheets"], 1);
+    assert_eq!(counts(&t.db).await, before);
+
+    // Someone gives the site another look: it is theirs to keep, and the command says so.
+    let admin = Actor::system(owner(&t.db).await.unwrap());
+    let other = sites::scope(t.id, async {
+        let mut tx = t.db.begin().await.unwrap();
+        let (b, purge) = stylesheet::set(
+            &mut tx,
+            t.id,
+            &admin,
+            stylesheet::Input {
+                css: Some("body { margin: 0 }".into()),
+                fonts: Some(Vec::new()),
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        purge.send();
+        b.hash
+    })
+    .await;
+    let third = load_with(&t.db, t.id, QUICK, Some(&theme)).await.unwrap();
+    assert_eq!(third.kept["stylesheets"], 1);
+    assert!(
+        third
+            .notes
+            .iter()
+            .any(|n| n.contains("`baseline demo theme` replaces it")),
+        "{:?}",
+        third.notes
+    );
+    assert_eq!(stylesheet_hash(&t.db).await, Some(other));
+    // Reset puts the demo's back, once.
+    let reset = Options {
+        reset: true,
+        ..QUICK
+    };
+    let fourth = load_with(&t.db, t.id, reset, Some(&theme)).await.unwrap();
+    assert_eq!(
+        fourth.made.get("stylesheets put back"),
+        Some(&1),
+        "{fourth}"
+    );
+    assert_eq!(stylesheet_hash(&t.db).await, Some(theme.hash()));
+    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert!(home.contains(&href));
+    let fifth = load_with(&t.db, t.id, reset, Some(&theme)).await.unwrap();
+    assert!(!fifth.made.contains_key("stylesheets put back"), "{fifth}");
+
+    // A load with no stylesheet to give leaves the site's alone.
+    let plain = load_with(&t.db, t.id, reset, None).await.unwrap();
+    assert!(!plain.kept.contains_key("stylesheets") && !plain.made.contains_key("stylesheets"));
+    assert_eq!(stylesheet_hash(&t.db).await, Some(theme.hash()));
+}
+
+/// `baseline demo theme`: a site with pages of its own gets the stylesheet, and nothing else
+/// changes: no page is made, loaded or put back.
+#[tokio::test]
+async fn a_stylesheet_alone_changes_nothing_else() {
+    let t = installed().await;
+    load(&t.db, t.id, QUICK).await.unwrap();
+    let admin = Actor::system(owner(&t.db).await.unwrap());
+    // Someone's own page beside the demo's.
+    let mine = sites::scope(t.id, async {
+        items::create(
+            &t.db,
+            &admin,
+            CreateInput {
+                type_name: "page".into(),
+                values: serde_json::json!({"title": "Our own page"})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                sections: None,
+                path: Some("/our-own".into()),
+                message: String::new(),
+            },
+        )
+        .await
+        .unwrap()
+        .id
+    })
+    .await;
+    let before = counts(&t.db).await;
+
+    let theme = theme();
+    assert!(set_theme(&t.db, t.id, &theme).await.unwrap());
+    assert_eq!(stylesheet_hash(&t.db).await, Some(theme.hash()));
+    let after = counts(&t.db).await;
+    for (table, n) in &before {
+        // The stored pages are dropped to be drawn again, and the change is in the audit log.
+        if !matches!(*table, "rendered_page" | "audit_event") {
+            assert_eq!(after[table], *n, "{table}");
+        }
+    }
+    assert_eq!(after["audit_event"], before["audit_event"] + 1);
+    let still: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM content_item WHERE id = $1 AND path = '/our-own' AND trashed_at IS NULL",
+    )
+    .bind(mine)
+    .fetch_one(&t.db)
+    .await
+    .unwrap();
+    assert_eq!(still, 1);
+    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert!(home.contains(&format!(
+        "<link rel=\"stylesheet\" href=\"/site-theme/{}/site.css\">",
+        theme.hash()
+    )));
+    // Again: nothing to do. Another stylesheet: it takes the place of the one there.
+    assert!(!set_theme(&t.db, t.id, &theme).await.unwrap());
+    let other = Theme::new("body { margin: 0 }", Vec::new());
+    assert!(set_theme(&t.db, t.id, &other).await.unwrap());
+    assert_eq!(stylesheet_hash(&t.db).await, Some(other.hash()));
+    let fonts: i64 = sqlx::query_scalar("SELECT count(*) FROM site_stylesheet_font")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert_eq!(fonts, 0, "exactly the folder's fonts");
+}
+
+#[tokio::test]
+async fn a_demo_with_no_stylesheet_to_give_stays_plain() {
+    let t = installed().await;
+    let report = load_with(&t.db, t.id, QUICK, None).await.unwrap();
+    assert_eq!(report.made["pages"], 36);
+    assert!(!report.made.contains_key("stylesheets"));
+    assert_eq!(stylesheet_hash(&t.db).await, None);
+    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    assert!(!home.contains("stylesheet") && !home.contains("site-theme"));
+}
+
+#[tokio::test]
+async fn a_stylesheet_that_would_be_refused_stops_the_load_before_it_starts() {
+    let t = installed().await;
+    let bad = Theme::new(
+        "@font-face { font-family: Cabot; src: url(\"fonts/Missing.woff2\") }\nbody { background: url(https://tracker.example/p.gif) }",
+        Vec::new(),
+    );
+    let err = load_with(&t.db, t.id, QUICK, Some(&bad))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.starts_with("the demo's stylesheet: "), "{err}");
+    assert!(
+        err.contains("names a font that is not uploaded") && err.contains("is not accepted"),
+        "{err}"
+    );
+    let made: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM content_item), (SELECT count(*) FROM site_stylesheet)",
+    )
+    .fetch_one(&t.db)
+    .await
+    .unwrap();
+    assert_eq!(made, (0, 0), "nothing was made");
+}
+
+#[test]
+fn a_theme_folder_is_a_stylesheet_and_its_fonts() {
+    let dir = std::env::temp_dir().join(format!("bl-demo-theme-{}", Uuid::now_v7().simple()));
+    std::fs::create_dir_all(dir.join("fonts")).unwrap();
+    // Not a theme yet: it says what a theme folder holds.
+    let err = format!("{:#}", Theme::from_dir(&dir).unwrap_err());
+    assert!(err.contains("site.css") && err.contains("fonts/"), "{err}");
+    // A byte-order mark is not part of the stylesheet; a licence beside the fonts is not one.
+    std::fs::write(dir.join("site.css"), "\u{feff}body { margin: 0 }").unwrap();
+    std::fs::write(dir.join("fonts/B.woff2"), b"wOF2b").unwrap();
+    std::fs::write(dir.join("fonts/A.woff2"), b"wOF2a").unwrap();
+    std::fs::write(dir.join("fonts/OFL.txt"), b"licence").unwrap();
+    let read = Theme::from_dir(&dir).unwrap();
+    assert_eq!(
+        read,
+        Theme::new(
+            "body { margin: 0 }",
+            vec![
+                ("A.woff2".into(), b"wOF2a".to_vec()),
+                ("B.woff2".into(), b"wOF2b".to_vec())
+            ]
+        )
+    );
+    assert_eq!(
+        read.hash(),
+        crate::theme::stylesheet::hash_of(
+            "body { margin: 0 }",
+            &[
+                ("A.woff2".into(), Bytes::from_static(b"wOF2a")),
+                ("B.woff2".into(), Bytes::from_static(b"wOF2b"))
+            ]
+        )
+    );
+    // A stylesheet alone is a theme too.
+    std::fs::remove_dir_all(dir.join("fonts")).unwrap();
+    assert!(Theme::from_dir(&dir).unwrap().fonts.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // What this build carries is what demo/cabot/theme/ held when it was built: nothing,
+    // unless the folder was there. (Found at run time: the build's own paths are not kept.)
+    let mut root = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap());
+    while !root.join("demo/cabot/pages.json").is_file() {
+        assert!(root.pop(), "can't find demo/cabot");
+    }
+    assert_eq!(
+        Theme::built_in().is_some(),
+        root.join("demo/cabot/theme/site.css").is_file()
+    );
 }

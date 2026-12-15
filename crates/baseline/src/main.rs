@@ -30,13 +30,19 @@ commands:
   form-token [form]
             print a fresh public-form token for a form (machine name, default
             website_feedback), for BASELINE_FORM_TOKEN in the gates; needs DATABASE_URL
-  demo load [--site HOST] [--force] [--reset] [--no-derivatives]
+  demo load [--site HOST] [--force] [--reset] [--no-derivatives] [--theme DIR]
             load the Cabot Cove demo site (a fictional town) into an installed, empty
             site, as its first administrator; running it again changes nothing. Events and
             news are dated from the day it runs. --force loads beside other pages, --reset
             puts the demo's pages back to their first words and brings their dates up to
-            the day it runs, --no-derivatives leaves picture sizes to the server
-            (docs/demo.md); needs DATABASE_URL and the server's media settings
+            the day it runs, --no-derivatives leaves picture sizes to the server, --theme
+            gives the site the stylesheet in DIR (site.css, and woff2 fonts in fonts/)
+            instead of the one built in, if any (docs/demo.md); needs DATABASE_URL and the
+            server's media settings
+  demo theme [--site HOST] [DIR]
+            give a site the stylesheet in DIR (site.css, and woff2 fonts in fonts/), or the
+            one built in, in place of the one it has, and change nothing else: no page is
+            loaded or put back (docs/demo.md); needs DATABASE_URL
   demo routes
             print the demo's public pages as a route manifest, for the gates' --manifest
             option (tools/axe, tools/lhci, baseline-loadtest run) against a site that has
@@ -116,10 +122,18 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-/// `baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives]` and
-/// `baseline demo routes`.
+/// `baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives] [--theme DIR]`,
+/// `baseline demo theme [--site HOST] [DIR]` and `baseline demo routes`.
 async fn demo_cli() -> anyhow::Result<()> {
     const FLAGS: &[&str] = &["--force", "--reset", "--no-derivatives"];
+    // Options that take the next argument as their value.
+    const VALUES: &[&str] = &["--site", "--theme"];
+    fn usage() -> ! {
+        eprintln!(
+            "usage: baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives] [--theme DIR]\n       baseline demo theme [--site HOST] [DIR]\n       baseline demo routes"
+        );
+        std::process::exit(2);
+    }
     let args: Vec<String> = std::env::args().skip(2).collect();
     if args.len() == 1 && args[0] == "routes" {
         println!(
@@ -128,34 +142,62 @@ async fn demo_cli() -> anyhow::Result<()> {
         );
         return Ok(());
     }
-    let host = args
-        .iter()
-        .position(|a| a == "--site")
-        .and_then(|i| args.get(i + 1).cloned());
+    let value_of = |option: &str| {
+        args.iter()
+            .position(|a| a == option)
+            .and_then(|i| args.get(i + 1).cloned())
+    };
+    let host = value_of("--site");
+    if args.first().map(String::as_str) == Some("theme") {
+        // `--site HOST`, and the folder if one is named.
+        let mut dirs = Vec::new();
+        let mut rest = args.iter().skip(1);
+        while let Some(a) = rest.next() {
+            match a.as_str() {
+                "--site" if rest.next().is_some() => {}
+                _ if a.starts_with("--") => usage(),
+                _ => dirs.push(a),
+            }
+        }
+        if dirs.len() > 1 {
+            usage();
+        }
+        let theme = match dirs.first() {
+            Some(dir) => baseline::demo::Theme::from_dir(std::path::Path::new(dir))?,
+            None => baseline::demo::Theme::built_in().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "this build carries no stylesheet for the demo: name a folder that holds \
+                     site.css and fonts/, as in baseline demo theme DIR"
+                )
+            })?,
+        };
+        let db = demo_db().await?;
+        let site = site_at(&db, host.as_deref()).await?;
+        if baseline::demo::set_theme(&db, site, &theme).await? {
+            println!("stylesheet set: every page of the site uses it now; nothing else changed");
+        } else {
+            println!("the site has this stylesheet already: nothing changed");
+        }
+        return Ok(());
+    }
+    let theme_dir = value_of("--theme");
     let known = args.iter().enumerate().skip(1).all(|(i, a)| {
-        FLAGS.contains(&a.as_str()) || (a == "--site" && host.is_some()) || args[i - 1] == "--site"
+        FLAGS.contains(&a.as_str())
+            || (VALUES.contains(&a.as_str()) && args.get(i + 1).is_some())
+            || VALUES.contains(&args[i - 1].as_str())
     });
     if args.first().map(String::as_str) != Some("load") || !known {
-        eprintln!(
-            "usage: baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives]\n       baseline demo routes"
-        );
-        std::process::exit(2);
+        usage();
     }
-    let has = |flag: &str| args.iter().any(|a| a == flag);
-    let config = baseline::Config::from_env()?;
-    let db = baseline::db::connect(&config.database_url).await?;
-    baseline::db::migrate(&db).await?;
-    let site: uuid::Uuid = match &host {
-        Some(h) => sqlx::query_scalar("SELECT site_id FROM site_domain WHERE host = lower($1)")
-            .bind(h)
-            .fetch_optional(&db)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("no site answers at {h}"))?,
-        None => baseline::sites::id(&db).await.map_err(|e| {
-            anyhow::anyhow!("{e}: finish the installer first, or name the site with --site HOST")
-        })?,
+    // Read before anything is written: a folder that is not a theme stops the load.
+    let theme = match &theme_dir {
+        Some(dir) => Some(baseline::demo::Theme::from_dir(std::path::Path::new(dir))?),
+        None => baseline::demo::Theme::built_in(),
     };
-    let report = baseline::demo::load(
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    let db = demo_db().await?;
+    let site = site_at(&db, host.as_deref()).await?;
+    let report = baseline::demo::load_with(
         &db,
         site,
         baseline::demo::Options {
@@ -163,6 +205,7 @@ async fn demo_cli() -> anyhow::Result<()> {
             reset: has("--reset"),
             derivatives: !has("--no-derivatives"),
         },
+        theme.as_ref(),
     )
     .await?;
     println!("{report}");
@@ -170,6 +213,28 @@ async fn demo_cli() -> anyhow::Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The database, brought up to date, for `baseline demo`.
+async fn demo_db() -> anyhow::Result<sqlx::PgPool> {
+    let config = baseline::Config::from_env()?;
+    let db = baseline::db::connect(&config.database_url).await?;
+    baseline::db::migrate(&db).await?;
+    Ok(db)
+}
+
+/// The site at `--site HOST`, else the install's one site.
+async fn site_at(db: &sqlx::PgPool, host: Option<&str>) -> anyhow::Result<uuid::Uuid> {
+    match host {
+        Some(h) => sqlx::query_scalar("SELECT site_id FROM site_domain WHERE host = lower($1)")
+            .bind(h)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("no site answers at {h}")),
+        None => baseline::sites::id(db).await.map_err(|e| {
+            anyhow::anyhow!("{e}: finish the installer first, or name the site with --site HOST")
+        }),
+    }
 }
 
 /// `baseline config export|import <dir> [--dry-run]`.

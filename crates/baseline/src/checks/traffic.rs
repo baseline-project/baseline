@@ -212,8 +212,18 @@ fn is_public_page(route: Option<&str>) -> bool {
 /// Paths that are never visitors' pages, so their 404s are not R05's business.
 fn is_system_path(path: &str) -> bool {
     [
-        "/admin", "/api/", "/assets/", "/static/", "/media/", "/_kit", "/mcp", "/oauth/", "/sso/",
-        "/scim/", "/beacon",
+        "/admin",
+        "/api/",
+        "/assets/",
+        "/static/",
+        "/media/",
+        "/site-theme/",
+        "/_kit",
+        "/mcp",
+        "/oauth/",
+        "/sso/",
+        "/scim/",
+        "/beacon",
     ]
     .iter()
     .any(|p| path.starts_with(p))

@@ -1543,6 +1543,13 @@ pub async fn purge_all(s: &AppState, by: &CurrentPrincipal) -> anyhow::Result<us
         .fetch_all(&s.db),
     )
     .await?;
+    // And the not-found page, drawn in the same frame (`content::render`).
+    crate::timing::db(
+        sqlx::query("DELETE FROM not_found_page WHERE site_id = COALESCE($1::uuid, site_only())")
+            .bind(crate::sites::current())
+            .execute(&s.db),
+    )
+    .await?;
     let n = rows.len();
     crate::content::render::Purge(
         rows.into_iter()

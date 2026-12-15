@@ -12,6 +12,10 @@
 //!   stored HTML. Misses fall through to on-demand rendering, then redirects, then 404.
 //!   On-demand rendering never runs extension code: their sections come from stored fragments,
 //!   and a page missing one is not stored but queued (`crate::extensions`).
+//! - **Not found.** The 404 page is drawn in the site's frame by the default theme, in the
+//!   language of the address, once per site and language: it is kept in `not_found_page` with
+//!   its keys like a stored page, so addresses that lead nowhere add nothing however many there
+//!   are. Without a site, or when it cannot be drawn, a plain page says the same.
 
 use super::error::{Problem, Result};
 use super::html::escape;
@@ -108,6 +112,17 @@ pub async fn invalidate(
     timing::db(
         sqlx::query(
             "DELETE FROM extension_fragment
+              WHERE ($1::uuid IS NULL OR site_id = $1) AND dependencies && $2::text[]",
+        )
+        .bind(site)
+        .bind(keys)
+        .execute(&mut *conn),
+    )
+    .await?;
+    // The not-found page shows the frame too ([`not_found_page`]).
+    timing::db(
+        sqlx::query(
+            "DELETE FROM not_found_page
               WHERE ($1::uuid IS NULL OR site_id = $1) AND dependencies && $2::text[]",
         )
         .bind(site)
@@ -229,9 +244,16 @@ async fn render_item_inner(
     store: bool,
     lang: Option<&str>,
 ) -> Result<Outcome> {
-    // Related-content listings on the page run against this item.
+    // Related-content listings on the page run against this item; its first picture is set
+    // apart once its sections are reached.
     crate::theme::CURRENT_ITEM
-        .scope(item_id, render_item_body(conn, item_id, store, lang))
+        .scope(
+            item_id,
+            crate::theme::FIRST_PICTURE.scope(
+                std::cell::Cell::new(None),
+                render_item_body(conn, item_id, store, lang),
+            ),
+        )
         .await
 }
 
@@ -416,6 +438,8 @@ async fn render_item_body(
         if !sections.iter().any(|s| s.section_type == "page_head") {
             body.push_str(&head);
         }
+        // The first image section's picture loads at once; on the home page it is the hero.
+        crate::theme::first_picture_next(row.path == "/");
         for s in &sections {
             deps.insert(format!("section_type:{}", s.section_type));
             if s.section_type == "page_head" {
@@ -445,6 +469,7 @@ async fn render_item_body(
             };
             body.push_str(&other_lang(html, in_shown.sections.contains(&s.id)));
         }
+        crate::theme::first_picture_done();
         // Item fields with no place in a section: shown as a short list of details.
         let details: Vec<&FieldDef> = ct
             .fields
@@ -539,6 +564,7 @@ async fn render_item_body(
                     notice: notice.as_ref().map(|(w, l)| (w.as_str(), *l)),
                     public_path: &public_path,
                 }),
+                not_found: false,
             },
             &mut deps,
         )
@@ -834,7 +860,10 @@ pub async fn render_section(
                     .collect();
                 format!("<ul class=\"listing-items\">\n{li}</ul>\n")
             };
-            format!("<section class=\"listing\"{labelled}>\n{h2}{list}</section>\n")
+            format!(
+                "<section class=\"{}\"{labelled}>\n{h2}{list}</section>\n",
+                crate::listings::section_class(Some(type_name))
+            )
         }
         // Forms is turned off in Extend › Extensions: its sections draw nothing.
         "form" if !crate::extensions::builtin::on(crate::extensions::builtin::FORMS) => {
@@ -908,6 +937,30 @@ pub async fn render_section(
     })
 }
 
+/// A date field's value on a page: the day as listings write it (`Dec 14, 2026`) and, for a
+/// date with a time, the time on the clock it was given in (`Dec 14, 2026, 6:30 pm`), in a
+/// `<time>` that keeps the value itself. A value that does not read as a date is shown as it is.
+fn date_html(s: &str, with_time: bool) -> String {
+    let day = |d: &str| crate::listings::human_day(d);
+    let shown = if with_time {
+        chrono::DateTime::parse_from_rfc3339(s).ok().map(|t| {
+            format!(
+                "{}, {}",
+                day(&t.format("%Y-%m-%d").to_string()),
+                t.format("%-I:%M %P")
+            )
+        })
+    } else {
+        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+            .ok()
+            .map(|_| day(s))
+    };
+    match shown {
+        Some(shown) => format!("<time datetime=\"{}\">{}</time>", escape(s), escape(&shown)),
+        None => escape(s),
+    }
+}
+
 /// One field value as HTML (for details and site-built sections).
 async fn render_value(
     conn: &mut PgConnection,
@@ -937,7 +990,8 @@ async fn render_one(
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     Ok(match &f.kind {
-        FieldKind::Text { .. } | FieldKind::Date { .. } => escape(v.as_str().unwrap_or("")),
+        FieldKind::Text { .. } => escape(v.as_str().unwrap_or("")),
+        FieldKind::Date { with_time } => date_html(v.as_str().unwrap_or(""), *with_time),
         FieldKind::FormattedText { .. } => {
             super::html::trusted(v.as_str().unwrap_or("")).into_owned()
         }
@@ -1036,17 +1090,141 @@ fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
     res
 }
 
+/// The plain not-found page: for when the site's own cannot be drawn (no site yet, database
+/// trouble), and the words of an error page.
 fn not_found() -> Response {
-    let mut r = Response::new(Body::from(
+    html_404(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Page not found</title></head>\
-         <body><main><h1>Page not found</h1><p>There is no page at this address. <a href=\"/\">Go to the home page</a>.</p></main></body></html>",
-    ));
+         <body><main><h1>Page not found</h1><p>There is no page at this address. <a href=\"/\">Go to the home page</a>.</p></main></body></html>"
+            .to_owned(),
+    )
+}
+
+fn html_404(html: String) -> Response {
+    let mut r = Response::new(Body::from(html));
     *r.status_mut() = StatusCode::NOT_FOUND;
     r.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     r
+}
+
+/// The not-found page of `site` (404), in its frame, in the language of the address: `lang` is
+/// the live language an address starts with (`/es/…`), `None` for the default. Drawn once per
+/// site and language and kept in `not_found_page`, so a miss costs one lookup and random
+/// addresses add no rows; [`invalidate`] drops it with the pages whose keys it shares. When it
+/// cannot be drawn, the plain page.
+async fn not_found_page(state: &AppState, site: Uuid, lang: Option<&str>) -> Response {
+    match not_found_html(state, site, lang).await {
+        Ok(html) => html_404(html),
+        Err(p) => {
+            tracing::error!(error = %p, "content: the not-found page could not be drawn");
+            not_found()
+        }
+    }
+}
+
+async fn not_found_html(state: &AppState, site: Uuid, lang: Option<&str>) -> Result<String> {
+    let key = lang.unwrap_or("");
+    let kept: Option<String> = timing::db(
+        sqlx::query_scalar("SELECT html FROM not_found_page WHERE site_id = $1 AND lang = $2")
+            .bind(site)
+            .bind(key)
+            .fetch_optional(&state.db),
+    )
+    .await?;
+    if let Some(html) = kept {
+        return Ok(html);
+    }
+    let mut tx = state.db.begin().await?;
+    let (html, deps) = draw_not_found(&mut tx, site, lang).await?;
+    timing::db(
+        sqlx::query(
+            "INSERT INTO not_found_page (site_id, lang, html, dependencies) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (site_id, lang) DO UPDATE SET
+                html = excluded.html, dependencies = excluded.dependencies, rendered_at = now()",
+        )
+        .bind(site)
+        .bind(key)
+        .bind(&html)
+        .bind(&deps)
+        .execute(&mut *tx),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(html)
+}
+
+/// Draws the not-found page: the site's frame (header, menus, footer, its stylesheet) around a
+/// heading and a link home in the theme's own words, at no address, so nothing in it is marked
+/// as the current page, with no canonical address and `noindex`.
+async fn draw_not_found(
+    conn: &mut PgConnection,
+    site: Uuid,
+    lang: Option<&str>,
+) -> Result<(String, Vec<String>)> {
+    let (name, origin): (String, String) = timing::db(
+        sqlx::query_as("SELECT name, origin FROM site WHERE id = $1")
+            .bind(site)
+            .fetch_one(&mut *conn),
+    )
+    .await?;
+    let langs = super::languages::load(conn, site).await?;
+    let default = langs.default_language().clone();
+    let shown = lang
+        .and_then(|code| langs.get(code))
+        .filter(|l| l.live && !l.is_default)
+        .unwrap_or(&default)
+        .clone();
+    // Menus, addresses and the theme's words follow the address's language, as on its pages.
+    let ctx = Arc::new(crate::theme::PageLangCtx {
+        lang: shown.code.clone(),
+        chain: langs
+            .chain(&shown.code)
+            .into_iter()
+            .filter(|l| !l.is_default)
+            .map(|l| l.code.clone())
+            .collect(),
+        default: default.code.clone(),
+        prefix: (!shown.is_default).then(|| shown.clone()),
+    });
+    let mut deps = BTreeSet::new();
+    deps.insert(super::languages::KEY.to_owned());
+    let w = crate::theme::words::for_lang(&shown.code);
+    // ` lang="en"` where Baseline has no words in the page's language.
+    let w_lang = w.attr(&shown.code);
+    let body = format!(
+        "<header class=\"page-head\"{w_lang}>\n<h1>{}</h1>\n</header>\n<div class=\"text\"{w_lang}>\n<p>{} <a href=\"{}\">{}</a>.</p>\n</div>\n",
+        escape(w.not_found),
+        escape(w.not_found_text),
+        escape(&ctx.localize("/")),
+        escape(w.go_home)
+    );
+    let parts = crate::theme::PageParts {
+        site_id: site,
+        site_name: &name,
+        origin: &origin,
+        lang: &shown.code,
+        type_name: crate::theme::NOT_FOUND_TYPE,
+        title: w.not_found,
+        description: w.not_found_text,
+        path: "",
+        body: &body,
+        search_title: "",
+        share_image: None,
+        i18n: Some(crate::theme::PageLang {
+            alternates: &[],
+            frame_lang: (!shown.is_default).then_some(default.code.as_str()),
+            notice: None,
+            public_path: "",
+        }),
+        not_found: true,
+    };
+    let html = crate::theme::PAGE_LANG
+        .scope(ctx, crate::theme::render_page(conn, &parts, &mut deps))
+        .await?;
+    Ok((html, deps.into_iter().collect()))
 }
 
 fn redirect(to: &str, code: i16) -> Response {
@@ -1128,13 +1306,13 @@ async fn serve_listing_page(
         .fetch_optional(&mut *conn),
     )
     .await?;
-    match item {
-        Some(id) => match render_item_page(&mut conn, id, page, lang.as_deref()).await? {
-            Some(p) => Ok(page_response(p.html, &p.etag, headers)),
-            None => Ok(not_found()),
-        },
-        None => Ok(not_found()),
+    if let Some(id) = item
+        && let Some(p) = render_item_page(&mut conn, id, page, lang.as_deref()).await?
+    {
+        return Ok(page_response(p.html, &p.etag, headers));
     }
+    drop(conn);
+    Ok(not_found_page(state, site, lang.as_deref()).await)
 }
 
 async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> Result<Response> {
@@ -1212,7 +1390,7 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
     {
         return Ok(redirect(&canon, 301));
     }
-    Ok(not_found())
+    Ok(not_found_page(state, site_id, None).await)
 }
 
 /// A miss on another language's address: draw it, or follow its original's redirects.
@@ -1245,7 +1423,7 @@ async fn serve_translated(
         return Ok(match out {
             Outcome::Page(p) => page_response(p.html, &p.etag, headers),
             Outcome::Redirect(to) => redirect(&to, 302),
-            Outcome::Gone => not_found(),
+            Outcome::Gone => not_found_page(state, site_id, Some(code)).await,
         });
     }
     // An old address of the original: send visitors to the new one, in their language.
@@ -1278,7 +1456,7 @@ async fn serve_translated(
     {
         return Ok(redirect(&format!("/{code}{canon}"), 301));
     }
-    Ok(not_found())
+    Ok(not_found_page(state, site_id, Some(code)).await)
 }
 
 #[cfg(test)]
@@ -1293,5 +1471,21 @@ mod tests {
         assert!(same_page("https://portalder.gov/about#team", "/about", o));
         assert!(!same_page("/about-us", "/about", o));
         assert!(!same_page("https://other.gov/about", "/about", o));
+    }
+
+    #[test]
+    fn a_date_reads_as_on_a_listing_and_keeps_its_value() {
+        assert_eq!(
+            date_html("2026-12-14", false),
+            "<time datetime=\"2026-12-14\">Dec 14, 2026</time>"
+        );
+        assert_eq!(
+            date_html("2026-12-09T18:30:00-05:00", true),
+            "<time datetime=\"2026-12-09T18:30:00-05:00\">Dec 9, 2026, 6:30 pm</time>",
+            "the time on the clock it was given in"
+        );
+        assert_eq!(date_html("soon", false), "soon");
+        assert_eq!(date_html("<b>", true), "&lt;b&gt;");
+        assert_eq!(date_html("", false), "");
     }
 }

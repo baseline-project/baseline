@@ -1,12 +1,15 @@
 //! Public themes: how a page looks to visitors.
 //!
-//! The default theme is raw HTML: semantic markup with no stylesheet and no script. The class
-//! names stay as hooks for a site's own CSS.
+//! The default theme is raw HTML: semantic markup with no stylesheet of its own and no script.
+//! The class names are hooks for a site's own stylesheet ([`stylesheet`]): a site that has one
+//! gets it linked in the `<head>` of every page; a site without one gets plain pages, in the
+//! browser's own look. docs/theme.md lists the class names.
 //!
 //! | Part | Default theme |
 //! |---|---|
 //! | Page template (the frame around every page) | `templates/theme/default/page.html` |
 //! | Section markup (`.text`, `.steps`, `.image`, …) | `content::render::render_section` |
+//! | The site's own stylesheet and fonts | [`stylesheet`]: kept, checked, served and linked |
 //!
 //! To make another theme, copy `templates/theme/default/`, add an entry to [`THEMES`] and a
 //! template struct like [`DefaultPage`]. The template gets
@@ -15,7 +18,11 @@
 //!
 //! **Rendered pages.** Every stored page records `theme:<fingerprint>`, a hash of the theme's
 //! template and the build's git sha. At start-up [`forget_stale_pages`] drops
-//! the pages built with another; they are rebuilt on their next request.
+//! the pages built with another; they are rebuilt on their next request. Every stored page
+//! also records [`stylesheet::KEY`]: setting, replacing or removing a site's stylesheet drops
+//! that site's pages the same way. The page for an address with nothing at it is drawn by the
+//! same template ([`PageParts::not_found`]) and kept once per site and language
+//! (`content::render`), under the same rules.
 //!
 //! **No script.** Public pages load no JavaScript: navigation is plain links, the section menu
 //! (a top-level link's children) is shown on the pages under it.
@@ -24,6 +31,7 @@ pub mod alert;
 pub mod api;
 pub mod frame;
 pub mod ops;
+pub mod stylesheet;
 pub mod words;
 
 use crate::content::error::{Problem, Result};
@@ -34,6 +42,7 @@ use crate::menus::{Nav, NavLink};
 use crate::timing;
 use axum::http::StatusCode;
 use sqlx::PgConnection;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 use uuid::Uuid;
@@ -48,6 +57,25 @@ tokio::task_local! {
 tokio::task_local! {
     /// The content item whose page is being drawn (related-content listings use its terms).
     pub static CURRENT_ITEM: Uuid;
+}
+
+tokio::task_local! {
+    /// While a page is drawn: `Some(home)` from when its sections are reached until its first
+    /// image section has drawn a picture. That picture loads at once rather than lazily (it is
+    /// likely in view as the page opens), and on the home page it is the hero, drawn the full
+    /// width of the window (`sizes="100vw"`). Every later picture stays lazy, and so does every
+    /// picture drawn outside a page (a section checked or previewed on its own).
+    pub static FIRST_PICTURE: Cell<Option<bool>>;
+}
+
+/// The next image section drawn is the page's first ([`FIRST_PICTURE`]).
+pub fn first_picture_next(home: bool) {
+    let _ = FIRST_PICTURE.try_with(|c| c.set(Some(home)));
+}
+
+/// The page's first picture is drawn, or its sections are: no other picture takes its place.
+pub fn first_picture_done() {
+    let _ = FIRST_PICTURE.try_with(|c| c.set(None));
 }
 
 /// The language a public page is drawn in (T02): its menus' titles, its addresses and the
@@ -114,8 +142,9 @@ pub const THEMES: &[Theme] = &[Theme {
 /// drawn by a raw-HTML theme and carries no CSS at all (no stylesheet link, no `<style>`, no
 /// `style` attribute). WCAG 2.2 SC 2.5.8 (Target Size, Minimum) exempts such targets ("User
 /// agent control"), so the accessibility scan leaves axe's target-size rule out for them
-/// ([`scan_exemptions`]). This is the one place that decides it: once a site adds its own CSS,
-/// its pages carry it and the rule applies to them again.
+/// ([`scan_exemptions`]). This is the one place that decides it: a site with its own
+/// stylesheet ([`stylesheet`]) has it linked on every page, so the rule applies to its pages
+/// again.
 pub fn browser_sized_targets(html: &str) -> bool {
     THEMES[0].raw_html && !carries_css(html)
 }
@@ -157,13 +186,18 @@ pub fn fingerprint_key() -> String {
     format!("theme:{}", *FINGERPRINT)
 }
 
-/// Drops stored pages built with another version of the theme. Run once at start-up.
+/// Drops stored pages built with another version of the theme, and not-found pages
+/// (`content::render`) drawn with one. Run once at start-up.
 pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
     let n = sqlx::query("DELETE FROM rendered_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
         .bind(fingerprint_key())
         .execute(db)
         .await?
         .rows_affected();
+    sqlx::query("DELETE FROM not_found_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
+        .bind(fingerprint_key())
+        .execute(db)
+        .await?;
     if n > 0 {
         tracing::info!(pages = n, "theme: dropped pages built with an older theme");
     }
@@ -176,12 +210,48 @@ pub fn site_building_routes(r: Routes) -> Routes {
     let r = crate::menus::api::routes(r);
     let r = crate::listings::api::routes(r);
     let r = alert::routes(r);
+    let r = stylesheet::routes(r);
     let r = crate::auth::templates::routes(r);
     api::routes(r)
 }
 
 // ---------------------------------------------------------------------------------------------
 // Pages
+
+/// [`PageParts::type_name`] of the page for an address with nothing at it (`content::render`).
+/// Not a content type's name (those have no hyphen), so it is drawn in the default frame.
+pub const NOT_FOUND_TYPE: &str = "not-found";
+/// [`PageParts::type_name`] of the search page (`search::terms`): the default frame, unless a
+/// site makes a content type of that name.
+pub const SEARCH_TYPE: &str = "search";
+
+/// A type's name as a class name: lower case, anything but letters and digits a hyphen
+/// (`job_posting` → `job-posting`). `<body>` carries `type-<it>`, and a listing of one type
+/// `listing-<it>` (`listings::section_class`).
+pub fn class_of(type_name: &str) -> String {
+    type_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// The `<body>` classes, hooks for a site's own stylesheet: `home` on the home page, and
+/// `type-<type>` on every page ([`class_of`]: `type-news`, `type-job-posting`, `type-search`,
+/// `type-not-found`).
+fn body_class(home: bool, type_name: &str) -> String {
+    let t = class_of(type_name);
+    if home {
+        format!("home type-{t}")
+    } else {
+        format!("type-{t}")
+    }
+}
 
 /// What the content layer hands the theme for one page.
 pub struct PageParts<'a> {
@@ -190,6 +260,9 @@ pub struct PageParts<'a> {
     /// `https://example.org`, for the canonical link.
     pub origin: &'a str,
     pub lang: &'a str,
+    /// The content type's machine name: it picks the page frame (the one that names the type,
+    /// else the default) and gives `<body>` its `type-…` class. [`SEARCH_TYPE`] for the search
+    /// page, [`NOT_FOUND_TYPE`] for the not-found page; a form on a page of its own is a page.
     pub type_name: &'a str,
     pub title: &'a str,
     /// Plain text, for `<meta name="description">`.
@@ -203,6 +276,10 @@ pub struct PageParts<'a> {
     pub share_image: Option<Uuid>,
     /// Languages (T02, C13): `None` for a site in one language.
     pub i18n: Option<PageLang<'a>>,
+    /// The page for an address with nothing at it: no canonical address and no breadcrumbs,
+    /// `noindex` for search engines, and (drawn at no address, `path` empty) nothing in its
+    /// menus marked as the current page.
+    pub not_found: bool,
 }
 
 /// One language a page is in: an `hreflang` link and a line in the language switcher.
@@ -265,11 +342,16 @@ pub struct DefaultPage<'a> {
     /// The `<title>`: the title for search, else "Title | Site", the site's name on home.
     pub head_title: String,
     pub description: &'a str,
+    /// Empty for the not-found page: no canonical link, no `og:url`.
     pub canonical: String,
+    /// `<meta name="robots" content="noindex">`: the not-found page.
+    pub noindex: bool,
     pub share: Option<ShareImage>,
     pub alert: Option<alert::AlertView>,
     pub body: &'a str,
     pub home: bool,
+    /// `<body class>`: see [`body_class`].
+    pub body_class: String,
     pub frame: &'a FrameView,
     pub crumbs: Vec<Crumb>,
     pub section: Option<SectionNav>,
@@ -428,6 +510,7 @@ pub fn draw(
         alert,
         description: parts.description,
         canonical: match listing_page() {
+            _ if parts.not_found => String::new(),
             1 => format!("{}{}", parts.origin.trim_end_matches('/'), public_path),
             n => format!(
                 "{}{}?page={n}",
@@ -435,10 +518,16 @@ pub fn draw(
                 public_path
             ),
         },
+        noindex: parts.not_found,
         body: parts.body,
         home,
+        body_class: body_class(home, parts.type_name),
         frame,
-        crumbs: crumbs(nav, parts.path, parts.title),
+        crumbs: if parts.not_found {
+            Vec::new()
+        } else {
+            crumbs(nav, parts.path, parts.title)
+        },
         section: section_nav(nav),
     };
     timing::render(&page).map_err(|e| {
@@ -505,18 +594,23 @@ pub async fn image_html(
     caption: &str,
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
+    // The page's first picture, if this is it ([`FIRST_PICTURE`]): `Some(home)`.
+    let first = FIRST_PICTURE.try_with(Cell::get).ok().flatten();
     let pic = match Uuid::parse_str(media.trim()) {
         Ok(id) => {
-            picture(
-                conn,
-                id,
-                "(min-width: 48rem) 44rem, calc(100vw - 2rem)",
-                deps,
-            )
-            .await?
+            let sizes = if first == Some(true) {
+                // The home page's hero: the stylesheet draws it the full width of the window.
+                "100vw"
+            } else {
+                "(min-width: 48rem) 44rem, calc(100vw - 2rem)"
+            };
+            picture_as(conn, id, sizes, first.is_some(), deps).await?
         }
         Err(_) => String::new(),
     };
+    if first.is_some() && !pic.is_empty() {
+        first_picture_done();
+    }
     if pic.is_empty() && caption.is_empty() {
         return Ok(String::new());
     }
@@ -532,11 +626,22 @@ pub async fn image_html(
 }
 
 /// `<picture>` for one image from the library, recording `media:<uuid>`. Empty when it is not
-/// there or not an image.
+/// there or not an image. It loads lazily.
 pub async fn picture(
     conn: &mut PgConnection,
     id: Uuid,
     sizes: &str,
+    deps: &mut BTreeSet<String>,
+) -> Result<String> {
+    picture_as(conn, id, sizes, false, deps).await
+}
+
+/// [`picture`], loading at once (`fetchpriority="high"`) when `eager`.
+async fn picture_as(
+    conn: &mut PgConnection,
+    id: Uuid,
+    sizes: &str,
+    eager: bool,
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     deps.insert(format!("media:{id}"));
@@ -553,7 +658,8 @@ pub async fn picture(
     .await?;
     Ok(match m {
         Some(m) if m.is_image() => {
-            crate::media::html::picture(&m, &crate::media::html::Pic::new(sizes))
+            let pic = crate::media::html::Pic::new(sizes);
+            crate::media::html::picture(&m, &if eager { pic.eager() } else { pic })
         }
         _ => String::new(),
     })
@@ -600,6 +706,16 @@ pub async fn site_id(conn: &mut PgConnection) -> Result<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_body_names_the_home_page_and_the_type() {
+        assert_eq!(body_class(true, "page"), "home type-page");
+        assert_eq!(body_class(false, "news"), "type-news");
+        assert_eq!(body_class(false, "job_posting"), "type-job-posting");
+        assert_eq!(body_class(false, "hello.event"), "type-hello-event");
+        assert_eq!(body_class(false, NOT_FOUND_TYPE), "type-not-found");
+        assert_eq!(body_class(false, SEARCH_TYPE), "type-search");
+    }
 
     #[test]
     fn descriptions_fall_back() {

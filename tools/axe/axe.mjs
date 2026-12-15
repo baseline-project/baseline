@@ -15,7 +15,7 @@
 //   --schemes LIST    colour schemes to scan each page in (default light,dark): the admin follows the
 //                     system setting (prefers-color-scheme), so dark mode must pass contrast too
 import { readFileSync, writeFileSync } from 'node:fs';
-import { RAW_THEME_EXEMPT_RULES, htmlRoutes, isRawTheme, launchChromium, loadManifest, parseArgs, resolvePackageFile, sessionCookie, waitReady } from '../lib/common.mjs';
+import { exemptRules, htmlRoutes, launchChromium, loadManifest, parseArgs, resolvePackageFile, sessionCookie, waitReady } from '../lib/common.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['only-changed']);
 const baseUrl = args['base-url'] || 'http://127.0.0.1:8090';
@@ -57,7 +57,8 @@ async function forceAll(cdp, nodeIds, classes) {
   await Promise.all(nodeIds.map((nodeId) => cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: classes }).catch(() => {})));
 }
 
-// `off`: rules switched off for this page (target-size on raw-theme pages; see common.mjs).
+// `off`: rules switched off for this page (target-size on raw-theme pages that carry no CSS;
+// see common.mjs).
 const runAxe = (page, off = []) =>
   page.evaluate(async ([tags, off]) => {
     const rules = Object.fromEntries(off.map((id) => [id, { enabled: false }]));
@@ -76,6 +77,8 @@ try {
     const res = await page.goto(url, { waitUntil: 'load' });
     // A route that answers an error on purpose (404, 410 pages) is scanned as that page.
     if (res && res.status() >= 400 && res.status() !== route.expect_status) throw new Error(`${url} answered ${res.status()}`);
+    // The page as it arrived, before anything is added to it.
+    const off = exemptRules(route, await page.content());
     await page.addScriptTag({ content: axeSource });
     const cdp = await ctx.newCDPSession(page);
     await cdp.send('DOM.enable');
@@ -92,7 +95,7 @@ try {
     for (const [state, classes] of states) {
       await forceAll(cdp, nodeIds, classes);
       await settle(page);
-      for (const v of await runAxe(page, isRawTheme(route) ? RAW_THEME_EXEMPT_RULES : [])) {
+      for (const v of await runAxe(page, off)) {
         for (const target of v.targets) {
           const key = `${v.id}|${scheme}|${target}`;
           if (seen.has(key)) continue;

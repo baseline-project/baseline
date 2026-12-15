@@ -26,6 +26,13 @@
 //!   weeks so the first event is a few days ahead and the newest story is this week's. A date
 //!   in a sentence moves with them. Only `reset` moves the dates of pages that are there
 //!   already.
+//! - **Its look is a stylesheet, when there is one** ([`Theme`]). A build made with a
+//!   `demo/cabot/theme/` folder (`site.css`, and woff2 fonts in `fonts/`) carries it, and the
+//!   loader gives it to the site (`crate::theme::stylesheet`); so does a folder named at run
+//!   time (`--theme <dir>`). Without either the demo is plain HTML, as the default theme
+//!   draws it. A site that already has a stylesheet keeps it; `reset` puts the demo's back.
+//!   [`set_theme`] (`baseline demo theme`) gives a site a stylesheet and touches nothing else,
+//!   for a site whose pages are not to be loaded or put back.
 
 use crate::admin::content::checks;
 use crate::content::items::{self, CreateInput, SaveInput, TransitionInput};
@@ -37,6 +44,7 @@ use crate::content::{Actor, Problem, render, types};
 use crate::theme::frame;
 use crate::{forms, jobs, listings, media, menus, sites, taxonomy};
 use anyhow::{Context, anyhow, bail};
+use axum::body::Bytes;
 use axum::http::StatusCode;
 use chrono::{Duration, NaiveDate};
 use serde::Deserialize;
@@ -80,6 +88,111 @@ const FILES: &[(&str, &[u8])] = &[
     picture!("lighthouse.jpg"),
     picture!("woods.jpg"),
 ];
+
+/// A theme folder as `build.rs` writes it into the build: the stylesheet, and each font's file
+/// name and bytes.
+type BuiltInTheme = (&'static str, &'static [(&'static str, &'static [u8])]);
+
+// `BUILT_IN_THEME`: `demo/cabot/theme/`, if the folder was there when this was built.
+include!(concat!(env!("OUT_DIR"), "/demo_theme.rs"));
+
+/// A stylesheet and its fonts for the demo site: what `crate::theme::stylesheet` keeps for a
+/// site, as files. A folder holds one as `site.css` and, beside it, `fonts/` with the woff2
+/// files the stylesheet names (`url("fonts/Name.woff2")`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Theme {
+    css: String,
+    /// (file name, bytes), in name order.
+    fonts: Vec<(String, Vec<u8>)>,
+}
+
+impl Theme {
+    pub fn new(css: &str, mut fonts: Vec<(String, Vec<u8>)>) -> Theme {
+        fonts.sort_by(|a, b| a.0.cmp(&b.0));
+        Theme {
+            // As the site keeps it: without a byte-order mark.
+            css: css.strip_prefix('\u{feff}').unwrap_or(css).to_owned(),
+            fonts,
+        }
+    }
+
+    /// The one this build carries: `demo/cabot/theme/`, when the folder was there at build
+    /// time (`build.rs`). `None` otherwise: the build works without it.
+    pub fn built_in() -> Option<Theme> {
+        BUILT_IN_THEME.map(|(css, fonts)| {
+            Theme::new(
+                css,
+                fonts
+                    .iter()
+                    .map(|(name, bytes)| ((*name).to_owned(), bytes.to_vec()))
+                    .collect(),
+            )
+        })
+    }
+
+    /// The one in a folder, read now: `<dir>/site.css` and `<dir>/fonts/*.woff2`. Other files
+    /// in `fonts/` (a licence, say) are left alone.
+    pub fn from_dir(dir: &std::path::Path) -> anyhow::Result<Theme> {
+        let file = dir.join("site.css");
+        let css = std::fs::read_to_string(&file).with_context(|| {
+            format!(
+                "{}: a theme folder holds site.css and, beside it, fonts/ with its woff2 files",
+                file.display()
+            )
+        })?;
+        let mut fonts = Vec::new();
+        match std::fs::read_dir(dir.join("fonts")) {
+            Ok(entries) => {
+                for entry in entries {
+                    let path = entry?.path();
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    if name.ends_with(".woff2") && path.is_file() {
+                        let bytes =
+                            std::fs::read(&path).with_context(|| path.display().to_string())?;
+                        fonts.push((name, bytes));
+                    }
+                }
+            }
+            // No fonts folder: a stylesheet that uses the visitor's own fonts.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| dir.join("fonts").display().to_string()),
+        }
+        Ok(Theme::new(&css, fonts))
+    }
+
+    /// The name `crate::theme::stylesheet` gives this bundle.
+    fn hash(&self) -> String {
+        crate::theme::stylesheet::hash_of(&self.css, &self.files())
+    }
+
+    fn files(&self) -> Vec<(String, Bytes)> {
+        self.fonts
+            .iter()
+            .map(|(name, bytes)| (name.clone(), Bytes::from(bytes.clone())))
+            .collect()
+    }
+
+    /// The whole bundle, as Settings › Stylesheet would send it: this stylesheet and exactly
+    /// these fonts.
+    fn input(&self) -> crate::theme::stylesheet::Input {
+        use crate::theme::stylesheet::{FontInput, Input};
+        Input {
+            css: Some(Bytes::from(self.css.clone())),
+            fonts: Some(
+                self.files()
+                    .into_iter()
+                    .map(|(name, bytes)| FontInput {
+                        name,
+                        bytes: Some(bytes),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Structure {
@@ -423,8 +536,19 @@ pub fn routes() -> anyhow::Result<Value> {
     Ok(Value::Array(out))
 }
 
-/// Loads Cabot Cove into `site`. See the module docs for what it will and will not do.
+/// Loads Cabot Cove into `site`, with the stylesheet this build carries, if it carries one
+/// ([`Theme::built_in`]). See the module docs for what it will and will not do.
 pub async fn load(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<Report> {
+    load_with(db, site, opts, Theme::built_in().as_ref()).await
+}
+
+/// [`load`], with the stylesheet to give the site named (`None`: none).
+pub async fn load_with(
+    db: &PgPool,
+    site: Uuid,
+    opts: Options,
+    theme: Option<&Theme>,
+) -> anyhow::Result<Report> {
     // Today on the site's clock, as listings reckon it.
     let today: NaiveDate =
         sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM site WHERE id = $1")
@@ -432,17 +556,76 @@ pub async fn load(db: &PgPool, site: Uuid, opts: Options) -> anyhow::Result<Repo
             .fetch_optional(db)
             .await?
             .context("there is no such site")?;
-    load_on(db, site, opts, today).await
+    sites::scope(site, load_scoped(db, site, opts, today, theme)).await
 }
 
-/// [`load`], with the day the demo's dates follow given.
-async fn load_on(
+/// Gives the site the demo's stylesheet, the way Settings › Stylesheet does. A site that has
+/// this very bundle, or any other, keeps what it has; `reset` puts the demo's back.
+async fn install_theme(
     db: &PgPool,
     site: Uuid,
-    opts: Options,
-    today: NaiveDate,
-) -> anyhow::Result<Report> {
-    sites::scope(site, load_scoped(db, site, opts, today)).await
+    actor: &Actor,
+    theme: &Theme,
+    reset: bool,
+    report: &mut Report,
+) -> anyhow::Result<()> {
+    use crate::theme::stylesheet;
+    let mut tx = db.begin().await?;
+    let now = stylesheet::get(&mut tx, site)
+        .await
+        .explain("the site's stylesheet")?;
+    match &now {
+        Some(has) if has.hash == theme.hash() => {
+            report.kept("stylesheets");
+            return Ok(());
+        }
+        Some(_) if !reset => {
+            report.kept("stylesheets");
+            report.notes.push(
+                "the site has a stylesheet of its own, so it was kept; `baseline demo theme` \
+                 replaces it with the demo's and changes nothing else"
+                    .into(),
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
+    let (_, purge) = stylesheet::set(&mut tx, site, actor, theme.input())
+        .await
+        .explain("the demo's stylesheet")?;
+    tx.commit().await?;
+    purge.send();
+    report.made(if now.is_some() {
+        "stylesheets put back"
+    } else {
+        "stylesheets"
+    });
+    Ok(())
+}
+
+/// Gives `site` the stylesheet `theme` and changes nothing else (`baseline demo theme`): no
+/// page, menu, picture or setting is read from the demo or written. Whatever stylesheet the
+/// site has is replaced, as on Settings › Stylesheet, by the install's first administrator.
+/// `false` when the site had this one already.
+pub async fn set_theme(db: &PgPool, site: Uuid, theme: &Theme) -> anyhow::Result<bool> {
+    use crate::theme::stylesheet;
+    let actor = Actor::system(owner(db).await?);
+    sites::scope(site, async {
+        let mut tx = db.begin().await?;
+        let before = stylesheet::get(&mut tx, site)
+            .await
+            .explain("the site's stylesheet")?;
+        if before.is_some_and(|b| b.hash == theme.hash()) {
+            return Ok(false);
+        }
+        let (_, purge) = stylesheet::set(&mut tx, site, &actor, theme.input())
+            .await
+            .explain("the stylesheet")?;
+        tx.commit().await?;
+        purge.send();
+        Ok(true)
+    })
+    .await
 }
 
 /// Whether the page's latest revision is the live one and already holds these values and
@@ -486,6 +669,7 @@ async fn load_scoped(
     site: Uuid,
     opts: Options,
     today: NaiveDate,
+    theme: Option<&Theme>,
 ) -> anyhow::Result<Report> {
     let s: Structure = serde_json::from_str(STRUCTURE).context("demo/cabot/structure.json")?;
     let pages: Vec<PageIn> = serde_json::from_str(PAGES).context("demo/cabot/pages.json")?;
@@ -514,6 +698,11 @@ async fn load_scoped(
              count). The demo is for an empty site: choose a blank site in the installer. To \
              load it beside what is here, run again with --force"
         );
+    }
+
+    // The site's look, before its pages are drawn: each is then drawn once, with it.
+    if let Some(theme) = theme {
+        install_theme(db, site, &actor, theme, opts.reset, &mut report).await?;
     }
 
     // Taxonomies and their terms.

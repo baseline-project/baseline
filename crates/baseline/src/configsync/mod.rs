@@ -693,6 +693,7 @@ pub async fn apply(
 /// After an import: settings kept in memory, every stored page, the search index.
 pub async fn after_change(db: &PgPool) {
     crate::admin::settings::runtime::refresh(db).await;
+    let _ = sqlx::query("DELETE FROM not_found_page").execute(db).await;
     if let Ok(rows) =
         sqlx::query_as::<_, (Uuid, String)>("DELETE FROM rendered_page RETURNING site_id, path")
             .fetch_all(db)

@@ -14,7 +14,7 @@
 //! - `suggestions`: agent suggestions on a section (C08)
 //! - `redirects`: redirects and conflicts (S14)
 //! - `render`: rendered pages, dependency-based invalidation, the `EdgePurger` hook, and the
-//!   public page handler
+//!   public page handler with its not-found page
 //! - `diff`: compare two revisions (C12)
 //! - `audit`: the append-only audit trail
 //! - `actor`: who is acting (placeholder until the auth work lands)
@@ -46,6 +46,8 @@ pub mod views;
 pub mod workflow;
 pub mod workflows;
 
+#[cfg(test)]
+mod not_found_tests;
 #[cfg(test)]
 mod site_tests;
 #[cfg(test)]

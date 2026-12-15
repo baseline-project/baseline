@@ -344,6 +344,12 @@ const PLACES: &[(&str, &str, &str, &str)] = &[
         "name address time zone home page language visibility icon",
     ),
     (
+        "Stylesheet",
+        "Settings",
+        "/admin/settings/stylesheet",
+        "css fonts theme look design colours colors style",
+    ),
+    (
         "Text formats",
         "Settings",
         "/admin/settings/text-formats",
