@@ -60,6 +60,21 @@ pub fn alt(m: &Media) -> &str {
     if m.decorative { "" } else { &m.alt_text }
 }
 
+/// The `alt` attribute as markup, with its leading space.
+///
+/// An image that needs a description and has none gets no attribute at all. `alt=""` says
+/// "decorative": it would hide the picture from screen readers and the gap from every
+/// accessibility check, ours first ("Images have descriptions: Passed"). The admin's upload
+/// screens insist on a description or the decorative mark, but the API and imports can
+/// bring a picture in without either.
+fn alt_attr(m: &Media) -> String {
+    if m.missing_alt() {
+        String::new()
+    } else {
+        format!(" alt=\"{}\"", escape(alt(m)))
+    }
+}
+
 /// `<picture>` (or a plain `<img>` while derivatives are on their way) for an image.
 pub fn picture(m: &Media, p: &Pic) -> String {
     let ready = m.ready();
@@ -82,7 +97,7 @@ pub fn picture(m: &Media, p: &Pic) -> String {
     } else {
         " fetchpriority=\"high\""
     };
-    let alt = escape(alt(m));
+    let alt = alt_attr(m);
     let fallback_fmt = match m.ext.as_str() {
         "png" => "png",
         "webp" => "webp",
@@ -100,7 +115,7 @@ pub fn picture(m: &Media, p: &Pic) -> String {
             _ => String::new(),
         };
         return format!(
-            "<img{class} src=\"{}\"{dims} alt=\"{alt}\"{loading}>",
+            "<img{class} src=\"{}\"{dims}{alt}{loading}>",
             escape(&m.url())
         );
     };
@@ -120,7 +135,7 @@ pub fn picture(m: &Media, p: &Pic) -> String {
         }
     }
     out.push_str(&format!(
-        "<img{class} src=\"{}\" srcset=\"{}\" sizes=\"{}\" width=\"{}\" height=\"{}\" alt=\"{alt}\"{loading}></picture>",
+        "<img{class} src=\"{}\" srcset=\"{}\" sizes=\"{}\" width=\"{}\" height=\"{}\"{alt}{loading}></picture>",
         escape(&largest.url()),
         srcset(&fallbacks),
         escape(p.sizes),
@@ -251,6 +266,16 @@ mod tests {
         let mut deco = m.clone();
         deco.decorative = true;
         assert!(picture(&deco, &Pic::new("100vw")).contains("alt=\"\""));
+        // No description and not marked decorative: no alt attribute, so the checks can see it.
+        let mut bare = m.clone();
+        bare.alt_text = "  ".into();
+        assert!(bare.missing_alt());
+        let html = picture(&bare, &Pic::new("100vw"));
+        assert!(!html.contains("alt="), "{html}");
+        assert!(
+            html.contains("width=\"960\" height=\"640\" loading=\"lazy\""),
+            "{html}"
+        );
         assert_eq!(thumb(&m).unwrap().format, "avif");
     }
 }
