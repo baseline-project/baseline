@@ -43,25 +43,28 @@ export function init(onReady: () => void) {
   else frame.addEventListener("load", go, { once: true });
 }
 
+// The editing chrome keeps the admin's light look on any page, so it carries its own ground: the
+// foot is white (shadowHost), and every line it draws on the page (the selected section's border,
+// focus rings, the drop line) has a white edge under it, so it shows on a site's dark mode too.
 const CANVAS_CSS = (font: string) => `
 @font-face{font-family:"Schibsted Grotesk";font-style:normal;font-weight:400 900;font-display:swap;src:url("${font}") format("woff2")}
 bl-ui{display:block}
 [data-section]{position:relative;scroll-margin-top:96px}
 [data-section]:not([data-bl-selected]):not([data-bl-busy]):hover{outline:2px dashed #9a9a9a;outline-offset:6px;cursor:pointer}
-[data-section]:focus-visible{outline:3px solid #0039a6;outline-offset:6px}
-[data-bl-selected],[data-bl-busy]{border:2px solid #000;margin-inline:calc(var(--bl-inset,20px) * -1);padding:0 calc(var(--bl-inset,20px) - 2px) 16px}
+[data-section]:focus-visible{outline:3px solid #0039a6;outline-offset:6px;box-shadow:0 0 0 9px #fff}
+[data-bl-selected],[data-bl-busy]{border:2px solid #000;box-shadow:0 0 0 2px #fff;margin-inline:calc(var(--bl-inset,20px) * -1);padding:0 calc(var(--bl-inset,20px) - 2px) 16px}
 [data-bl-selected]>bl-ui[data-part=bar],[data-bl-busy]>bl-ui[data-part=busy]{margin:0 calc((var(--bl-inset,20px) - 2px) * -1) 16px}
 [data-bl-selected]>bl-ui[data-part=foot]{margin:16px calc((var(--bl-inset,20px) - 2px) * -1) -16px}
-[data-bl-selected]:focus-visible{outline:3px solid #0039a6;outline-offset:3px}
+[data-bl-selected]:focus-visible{outline:3px solid #0039a6;outline-offset:3px;box-shadow:0 0 0 6px #fff}
 [data-bl-selected] [contenteditable]{outline:none;cursor:text}
-[data-bl-selected] [contenteditable]:focus{outline:2px solid #0039a6;outline-offset:4px}
-[data-bl-selected] li[contenteditable]:focus{outline-offset:1px}
+[data-bl-selected] [contenteditable]:focus{outline:2px solid #0039a6;outline-offset:4px;box-shadow:0 0 0 6px #fff}
+[data-bl-selected] li[contenteditable]:focus{outline-offset:1px;box-shadow:0 0 0 3px #fff}
 [data-bl-placeholder]:empty::before{content:attr(data-bl-placeholder);color:#595959}
 del[data-bl-track]{text-decoration:line-through 2px}
 ins[data-bl-track]{text-decoration:underline 2px;text-underline-offset:3px;font-weight:700}
 [data-bl-lift]{opacity:.5}
 html[data-bl-dragging] bl-ui[data-part=add]{visibility:hidden}
-[data-bl-drop]::after{content:"";position:absolute;left:calc(var(--bl-inset,20px) * -1);right:calc(var(--bl-inset,20px) * -1);height:4px;background:#000;pointer-events:none;z-index:6}
+[data-bl-drop]::after{content:"";position:absolute;left:calc(var(--bl-inset,20px) * -1);right:calc(var(--bl-inset,20px) * -1);height:4px;background:#000;box-shadow:0 0 0 2px #fff;pointer-events:none;z-index:6}
 [data-bl-drop=before]::after{top:-12px}
 [data-bl-drop=after]::after{bottom:-12px}
 html[data-bl-dragging],html[data-bl-dragging] *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
@@ -565,7 +568,7 @@ function shadowHost(part: string): [HTMLElement, ShadowRoot] {
   const root = el.attachShadow({ mode: "open" });
   root.append(
     h(doc, "link", { rel: "stylesheet", href: data.css }),
-    h(doc, "style", {}, ":host{all:initial;display:block;color:#000;font:16px/1.5 \"Schibsted Grotesk\",system-ui,sans-serif;--border:2px solid #000;--rule:4px solid #000;--divider:1px solid #d9d9d9;--target:2.75rem;--control:3rem}"),
+    h(doc, "style", {}, ":host{all:initial;display:block;color:#000;font:16px/1.5 \"Schibsted Grotesk\",system-ui,sans-serif;--border:2px solid #000;--rule:4px solid #000;--divider:1px solid #d9d9d9;--target:2.75rem;--control:3rem}:host([data-part=foot]){background:#fff}"),
   );
   return [el, root];
 }
