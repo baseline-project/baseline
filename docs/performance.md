@@ -17,7 +17,7 @@ load, with the reference site seeded.
 
 All in `.woodpecker/`. CI uses plain `cargo`.
 
-**`ci.yaml`: every PR and every push to main**
+**`ci.yaml`: every PR, every push to main, and a manual pipeline on main**
 
 1. `check`: `cargo fmt --check`, `clippy -D warnings`, tests (against a
    `postgres:17` service).
@@ -38,15 +38,21 @@ routes whose `templates` changed. A change in `crates/baseline-ui/` scans
 `/_kit` (which renders every component); a change to a base layout or to the
 tools scans everything. Main always scans everything.
 
-**`deploy.yaml`: push to main, after `ci`**
+**`deploy.yaml`: push to main (or a manual pipeline), after `ci`**
 
 1. `image`: builds the container (`Dockerfile`: multi-stage, distroless,
-   non-root). Dry run until there is a registry.
-2. `deploy`: **TODO.** Infrastructure isn't ready; this step deploys nothing.
-3. `ttfb`: **fails if any URL's p95 browser TTFB is over 50ms**, cold or
+   non-root) into `image.tar`. There is no registry.
+2. `deploy`: sends the image and `deploy/` to the server over SSH, where
+   `deploy/release-steps` applies database updates, health-checks the new
+   build, switches, and goes back if the switch fails. See
+   [upgrade.md](upgrade.md).
+3. `smoke`: the live site answers, its database answers, it is this commit,
+   the home page loads and `/admin` sends you to sign in.
+4. `ttfb`: **fails if any URL's p95 browser TTFB is over 50ms**, cold or
    warm, through the CDN and origin at the URL in the `ttfb_base_url`
    secret. The runner must be in the site's region. URLs come from
-   `tools/ttfb/routes.txt`.
+   `tools/ttfb/routes.txt`. While the secret is `off` (no CDN yet), the step
+   passes without measuring.
 
 ## Registering routes (everyone)
 

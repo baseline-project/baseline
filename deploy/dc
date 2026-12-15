@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# docker compose for the release this file sits in (its compose.yaml and its image), run in
+# the server's folder so `.env` and `./Caddyfile` are the server's. release-steps uses it for
+# a release that is not live yet, or to go back to an earlier one. For the live release,
+# plain `docker compose` in /opt/baseline does the same.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+root="${BASELINE_ROOT:-/opt/baseline}"
+exec docker compose --project-directory "$root" --env-file "$root/.env" --env-file "$here/release.env" \
+  -f "$here/compose.yaml" "$@"

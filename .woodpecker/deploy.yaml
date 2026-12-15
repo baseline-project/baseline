@@ -1,44 +1,116 @@
-# Push to main only, after ci passes: build the container image, deploy
-# (TODO), then gate on browser time to first byte through the CDN and origin.
-# See docs/performance.md.
+# Push to main (or a manual pipeline on main), after ci passes: build the container image,
+# ship it to the server over SSH (no registry), check the live site, then gate on browser
+# time to first byte. docs/upgrade.md describes what the server does with a release;
+# deploy/BOOTSTRAP.md sets the server up; docs/performance.md covers the ttfb gate.
+#
+# Secrets (repository secrets, available to push and manual events):
+#   deploy_ssh_key       private key of the deploy user; the server lets it run one command only
+#   deploy_known_hosts   the server's host key line(s), from `ssh-keyscan -t ed25519 <host>`
+#   deploy_host          the server's host name or address
+#   deploy_user          the deploy user on the server
+#   deploy_site_url      the public address, e.g. https://example.org (no trailing slash).
+#                        If the site has SITE_ALLOW_FROM set, the runner's address must be
+#                        on that list, or the smoke step gets 403.
+#   ttfb_base_url        the address the ttfb gate loads; set it to `off` until there is one.
+#                        It has to exist: Woodpecker refuses a workflow that names a missing secret.
+#
+# Shell variables are written $${VAR} so Woodpecker leaves them for the shell.
+variables:
+  # The server's CPU: linux/amd64 or linux/arm64. The one place to change it. Server and
+  # runners are amd64 today; if they ever differ, the build runs under emulation and takes
+  # far longer.
+  - &platform linux/amd64
+  - &ssh_env
+    DEPLOY_KEY:
+      from_secret: deploy_ssh_key
+    DEPLOY_KNOWN_HOSTS:
+      from_secret: deploy_known_hosts
+    DEPLOY_HOST:
+      from_secret: deploy_host
+    DEPLOY_USER:
+      from_secret: deploy_user
+
 when:
   - event: push
+    branch: main
+  - event: manual
     branch: main
 
 depends_on:
   - ci
 
 steps:
+  # Builds the image and writes it to image.tar in the workspace (what `docker save` would
+  # write) instead of pushing it anywhere.
   - name: image
     image: woodpeckerci/plugin-docker-buildx:6.0.0
     settings:
-      repo: ghcr.io/baseline-project/baseline
+      repo: baseline
       dockerfile: Dockerfile
       tags:
         - ${CI_COMMIT_SHA}
-        - main
+      platforms: *platform
       build_args:
         - BASELINE_GIT_SHA=${CI_COMMIT_SHA}
-      # TODO(deploy): no registry yet. Set dry_run: false and add
-      # username/password from_secret once ghcr.io (or the chosen registry) is set up.
       dry_run: true
+      output: type=docker,dest=image.tar
 
-  # TODO(deploy): infrastructure isn't ready. This step must roll the image
-  # out to the origin (in the editors' region) and purge or re-render the
-  # CDN before the ttfb gate runs. Until then it deploys nothing.
+  # Streams deploy/ and the image to the server. The key can only run the forced command
+  # deploy/baseline-release there, which runs this release's deploy/release-steps: load the
+  # image, dump the database, apply database updates, health-check the new build beside the
+  # live one, check Caddy's settings, switch, and put the previous release back if the
+  # switch fails. A failure there fails this step.
   - name: deploy
-    image: alpine:3.20
+    image: alpine:3.22
+    environment:
+      <<: *ssh_env
     commands:
-      - echo "TODO(deploy) — no deploy target yet; nothing deployed."
+      - apk add --no-cache openssh-client tar gzip
+      - test -s image.tar
+      - gzip -1 image.tar
+      - install -d -m 0700 "$${HOME}/.ssh"
+      - printf '%s\n' "$${DEPLOY_KEY}" > "$${HOME}/.ssh/deploy" && chmod 0600 "$${HOME}/.ssh/deploy"
+      - printf '%s\n' "$${DEPLOY_KNOWN_HOSTS}" > "$${HOME}/.ssh/known_hosts"
+      - >-
+        tar -cf - deploy image.tar.gz |
+        ssh -i "$${HOME}/.ssh/deploy" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+        -o UserKnownHostsFile="$${HOME}/.ssh/known_hosts" -o BatchMode=yes
+        -o ServerAliveInterval=30
+        "$${DEPLOY_USER}@$${DEPLOY_HOST}" "release $${CI_COMMIT_SHA}"
 
-  # Gate: p95 browser TTFB at or under 50ms, cold and warm, per URL. The
-  # runner must be in the site's region. TTFB_BASE_URL is the public origin
-  # behind the CDN (secret ttfb_base_url).
+  # The live site, from outside: it answers, the database answers, it is this commit, the
+  # home page loads and the admin sends strangers to sign in.
+  - name: smoke
+    image: alpine:3.22
+    environment:
+      SITE_URL:
+        from_secret: deploy_site_url
+    commands:
+      - apk add --no-cache curl
+      - curl -fsS --retry 10 --retry-all-errors --retry-delay 3 "$${SITE_URL}/healthz"
+      - health="$$(curl -fsS "$${SITE_URL}/healthz.json")" && echo "$${health}"
+      - echo "$${health}" | grep -q '"db":"ok"'
+      - echo "$${health}" | grep -q "\"git_sha\":\"$${CI_COMMIT_SHA}\""
+      - admin="$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$${SITE_URL}/admin")" && echo "/admin $${admin}"
+      - case "$${admin}" in "303 $${SITE_URL}/sign-in"*) ;; *) echo "/admin must send people to sign in"; exit 1 ;; esac
+      # The home page answers 200 once the site is installed. A server nobody has installed
+      # yet has no home page: say so loudly, but do not fail the first deploy for it.
+      - home="$$(curl -s -o /dev/null -w '%{http_code}' "$${SITE_URL}/")" && echo "/ $${home}"
+      - >-
+        if [ "$${home}" != 200 ]; then
+        if curl -fsS "$${SITE_URL}/install" | grep -q 'name="site_name"'; then
+        echo "NOT INSTALLED YET: finish the first run at $${SITE_URL}/install (docs/install.md)";
+        else echo "the home page answered $${home}"; exit 1; fi; fi
+
+  # Gate: p95 browser TTFB at or under 50ms, cold and warm, per URL. The runner must be in
+  # the site's region. TTFB_BASE_URL is the public address behind the CDN (secret
+  # ttfb_base_url). Until there is one, set the secret to `off` and this step passes.
   - name: ttfb
     image: mcr.microsoft.com/playwright:v1.61.1-noble
     environment:
       TTFB_BASE_URL:
         from_secret: ttfb_base_url
     commands:
+      - case "$${TTFB_BASE_URL:-}" in http://*|https://*) ;; *) echo "ttfb gate skipped (ttfb_base_url is not an address)"; exit 0 ;; esac
       - npm ci --prefix tools --no-audit --no-fund
       - node tools/ttfb/ttfb.mjs --routes-file tools/ttfb/routes.txt --json ttfb.json
