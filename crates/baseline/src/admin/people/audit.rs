@@ -915,8 +915,8 @@ async fn page(
 }
 
 fn csv(s: &str) -> String {
-    let s = s.trim_start_matches(['=', '+', '-', '@']);
-    if s.contains([',', '"', '\n']) {
+    let s = s.trim_start_matches(['=', '+', '-', '@', '\t', '\r']);
+    if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_owned()
