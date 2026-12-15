@@ -783,3 +783,6 @@ async fn add_link(
     report.made("menu links");
     Ok(Some(made.id))
 }
+
+#[cfg(test)]
+mod tests;
