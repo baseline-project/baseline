@@ -1,0 +1,259 @@
+# The public theme and a site's stylesheet
+
+Baseline's public pages are plain HTML: headings, lists, links and forms, with class names on
+the parts and no stylesheet. A browser shows them in its own look, and they work everywhere.
+
+A site that wants its own look gives Baseline **one stylesheet and up to six fonts**. Every
+public page of that site then links them (the search page and the page for an address with
+nothing at it included), and so do the inline editor and the preview, which draw the same
+page. Nothing else changes: the markup is the same with or without a stylesheet, and public
+pages still load no script file.
+
+## Give a site a stylesheet
+
+You need the **Change site settings** permission (`settings.change`). Each site of an install
+has its own.
+
+### In the admin
+
+**Settings › Stylesheet** (`/admin/settings/stylesheet`):
+
+1. Choose the stylesheet, a `.css` file.
+2. Choose its fonts, if it has any: `.woff2` files, several at once.
+3. **Upload stylesheet**. Every page of the site uses it at once.
+
+To change it later, send only what changed. Leave the stylesheet empty to keep the one the
+site has; untick a font under **Fonts to keep** to drop it; a font file with the name of one
+the site has takes its place. **Remove stylesheet** takes it all off after asking once, and
+pages are plain HTML again.
+
+If something is refused, the screen lists every problem with its line number and nothing is
+saved.
+
+### Through the API
+
+| Method and path | Tool | What |
+|---|---|---|
+| `GET /api/v1/site-stylesheet` | `stylesheet.get` | The stylesheet's text, its fonts and the address pages link, or `{"stylesheet": null}` |
+| `PUT /api/v1/site-stylesheet` | `stylesheet.set` | Set or change it |
+| `DELETE /api/v1/site-stylesheet` | `stylesheet.remove` | Remove it |
+
+A call needs a token. In **People › Agents › Connect an agent**, give the agent a role that
+may change site settings (Site administrator) and **Act alone within its role**, then
+**Create agent**: the token is shown once, on the next page. It works on that site only.
+
+`PUT` takes JSON. Fonts are sent in base64, like files to the media API. The stylesheet is
+sent as text (`css`) or, to send the file as it is, in base64 (`css_base64`). From the folder
+that holds `site.css` and `fonts/`, the body is written to curl's input, since files this size
+are too long to pass as one argument:
+
+```sh
+{ printf '{"css_base64": "'; base64 < site.css | tr -d '\n'
+  printf '", "fonts": [{"name": "Archivo-Variable.woff2", "data": "'
+  base64 < fonts/Archivo-Variable.woff2 | tr -d '\n'
+  printf '"}]}'; } |
+curl -X PUT https://example.org/api/v1/site-stylesheet \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @-
+```
+
+What you leave out stays as it is:
+
+- no `css` and no `css_base64`: the site keeps its stylesheet;
+- no `fonts`: it keeps its fonts. With `fonts`, the list is every font the site is to have: a
+  font with `data` is uploaded, a font with only its `name` keeps the file already there, and
+  a font not in the list goes. `"fonts": []` removes them all.
+
+So an agent that changes a colour reads the text with `stylesheet.get` and sends it back
+changed in `css`, and the fonts stay. A refusal answers 422 with every problem under
+`errors`. A request can be about 4 MB, enough for the largest stylesheet and six fonts; a
+tool call over MCP carries about 2 MB, so send large fonts a few at a time.
+
+Each change is in the audit log (People › Audit log), with who made it and the files' names
+and sizes.
+
+### From the command line
+
+On the server, with its `DATABASE_URL`, a folder that holds `site.css` and `fonts/` becomes
+the site's stylesheet as the install's first administrator, and nothing else changes: no page
+is loaded, put back or touched.
+
+```sh
+baseline demo theme /path/to/theme            # the install's one site
+baseline demo theme --site parks.example.org /path/to/theme
+```
+
+It replaces the stylesheet the site has; when the site has this one already, it says so and
+changes nothing. It is named for the demo ([demo.md](demo.md#its-stylesheet)) but works on any
+site.
+
+## Limits
+
+| | |
+|---|---|
+| Stylesheet | One, at most 512 KB, UTF-8 text |
+| Fonts | At most six, woff2 only, at most 400 KB each |
+| Font names | Letters, digits, hyphens, underscores and dots, ending in `.woff2`, like `Archivo-Variable.woff2`. Upper and lower case count |
+| Fonts loaded early | At most two |
+
+## How the stylesheet names its files
+
+The files are served beside each other, so the stylesheet names a font by a path from
+itself:
+
+```css
+@font-face {
+  font-family: "Archivo";
+  src: url("fonts/Archivo-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+```
+
+To have a font start loading with the page, before the stylesheet is read, mark it in a
+comment. Mark only fonts every page shows at once, two at most:
+
+```css
+/* preload: fonts/Archivo-Variable.woff2 */
+```
+
+## What is refused, and why
+
+A public Baseline page asks nothing of any other site, and a stylesheet must not start. So
+before a stylesheet is kept it is read, and refused if it could make a browser fetch
+anything but its own bundle:
+
+| Refused | Why |
+|---|---|
+| `@import` | It loads another stylesheet. Put every rule in the one file |
+| `url(…)` that is not a font uploaded with it (`url("fonts/Name.woff2")`) or a `data:` URI | It would load a file from somewhere else: another site, or a part of this one that can change. For a small picture, use a `data:` URI |
+| `image-set()`, `image()`, `src()` | They take an address as plain words in quotes, or from a custom property, where the check cannot see it |
+| A font that does not start with the woff2 signature (`wOF2`), whatever it is called | Only woff2 is served as a font |
+| A quote or comment left open, a `url(` that is not closed or has spaces or quotes in a bare address | A browser guesses its way past these, so what was checked might not be what it reads. Close it, or put the address in quotes |
+
+The check reads the stylesheet the way a browser does, so an escape such as `@\69mport` is
+seen for what it is. It does not judge the CSS otherwise: a misspelt property is the
+browser's to ignore.
+
+## How pages get it
+
+- The files are served from the site's own address, at `/site-theme/<hash>/site.css` and
+  `/site-theme/<hash>/fonts/<name>`. The hash is made from the stylesheet and every font, so
+  browsers and caches keep each file for a year (`Cache-Control: immutable`), and any change
+  makes new addresses. The old ones stop answering at once.
+- Every page's `<head>` gets `<link rel="stylesheet">`, and `<link rel="preload" as="font">`
+  for the fonts marked. When the stylesheet is set, replaced or removed, every stored page of
+  the site (and its not-found page) is dropped and drawn again on its next visit, and the
+  cache in front of the site is told. Published pages are scanned again for accessibility, now with the rule for the
+  size of links and buttons (plain pages are exempt: the browser sizes those).
+- A site's backup holds its stylesheet and fonts, and a restore puts them back. Configuration
+  sync does not carry them: set them on each environment.
+- The demo site can carry one: see [demo.md](demo.md#its-stylesheet).
+
+## What to style
+
+The markup the default theme draws, from `crates/baseline/templates/theme/default/page.html`
+and the section renderer. Names in angle brackets vary. Headings inside sections are `<h2>`;
+the page's title is the only `<h1>`.
+
+### On every page
+
+| Selector | What |
+|---|---|
+| `body.home` | The home page |
+| `body.type-<type>` | Every page: its content type in lower case, anything but letters and digits as a hyphen, as `type-page`, `type-news`, `type-event`, `type-job-posting`. The search page is `type-search`, the not-found page `type-not-found`, and a form on a page of its own `type-page` |
+| `a.skip` | The skip link, first on the page. Show it at least when it has focus |
+| `section.site-alert`, `.site-alert-urgent` | The alert bar: one `<p>`, its label in `<strong>`, an optional link |
+| `header.site-head` › `div.wrap.head-row` | The header |
+| `a.site-name` | The site's name, linking home |
+| `nav.head-nav` | A menu in the header: `ul` › `li` › `a` |
+| `div.head-block`, `p.block-title` | A text block in the header, and its heading |
+| `nav.lang-switch` | The languages this page is in |
+| `nav.section-nav` › `div.wrap` | The links under the current top-level link |
+| `div.wrap.page`, `.has-side` | Holds `main` and, when the frame has side blocks, `aside.side` |
+| `main#main` | The page's own content, in an `<article>` |
+| `p.lang-notice` | "This page is not available in Spanish yet" |
+| `nav.crumbs` | Breadcrumbs: `ol` › `li` › `a`, the page itself a `<span>` |
+| `aside.side` › `.block` | Side blocks: `nav.block` (a menu, with `<h2>` and nested `ul`), `div.block` (text in `div.text`, or a listing) |
+| `footer.site-foot` › `div.wrap.foot-grid` › `.block` | Footer blocks, as in the side |
+| `p.site-copy` | The site's name at the foot |
+| `.wrap` | Any full-width band's inner box: give it the page's width |
+
+The link for the page being read has `aria-current="page"`; in the header menu, the link
+above it has `aria-current="true"`. Style those, there is no class.
+
+### A page's content
+
+| Selector | What |
+|---|---|
+| `header.page-head` | The `<h1>` and `div.summary` |
+| `div.text` | Formatted text: `p`, `h2` to `h4`, `ul`, `ol`, `blockquote`, `strong`, `em`, `a`, `br` |
+| `section.steps` | Numbered steps: `<h2>`, `ol` › `li` |
+| `figure.image` | A picture: `<picture>` or `<img>` with its width and height, and `<figcaption>`. The page's first one loads at once (`fetchpriority="high"`), the rest lazily. On the home page that first one is the hero: its `sizes` is `100vw`, so give it the window's width |
+| `aside.callout`, `.callout-notice`, `.callout-warning`, `.callout-good_news` | A callout. `p.tone` holds "Warning" or "Good news" |
+| `section.contact` | A person or office: name in `<strong>`, then a `ul` of email, phone and hours |
+| `nav.related-links` | A short list of links |
+| `section.details` | The item's other fields, as a `<dl>` |
+| `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
+| `div.section-<extension>-<type>` | A section drawn by an extension |
+
+### Listings
+
+| Selector | What |
+|---|---|
+| `section.listing` | A listing, with its `<h2>`. A listing of one content type also has `listing-<type>`, the type named as on `<body>` (`listing-news`, `listing-event`); one of every type has none |
+| `ul.listing-items` › `li` | One page in it |
+| `p.listing-title` | Its title, a link |
+| `p.listing-meta` | Date, type or author, with ` · ` between |
+| `div.listing-summary` | Its summary |
+| `dl.listing-fields` | Other fields the listing shows |
+| `nav.pager` | "Page 2 of 5" in a `<p>`, then `ul` › `li` › Previous and Next (`a[rel="prev"]`, `a[rel="next"]`). The search page's pager is the same |
+
+### Forms
+
+| Selector | What |
+|---|---|
+| `section.form` | A form, with its `<h2>` |
+| `div.form-errors` | The list of problems after a post: `<h3>`, then links to the questions |
+| `div.q`, `.q-err` | One question, and one with a problem |
+| `label`, `fieldset` › `legend` | The question's words. `span.opt` is "(optional)" |
+| `p.hint`, `p.err` | Help, and the problem with an answer |
+| `div.choice` | One radio button or tick box with its `<label>` |
+| `button[type="submit"]` | The send button, in the form's own words |
+| `div.form-done` | The confirmation, in the form's place |
+| `div.hp` | A trap for robots. It has the `hidden` attribute and must stay hidden |
+
+### Search
+
+| Selector | What |
+|---|---|
+| `form.site-search` | The search form: a `<label>`, `input#site-search-q`, a `<button>` |
+| `p.site-search-count` | "3 pages found for …" |
+| `ol.site-search-results` › `li` | A result: a link, then a `<p>` of summary |
+| `nav.pager` | The pages of results, drawn as a listing's: "Page 2 of 5" in a `<p>`, then `ul` › `li` › `a[rel="prev"]`, `a[rel="next"]` |
+
+### The not-found page
+
+An address with nothing at it answers 404 with a page in the site's frame: its header, menus,
+footer and stylesheet, in the language of the address (`/es/…` in Spanish). It is
+`body.type-not-found`; `main` holds a `header.page-head` with its `<h1>`, and a `div.text`
+with a link home. It has no breadcrumbs, nothing in its menus is marked as the current page,
+and it tells search engines not to index it. It is drawn once per site and language and kept,
+and drawn again when its frame, menus, stylesheet or languages change.
+
+### Good to know
+
+- **`.sr-only`** marks words for screen readers ("page of News" after Next, "Error:" before a
+  problem). Hide them from the eye by clipping, never with `display: none`.
+- **`[hidden]`** is how a form hides a question that does not apply, and its trap for robots.
+  Do not let a `display` rule of yours show them again: `[hidden] { display: none !important }`
+  is a good first rule.
+- **Keep focus visible**, and give links and buttons a target of at least 24 by 24 CSS pixels
+  (WCAG 2.2). With a stylesheet, their size is the site's own, and the accessibility scan
+  checks it.
+- **In the editor and the preview, each section sits in a plain `<div>`** inside `<article>`.
+  Do not rely on a section being a direct child of `<article>` (`article > .text`), or it
+  will look right for visitors and wrong for editors.
+- Parts in another language than the page carry `lang`. A translated page may wrap its
+  untranslated parts in a `<div lang>`.
+- Pictures say their width and height, so `img { max-width: 100%; height: auto }` keeps the
+  page from jumping.

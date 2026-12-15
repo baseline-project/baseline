@@ -26,6 +26,8 @@ Then open http://localhost:8090.
 - [Install](docs/install.md): Docker Compose with Caddy and PostgreSQL, the first run, every setting.
 - [Upgrade](docs/upgrade.md): what a deploy does, and how to go back.
 - [Back up and restore](docs/backup-restore.md).
+- [Theme](docs/theme.md): what the public pages are made of, and giving a site its own
+  stylesheet and fonts.
 
 ## Layout
 

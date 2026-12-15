@@ -124,12 +124,47 @@ it also puts back every demo page someone has edited.
 The words name no season of their own (the market is the Harbor Market, the cleanup a harbor
 cleanup), so they read right whichever month the dates land in.
 
+## Its stylesheet
+
+The demo's pages are drawn by the default theme: plain HTML. The demo gets a look of its own
+from a stylesheet and fonts ([theme.md](theme.md)), which the loader gives the site the way
+Settings › Stylesheet does, when it has one to give:
+
+- **Built in.** A build made with a `demo/cabot/theme/` folder carries it: `site.css` and,
+  beside it, `fonts/` with the woff2 files the stylesheet names. The folder is not in the
+  repository. Without it the build is the same and the demo stays plain.
+- **From a folder, when loading:** `baseline demo load --theme /path/to/theme`, with the same
+  two things in it. It is used instead of the built-in one.
+
+```text
+theme/
+  site.css
+  fonts/
+    Archivo-Variable.woff2
+```
+
+The stylesheet is checked like any other, so one that names a font the folder does not hold,
+or reaches for another site, stops the load and says why. A site that already has another
+stylesheet keeps it, and the command says so; `--reset` puts the demo's back.
+
+**On a site that is already loaded**, to give it a stylesheet, or a newer one, and change
+nothing else (no page is loaded, put back or touched, so what people added or edited stays):
+
+```sh
+export DATABASE_URL=postgres://…          # the server's database
+baseline demo theme /path/to/theme        # or no folder: the one built in
+```
+
+It replaces the stylesheet the site has. Settings › Stylesheet and
+`PUT /api/v1/site-stylesheet` do the same from a browser or a script ([theme.md](theme.md)).
+
 ## Put it back, or start again
 
 - **Put the demo's pages back to their first words:** `baseline demo load --reset`. Each demo
   page that differs from the words in `demo/cabot/` (or whose dates have moved, see above)
   gets a new revision and is published again; a page that is as shipped is not written. The
-  footer notice is put back the same way. Nothing is deleted, and the edits stay in each
+  footer notice is put back the same way, and so is the demo's stylesheet when the build or
+  `--theme` gives one. Nothing is deleted, and the edits stay in each
   page's history. Pages in the trash or archived are left alone. It does not undo changes to
   menus, listings, forms, content types or pictures, and it does not remove pages people added.
 - **Bring a site up to date after the demo itself has changed** (a new build with other words

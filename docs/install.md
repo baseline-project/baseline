@@ -94,6 +94,13 @@ Good to know:
 - The same rule covers the API: `POST /api/v1/auth/bootstrap` needs `install_code` in its
   JSON body when the token is set.
 
+## The site's look
+
+A new site's public pages are plain HTML, in the browser's own look. To give the site its
+own, upload a stylesheet and its fonts in **Settings › Stylesheet**: see
+[theme.md](theme.md). They are kept in the database, so the `pgdata` volume and every backup
+hold them, and there is nothing to mount or copy.
+
 ## Settings
 
 Everything is an environment variable. With Compose, put them in `/opt/baseline/.env`;
