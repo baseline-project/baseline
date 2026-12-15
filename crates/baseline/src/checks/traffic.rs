@@ -280,7 +280,9 @@ async fn signed_in_only(app: &AppState, req: Request) -> Result<Request, Respons
     if !crate::admin::settings::runtime::signed_in_only() {
         return Ok(req);
     }
-    let public = is_public_page(req.extensions().get::<MatchedPath>().map(|m| m.as_str()));
+    // The pages, and the search over them (its results are their titles and words).
+    let route = req.extensions().get::<MatchedPath>().map(|m| m.as_str());
+    let public = is_public_page(route) || route == Some("/search");
     if !public {
         return Ok(req);
     }
