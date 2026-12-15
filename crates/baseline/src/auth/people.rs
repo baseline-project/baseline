@@ -1599,11 +1599,28 @@ pub async fn create_agent(
 pub struct BootstrapInput {
     pub name: String,
     pub email: String,
+    /// The value of `BASELINE_INSTALL_TOKEN`, when the server has one.
+    #[serde(default)]
+    pub install_code: String,
 }
 
+/// What a missing or wrong install code is answered with (the installer shows it at the field).
+pub const INSTALL_CODE_NEEDED: &str =
+    "Enter the install code. It is the value of BASELINE_INSTALL_TOKEN in this server's settings.";
+
 /// Create the install owner: an administrator with emergency access, invited.
-/// For the installer (G05). Refuses once anyone exists.
-pub async fn create_owner(state: &AppState, name: &str, email: &str) -> ApiResult<(Uuid, String)> {
+/// For the installer (G05). Refuses once anyone exists, and, when the server has a
+/// `BASELINE_INSTALL_TOKEN`, without it: every way to become the owner comes through here.
+pub async fn create_owner(
+    state: &AppState,
+    name: &str,
+    email: &str,
+    install_code: &str,
+) -> ApiResult<(Uuid, String)> {
+    if !state.auth.config.install_code_matches(install_code) {
+        tracing::warn!("install refused: wrong or missing install code");
+        return Err(ApiError::forbidden("install_code", INSTALL_CODE_NEEDED));
+    }
     let email = normalize_email(email)?;
     let mut tx = crate::timing::db(state.db.begin()).await?;
     // Serialise concurrent installers.
@@ -1653,13 +1670,14 @@ pub async fn create_owner(state: &AppState, name: &str, email: &str) -> ApiResul
     Ok((id, token))
 }
 
-/// `POST /api/v1/auth/bootstrap {name, email}`: only while there are no people.
+/// `POST /api/v1/auth/bootstrap {name, email, install_code}`: only while there are no people,
+/// and only with the install code when the server has a `BASELINE_INSTALL_TOKEN` (403 without).
 /// Answers the invitation link so the installer can continue straight to G04.
 pub async fn bootstrap(
     State(state): State<AppState>,
     ApiJson(input): ApiJson<BootstrapInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let (id, token) = create_owner(&state, &input.name, &input.email).await?;
+    let (id, token) = create_owner(&state, &input.name, &input.email, &input.install_code).await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({

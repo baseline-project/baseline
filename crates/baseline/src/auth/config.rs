@@ -26,6 +26,9 @@ pub struct AuthConfig {
     pub reset_ttl: Duration,
     pub smtp_url: Option<String>,
     pub mail_from: String,
+    /// `BASELINE_INSTALL_TOKEN`: when set, step 1 of the installer asks for it, so a stranger
+    /// who finds a new server first cannot make themselves its administrator.
+    pub install_token: Option<String>,
 }
 
 /// Argon2id: 64 MiB, 2 passes, 1 lane. About 50ms per hash on a current
@@ -65,6 +68,10 @@ impl AuthConfig {
         if let Ok(from) = std::env::var("BASELINE_MAIL_FROM") {
             c.mail_from = from;
         }
+        c.install_token = std::env::var("BASELINE_INSTALL_TOKEN")
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
         if let Ok(name) = std::env::var("BASELINE_SITE_NAME") {
             c.site_name = name;
         }
@@ -102,7 +109,19 @@ impl AuthConfig {
             reset_ttl: Duration::minutes(30),
             smtp_url: None,
             mail_from: "Baseline <noreply@localhost>".into(),
+            install_token: None,
         })
+    }
+
+    /// Whether `given` is the install code. Always true when no `BASELINE_INSTALL_TOKEN` is set.
+    pub fn install_code_matches(&self, given: &str) -> bool {
+        match &self.install_token {
+            None => true,
+            Some(expected) => super::crypto::constant_time_eq(
+                &super::crypto::hash_token(expected),
+                &super::crypto::hash_token(given.trim()),
+            ),
+        }
     }
 
     /// Base URL with no trailing slash, for links in mail.

@@ -14,7 +14,8 @@ baseline-ext = { path = "../baseline-ext" }
 scraper = { version = "0.27", default-features = false }
 axum = { workspace = true, features = ["multipart"] }
 askama.workspace = true
-tokio.workspace = true
+# "process": the scheduled axe scan runs Chrome (checks::axe). Named here so `-p baseline` builds alone, as the Dockerfile does.
+tokio = { workspace = true, features = ["process"] }
 sqlx.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -9,6 +9,11 @@
 //!    Drupal address and starts the import's read-only plan; Content › Import takes it from
 //!    there). Then on to the owner's invitation (G04) to choose a passkey or password.
 //!
+//! With `BASELINE_INSTALL_TOKEN` set, step 1 also asks for that value ("Install code"), so only
+//! someone who can read the server's settings can claim a new install (docs/install.md).
+//! `people::create_owner` enforces it, so the JSON door (`POST /api/v1/auth/bootstrap`) needs
+//! it too.
+//!
 //! The installer is open only while no active administrator exists. After
 //! that every step shows "Baseline is installed" (200, so the gates can scan
 //! it) and changes nothing.
@@ -179,6 +184,8 @@ struct SitePage {
     site_address: String,
     name: String,
     email: String,
+    /// Ask for the install code (`BASELINE_INSTALL_TOKEN` is set).
+    ask_code: bool,
     error: String,
 }
 
@@ -191,6 +198,7 @@ async fn site_page(State(state): State<AppState>, headers: HeaderMap) -> Respons
             site_address: state.auth.config.base(),
             name: String::new(),
             email: String::new(),
+            ask_code: state.auth.config.install_token.is_some(),
             error: String::new(),
         }),
         Ok(Stage::Ours { .. }) => gate::see_other("/install/checks"),
@@ -208,6 +216,8 @@ pub struct SiteForm {
     name: String,
     #[serde(default)]
     email: String,
+    #[serde(default)]
+    install_code: String,
 }
 
 fn check_address(s: &str) -> Result<String, String> {
@@ -238,6 +248,8 @@ async fn save_site(
                 site_address: f.site_address.clone(),
                 name: f.name.clone(),
                 email: f.email.clone(),
+                // Never sent back: it is typed again.
+                ask_code: state.auth.config.install_token.is_some(),
                 error,
             },
         )
@@ -259,6 +271,12 @@ async fn save_site(
         Ok(Stage::Ours { .. }) => return gate::see_other("/install/checks"),
         Ok(st) => return locked(&st),
     }
+    // Before anything is written: without the code, a stranger changes nothing.
+    // (`create_owner` checks it again; that is the lock, this keeps the site row untouched.)
+    if !state.auth.config.install_code_matches(&f.install_code) {
+        tracing::warn!("install refused: wrong or missing install code");
+        return again(people::INSTALL_CODE_NEEDED.into());
+    }
     let saved = crate::timing::db(
         sqlx::query(
             "WITH updated AS (
@@ -275,7 +293,7 @@ async fn save_site(
     if let Err(e) = saved {
         return gate::internal(e);
     }
-    match people::create_owner(&state, f.name.trim(), &f.email).await {
+    match people::create_owner(&state, f.name.trim(), &f.email, &f.install_code).await {
         Ok((_, token)) => {
             let mut res = gate::see_other("/install/checks");
             res.headers_mut().append(
