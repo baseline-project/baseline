@@ -1,0 +1,24 @@
+# `cargo audit` reads this. Every advisory it would report is either fixed by updating
+# Cargo.lock or listed here with the reason it does not reach Baseline. Review the list when
+# the dependency named in each reason changes.
+[advisories]
+ignore = [
+    # rsa 0.9 (Marvin attack: timing side channel on RSA private-key operations).
+    # It comes in through openidconnect 4.1, which uses it only to verify the signatures on
+    # identity providers' ID tokens with their public keys. Baseline holds no RSA private key
+    # (the only private-key use is the mock provider in tests). No fixed 0.9 release exists;
+    # drop this when openidconnect moves to rsa 0.10.
+    "RUSTSEC-2023-0071",
+    # libsqlite3-sys (a bug in the bundled C SQLite). In Cargo.lock only because sqlx lists
+    # its SQLite driver as an optional dependency. Baseline enables the Postgres driver
+    # alone, so the crate is never compiled: `cargo tree -i libsqlite3-sys` prints nothing.
+    "RUSTSEC-2026-0459",
+    # Unmaintained, not vulnerable:
+    # basic-toml: used by askama_derive at build time to read askama.toml (our own file).
+    "RUSTSEC-2026-0374",
+    # paste: a build-time macro inside rav1e (the AVIF encoder). No input reaches it at run time.
+    "RUSTSEC-2024-0436",
+    # chrono: used for timestamps throughout (sqlx maps timestamptz to it). No known
+    # vulnerability in 0.4.45. Moving to jiff (already a dependency) is tracked as follow-up work.
+    "RUSTSEC-2026-0543",
+]

@@ -84,19 +84,7 @@ where
             .chars()
             .take(512)
             .collect();
-        let forwarded = app
-            .auth
-            .config
-            .trust_proxy
-            .then(|| {
-                parts
-                    .headers
-                    .get("x-forwarded-for")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.split(',').next())
-                    .map(|s| s.trim().to_string())
-            })
-            .flatten();
+        let forwarded = super::config::forwarded_ip(&parts.headers, app.auth.config.trust_proxy);
         let ip = forwarded.or_else(|| {
             parts
                 .extensions

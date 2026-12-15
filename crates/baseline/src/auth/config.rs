@@ -16,7 +16,10 @@ pub struct AuthConfig {
     pub session_max: Duration,
     pub secret_key: Option<[u8; 32]>,
     pub argon2: argon2::Params,
-    pub trust_proxy: bool,
+    /// How many proxies of ours a request passes through (`BASELINE_TRUST_PROXY`): 0 reads
+    /// the client's address from the connection; `n` reads the `n`th address from the right
+    /// of `X-Forwarded-For`, the one our outermost proxy saw connect.
+    pub trust_proxy: u8,
     /// Failed sign-ins allowed per account in one window.
     pub throttle_per_account: i32,
     /// Failed sign-ins allowed per IP in one window.
@@ -61,7 +64,10 @@ impl AuthConfig {
         }
         c.session_idle = Duration::minutes(env_i64("BASELINE_SESSION_IDLE_MINUTES", 480)?);
         c.session_max = Duration::hours(env_i64("BASELINE_SESSION_MAX_HOURS", 336)?);
-        c.trust_proxy = env_bool("BASELINE_TRUST_PROXY").unwrap_or(false);
+        c.trust_proxy = match std::env::var("BASELINE_TRUST_PROXY") {
+            Ok(v) => parse_trust_proxy(&v)?,
+            Err(_) => 0,
+        };
         c.smtp_url = std::env::var("BASELINE_SMTP_URL")
             .ok()
             .filter(|s| !s.is_empty());
@@ -101,7 +107,7 @@ impl AuthConfig {
             session_max: Duration::hours(336),
             secret_key: None,
             argon2: default_argon2(),
-            trust_proxy: false,
+            trust_proxy: 0,
             throttle_per_account: 10,
             throttle_per_ip: 100,
             throttle_window: Duration::minutes(15),
@@ -130,6 +136,44 @@ impl AuthConfig {
     }
 }
 
+/// `BASELINE_TRUST_PROXY`: off (`0`, `false`, `no`, `off`, empty), one proxy (`1`, `true`,
+/// `yes`, `on`), or the number of proxies in front of Baseline (`2` for a CDN and Caddy).
+pub fn parse_trust_proxy(v: &str) -> anyhow::Result<u8> {
+    match v.trim() {
+        "" | "0" | "false" | "no" | "off" => Ok(0),
+        "true" | "yes" | "on" => Ok(1),
+        n => n.parse::<u8>().ok().filter(|n| *n <= 8).with_context(
+            || "BASELINE_TRUST_PROXY must be 0, 1, or the number of proxies in front of Baseline",
+        ),
+    }
+}
+
+/// The client's address behind `hops` proxies of ours: the `hops`th entry from the right
+/// of `X-Forwarded-For` (each proxy appends the address that connected to it, so that entry
+/// is what our outermost proxy saw). Entries further left are whatever the client sent and
+/// are never believed: taking the first one let anyone pick their own address, and with it
+/// a fresh rate limit on every request. `None` when the header is missing or shorter than
+/// `hops` (the request did not come through the proxies).
+pub fn forwarded_ip(headers: &axum::http::HeaderMap, hops: u8) -> Option<String> {
+    if hops == 0 {
+        return None;
+    }
+    let all: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let at = all.len().checked_sub(hops as usize)?;
+    // An address, nothing else: it is stored and shown in the session list.
+    all[at]
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .map(|ip| ip.to_string())
+}
+
 pub fn parse_secret_key(s: &str) -> anyhow::Result<[u8; 32]> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(s.trim())
@@ -137,4 +181,70 @@ pub fn parse_secret_key(s: &str) -> anyhow::Result<[u8; 32]> {
     bytes
         .try_into()
         .map_err(|_| anyhow::anyhow!("BASELINE_SECRET_KEY must decode to exactly 32 bytes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    fn xff(values: &[&'static str]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for v in values {
+            h.append("x-forwarded-for", HeaderValue::from_static(v));
+        }
+        h
+    }
+
+    /// The address our own proxy saw, never one the client wrote.
+    #[test]
+    fn the_client_address_is_the_one_our_proxy_saw() {
+        // Not behind a proxy: the header is ignored.
+        assert_eq!(forwarded_ip(&xff(&["203.0.113.9"]), 0), None);
+        // One proxy (Caddy): the last entry. A client that sends its own header only adds
+        // entries to the left of it.
+        assert_eq!(
+            forwarded_ip(&xff(&["203.0.113.9"]), 1).as_deref(),
+            Some("203.0.113.9")
+        );
+        assert_eq!(
+            forwarded_ip(&xff(&["10.0.0.1, 198.51.100.7, 203.0.113.9"]), 1).as_deref(),
+            Some("203.0.113.9")
+        );
+        assert_eq!(
+            forwarded_ip(&xff(&["10.0.0.1", "203.0.113.9"]), 1).as_deref(),
+            Some("203.0.113.9")
+        );
+        // A CDN and then Caddy: the second from the right.
+        assert_eq!(
+            forwarded_ip(&xff(&["1.2.3.4, 203.0.113.9, 192.0.2.10"]), 2).as_deref(),
+            Some("203.0.113.9")
+        );
+        // Fewer entries than proxies, or not an address: no answer (the caller falls back
+        // to the connection).
+        assert_eq!(forwarded_ip(&xff(&["203.0.113.9"]), 2), None);
+        assert_eq!(forwarded_ip(&xff(&[]), 1), None);
+        assert_eq!(forwarded_ip(&xff(&["<script>"]), 1), None);
+        assert_eq!(
+            forwarded_ip(&xff(&["2001:db8::1"]), 1).as_deref(),
+            Some("2001:db8::1")
+        );
+    }
+
+    #[test]
+    fn trust_proxy_is_off_on_or_a_count() {
+        for (v, n) in [
+            ("", 0),
+            ("0", 0),
+            ("false", 0),
+            ("1", 1),
+            ("true", 1),
+            ("on", 1),
+            ("2", 2),
+        ] {
+            assert_eq!(parse_trust_proxy(v).unwrap(), n, "{v:?}");
+        }
+        assert!(parse_trust_proxy("many").is_err());
+        assert!(parse_trust_proxy("200").is_err());
+    }
 }

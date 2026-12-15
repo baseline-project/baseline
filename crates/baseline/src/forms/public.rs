@@ -27,7 +27,6 @@ use crate::content::html::escape;
 use crate::manifest::{Body, Route, Routes};
 use crate::timing;
 use askama::Template;
-use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
@@ -610,6 +609,11 @@ fn allow(ip: &str, form: Uuid) -> bool {
     };
     if seen.len() > 50_000 {
         seen.retain(|_, (start, _)| now.duration_since(*start) < WINDOW);
+        // Still full: fifty thousand addresses in ten minutes is a flood no per-address
+        // count will stop. Start again rather than grow without end.
+        if seen.len() > 50_000 {
+            seen.clear();
+        }
     }
     let e = seen.entry((ip.to_owned(), form)).or_insert((now, 0));
     if now.duration_since(e.0) >= WINDOW {
@@ -619,15 +623,53 @@ fn allow(ip: &str, form: Uuid) -> bool {
     e.1 <= max
 }
 
+/// Posts with files being taken in right now. Each may hold [`TOTAL_UPLOAD`] in memory until
+/// its files are stored, and anyone may send one, so only a few run at a time: the rest are
+/// told to try again. (The count per address cannot do this alone: it is only checked once
+/// the body, which carries the token, has been read.)
+static UPLOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_UPLOADS: usize = 4;
+
+/// One of the [`MAX_UPLOADS`] places; given back when dropped.
+struct UploadSlot;
+
+impl UploadSlot {
+    fn take() -> Option<Self> {
+        use std::sync::atomic::Ordering::SeqCst;
+        UPLOADS
+            .try_update(SeqCst, SeqCst, |n| (n < MAX_UPLOADS).then_some(n + 1))
+            .ok()
+            .map(|_| UploadSlot)
+    }
+}
+
+impl Drop for UploadSlot {
+    fn drop(&mut self) {
+        UPLOADS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn is_multipart(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("multipart/form-data"))
+}
+
+fn try_later(status: StatusCode, words: &'static str) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        words,
+    )
+        .into_response()
+}
+
 // ---------------------------------------------------------------------------------------------
 // The post
 
 async fn read_entry(req: Request, multipart: bool) -> std::result::Result<Entry, StatusCode> {
-    let is_multipart = req
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("multipart/form-data"));
+    let is_multipart = is_multipart(req.headers());
     let mut e = Entry::default();
     if is_multipart {
         if !multipart {
@@ -657,12 +699,12 @@ async fn read_entry(req: Request, multipart: bool) -> std::result::Result<Entry,
             }
         }
     } else {
-        let bytes = Bytes::from_request(req, &())
+        // Read no more than a post without files may carry. (The route's own limit is the
+        // size of two files; taking that much first let anyone make the server hold 52 MB
+        // per request, for a form with no file question or no form at all.)
+        let bytes = axum::body::to_bytes(req.into_body(), TEXT_LIMIT)
             .await
             .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-        if bytes.len() > TEXT_LIMIT {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
-        }
         e.values = crate::admin::structure::Form::parse(&String::from_utf8_lossy(&bytes)).0;
     }
     Ok(e)
@@ -685,13 +727,8 @@ fn thanks(page: &str, id: Uuid, stored: Option<Uuid>) -> Response {
 }
 
 fn client_ip(state: &AppState, headers: &HeaderMap, req: &Request) -> String {
-    if state.auth.config.trust_proxy
-        && let Some(ip) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-    {
-        return ip.trim().to_owned();
+    if let Some(ip) = crate::auth::config::forwarded_ip(headers, state.auth.config.trust_proxy) {
+        return ip;
     }
     req.extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
@@ -720,6 +757,28 @@ async fn submit(State(state): State<AppState>, Path(id): Path<String>, req: Requ
         Err(_) => None,
     };
     let multipart = row.as_ref().is_some_and(|r| r.form().has_files());
+    // A post with files is big before anything in it can be checked: count it against the
+    // address first, and take one of the few places for the whole of this request.
+    let _slot = if multipart && is_multipart(&headers) {
+        let form = row.as_ref().map(|r| r.form().id).unwrap_or_default();
+        if !allow(&format!("files:{ip}"), form) {
+            return try_later(
+                StatusCode::TOO_MANY_REQUESTS,
+                "This form has been sent many times from your network. Wait ten minutes, then go back and send it again.",
+            );
+        }
+        match UploadSlot::take() {
+            Some(slot) => Some(slot),
+            None => {
+                return try_later(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "This form is busy. Go back and send it again in a minute.",
+                );
+            }
+        }
+    } else {
+        None
+    };
     let entry = match read_entry(req, multipart).await {
         Ok(e) => e,
         Err(s) => return s.into_response(),
@@ -907,6 +966,16 @@ mod tests {
         assert!(out.contains("<title>Error: T</title>"));
         assert!(out.contains("noindex"));
         assert!(splice(&page, Uuid::now_v7(), "NEW", "").is_none());
+    }
+
+    /// Only a few posts with files are held in memory at once.
+    #[test]
+    fn only_a_few_posts_with_files_at_a_time() {
+        let held: Vec<UploadSlot> = std::iter::from_fn(UploadSlot::take).collect();
+        assert!(held.len() <= MAX_UPLOADS && !held.is_empty());
+        assert!(UploadSlot::take().is_none(), "full");
+        drop(held);
+        assert!(UploadSlot::take().is_some(), "places come back");
     }
 
     #[test]
