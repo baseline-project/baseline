@@ -1,7 +1,7 @@
 //! Settings: site basics (T01), text formats (T03), image sizes (T04), search (T05), speed and
 //! cache (T06), email (T07), MCP and API (T08), privacy and retention (T11), languages (T02,
-//! `languages`, over `content::languages`). Single sign-on
-//! (T12) is `admin::sso`.
+//! `languages`, over `content::languages`), the site's own stylesheet (`stylesheet`, over
+//! `theme::stylesheet`). Single sign-on (T12) is `admin::sso`.
 //!
 //! Every page needs `settings.change`. Each is a form that posts back and redirects with
 //! `?done=…`; a problem renders the page again with the message beside the field (422).
@@ -23,6 +23,7 @@
 //! | T11 retention | `checks::retention`, nightly |
 //! | T09 configuration sync (`sync`) | `crate::configsync`: the config folder, one transaction per import |
 //! | T10 backups and environments (`backups`) | `crate::backups`: jobs for backup, restore and copy to staging |
+//! | Stylesheet (`stylesheet`) | `crate::theme::stylesheet`: every public page links the site's own stylesheet and fonts |
 pub mod api;
 mod backups;
 mod languages;
@@ -31,10 +32,14 @@ pub mod runtime;
 #[cfg(test)]
 mod site_tests;
 pub mod store;
+mod stylesheet;
+#[cfg(test)]
+mod stylesheet_tests;
 mod sync;
 
 use crate::admin::account::form;
 use crate::manifest::{Auth, Kind, Route, Routes};
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 
 fn t(name: &'static str) -> &'static [&'static str] {
@@ -267,6 +272,47 @@ fn ops_routes(r: Routes) -> Routes {
     )
 }
 
+/// Settings › Stylesheet: the site's own stylesheet and fonts.
+fn stylesheet_routes(r: Routes) -> Routes {
+    const T: &[&str] = &[
+        "crates/baseline/templates/admin/settings/stylesheet.html",
+        "crates/baseline/templates/admin/settings/frame.html",
+    ];
+    const POST: Route = Route {
+        auth: Auth::Admin,
+        body: form(""),
+        load_test: false, // changes every public page
+        ..Route::POST
+    };
+    r.add(
+        Route {
+            path: stylesheet::PATH,
+            auth: Auth::Admin,
+            templates: T,
+            ..Route::GET
+        },
+        get(stylesheet::page),
+    )
+    .add(
+        Route {
+            path: stylesheet::PATH,
+            // Nothing chosen: the page again, saying so.
+            kind: Kind::Html,
+            expect_status: 422,
+            templates: T,
+            ..POST
+        },
+        post(stylesheet::save).layer(DefaultBodyLimit::max(stylesheet::UPLOAD_MAX)),
+    )
+    .add(
+        Route {
+            path: "/admin/settings/stylesheet/remove",
+            ..POST
+        },
+        post(stylesheet::remove),
+    )
+}
+
 pub fn routes(r: Routes) -> Routes {
     const GET: Route = Route {
         auth: Auth::Admin,
@@ -461,6 +507,7 @@ pub fn routes(r: Routes) -> Routes {
             post(pages::person_data),
         );
     let r = language_routes(r);
+    let r = stylesheet_routes(r);
     let r = ops_routes(r);
     api::routes(r)
 }

@@ -91,6 +91,7 @@ impl Section {
             Section::Settings => &[
                 "Site basics",
                 "Languages",
+                "Stylesheet",
                 "Text formats",
                 "Image sizes",
                 "Search",
