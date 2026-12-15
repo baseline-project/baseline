@@ -1,0 +1,607 @@
+{
+  "vocabularies": [
+    {
+      "machine_name": "topics",
+      "label": "Topics",
+      "description": "The part of town life a page belongs to",
+      "terms": [
+        "Services",
+        "Government",
+        "Community",
+        "Visit Cabot Cove"
+      ]
+    },
+    {
+      "machine_name": "news_categories",
+      "label": "News categories",
+      "description": "What a news story is about",
+      "terms": [
+        "Town improvements",
+        "Library & community",
+        "Parks & recreation"
+      ]
+    },
+    {
+      "machine_name": "event_categories",
+      "label": "Event categories",
+      "description": "The kind of gathering",
+      "terms": [
+        "Community",
+        "Town meetings",
+        "Library & arts"
+      ]
+    }
+  ],
+  "content_types": [
+    {
+      "machine_name": "page",
+      "label": "Page",
+      "description": "A plain page of information",
+      "icon": "file-text",
+      "fields": [
+        {
+          "name": "title",
+          "label": "Title",
+          "kind": "text",
+          "required": true,
+          "max_length": 80
+        },
+        {
+          "name": "summary",
+          "label": "Summary",
+          "kind": "formatted_text",
+          "max_length": 300
+        },
+        {
+          "name": "topics",
+          "label": "Topics",
+          "kind": "reference",
+          "target": "term",
+          "vocabularies": [
+            "topics"
+          ],
+          "cardinality": 3
+        }
+      ],
+      "default_sections": [
+        {
+          "type": "page_head"
+        },
+        {
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "machine_name": "news",
+      "label": "News",
+      "description": "A dated announcement",
+      "icon": "newspaper",
+      "url_pattern": "/news/{year}/{title}",
+      "fields": [
+        {
+          "name": "title",
+          "label": "Title",
+          "kind": "text",
+          "required": true,
+          "max_length": 80
+        },
+        {
+          "name": "summary",
+          "label": "Summary",
+          "kind": "formatted_text",
+          "required": true,
+          "max_length": 300
+        },
+        {
+          "name": "lead_image",
+          "label": "Lead image",
+          "kind": "media"
+        },
+        {
+          "name": "date",
+          "label": "Date",
+          "kind": "date",
+          "required": true,
+          "help": "The day the story is dated. News lists sort by it."
+        },
+        {
+          "name": "category",
+          "label": "Category",
+          "kind": "reference",
+          "target": "term",
+          "vocabularies": [
+            "news_categories"
+          ]
+        }
+      ],
+      "default_sections": [
+        {
+          "type": "page_head"
+        },
+        {
+          "type": "text"
+        },
+        {
+          "type": "related_links"
+        }
+      ]
+    },
+    {
+      "machine_name": "event",
+      "label": "Event",
+      "description": "Something on the community calendar",
+      "icon": "calendar",
+      "url_pattern": "/events/{title}",
+      "fields": [
+        {
+          "name": "title",
+          "label": "Title",
+          "kind": "text",
+          "required": true,
+          "max_length": 80
+        },
+        {
+          "name": "summary",
+          "label": "Summary",
+          "kind": "formatted_text",
+          "required": true,
+          "max_length": 300
+        },
+        {
+          "name": "event_date",
+          "label": "Date",
+          "kind": "date",
+          "required": true
+        },
+        {
+          "name": "time",
+          "label": "Time",
+          "kind": "text",
+          "max_length": 80,
+          "help": "As people say it: 6:30–8:00 pm Eastern."
+        },
+        {
+          "name": "place",
+          "label": "Place",
+          "kind": "text",
+          "max_length": 120
+        },
+        {
+          "name": "category",
+          "label": "Category",
+          "kind": "reference",
+          "target": "term",
+          "vocabularies": [
+            "event_categories"
+          ]
+        }
+      ],
+      "default_sections": [
+        {
+          "type": "page_head"
+        },
+        {
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "machine_name": "meeting",
+      "label": "Meeting",
+      "description": "A public meeting and its agenda",
+      "icon": "gavel",
+      "url_pattern": "/meetings/{title}",
+      "fields": [
+        {
+          "name": "title",
+          "label": "Title",
+          "kind": "text",
+          "required": true,
+          "max_length": 80
+        },
+        {
+          "name": "summary",
+          "label": "Summary",
+          "kind": "formatted_text",
+          "max_length": 300
+        },
+        {
+          "name": "meeting_date",
+          "label": "Meeting date",
+          "kind": "date",
+          "required": true
+        },
+        {
+          "name": "time",
+          "label": "Time",
+          "kind": "text",
+          "max_length": 80
+        },
+        {
+          "name": "place",
+          "label": "Place",
+          "kind": "text",
+          "max_length": 120
+        }
+      ],
+      "default_sections": [
+        {
+          "type": "page_head"
+        },
+        {
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "machine_name": "department",
+      "label": "Department",
+      "description": "A town office and how to reach it",
+      "icon": "building-2",
+      "url_pattern": "/departments/{title}",
+      "fields": [
+        {
+          "name": "title",
+          "label": "Name",
+          "kind": "text",
+          "required": true,
+          "max_length": 80
+        },
+        {
+          "name": "summary",
+          "label": "What it does",
+          "kind": "formatted_text",
+          "required": true,
+          "max_length": 300
+        },
+        {
+          "name": "location",
+          "label": "Location",
+          "kind": "text",
+          "max_length": 120
+        },
+        {
+          "name": "hours",
+          "label": "Hours",
+          "kind": "text",
+          "max_length": 200
+        },
+        {
+          "name": "services_page",
+          "label": "Services",
+          "kind": "reference",
+          "target": "content",
+          "content_types": [
+            "page"
+          ],
+          "help": "The page about what this office does."
+        },
+        {
+          "name": "topics",
+          "label": "Topics",
+          "kind": "reference",
+          "target": "term",
+          "vocabularies": [
+            "topics"
+          ],
+          "cardinality": 3
+        }
+      ],
+      "default_sections": [
+        {
+          "type": "page_head"
+        },
+        {
+          "type": "text"
+        }
+      ]
+    }
+  ],
+  "media": [
+    {
+      "key": "harbor",
+      "file": "harbor.jpg",
+      "alt_text": "Sailboats beside weathered waterfront buildings in a quiet Maine harbor",
+      "credit": "Trent Erwin, Unsplash"
+    },
+    {
+      "key": "boat",
+      "file": "boat.jpg",
+      "alt_text": "Lobster boats tied alongside a wooden working wharf in Maine",
+      "credit": "Jeana Bala, Unsplash"
+    },
+    {
+      "key": "lighthouse",
+      "file": "lighthouse.jpg",
+      "alt_text": "A white lighthouse above the rocky, snow-dusted Maine shoreline",
+      "credit": "Adam Bixby, Unsplash"
+    },
+    {
+      "key": "woods",
+      "file": "woods.jpg",
+      "alt_text": "Sunlight filtering between tall trees in a green woodland",
+      "credit": "Sebastian Unrau, Unsplash"
+    }
+  ],
+  "forms": [
+    {
+      "machine_name": "contact_town",
+      "label": "Try a message to the town",
+      "status": "published",
+      "questions": [
+        {
+          "id": "name",
+          "kind": "short_text",
+          "label": "Name",
+          "required": true,
+          "help": "Use a made-up name."
+        },
+        {
+          "id": "email",
+          "kind": "email",
+          "label": "Email",
+          "required": true,
+          "help": "Use a made-up address, for example neighbor@example.com."
+        },
+        {
+          "id": "topic",
+          "kind": "single",
+          "label": "Who can help?",
+          "options": [
+            "Town Clerk / general question",
+            "Permits & planning",
+            "Harbor office",
+            "Public works",
+            "Library",
+            "Volunteering",
+            "Website accessibility"
+          ]
+        },
+        {
+          "id": "message",
+          "kind": "long_text",
+          "label": "Your message",
+          "required": true
+        }
+      ],
+      "confirmation": "Thank you. This is a demonstration: your message was saved for seven days and nobody will reply.",
+      "submit_label": "Send message",
+      "email_to": [],
+      "store": true,
+      "keep_days": 7,
+      "spam_check": true
+    }
+  ],
+  "listings": [
+    {
+      "machine_name": "latest_news",
+      "label": "Latest news",
+      "content_type": "news",
+      "sort": "f:date:desc",
+      "per_page": 3,
+      "fields": [
+        "title",
+        "f:date",
+        "summary"
+      ]
+    },
+    {
+      "machine_name": "news",
+      "label": "All news",
+      "content_type": "news",
+      "sort": "f:date:desc",
+      "per_page": 10,
+      "fields": [
+        "title",
+        "f:date",
+        "summary"
+      ]
+    },
+    {
+      "machine_name": "events",
+      "label": "Community calendar",
+      "content_type": "event",
+      "sort": "f:event_date",
+      "per_page": 10,
+      "fields": [
+        "title",
+        "f:event_date",
+        "f:time",
+        "f:place",
+        "summary"
+      ]
+    },
+    {
+      "machine_name": "library_events",
+      "label": "Library and arts events",
+      "content_type": "event",
+      "filters": {
+        "rules": [
+          {
+            "kind": "term",
+            "term": "term:event_categories/Library & arts"
+          }
+        ]
+      },
+      "sort": "f:event_date",
+      "per_page": 10,
+      "fields": [
+        "title",
+        "f:event_date",
+        "f:time",
+        "f:place"
+      ]
+    },
+    {
+      "machine_name": "meetings",
+      "label": "Meetings",
+      "content_type": "meeting",
+      "sort": "f:meeting_date:desc",
+      "per_page": 5,
+      "fields": [
+        "title",
+        "f:meeting_date",
+        "f:time",
+        "f:place",
+        "summary"
+      ]
+    },
+    {
+      "machine_name": "departments",
+      "label": "Departments",
+      "content_type": "department",
+      "sort": "title",
+      "per_page": 20,
+      "fields": [
+        "title",
+        "summary",
+        "f:location",
+        "f:hours"
+      ]
+    },
+    {
+      "machine_name": "all_pages",
+      "label": "Every page",
+      "content_type": null,
+      "sort": "title",
+      "per_page": 50,
+      "fields": [
+        "title"
+      ]
+    }
+  ],
+  "menus": [
+    {
+      "machine_name": "main",
+      "links": [
+        {
+          "label": "Services",
+          "path": "/services",
+          "children": [
+            {
+              "label": "Bills & payments",
+              "path": "/payments"
+            },
+            {
+              "label": "Permits & applications",
+              "path": "/permits"
+            },
+            {
+              "label": "Trash & recycling",
+              "path": "/trash-recycling"
+            },
+            {
+              "label": "Harbor & moorings",
+              "path": "/harbor"
+            },
+            {
+              "label": "Public safety",
+              "path": "/public-safety"
+            }
+          ]
+        },
+        {
+          "label": "Government",
+          "path": "/government",
+          "children": [
+            {
+              "label": "Departments",
+              "path": "/departments"
+            },
+            {
+              "label": "Contact & hours",
+              "path": "/contact"
+            },
+            {
+              "label": "Accessibility & credits",
+              "path": "/accessibility"
+            }
+          ]
+        },
+        {
+          "label": "Community",
+          "path": "/community",
+          "children": [
+            {
+              "label": "News & notices",
+              "path": "/news"
+            },
+            {
+              "label": "Community calendar",
+              "path": "/events"
+            },
+            {
+              "label": "Library",
+              "path": "/library"
+            },
+            {
+              "label": "Parks",
+              "path": "/parks"
+            }
+          ]
+        },
+        {
+          "label": "Visit Cabot Cove",
+          "path": "/visit",
+          "children": [
+            {
+              "label": "Local history",
+              "path": "/history"
+            },
+            {
+              "label": "The literary trail",
+              "path": "/literary-trail"
+            }
+          ]
+        },
+        {
+          "label": "Search",
+          "url": "/search"
+        }
+      ]
+    },
+    {
+      "machine_name": "footer",
+      "links": [
+        {
+          "label": "Government",
+          "path": "/government"
+        },
+        {
+          "label": "Departments",
+          "path": "/departments"
+        },
+        {
+          "label": "News & notices",
+          "path": "/news"
+        },
+        {
+          "label": "Contact & hours",
+          "path": "/contact"
+        },
+        {
+          "label": "Community calendar",
+          "path": "/events"
+        },
+        {
+          "label": "Library",
+          "path": "/library"
+        },
+        {
+          "label": "Parks",
+          "path": "/parks"
+        },
+        {
+          "label": "Visit Cabot Cove",
+          "path": "/visit"
+        },
+        {
+          "label": "Accessibility & credits",
+          "path": "/accessibility"
+        }
+      ]
+    }
+  ],
+  "footer_notice": "<p>Cabot Cove is a fictional town. This is a demonstration of Baseline.</p><p>A fictional sample inspired by <em>Murder, She Wrote</em>. Not an official municipal site.</p>"
+}

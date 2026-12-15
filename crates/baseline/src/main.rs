@@ -25,6 +25,12 @@ commands:
   form-token [form]
             print a fresh public-form token for a form (machine name, default
             website_feedback), for BASELINE_FORM_TOKEN in the gates; needs DATABASE_URL
+  demo load [--site HOST] [--force] [--reset] [--no-derivatives]
+            load the Cabot Cove demo site (a fictional town) into an installed, empty
+            site, as its first administrator; running it again changes nothing. --force
+            loads beside other pages, --reset puts the demo's pages back to their first
+            words, --no-derivatives leaves picture sizes to the server (docs/demo.md);
+            needs DATABASE_URL and the server's media settings
 ";
 
 #[tokio::main]
@@ -80,6 +86,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some("config") => config_cli().await,
+        Some("demo") => demo_cli().await,
         Some("help" | "--help" | "-h") => {
             print!("{USAGE}");
             Ok(())
@@ -89,6 +96,52 @@ async fn main() -> anyhow::Result<()> {
             std::process::exit(2);
         }
     }
+}
+
+/// `baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives]`.
+async fn demo_cli() -> anyhow::Result<()> {
+    const FLAGS: &[&str] = &["--force", "--reset", "--no-derivatives"];
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let host = args
+        .iter()
+        .position(|a| a == "--site")
+        .and_then(|i| args.get(i + 1).cloned());
+    let known = args.iter().enumerate().skip(1).all(|(i, a)| {
+        FLAGS.contains(&a.as_str()) || (a == "--site" && host.is_some()) || args[i - 1] == "--site"
+    });
+    if args.first().map(String::as_str) != Some("load") || !known {
+        eprintln!("usage: baseline demo load [--site HOST] [--force] [--reset] [--no-derivatives]");
+        std::process::exit(2);
+    }
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    let config = baseline::Config::from_env()?;
+    let db = baseline::db::connect(&config.database_url).await?;
+    baseline::db::migrate(&db).await?;
+    let site: uuid::Uuid = match &host {
+        Some(h) => sqlx::query_scalar("SELECT site_id FROM site_domain WHERE host = lower($1)")
+            .bind(h)
+            .fetch_optional(&db)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("no site answers at {h}"))?,
+        None => baseline::sites::id(&db).await.map_err(|e| {
+            anyhow::anyhow!("{e}: finish the installer first, or name the site with --site HOST")
+        })?,
+    };
+    let report = baseline::demo::load(
+        &db,
+        site,
+        baseline::demo::Options {
+            force: has("--force"),
+            reset: has("--reset"),
+            derivatives: !has("--no-derivatives"),
+        },
+    )
+    .await?;
+    println!("{report}");
+    if !report.problems.is_empty() {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// `baseline config export|import <dir> [--dry-run]`.

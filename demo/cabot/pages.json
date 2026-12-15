@@ -1,0 +1,1772 @@
+[
+  {
+    "type": "page",
+    "path": "/",
+    "values": {
+      "title": "Welcome to Cabot Cove",
+      "summary": "<p>A harbor to call home. Town services, local stories, and a warm welcome from Cabot Cove, Maine.</p>"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "image",
+        "values": {
+          "image": "media:harbor"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Rooted in the coast. Connected by community.</p>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Around town",
+          "message": "<p>Fall harbor cleanup · Saturday, October 10 · Everyone’s welcome.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/events/shore",
+            "title": "Join your neighbors"
+          }
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "What brings you by?",
+          "links": [
+            {
+              "url": "/payments",
+              "title": "Pay a bill"
+            },
+            {
+              "url": "/permits",
+              "title": "Permits & applications"
+            },
+            {
+              "url": "/trash-recycling",
+              "title": "Trash & recycling"
+            },
+            {
+              "url": "/harbor",
+              "title": "Harbor & moorings"
+            },
+            {
+              "url": "/library",
+              "title": "Library services"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact the town"
+            },
+            {
+              "url": "/services",
+              "title": "All town services"
+            }
+          ]
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Around the Cove",
+          "listing": "latest_news"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Good things are on the calendar.",
+          "listing": "events"
+        }
+      },
+      {
+        "type": "image",
+        "values": {
+          "image": "media:lighthouse"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A small town. A thousand stories.</h2><p>Follow the shoreline. Browse a bookshelf. Get to know the neighbors. There’s more to the Cove than meets the eye—and that’s part of its charm.</p><ul><li><a href=\"/visit\">Discover Cabot Cove</a></li><li><a href=\"/literary-trail\">Or follow in a storyteller’s footsteps</a></li></ul><p>Our harbor is our heritage. Our neighbors are our heart.</p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/services",
+    "values": {
+      "title": "How can we help?",
+      "summary": "<p>Everyday town services, all in one place. Find what you need and get on with your day.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Find a town service</h2><ul><li><a href=\"/payments\">Pay a bill</a>. Property taxes, harbor fees &amp; more</li><li><a href=\"/permits\">Permits &amp; applications</a>. Your next project starts here</li><li><a href=\"/trash-recycling\">Trash &amp; recycling</a>. Pickup days &amp; what goes where</li><li><a href=\"/harbor\">Harbor &amp; moorings</a>. A place on the waterfront</li><li><a href=\"/library\">Library services</a>. Books, programs &amp; a little inspiration</li><li><a href=\"/contact\">Contact the town</a>. We’ll help you find your way</li><li><a href=\"/public-safety\">Public safety</a>. Meet the sheriff &amp; volunteer crew</li><li><a href=\"/parks\">Parks &amp; recreation</a>. Trails, shoreline &amp; open spaces</li><li><a href=\"/departments\">Town departments</a>. Find the right person to ask</li></ul><p>New to the Cove? <a href=\"/community\">Our community guide</a>is a good place to begin.</p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/government",
+    "values": {
+      "title": "Your town. Your voice.",
+      "summary": "<p>Meet your local government, follow town decisions, and take a seat at the next public meeting.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Small-town government. Open doors.</h2><p>In Cabot Cove, local decisions happen around a table. There is always room for another chair. In this imagined town, an elected Select Board sets priorities. Town staff handle the day-to-day work.</p><p>Mayor Sam Booth is a familiar face at ribbon cuttings and town gatherings. The Select Board’s public meetings are the place to hear proposals, ask questions, and share ideas.</p>"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "The next town meeting",
+          "listing": "meetings"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>How to take part</h2><ul><li>Attend a public meeting. The Town Hall meeting room has a step-free entrance from Harbor Square.</li><li>Use the public comment period to speak about a town issue. The chair will explain the order at the start of the meeting.</li><li>Share a written question with the Town Clerk before the meeting. Try the sample form on our contact page.</li><li>Ask about communication or access needs when planning your visit.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Town priorities for the season</h2><p>Illustrative autumn work plan</p><ul><li><strong>Public wharf:</strong> Deck and handrail improvements (Harbor office)</li><li><strong>Library programs:</strong> Evening reading circle and local history talks (Public library)</li><li><strong>Open spaces:</strong> Trail signs and shoreline cleanup (Parks &amp; recreation)</li></ul>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "A note about this town",
+          "message": "<p>Cabot Cove and these civic arrangements are fictional. The sample combines familiar characters with invented departments, dates, and town business.</p>",
+          "tone": "notice"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "name": "Town Hall, 1 Harbor Square, Cabot Cove, Maine",
+          "hours": "Monday–Thursday, 8:30 am–4:30 pm; Friday, 8:30 am–noon"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/contact",
+              "title": "Contact the town"
+            },
+            {
+              "url": "/departments",
+              "title": "Department directory"
+            },
+            {
+              "url": "/events",
+              "title": "Meeting calendar"
+            },
+            {
+              "url": "/news",
+              "title": "Town notices"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/departments",
+    "values": {
+      "title": "Town departments",
+      "summary": "<p>Good neighbors, here to help. Find the people who keep Cabot Cove running.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Find your town team",
+          "listing": "departments"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/contact",
+    "values": {
+      "title": "Let’s point you in the right direction.",
+      "summary": "<p>Stop by Town Hall, find a department, or try our sample contact form. There’s always someone who can help.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Come say hello</h2><p>Town Hall is the starting point for general questions, records, meetings, and finding a department. Our imagined building has a step-free entrance from Harbor Square, with the public counter on the ground floor.</p>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Sample service",
+          "message": "<p>This is a demonstration. Your message is saved so the people running this demo can see how forms work, then deleted after seven days. Nobody will reply. Please use made-up details.</p>",
+          "tone": "notice"
+        }
+      },
+      {
+        "type": "form",
+        "values": {
+          "heading": "Try a message to the town",
+          "form": "contact_town"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "name": "Town Hall, 1 Harbor Square, Cabot Cove, Maine",
+          "hours": "Mon–Thu 8:30 am–4:30 pm; Friday 8:30 am–noon; Sat–Sun closed"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Sample address and hours. There is no staffed office behind this site.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Find a department"
+            },
+            {
+              "url": "/accessibility",
+              "title": "Accessibility information"
+            },
+            {
+              "url": "/public-safety",
+              "title": "Public safety"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/accessibility",
+    "values": {
+      "title": "A Cove for everyone.",
+      "summary": "<p>A town website should be welcoming and easy to use. Here’s how this sample site is built and how to explore it.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Words used on this site</h2><ul><li><strong>Wharf:</strong> A platform beside the water where boats load and unload.</li><li><strong>Mooring:</strong> A place where a boat is secured in the water.</li><li><strong>Berth:</strong> A space where a boat can stay at a dock.</li><li><strong>Draft:</strong> The depth of water a boat needs to float.</li><li><strong>Select Board:</strong> A group of elected people who make decisions for a town.</li><li><strong>Step-free:</strong> A route or entrance that does not require using stairs.</li><li><strong>WCAG:</strong> Web Content Accessibility Guidelines, a set of standards for making websites accessible.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Built to be welcoming</h2><ul><li>A skip link takes keyboard users directly to the main content.</li><li>Pages use descriptive headings, labeled forms, and text alternatives for meaningful images.</li><li>Layouts adapt to narrow screens and larger text settings.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>About this sample</h2><p>Cabot Cove is the made-up Maine town from <em>Murder, She Wrote</em>. This sample is inspired by the sea, by Jessica Fletcher’s life as a writer, and by her neighbors. It is not part of the television series. It is not a real town.</p><p>Every address, office, schedule, amount, trail, and event here is made up. You cannot pay a bill, ask for a service, book a place, or call for help here.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Photography credits</h2><p>The photos are used under the <a href=\"https://unsplash.com/license\">Unsplash License</a>. They show real places on the coast, not Cabot Cove.</p><ul><li><a href=\"https://unsplash.com/photos/a-boat-docked-at-a-pier-wzHLQbwQ7Zs\">Harbor photo by Trent Erwin</a>. Boats in Kennebunkport, Maine.</li><li><a href=\"https://unsplash.com/photos/white-boat-on-dock-near-building-during-daytime-oJWjldYWJUs\">Working wharf photo by Jeana Bala</a>. Boats in Portland, Maine.</li><li><a href=\"https://unsplash.com/photos/white-lighthouse-Sah7aFQzZOM\">Lighthouse photo by Adam Bixby</a>. A winter view of the Maine coast.</li><li><a href=\"https://unsplash.com/photos/sp-p7uuT0tw\">Woods photo by Sebastian Unrau</a>. Sunlight between tall trees.</li></ul><p>Show background: <a href=\"https://interviews.televisionacademy.com/shows/murder-she-wrote\">Television Academy’s series archive</a>.</p>"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Every page in the Cove",
+          "listing": "all_pages"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Need another way?",
+          "message": "<p>The contact demonstration includes a website accessibility topic. Please use made-up details.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/contact",
+            "title": "Try the contact form"
+          }
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/search",
+              "title": "Search all pages"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/community",
+    "values": {
+      "title": "There’s a place for you here.",
+      "summary": "<p>From the first cup of coffee to the last chapter of book club, this is a town that brings people together.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Find your kind of gathering</h2><ul><li><a href=\"/library\">Your public library</a>. Find a favorite author, join the reading circle, or explore the local history shelves.</li><li><a href=\"/events\">A date with your neighbors</a>. Markets, meetings, volunteer mornings, and plenty of excuses to say hello.</li><li><a href=\"/parks\">Room to get outside</a>. Walk with a friend, take the children to Harbor Green, or join a shoreline cleanup.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>New in town? Welcome aboard.</h2><p>Start with the essentials: find your collection day, explore the library, and say hello to the Town Clerk. Then take a little time to get to know your neighbors. That’s how most good things begin here.</p><ul><li>Browse <a href=\"/services\">town services</a> for everyday questions.</li><li>Find the <a href=\"/trash-recycling\">sample trash and recycling schedule</a> for your neighborhood.</li><li>Drop in at the <a href=\"/library\">public library</a> and discover what’s on.</li><li>Put a <a href=\"/events\">community gathering</a> on your calendar.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Give a little time. Make a real connection.</h2><p>The Cove runs on neighborly effort. Our imagined volunteer program includes shoreline cleanups, book-sale sorting, trail stewardship, and helping at the harvest market. There are seated tasks and outdoor roles, so people can choose what works for them.</p><p><a href=\"/contact\">Ask about volunteering</a></p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A familiar cast of neighbors</h2><p>The spirit of Jessica Fletcher’s hometown is all here: a library with an excellent mystery shelf, a working harbor, and neighbors who notice when someone needs a hand. Dr. Seth Hazlitt would likely remind us that a walk and a good conversation are fine ways to spend an afternoon.</p>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Community noticeboard",
+          "message": "<p>Have an idea for a gathering or a neighborhood project? The Town Clerk can point you toward the right team.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/contact",
+            "title": "Try the contact form"
+          }
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/events",
+              "title": "Community calendar"
+            },
+            {
+              "url": "/permits",
+              "title": "Plan a public event"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/events",
+    "values": {
+      "title": "Meet you in the Cove.",
+      "summary": "<p>Mark your calendar for town meetings, harbor traditions, and evenings well spent with a good story.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Sample service",
+          "message": "<p>All dates and gatherings are fictional examples.</p>",
+          "tone": "notice"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Community calendar",
+          "listing": "events"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>All event times are Eastern Time. “am” means before noon; “pm” means after noon.</p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/news",
+    "values": {
+      "title": "Around the Cove",
+      "summary": "<p>The latest from Town Hall, the waterfront, and your neighbors. A little local knowledge goes a long way.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "News & notices",
+          "listing": "news"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/harbor",
+    "values": {
+      "title": "At the heart of the Cove.",
+      "summary": "<p>Our working waterfront connects us to the sea. Find information about moorings, the public wharf, and visiting by boat.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A working harbor, a welcoming shore</h2><p>Before the shops open and the first kettle boils, the harbor is already at work. Our waterfront is shared by fishing families, visiting boaters, and neighbors out for a morning walk.</p><p>Keep loading areas clear, follow signs near active repairs, and enjoy the public promenade. A working wharf can have uneven surfaces. The shore-side Harbor Walk offers a firmer, more level route.</p>"
+        }
+      },
+      {
+        "type": "steps",
+        "values": {
+          "heading": "Arriving by boat",
+          "steps": [
+            "Start with the harbor office. In our imagined harbor, visitors check berth availability with the harbor team before arrival. No reservation system is connected to this demonstration.",
+            "Prepare your boat details. Have the vessel name, length, draft, arrival date, and intended stay ready for the harbor team.",
+            "Check in at the wharf. The sample office is at 2 Wharf Street, beside the public landing. Follow the team’s directions for berth access and shoreside facilities."
+          ]
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Moorings &amp; the waterfront</h2><h3>How do I request a seasonal mooring?</h3><p>Contact the harbor office to ask about the waiting list and the information required for your vessel. The sample contact form can show how. It cannot add you to a real list.</p><h3>Where can I walk along the water?</h3><p>The fictional Harbor Walk connects Harbor Green to the public wharf, with benches and a mostly level paved surface. See the parks guide for the complete sample route description.</p><h3>Are there public facilities?</h3><p>In this imagined layout, accessible restrooms and drinking water are beside Harbor Green. The public wharf has a loading area. Ask harbor staff about overnight parking.</p>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Autumn wharf improvements",
+          "message": "<p>Sample deck and handrail repairs begin October 5. Follow the signed pedestrian route and leave room for the crew. See the town news page for details.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/news/wharf",
+            "title": "Read the wharf repair news"
+          }
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "name": "Harbor office, 2 Wharf Street",
+          "hours": "May–October: daily, 8:00 am–4:00 pm"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>These are fictional facilities and services, not navigation guidance.</p><p><a href=\"/contact\">Ask the harbor team</a></p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/news",
+              "title": "Waterfront updates"
+            },
+            {
+              "url": "/parks",
+              "title": "Harbor Walk"
+            },
+            {
+              "url": "/events",
+              "title": "Harbor gatherings"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/history",
+    "values": {
+      "title": "Every town has a story.",
+      "summary": "<p>Ours is written in salt-weathered wharves, well-loved books, and generations of neighbors who chose to call this harbor home.</p>",
+      "topics": [
+        "term:topics/Visit Cabot Cove"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A story shaped by the sea</h2><p>Imagine a sheltered harbor, a cluster of homes above the shore, and a wharf that never quite stands still. Fishing, boatbuilding, and neighborly exchange form the backdrop to our version of Cabot Cove.</p><p>This is an invented local history for a fictional place. Its spirit comes from the coastal town at the heart of Murder, She Wrote. There, everyday life and unusual stories share the same streets.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>The chapters of a town</h2><h3>The working waterfront</h3><p>Generations of imagined fishing families bring their boats alongside weathered wharves. The harbor becomes the town’s center of work and conversation.</p><h3>A village gathers</h3><p>Main Street grows into a place for shops, civic life, and a library. Neighbors build the traditions that turn a settlement into a community.</p><h3>A storyteller calls it home</h3><p>Jessica Fletcher gives the Cove its best-known link to books. Her curiosity and care for her neighbors inspire the voice of this sample site.</p><h3>The next chapter</h3><p>Today’s imagined town keeps its working waterfront and invests in public places. It makes room for new neighbors and new stories.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Explore the local history room</h2><p>The sample public library has a local history corner. Imagine wharf photos, family albums, and oral histories. Our community calendar has a made-up afternoon of waterfront memories.</p><p><a href=\"/library\">Visit the library</a></p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>The real inspiration</h2><p>Learn more about the television series and Jessica Fletcher through the <a href=\"https://interviews.televisionacademy.com/shows/murder-she-wrote\">Television Academy’s Murder, She Wrote archive</a>. The town services, history, and events on this site are new sample content. They are not claims about the show’s story.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Follow the story</h2><p>Take a gentle walk through the imagined places of Jessica Fletcher’s hometown.</p><p><a href=\"/literary-trail\">Explore the literary trail</a></p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/library",
+              "title": "Local history at the library"
+            },
+            {
+              "url": "/visit",
+              "title": "Discover the Cove"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/library",
+    "values": {
+      "title": "A good story starts here.",
+      "summary": "<p>Welcome to Cabot Cove Public Library. Books, curious minds, and a comfortable chair are always in good company.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Your next chapter is waiting</h2><p>There are mysteries on the shelf, local stories in the archive, and a warm welcome at the desk. Cabot Cove Public Library is a place to borrow, learn, work, and spend a little unhurried time.</p><p>Our imagined Jessica Fletcher reading corner honors the town’s most curious writer. Settle in with a classic whodunit. Or find a new voice to keep you up past bedtime.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Something for every curious mind</h2><ul><li>Books to borrow: fiction, nonfiction, large print, and audiobooks.</li><li>Public computers, Wi-Fi, and a quiet place to work.</li><li>Children’s story time and a family reading nook.</li><li>A local history room with waterfront photos and town memories.</li><li>Reading circles, talks with authors, and friendly tips on what to read.</li></ul>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "An evening of mystery",
+          "message": "<p>Friday, October 2 · 6:00 pm</p><p>Bring your curiosity. We’ll put the kettle on.</p><p>Join our sample autumn reading circle for favorite openings, well-kept secrets, and the pleasures of a cleverly told story. No registration is required for this fictional event.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/events/mystery",
+            "title": "Read about the evening of mystery"
+          }
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Library & arts events",
+          "listing": "library_events"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Your library questions</h2><h3>How would I get a library card?</h3><p>In this sample, residents would visit the desk with ID and proof of a local address. A staff member would explain borrowing and help choose a format. This site does not issue cards or collect documents.</p><h3>Can I search or reserve a real book?</h3><p>This demonstration has no live library catalog. The town search finds pages on this website. It does not look up books or place holds.</p><h3>What access features are available?</h3><p>The fictional library has a step-free entrance and accessible reading tables. It also has large-print books and a quieter reading area. Ask the library team about other needs before a real visit.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "name": "Cabot Cove Public Library, 12 Main Street",
+          "hours": "Tue & Thu 10 am–7 pm; Wed & Fri 10 am–5 pm; Saturday 10 am–2 pm; Sun & Mon closed"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Sample library hours.</p><p><a href=\"/contact\">Ask the library</a></p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/literary-trail",
+              "title": "The literary trail"
+            },
+            {
+              "url": "/history",
+              "title": "Local history"
+            },
+            {
+              "url": "/events",
+              "title": "Upcoming programs"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/literary-trail",
+    "values": {
+      "title": "In the footsteps of a storyteller.",
+      "summary": "<p>Take a leisurely turn around Jessica Fletcher’s Cabot Cove. A fictional walking trail for readers, daydreamers, and the delightfully curious.</p>",
+      "topics": [
+        "term:topics/Visit Cabot Cove"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A walk best taken with curiosity</h2><p>A keen eye, a comfortable pair of shoes, and time for a detour: that’s all our imaginary literary trail asks of you. This self-guided route celebrates Jessica Fletcher’s love of books and her interest in the people around her.</p>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "An imagined itinerary",
+          "message": "<p>This is an original tribute to Murder, She Wrote. Stops and distances are fictional and are not a map of filming locations or directions to a private home.</p>",
+          "tone": "notice"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Five stops. Plenty of stories.</h2><ol><li><strong>The library reading corner.</strong> Begin at the public library and browse the imaginary mystery display. Think about the clues a writer leaves in a first sentence. <a href=\"/library\">Explore the library</a>.</li><li><strong>Main Street.</strong> Picture the shop windows, chance encounters, and familiar faces of a close-knit town. Even an ordinary errand might begin a story.</li><li><strong>The garden gate.</strong> Pause at an imagined cottage garden, a tribute to Jessica’s quiet home life and busy typewriter. There is no real address or private property to visit.</li><li><strong>The working wharf.</strong> Listen to the rhythm of the harbor. A conversation between old friends can be as absorbing as the best chapter. <a href=\"/harbor\">Meet the waterfront</a>.</li><li><strong>A seat on Harbor Green.</strong> Finish with a bench, a harbor view, and a writing prompt: a neighbor finds a letter that was never sent. What happens next?</li></ol>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Make it your own</h2><p>Our imagined full loop is about 1.5 miles, allowing 60–90 minutes with stops. A shorter step-free version connects the library, Main Street, and Harbor Green on paved paths. Read at your own pace; there is no mystery to solve before going home.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>The trail at a glance</h2><ul><li><strong>Start:</strong> Public library</li><li><strong>Length:</strong> About 1.5 fictional miles</li><li><strong>Allow:</strong> 60–90 minutes</li><li><strong>Best companion:</strong> A good book</li></ul>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/history",
+              "title": "The story of Cabot Cove"
+            },
+            {
+              "url": "/parks",
+              "title": "More places to wander"
+            },
+            {
+              "url": "/events",
+              "title": "Read with your neighbors"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/parks",
+    "values": {
+      "title": "A little room to wander.",
+      "summary": "<p>Follow the shore, find a quiet bench, or take the long way home. Our outdoor spaces belong to everyone.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Choose your own pace</h2><p>Some days call for a long walk. Others call for a quiet bench and a view of the boats. These imagined routes give every kind of afternoon a place to begin.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Sample walks and access notes</h2><ul><li><strong>Harbor Walk:</strong> 0.6 mile, one way. Mostly level pavement; benches; step-free.</li><li><strong>Woodland Loop:</strong> 1.4 mile loop. Packed earth, roots, and short slopes.</li><li><strong>Lighthouse Point:</strong> 0.8 mile, out and back. Gravel; uneven near the overlook.</li><li><strong>Harbor Green:</strong> Short paths around the lawn. Paved perimeter; accessible picnic table.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Make yourself at home</h2><p>Harbor Green is the town’s open-air living room. Bring a picnic, meet a friend, or stop by on market morning. The paved perimeter connects to the public restroom and water fountain in our fictional town layout.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Leave it lovely</h2><ul><li>Take litter home or use the bins near public entrances.</li><li>Keep dogs on a lead and clean up after them.</li><li>Stay on marked paths and give wildlife space.</li><li>Choose a route suited to the weather, surface, and your comfort.</li></ul>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Lend the shore a hand",
+          "message": "<p>Our next sample shoreline cleanup is October 10 at Lighthouse Point. Choose a paved section or an uneven shore route, work at your own pace, and enjoy some time outdoors with the neighbors.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/events/shore",
+            "title": "Find the cleanup on the calendar"
+          }
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Parks &amp; recreation</h2><p>Program and access questions are handled through Town Hall.</p><p><a href=\"/contact\">Ask about parks</a></p><p>Routes and facilities are fictional examples, not real trail directions.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/literary-trail",
+              "title": "A walk for book lovers"
+            },
+            {
+              "url": "/events",
+              "title": "Outdoor gatherings"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/payments",
+    "values": {
+      "title": "Bills & payments",
+      "summary": "<p>Understand town bills. Simple, clear, and all in one place.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Understand your town bill</h2><p>A statement usually identifies the account, the billing period, the amount due, and the office to contact with a question. Check the property or service address and keep a copy for your records.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who handles each bill?</h2><ul><li><strong>Property tax statement:</strong> Finance office</li><li><strong>Mooring or visitor berth fee:</strong> Harbor office</li><li><strong>Permit application fee:</strong> Planning &amp; permits</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Need a hand?</h2><p>If a statement looks unfamiliar or you need a different format, start with the finance office. The team can explain the line items and tell you what information to bring. This sample website cannot provide a real balance or take a payment.</p><p><a href=\"/contact\">Contact the finance office</a></p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "name": "Finance office, Town Hall, 1 Harbor Square",
+          "hours": "Monday–Thursday, 8:30 am–4:30 pm; Friday, 8:30 am–noon"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Bring your statement or account reference when discussing a bill.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/harbor",
+              "title": "Harbor services"
+            },
+            {
+              "url": "/permits",
+              "title": "Permit guide"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/permits",
+    "values": {
+      "title": "Permits & applications",
+      "summary": "<p>Planning something new? Start here for building projects, community gatherings, and doing business in the Cove.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Find the right starting point</h2><p>Sample permit guide</p><ul><li><strong>Building project:</strong> Bring along a project description, location, and drawings. Sample review time: 10 business days.</li><li><strong>Community event:</strong> Bring along date, location, attendance, and access plan. Sample review time: 15 business days.</li><li><strong>Business sign:</strong> Bring along dimensions, materials, and a site sketch. Sample review time: 10 business days.</li></ul>"
+        }
+      },
+      {
+        "type": "steps",
+        "values": {
+          "heading": "Before you apply",
+          "steps": [
+            "Describe the project and where it will take place.",
+            "Gather plans or sketches that explain what you want to do.",
+            "Contact the planning team early if the site is near the water or in the historic village.",
+            "Wait for an actual town decision before beginning work. This demonstration does not issue approvals."
+          ]
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Common questions</h2><h3>How much does a permit cost?</h3><p>Fees depend on the type and scale of a project. This sample does not publish a legal fee schedule or collect payment. In a real town, confirm the current fee with the planning office before submitting.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "name": "Planning & permits, Town Hall",
+          "hours": "Consultations by appointment"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>A quick conversation at the start can save a lot of work later.</p><p><a href=\"/contact\">Ask a planning question</a></p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/government",
+              "title": "Town government"
+            },
+            {
+              "url": "/harbor",
+              "title": "Waterfront information"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/public-safety",
+    "values": {
+      "title": "Looking out for one another.",
+      "summary": "<p>Meet the neighbors behind the badge and the volunteer crew who help care for the Cove.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A familiar face when you need one</h2><p>Sheriff Mort Metzger and the imagined Cabot Cove team keep the town safe in a neighborly way. They answer everyday questions, look after lost property, and help people find the right town service.</p><p>Longtime viewers will remember Sheriff Amos Tupper, too. This page borrows the warmth of those well-known faces. It does not retell their cases.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Sheriff’s office</h2><p>The fictional office is at 4 Main Street. For a sample non-emergency question, use the contact page and choose the Town Clerk. The form is a demonstration only; it is not monitored and does not dispatch help.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Volunteer fire &amp; rescue</h2><p>Our imagined volunteer crew gathers for training, community open houses, and seasonal preparedness events. Interested neighbors can use the contact-form demonstration to try a question about volunteering.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Looking after the community</h2><ul><li>Keep shared sidewalks and building entrances clear.</li><li>Follow posted signs around road work and wharf repairs.</li><li>Return found items through the town office rather than posting personal information.</li><li>Check in with a neighbor who may need a hand getting to a gathering.</li></ul>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "This is a fictional website",
+          "message": "<p>There are no emergency services behind this sample. For an actual emergency, contact your local emergency service directly; do not use these demo forms.</p>",
+          "tone": "warning"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Community connections</h2><p>Good information and a familiar face can make a difference. Find the town team for an everyday question.</p><p><a href=\"/departments\">Find a department</a></p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/contact",
+              "title": "Sample contact form"
+            },
+            {
+              "url": "/community",
+              "title": "Community guide"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/trash-recycling",
+    "values": {
+      "title": "Trash & recycling",
+      "summary": "<p>Pickup days, what goes in each bin, and a few small ways to keep our corner of the coast beautiful.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Find your collection day</h2><p>In this sample schedule, household trash and mixed recycling are collected on the same weekday. Place separate, closed bins at the curb by 7:00 am, with space for pedestrians to pass.</p><p>Illustrative weekly collection routes</p><ul><li><strong>Harbor village &amp; Main Street:</strong> Monday</li><li><strong>Lighthouse Point &amp; coastal road:</strong> Tuesday</li><li><strong>Woodland lanes &amp; north village:</strong> Thursday</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A little sorting makes a difference</h2><h3>Recycling bin</h3><p>Empty paper and cardboard, metal cans, and clean bottles and jars. Keep items loose; flatten cardboard.</p><h3>Household trash</h3><p>Bag household waste and close the lid. Keep batteries, paint, and electrical items out of curbside bins.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Transfer station</h2><p>The imagined transfer station is at 40 Old Mill Road. It is open Wednesday and Saturday, 8:00 am–3:00 pm. There is a separate area for flat cardboard, yard waste, and booked drop-offs of bulky items.</p><p>Ask public works before you bring furniture, batteries, paint, electronics, or other special items. This sample does not set real rules or fees.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Common questions</h2><h3>What if collection falls on a holiday?</h3><p>In this sample, collection moves one day later for the rest of that week. A real town website would publish a holiday calendar. Do not use this made-up schedule for a real pickup.</p><h3>My bin was missed. What should I do?</h3><p>Check the route and set-out time. Then use the sample contact form to see how you would report a missed pickup. No actual service request is created here.</p><h3>Can plastic bags go in recycling?</h3><p>This sample collection guide asks residents to keep plastic bags out of mixed recycling. For real rules, check with the service that collects your trash.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Public works</h2><p>Questions about routes, road work, or a missed pickup? Start with the Town Clerk.</p><p><a href=\"/contact\">Contact public works</a></p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/services",
+              "title": "All town services"
+            },
+            {
+              "url": "/parks",
+              "title": "Help care for our open spaces"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/visit",
+    "values": {
+      "title": "Stay a little longer.",
+      "summary": "<p>Salt air. A good book. Nowhere you need to be. Discover a little corner of the Maine coast with a story around every bend.</p>",
+      "topics": [
+        "term:topics/Visit Cabot Cove"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Make a day of it</h2><ul><li><a href=\"/harbor\">Start at the waterfront</a>. Watch the fishing boats come home and enjoy a quiet turn along the public wharf.</li><li><a href=\"/parks\">Take the scenic route</a>. A coastal stroll, a woodland loop, or a bench with a very good view.</li><li><a href=\"/literary-trail\">Follow a good story</a>. Explore the imagined places and literary spirit of Jessica Fletcher’s hometown.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Your perfectly unhurried itinerary</h2><h3>Morning · Meet the harbor</h3><p>Begin on Harbor Green with a warm drink. Walk the promenade and watch the working waterfront wake up.</p><h3>Midday · Browse Main Street</h3><p>Leave time for a bookshop browse and a bowl of chowder. The fictional Hill House is our nod to classic Cabot Cove hospitality.</p><h3>Afternoon · One more chapter</h3><p>Visit the library’s local history corner, then follow our literary trail. End with a shoreline view and no particular plans.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A place for every season</h2><p>Spring brings fresh air to the wharf; summer fills the green with neighbors and visitors. Autumn is for woodland walks and market baskets. In winter, the best view may be from a library window with a novel in your lap.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Before you go</h2><h3>Is Cabot Cove a real destination?</h3><p>Cabot Cove is the fictional Maine town from Murder, She Wrote. This is an imagined civic website, not a travel booking service. The photographs show real places used to evoke the coast; they are not photographs of Cabot Cove.</p><h3>Are the walks accessible?</h3><p>Each route on the parks page includes a sample surface and access description. The literary trail includes a shorter, step-free imagined route. These are fictional routes, not real navigation instructions.</p><h3>Where can I find things to do?</h3><p>Browse the community calendar for sample markets, reading circles, talks, and volunteer days.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>A good place to begin</h2><p>Visitor information desk. Inside Town Hall, 1 Harbor Square.</p><p>Start with a harbor walk, leave room for a good story.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "You might also need",
+          "links": [
+            {
+              "url": "/events",
+              "title": "What’s on"
+            },
+            {
+              "url": "/history",
+              "title": "The story of the Cove"
+            },
+            {
+              "url": "/literary-trail",
+              "title": "Jessica Fletcher literary trail"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "news",
+    "path": "/news/wharf",
+    "values": {
+      "title": "A little care for our working waterfront",
+      "summary": "<p>Autumn repairs to the public wharf begin October 5. The project will replace worn deck boards and improve the handrail along the shore entrance. The harbor office will keep a signed pedestrian route open during the work.</p>",
+      "date": "2026-09-21",
+      "category": "term:news_categories/Town improvements"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "image",
+        "values": {
+          "image": "media:boat"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Work is scheduled for weekdays, 8:00 am–4:00 pm, and is expected to take two weeks in this sample schedule. Please follow the temporary signs and give the crew room to work. Visiting boaters can find arrival information on the harbor page.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/harbor",
+              "title": "Harbor information"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "news",
+    "path": "/news/reading",
+    "values": {
+      "title": "Fall into a good mystery at the library",
+      "summary": "<p>Shorter days call for longer books. The library’s autumn reading circle opens October 2. The first evening is devoted to the art of a very good mystery, inspired by Cabot Cove’s best-known storyteller.</p>",
+      "date": "2026-09-18",
+      "category": "term:news_categories/Library & community"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Everyone is welcome. Your reading pile may be towering, or you may not have picked up a novel in years. Bring a favorite passage, borrow something from the display, or enjoy a cup of tea. The evening is part of our made-up Jessica Fletcher season of books.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/library",
+              "title": "Explore the library"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "news",
+    "path": "/news/autumn",
+    "values": {
+      "title": "An autumn invitation to get outside",
+      "summary": "<p>The leaves are turning along the woodland loop, and the parks team has refreshed the wayfinding signs. It’s a lovely time to explore a familiar path or discover a new bench by the water.</p>",
+      "date": "2026-09-15",
+      "category": "term:news_categories/Parks & recreation"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "image",
+        "values": {
+          "image": "media:woods"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>The Harbor Walk has a firm, mostly level surface. The woodland loop has roots and short slopes and can be muddy after rain. Find route lengths, facilities, and access notes in our parks guide before choosing your walk.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/parks",
+              "title": "Find your next walk"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/select-board-2026-09-29",
+    "values": {
+      "title": "Sample Select Board meeting agenda",
+      "summary": "<p>On the agenda: public wharf repairs, autumn road maintenance, and the library’s winter program.</p>",
+      "meeting_date": "2026-09-29",
+      "time": "6:30–8:00 pm Eastern",
+      "place": "Town Hall meeting room, 1 Harbor Square (fictional address)"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Fictional demonstration document. Not an official public notice.</p><h2>Agenda</h2><ol><li>Call to order and introductions, 6:30 pm</li><li>Review of previous sample meeting notes, 6:35 pm</li><li>Public comment, 6:40 pm</li><li>Public wharf deck and handrail repair plan, 6:55 pm</li><li>Autumn road maintenance schedule, 7:20 pm</li><li>Public library winter programming, 7:40 pm</li><li>Closing comments and adjournment, 8:00 pm</li></ol><p>Sample access information: the entrance from Harbor Square is step-free. Seats are kept for people who need them. Large-print agendas are at the door. All times, locations, and town business are illustrative.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/events/select-board",
+              "title": "Select Board meeting on the calendar"
+            },
+            {
+              "url": "/government",
+              "title": "Town government"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "path": "/events/harvest",
+    "values": {
+      "title": "Harbor Harvest Market",
+      "summary": "<p>Gather by the water for late-season produce, local makers, and something warm from the bakery. Bring a basket and linger for live acoustic music. Step-free access is from Wharf Street. Seating and an accessible restroom are beside the green.</p>",
+      "event_date": "2026-09-26",
+      "time": "9:00 am–1:00 pm Eastern",
+      "place": "Harbor Green",
+      "category": "term:event_categories/Community"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "path": "/events/select-board",
+    "values": {
+      "title": "Select Board meeting",
+      "summary": "<p>Join the conversation about the public wharf repair plan, autumn road work, and the library’s winter program. Public comment begins after the opening business. The room has step-free access and reserved accessible seating.</p>",
+      "event_date": "2026-09-29",
+      "time": "6:30–8:00 pm Eastern",
+      "place": "Town Hall meeting room",
+      "category": "term:event_categories/Town meetings"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings/select-board-2026-09-29",
+              "title": "Read the meeting information and sample agenda"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "path": "/events/mystery",
+    "values": {
+      "title": "An evening of mystery",
+      "summary": "<p>Pull up a chair for a mystery reading circle inspired by our own Jessica Fletcher. Bring a favorite first chapter or simply listen. No spoilers, no homework, and plenty of tea. Free to attend in this fictional program; the library reading room is step-free.</p>",
+      "event_date": "2026-10-02",
+      "time": "6:00–7:30 pm Eastern",
+      "place": "Cabot Cove Public Library",
+      "category": "term:event_categories/Library & arts"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "path": "/events/shore",
+    "values": {
+      "title": "Love your shoreline",
+      "summary": "<p>Neighbors of all ages join the parks team for an autumn shoreline cleanup. Bags and litter pickers are provided. Wear sturdy shoes and bring water. Choose the paved promenade or the uneven shore path; children should come with an adult.</p>",
+      "event_date": "2026-10-10",
+      "time": "10:00 am–noon Eastern",
+      "place": "Lighthouse Point trailhead",
+      "category": "term:event_categories/Community"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "path": "/events/history",
+    "values": {
+      "title": "Stories from the working waterfront",
+      "summary": "<p>The historical society opens its photo albums for an afternoon of boatbuilding memories and family stories. Bring a photo to talk about, or come to listen. Large-print notes are at the table.</p>",
+      "event_date": "2026-10-17",
+      "time": "2:00–3:00 pm Eastern",
+      "place": "Library local history room",
+      "category": "term:event_categories/Library & arts"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/town-clerk",
+    "values": {
+      "title": "Town Clerk",
+      "summary": "<p>Records, town meetings, general questions, and help finding the right office.</p>",
+      "services_page": "item:/contact",
+      "topics": [
+        "term:topics/Government"
+      ],
+      "location": "Town Hall",
+      "hours": "Monday–Thursday 8:30–4:30; Friday 8:30–noon"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Town departments"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact & hours"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/planning-permits",
+    "values": {
+      "title": "Planning & permits",
+      "summary": "<p>Building projects, event permits, and questions before you begin.</p>",
+      "services_page": "item:/permits",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Consultations by appointment through the Town Clerk.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Town departments"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact & hours"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/harbor-office",
+    "values": {
+      "title": "Harbor office",
+      "summary": "<p>Moorings, visitor berths, and care of the public wharf.</p>",
+      "services_page": "item:/harbor",
+      "topics": [
+        "term:topics/Government"
+      ],
+      "location": "On the waterfront",
+      "hours": "Daily 8:00–4:00, May–October"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Town departments"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact & hours"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/public-works",
+    "values": {
+      "title": "Public works",
+      "summary": "<p>Curbside collection, roads, and the transfer station.</p>",
+      "services_page": "item:/trash-recycling",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Collection crews begin at 7:00 am; office inquiries go through Town Hall.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Town departments"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact & hours"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/public-library",
+    "values": {
+      "title": "Public library",
+      "summary": "<p>Books, reading circles, public computers, and local history.</p>",
+      "services_page": "item:/library",
+      "topics": [
+        "term:topics/Government"
+      ],
+      "location": "12 Main Street",
+      "hours": "Tuesday–Saturday"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Town departments"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact & hours"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/sheriffs-office",
+    "values": {
+      "title": "Sheriff’s office",
+      "summary": "<p>Sheriff Mort Metzger and the team help keep the town safe. They answer questions that are not urgent.</p>",
+      "services_page": "item:/public-safety",
+      "topics": [
+        "term:topics/Government"
+      ],
+      "location": "4 Main Street"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Town departments"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact & hours"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/parks-recreation",
+    "values": {
+      "title": "Parks & recreation",
+      "summary": "<p>Walking routes, Harbor Green, and seasonal volunteer days.</p>",
+      "services_page": "item:/parks",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Program questions are handled through Town Hall.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Town departments"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact & hours"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/finance-office",
+    "values": {
+      "title": "Finance office",
+      "summary": "<p>Help with a property tax bill or a town fee.</p>",
+      "services_page": "item:/payments",
+      "topics": [
+        "term:topics/Government"
+      ],
+      "location": "Town Hall",
+      "hours": "Same hours as the Town Clerk"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Town departments"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact & hours"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
