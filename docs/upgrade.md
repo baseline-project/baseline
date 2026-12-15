@@ -25,7 +25,8 @@ On the server, `deploy/baseline-release` unpacks the release into
 7. **Check again.** If the switched release is not healthy, or reports the wrong commit, the
    previous release is put back the same way and the deploy fails.
 8. Tidy up: `current` points at the new release, releases and images older than the newest 5
-   are removed, and the nightly backup is (re)installed in cron.
+   are removed, and the nightly backup's line in the deploy user's crontab is added or
+   brought up to date (other entries there are kept).
 
 A failed deploy removes its own folder and image, fails the pipeline, and says in the
 step's log which step failed.
