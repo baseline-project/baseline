@@ -516,3 +516,46 @@ async fn content_and_section_types_need_the_structure_permission() {
     app.admin(Method::PUT, "/api/v1/content-types/page", Some(page))
         .await;
 }
+
+/// `POST /forms/{id}` took up to 52 MB into memory before checking anything, for a form
+/// without file questions or one that does not exist. Anyone could send many at once.
+#[tokio::test]
+async fn a_big_post_to_a_form_without_files_is_refused() {
+    let app = app().await;
+    let body = format!("_page=%2F&answer={}", "a".repeat(1 << 20));
+    for content_type in [
+        "application/x-www-form-urlencoded",
+        "multipart/form-data; boundary=x",
+    ] {
+        let res = app
+            .router
+            .clone()
+            .oneshot(
+                Request::post(format!("/forms/{}", Uuid::now_v7()))
+                    .header(header::CONTENT_TYPE, content_type)
+                    .body(Body::from(body.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            res.status() == StatusCode::PAYLOAD_TOO_LARGE
+                || res.status() == StatusCode::BAD_REQUEST,
+            "{content_type}: {}",
+            res.status()
+        );
+    }
+    // An ordinary post to a form that is gone still goes back to its page.
+    let res = app
+        .router
+        .clone()
+        .oneshot(
+            Request::post(format!("/forms/{}", Uuid::now_v7()))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("_page=%2Fabout&answer=hello"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+}
