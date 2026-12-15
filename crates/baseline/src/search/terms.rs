@@ -390,26 +390,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
             }
             body.push_str("</ol>\n");
         }
-        let qe = crate::admin::gate::enc(&q);
-        let mut nav = Vec::new();
-        if page > 1 {
-            nav.push(format!(
-                "<a href=\"/search?q={qe}&amp;page={}\">Previous page</a>",
-                page - 1
-            ));
-        }
-        if page * PER_PAGE < total {
-            nav.push(format!(
-                "<a href=\"/search?q={qe}&amp;page={}\">Next page</a>",
-                page + 1
-            ));
-        }
-        if !nav.is_empty() {
-            body.push_str(&format!(
-                "<nav aria-label=\"Search result pages\">{}</nav>\n",
-                nav.join(" ")
-            ));
-        }
+        body.push_str(&pager(&crate::admin::gate::enc(&q), page, total));
     }
     let mut c = s.db.acquire().await?;
     let site: Option<(Uuid, String, String)> = match site_id {
@@ -459,6 +440,33 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     .map_err(|p| anyhow::anyhow!("{}", p.title))
 }
 
+/// The pages of results, as a listing's pages are (`nav.pager`: where you are, then Previous and
+/// Next), so one rule of a site's stylesheet draws both. Empty when they fit on one page.
+fn pager(q_enc: &str, page: i64, total: i64) -> String {
+    // A page past the last (`?page=` is at most 50) has no Next.
+    let pages = ((total + PER_PAGE - 1) / PER_PAGE).clamp(1, 50);
+    if pages < 2 {
+        return String::new();
+    }
+    let mut links = String::new();
+    if page > 1 {
+        links.push_str(&format!(
+            "<li><a href=\"/search?q={q_enc}&amp;page={}\" rel=\"prev\">Previous page</a></li>",
+            page - 1
+        ));
+    }
+    if page < pages {
+        links.push_str(&format!(
+            "<li><a href=\"/search?q={q_enc}&amp;page={}\" rel=\"next\">Next page</a></li>",
+            page + 1
+        ));
+    }
+    format!(
+        "<nav class=\"pager\" aria-label=\"Search result pages\"><p>Page {} of {pages}</p><ul>{links}</ul></nav>\n",
+        page.min(pages)
+    )
+}
+
 /// What a search that finds nothing says after the count.
 const NOTHING_FOUND: &str = "<p>Try fewer words, or other words for the same thing. If you still cannot find it, the contact details at the foot of this page will reach someone who can help.</p>\n";
 
@@ -484,6 +492,23 @@ fn summary_text(html: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_pager_is_drawn_as_a_listings_pager() {
+        assert_eq!(pager("x", 1, PER_PAGE), "");
+        assert_eq!(
+            pager("harbor+ferry", 1, PER_PAGE * 2 + 1),
+            "<nav class=\"pager\" aria-label=\"Search result pages\"><p>Page 1 of 3</p><ul>\
+             <li><a href=\"/search?q=harbor+ferry&amp;page=2\" rel=\"next\">Next page</a></li></ul></nav>\n"
+        );
+        let middle = pager("x", 2, PER_PAGE * 3);
+        assert!(middle.contains("<p>Page 2 of 3</p><ul><li><a href=\"/search?q=x&amp;page=1\" rel=\"prev\">Previous page</a></li><li>"));
+        assert!(middle.contains("rel=\"next\""));
+        let last = pager("x", 3, PER_PAGE * 3);
+        assert!(last.contains("rel=\"prev\"") && !last.contains("rel=\"next\""));
+        // At most 50 pages are offered, as `?page=` goes no further.
+        assert!(!pager("x", 50, PER_PAGE * 60).contains("rel=\"next\""));
+    }
 
     #[test]
     fn terms_keep_only_words() {

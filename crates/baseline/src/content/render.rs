@@ -244,9 +244,16 @@ async fn render_item_inner(
     store: bool,
     lang: Option<&str>,
 ) -> Result<Outcome> {
-    // Related-content listings on the page run against this item.
+    // Related-content listings on the page run against this item; its first picture is set
+    // apart once its sections are reached.
     crate::theme::CURRENT_ITEM
-        .scope(item_id, render_item_body(conn, item_id, store, lang))
+        .scope(
+            item_id,
+            crate::theme::FIRST_PICTURE.scope(
+                std::cell::Cell::new(None),
+                render_item_body(conn, item_id, store, lang),
+            ),
+        )
         .await
 }
 
@@ -431,6 +438,8 @@ async fn render_item_body(
         if !sections.iter().any(|s| s.section_type == "page_head") {
             body.push_str(&head);
         }
+        // The first image section's picture loads at once; on the home page it is the hero.
+        crate::theme::first_picture_next(row.path == "/");
         for s in &sections {
             deps.insert(format!("section_type:{}", s.section_type));
             if s.section_type == "page_head" {
@@ -460,6 +469,7 @@ async fn render_item_body(
             };
             body.push_str(&other_lang(html, in_shown.sections.contains(&s.id)));
         }
+        crate::theme::first_picture_done();
         // Item fields with no place in a section: shown as a short list of details.
         let details: Vec<&FieldDef> = ct
             .fields
@@ -850,7 +860,10 @@ pub async fn render_section(
                     .collect();
                 format!("<ul class=\"listing-items\">\n{li}</ul>\n")
             };
-            format!("<section class=\"listing\"{labelled}>\n{h2}{list}</section>\n")
+            format!(
+                "<section class=\"{}\"{labelled}>\n{h2}{list}</section>\n",
+                crate::listings::section_class(Some(type_name))
+            )
         }
         // Forms is turned off in Extend › Extensions: its sections draw nothing.
         "form" if !crate::extensions::builtin::on(crate::extensions::builtin::FORMS) => {

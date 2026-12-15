@@ -42,6 +42,7 @@ use crate::menus::{Nav, NavLink};
 use crate::timing;
 use axum::http::StatusCode;
 use sqlx::PgConnection;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 use uuid::Uuid;
@@ -56,6 +57,25 @@ tokio::task_local! {
 tokio::task_local! {
     /// The content item whose page is being drawn (related-content listings use its terms).
     pub static CURRENT_ITEM: Uuid;
+}
+
+tokio::task_local! {
+    /// While a page is drawn: `Some(home)` from when its sections are reached until its first
+    /// image section has drawn a picture. That picture loads at once rather than lazily (it is
+    /// likely in view as the page opens), and on the home page it is the hero, drawn the full
+    /// width of the window (`sizes="100vw"`). Every later picture stays lazy, and so does every
+    /// picture drawn outside a page (a section checked or previewed on its own).
+    pub static FIRST_PICTURE: Cell<Option<bool>>;
+}
+
+/// The next image section drawn is the page's first ([`FIRST_PICTURE`]).
+pub fn first_picture_next(home: bool) {
+    let _ = FIRST_PICTURE.try_with(|c| c.set(Some(home)));
+}
+
+/// The page's first picture is drawn, or its sections are: no other picture takes its place.
+pub fn first_picture_done() {
+    let _ = FIRST_PICTURE.try_with(|c| c.set(None));
 }
 
 /// The language a public page is drawn in (T02): its menus' titles, its addresses and the
@@ -205,11 +225,11 @@ pub const NOT_FOUND_TYPE: &str = "not-found";
 /// site makes a content type of that name.
 pub const SEARCH_TYPE: &str = "search";
 
-/// The `<body>` classes, hooks for a site's own stylesheet: `home` on the home page, and
-/// `type-<type>` on every page, the type's name in lower case with anything but letters and
-/// digits as a hyphen (`type-news`, `type-job-posting`, `type-search`, `type-not-found`).
-fn body_class(home: bool, type_name: &str) -> String {
-    let t: String = type_name
+/// A type's name as a class name: lower case, anything but letters and digits a hyphen
+/// (`job_posting` → `job-posting`). `<body>` carries `type-<it>`, and a listing of one type
+/// `listing-<it>` (`listings::section_class`).
+pub fn class_of(type_name: &str) -> String {
+    type_name
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() {
@@ -218,7 +238,14 @@ fn body_class(home: bool, type_name: &str) -> String {
                 '-'
             }
         })
-        .collect();
+        .collect()
+}
+
+/// The `<body>` classes, hooks for a site's own stylesheet: `home` on the home page, and
+/// `type-<type>` on every page ([`class_of`]: `type-news`, `type-job-posting`, `type-search`,
+/// `type-not-found`).
+fn body_class(home: bool, type_name: &str) -> String {
+    let t = class_of(type_name);
     if home {
         format!("home type-{t}")
     } else {
@@ -567,18 +594,23 @@ pub async fn image_html(
     caption: &str,
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
+    // The page's first picture, if this is it ([`FIRST_PICTURE`]): `Some(home)`.
+    let first = FIRST_PICTURE.try_with(Cell::get).ok().flatten();
     let pic = match Uuid::parse_str(media.trim()) {
         Ok(id) => {
-            picture(
-                conn,
-                id,
-                "(min-width: 48rem) 44rem, calc(100vw - 2rem)",
-                deps,
-            )
-            .await?
+            let sizes = if first == Some(true) {
+                // The home page's hero: the stylesheet draws it the full width of the window.
+                "100vw"
+            } else {
+                "(min-width: 48rem) 44rem, calc(100vw - 2rem)"
+            };
+            picture_as(conn, id, sizes, first.is_some(), deps).await?
         }
         Err(_) => String::new(),
     };
+    if first.is_some() && !pic.is_empty() {
+        first_picture_done();
+    }
     if pic.is_empty() && caption.is_empty() {
         return Ok(String::new());
     }
@@ -594,11 +626,22 @@ pub async fn image_html(
 }
 
 /// `<picture>` for one image from the library, recording `media:<uuid>`. Empty when it is not
-/// there or not an image.
+/// there or not an image. It loads lazily.
 pub async fn picture(
     conn: &mut PgConnection,
     id: Uuid,
     sizes: &str,
+    deps: &mut BTreeSet<String>,
+) -> Result<String> {
+    picture_as(conn, id, sizes, false, deps).await
+}
+
+/// [`picture`], loading at once (`fetchpriority="high"`) when `eager`.
+async fn picture_as(
+    conn: &mut PgConnection,
+    id: Uuid,
+    sizes: &str,
+    eager: bool,
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     deps.insert(format!("media:{id}"));
@@ -615,7 +658,8 @@ pub async fn picture(
     .await?;
     Ok(match m {
         Some(m) if m.is_image() => {
-            crate::media::html::picture(&m, &crate::media::html::Pic::new(sizes))
+            let pic = crate::media::html::Pic::new(sizes);
+            crate::media::html::picture(&m, &if eager { pic.eager() } else { pic })
         }
         _ => String::new(),
     })

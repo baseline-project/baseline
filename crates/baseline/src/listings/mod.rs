@@ -1385,7 +1385,7 @@ pub async fn public_html(
     let page = i64::from(crate::theme::listing_page());
     let res = run(conn, site, &l, Status::Published, per, (page - 1) * per).await?;
     deps.extend(res.term_ids.iter().map(|t| format!("term:{t}")));
-    let mut html = list_html(&res, heading, heading_id);
+    let mut html = list_html(&res, heading, heading_id, l.content_type.as_deref());
     let pages = (res.total + per - 1) / per;
     if pages > 1 {
         // Relative to the page itself; page 1 is the stored page (`?page=1` serves it).
@@ -1440,8 +1440,24 @@ pub async fn public_html(
     Ok(html)
 }
 
-/// The list markup the default theme styles (`.listing`).
-pub fn list_html(res: &Results, heading: &str, heading_id: &str) -> String {
+/// A listing's `class`: `listing`, and `listing-<type>` when it shows one content type, its
+/// name as `<body>` gives a page's type (`theme::class_of`). One that shows every type is
+/// plain `listing`.
+pub fn section_class(content_type: Option<&str>) -> String {
+    match content_type.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => format!("listing listing-{}", crate::theme::class_of(t)),
+        None => "listing".to_owned(),
+    }
+}
+
+/// The list markup the default theme styles (`.listing`, and `.listing-<type>` for a listing
+/// of one `content_type`).
+pub fn list_html(
+    res: &Results,
+    heading: &str,
+    heading_id: &str,
+    content_type: Option<&str>,
+) -> String {
     let (labelled, h2) = if heading.is_empty() {
         (String::new(), String::new())
     } else {
@@ -1450,9 +1466,10 @@ pub fn list_html(res: &Results, heading: &str, heading_id: &str) -> String {
             format!("<h2 id=\"{heading_id}\">{}</h2>\n", escape(heading)),
         )
     };
+    let class = section_class(content_type);
     if res.rows.is_empty() {
         return format!(
-            "<section class=\"listing\"{labelled}>\n{h2}<p>Nothing here yet.</p>\n</section>\n"
+            "<section class=\"{class}\"{labelled}>\n{h2}<p>Nothing here yet.</p>\n</section>\n"
         );
     }
     let mut li = String::new();
@@ -1501,7 +1518,7 @@ pub fn list_html(res: &Results, heading: &str, heading_id: &str) -> String {
         li.push_str("</li>\n");
     }
     format!(
-        "<section class=\"listing\"{labelled}>\n{h2}<ul class=\"listing-items\">\n{li}</ul>\n</section>\n"
+        "<section class=\"{class}\"{labelled}>\n{h2}<ul class=\"listing-items\">\n{li}</ul>\n</section>\n"
     )
 }
 

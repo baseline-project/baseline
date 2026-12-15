@@ -997,6 +997,125 @@ async fn image_sections_use_the_media_library() {
     assert!(deps.contains(&crate::theme::fingerprint_key()));
 }
 
+/// The first image section's picture loads at once and every later one lazily; on the home
+/// page that first picture is the hero, as wide as the window.
+#[tokio::test]
+async fn the_first_picture_loads_at_once() {
+    let db = crate::db::test_database().await;
+    let a = app(db.clone()).await;
+    let mut ids = Vec::new();
+    for (name, sha) in [
+        ("ferry.jpg", "cd".repeat(32)),
+        ("dock.jpg", "ce".repeat(32)),
+    ] {
+        let id = Uuid::now_v7();
+        // Its sizes are made, so the picture has a srcset and sizes.
+        let derivatives = json!([{"name": "medium", "format": "jpg", "width": 960, "height": 640,
+            "key": format!("d/{0}/{0}medium0000000000000000.jpg", &sha[..2]), "bytes": 1, "sha": sha}]);
+        sqlx::query(
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, width, height,
+                                alt_text, uploaded_by, derivatives)
+             VALUES ($1, (SELECT id FROM site LIMIT 1), 'image', $2, 'image/jpeg', 'jpg', 1000, $3,
+                     1920, 1280, 'The harbor', $4, $5)",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(&sha)
+        .bind(a.editor)
+        .bind(&derivatives)
+        .execute(&db)
+        .await
+        .unwrap();
+        ids.push(id.to_string());
+    }
+    let sections = json!([
+        {"type": "text", "values": {"body": "<p>Boats leave on the hour from the town dock.</p>"}},
+        {"type": "image", "values": {"image": ids[0]}},
+        {"type": "image", "values": {"image": ids[1]}},
+    ]);
+    a.publish("page", "Ferry", "/ferry", json!({}), sections.clone())
+        .await;
+    a.publish("page", "Cabot Cove", "/", json!({}), sections)
+        .await;
+    let imgs = |html: &str| -> Vec<String> {
+        html.split("<img")
+            .skip(1)
+            .map(|rest| rest.split('>').next().unwrap_or("").to_owned())
+            .collect()
+    };
+    let column = "sizes=\"(min-width: 48rem) 44rem, calc(100vw - 2rem)\"";
+    let ferry = imgs(&a.page("/ferry").await.body);
+    assert_eq!(ferry.len(), 2, "{ferry:?}");
+    assert!(
+        ferry[0].contains("fetchpriority=\"high\"") && !ferry[0].contains("loading="),
+        "{}",
+        ferry[0]
+    );
+    assert!(ferry[0].contains(column), "{}", ferry[0]);
+    assert!(
+        ferry[1].contains("loading=\"lazy\"") && !ferry[1].contains("fetchpriority"),
+        "{}",
+        ferry[1]
+    );
+    let home = imgs(&a.page("/").await.body);
+    assert!(
+        home[0].contains("sizes=\"100vw\"") && home[0].contains("fetchpriority=\"high\""),
+        "{}",
+        home[0]
+    );
+    assert!(
+        home[1].contains(column) && home[1].contains("loading=\"lazy\""),
+        "{}",
+        home[1]
+    );
+}
+
+/// A listing of one content type names it in its class, as `<body>` names a page's type; one
+/// that shows every type is plain `listing`.
+#[tokio::test]
+async fn a_listing_of_one_type_says_which() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        Some(json!({"label": "Latest pages", "content_type": "page"})),
+    )
+    .await;
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        Some(json!({"label": "Everything"})),
+    )
+    .await;
+    a.publish(
+        "page",
+        "Lists",
+        "/lists",
+        json!({}),
+        json!([
+            {"type": "listing", "values": {"heading": "Pages", "listing": "latest_pages"}},
+            {"type": "listing", "values": {"heading": "All of it", "listing": "everything"}},
+            {"type": "listing", "values": {"heading": "News", "content_type": "news"}},
+        ]),
+    )
+    .await;
+    let p = a.page("/lists").await;
+    let classes: Vec<&str> = p
+        .body
+        .split("<section class=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|c| c.starts_with("listing"))
+        .collect();
+    assert_eq!(
+        classes,
+        ["listing listing-page", "listing", "listing listing-news"],
+        "{}",
+        p.body
+    );
+}
+
 /// Drag to reorder (sort.js): the lists say where a drop is saved, and the arrange APIs they
 /// name do what a drop sends. Rows open for editing switch it off.
 #[tokio::test]

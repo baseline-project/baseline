@@ -470,6 +470,23 @@ async fn check(
     Ok((html, each, report))
 }
 
+/// [`check`] for the canvas, whose sections are drawn as the page draws them: its first
+/// picture loads at once, and is the hero on the home page (`theme::FIRST_PICTURE`).
+async fn check_canvas(
+    conn: &mut PgConnection,
+    l: &Loaded,
+    title: &str,
+    values: &Map<String, Value>,
+    sections: &[Section],
+) -> Result<(String, HashMap<Uuid, String>, Report), Problem> {
+    crate::theme::FIRST_PICTURE
+        .scope(
+            std::cell::Cell::new(Some(l.item.path == "/")),
+            check(conn, l.item.site_id, title, values, sections, &l.sts),
+        )
+        .await
+}
+
 #[derive(Serialize)]
 struct SuggestionOut {
     id: Uuid,
@@ -1124,8 +1141,7 @@ pub async fn page(
     let l = load(&s, &me, id, None).await?;
     let (title, values, sections, base) = content(&l)?;
     let mut c = s.db.acquire().await?;
-    let (body, _, report) =
-        check(&mut c, l.item.site_id, &title, &values, &sections, &l.sts).await?;
+    let (body, _, report) = check_canvas(&mut c, &l, &title, &values, &sections).await?;
     let canvas = canvas_html(&mut c, &l, &title, &values, &body).await?;
 
     drop(c);
@@ -1521,7 +1537,7 @@ pub async fn preview(
     }
     let (title, values, sections, _) = content(&l)?;
     let mut c = s.db.acquire().await?;
-    let (body, _, _) = check(&mut c, l.item.site_id, &title, &values, &sections, &l.sts).await?;
+    let (body, _, _) = check_canvas(&mut c, &l, &title, &values, &sections).await?;
     // Visitors see no editing wrappers' attributes either: they are plain divs.
     let canvas = canvas_html(&mut c, &l, &title, &values, &body).await?;
     render_page(&PreviewPage {
