@@ -573,3 +573,50 @@ async fn a_big_post_to_a_form_without_files_is_not_taken_into_memory() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
 }
+
+/// Anyone may register an OAuth client, and each one is a row: an address gets ten an hour,
+/// and a redirect address has a longest length.
+#[tokio::test]
+async fn registering_oauth_clients_is_limited() {
+    let app = app().await;
+    let nobody = ("x-nobody", "1");
+    let long = format!("https://example.org/{}", "a".repeat(5000));
+    let r = app
+        .send(
+            Method::POST,
+            "/oauth/register",
+            nobody,
+            Some(json!({"client_name": "Long", "redirect_uris": [long]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:#}", r.body);
+    let good =
+        json!({"client_name": "Flood", "redirect_uris": ["http://127.0.0.1:33418/callback"]});
+    for _ in 0..9 {
+        let r = app
+            .send(Method::POST, "/oauth/register", nobody, Some(good.clone()))
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:#}", r.body);
+    }
+    let r = app
+        .send(Method::POST, "/oauth/register", nobody, Some(good.clone()))
+        .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{:#}", r.body);
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_client")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 9);
+    // Asking to authorize a client that does not exist stores nothing and is not counted.
+    for _ in 0..40 {
+        let r = app
+            .send(
+                Method::GET,
+                "/oauth/authorize?response_type=code&client_id=nobody",
+                nobody,
+                None,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
+}
