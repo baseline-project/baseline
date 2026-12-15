@@ -333,6 +333,11 @@ registry goes live:
 Until then, or for a private registry, a server can name another root with
 `BASELINE_EXT_REGISTRY_KEY`. Never commit a private key.
 
+The placeholder is also refused by value (`PLACEHOLDER_ROOT_KEY`): an index is never accepted
+with it as the root, whatever it is signed with. So a server that sets `BASELINE_EXT_REGISTRY`
+without `BASELINE_EXT_REGISTRY_KEY` gets "This server has no registry key yet" and installs
+nothing, and step 3 above must use a new key, not this one.
+
 ### Updates (E04)
 
 Extend › Updates lists Baseline, when the registry names a newer core release, then each
