@@ -22,34 +22,34 @@ services:
       POSTGRES_DB: baseline
 
 steps:
-  # The runner has 8 GB and also runs the Woodpecker server. With cargo's defaults (four
-  # crates at a time, full debug info) the test build ran out of memory compiling the baseline
-  # crate; at two at a time it ran out when the crate and its unit tests compiled together.
-  # So: clippy two crates at a time, the tests one at a time, debug info as line tables only
-  # (backtraces keep file and line), and no incremental cache, which nothing here reuses.
+  # The runner has 8 vCPU and 16 GB, each step capped at 14 GiB, and also runs the Woodpecker
+  # server. The test build is the hungriest step: two crates at a time (the baseline crate
+  # and its unit tests together) needed more than 7 GB. So: clippy four crates at a time, the
+  # tests two, debug info as line tables only (backtraces keep file and line), and no
+  # incremental cache, which nothing here reuses.
   - name: check
     image: rust:1.99-bookworm
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
       # sqlx query macros read crates/baseline/.sqlx, not the (empty) database.
       SQLX_OFFLINE: "true"
-      CARGO_BUILD_JOBS: "2"
+      CARGO_BUILD_JOBS: "4"
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
     commands:
       - rustup component add rustfmt clippy
       - cargo fmt --all --check
       - cargo clippy --workspace --all-targets --locked -- -D warnings
-      - cargo test --workspace --locked --jobs 1
+      - cargo test --workspace --locked --jobs 2
       # This step's peak memory and peak swap, in bytes (cgroup v2), for sizing the runner.
       - cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak || true
 
-  # Two crates at a time, as in deploy.yaml: the runner has 8 GB and the release build has
-  # peaked at 6.4 GB.
+  # Four crates at a time, as in deploy.yaml: at two, the release build filled a 7 GiB step
+  # and spilled 0.3 GB to swap; the step cap is now 14 GiB.
   - name: build-release
     image: rust:1.99-bookworm
     environment:
-      CARGO_BUILD_JOBS: "2"
+      CARGO_BUILD_JOBS: "4"
     commands:
       - cargo build --release --locked -p baseline -p baseline-loadtest
       - ./target/release/baseline version

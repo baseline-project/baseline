@@ -42,12 +42,12 @@ depends_on:
 steps:
   # The release binary, built as the Dockerfile's build stage builds it: same image, same
   # command. build.rs takes the commit from CI_COMMIT_SHA. Nothing is cached between
-  # pipelines, so every deploy compiles from scratch. Two crates at a time: the runner has
-  # 8 GB and also runs the Woodpecker server, and rustc has peaked at 6.4 GB on this build.
+  # pipelines, so every deploy compiles from scratch. Four crates at a time: the runner has
+  # 16 GB, each step capped at 14 GiB, and at two this build filled a 7 GiB step.
   - name: build
     image: rust:1.99-bookworm
     environment:
-      CARGO_BUILD_JOBS: "2"
+      CARGO_BUILD_JOBS: "4"
     commands:
       - cargo build --release --locked -p baseline
       - ./target/release/baseline version | grep -F "$${CI_COMMIT_SHA}"
