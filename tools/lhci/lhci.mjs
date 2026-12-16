@@ -11,7 +11,12 @@ import { RAW_THEME_EXEMPT_RULES, chromePath, exemptRules, htmlRoutes, isRawTheme
 
 const args = parseArgs(process.argv.slice(2), ['only-changed']);
 const baseUrl = args['base-url'] || 'http://127.0.0.1:8090';
-const routes = htmlRoutes(loadManifest(args), { onlyChanged: !!args['only-changed'] });
+// Lighthouse will not audit a page that answers an error (it stops with "unable to reliably load
+// the page"), so routes that answer 4xx on purpose (an expired reset link, a missing page) are
+// left to the axe gate, which scans them as served.
+const all = htmlRoutes(loadManifest(args), { onlyChanged: !!args['only-changed'] });
+const routes = all.filter((r) => (r.expect_status ?? 200) < 400);
+if (routes.length < all.length) console.log(`lhci: ${all.length - routes.length} error pages left to axe: ${all.filter((r) => !routes.includes(r)).map((r) => r.sample_path).join(', ')}`);
 if (!routes.length) {
   console.log('lhci: no HTML routes to audit' + (args['only-changed'] ? ' (no templates changed)' : ''));
   process.exit(0);
