@@ -288,6 +288,9 @@ pub async fn listed_one(db: &PgPool, site: Uuid, name: &str) -> Result<Listed, A
     let (all, kept) = available(db, site, true).await?;
     match all.into_iter().find(|l| l.name == name) {
         Some(l) => Ok(l),
+        // No registry set up: `all` is every extension that can be installed here (the ones
+        // removed lately), so this one has no page.
+        None if kept.none => Err(ApiError::not_found("That extension")),
         None if kept.index.is_none() => Err(no_registry(&kept)),
         None => Err(ApiError::not_found("That extension in the registry")),
     }

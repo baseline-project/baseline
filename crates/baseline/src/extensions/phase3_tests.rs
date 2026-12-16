@@ -277,10 +277,27 @@ async fn an_index_not_signed_by_the_root_is_not_used() {
         assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     })
     .await;
-    // No registry at all.
+    // No registry at all: an extension's page and its install dialog are not there (404, as the
+    // route manifest says), and installing says why it can't (503 with the reason, not a 500).
     registry::with(None, async {
         let (_, e04) = t.get(A, "/admin/extend/updates").await;
         assert!(e04.contains("No extension registry is set up on this server"));
+        for path in [
+            "/admin/extend/available/hello",
+            "/admin/extend/available/hello/install",
+        ] {
+            let (s, _) = t.get(A, path).await;
+            assert_eq!(s, StatusCode::NOT_FOUND, "{path}");
+        }
+        let (s, page) = t
+            .send_form(A, "/admin/extend/available/hello/install", "read=1")
+            .await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+        assert!(
+            page.contains("No extension registry is set up on this server"),
+            "{page}"
+        );
+        assert!(!page.contains("Something broke"), "{page}");
     })
     .await;
 }
