@@ -244,10 +244,16 @@ pub async fn resolve(db: &PgPool, token: &str) -> Result<(CurrentPrincipal, Agen
         return Err(Rejected::Paused(row.agent.name));
     }
     if row.stale {
+        // By one request: the others that found it stale skip it rather than queue on the lock.
         let _ = crate::timing::db(
-            sqlx::query("UPDATE agent_token SET last_used_at = now() WHERE id = $1")
-                .bind(row.token_id)
-                .execute(db),
+            sqlx::query(
+                "UPDATE agent_token SET last_used_at = now()
+                  WHERE id = (SELECT id FROM agent_token WHERE id = $1
+                                 AND (last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')
+                                 FOR UPDATE SKIP LOCKED)",
+            )
+            .bind(row.token_id)
+            .execute(db),
         )
         .await;
     }

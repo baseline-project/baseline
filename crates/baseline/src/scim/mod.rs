@@ -258,9 +258,17 @@ pub async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Clien
     }
     if row.stale {
         let _ = crate::timing::db(
+            // By one request: the others that found it stale skip both rows rather than queue
+            // on their locks.
             sqlx::query(
-                "WITH t AS (UPDATE scim_token SET last_used_at = now() WHERE id = $1)
-                 UPDATE scim_client SET last_sync_at = now() WHERE provider_id = $2 AND site_id = $3",
+                "WITH t AS (UPDATE scim_token SET last_used_at = now()
+                             WHERE id = (SELECT id FROM scim_token WHERE id = $1
+                                            AND (last_used_at IS NULL
+                                                 OR last_used_at < now() - interval '60 seconds')
+                                            FOR UPDATE SKIP LOCKED)
+                             RETURNING 1)
+                 UPDATE scim_client SET last_sync_at = now()
+                  WHERE provider_id = $2 AND site_id = $3 AND EXISTS (SELECT 1 FROM t)",
             )
             .bind(row.token_id)
             .bind(row.provider_id)

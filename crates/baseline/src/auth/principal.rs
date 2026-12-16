@@ -126,11 +126,17 @@ async fn lookup(parts: &mut Parts, app: &AppState) -> ApiResult<Option<CurrentPr
         return Ok(None);
     }
     if r.stale {
-        // Idle expiry is measured from here. Written at most once a minute.
+        // Idle expiry is measured from here. Written at most once a minute, by one request:
+        // the others that found it stale skip it rather than queue on the row's lock.
         crate::timing::db(
-            sqlx::query("UPDATE auth_session SET last_seen_at = now() WHERE id = $1")
-                .bind(r.session_id)
-                .execute(&app.db),
+            sqlx::query(
+                "UPDATE auth_session SET last_seen_at = now()
+                  WHERE id = (SELECT id FROM auth_session WHERE id = $1
+                                 AND last_seen_at < now() - interval '60 seconds'
+                                 FOR UPDATE SKIP LOCKED)",
+            )
+            .bind(r.session_id)
+            .execute(&app.db),
         )
         .await?;
     }
