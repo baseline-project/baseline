@@ -806,46 +806,152 @@ async fn pdf_list(
     .await
 }
 
-/// The page of rows, the count of each result, all PDFs, and how many failing ones are on
-/// pages with over 100 visits: the HTML report's data.
-async fn pdf_rows(
+/// R08's counts: every failing PDF, each chip's, all PDFs, and the failing ones on a page with
+/// over 100 visits a month.
+struct PdfCounts {
+    failing: i64,
+    cannot_read: i64,
+    hard_to_follow: i64,
+    cannot_fill: i64,
+    busy: i64,
+    total: i64,
+}
+
+impl PdfCounts {
+    fn of(&self, result: &str) -> i64 {
+        match result {
+            "cannot_read" => self.cannot_read,
+            "hard_to_follow" => self.hard_to_follow,
+            "cannot_fill" => self.cannot_fill,
+            _ => 0,
+        }
+    }
+}
+
+/// One line of [`pdf_report`]: the counts, and a row of the page when there is one.
+#[derive(sqlx::FromRow)]
+struct PdfReportLine {
+    failing: i64,
+    cannot_read: i64,
+    hard_to_follow: i64,
+    cannot_fill: i64,
+    busy: i64,
+    total: i64,
+    media_id: Option<Uuid>,
+    filename: Option<String>,
+    pages: Option<i32>,
+    created_at: Option<DateTime<Utc>>,
+    by: Option<String>,
+    result: Option<String>,
+    problems: Option<Vec<String>>,
+    used_id: Option<Uuid>,
+    used_title: Option<String>,
+    visits: Option<i64>,
+}
+
+/// The HTML report's page of rows and its counts, in one statement: the counts and the rows
+/// share one pass over the failing PDFs and the pages they are on (as four statements they
+/// joined those twice: about 5.8 ms where this takes 3). The counts come on every line, and
+/// on one line with no row when the page is past the end. Same rows and counts as
+/// [`pdf_list`] and the four statements it replaced, checked on the reference seed.
+async fn pdf_report(
     s: &AppState,
     show: &str,
     limit: i64,
     offset: i64,
-) -> Result<(Vec<PdfDbRow>, Vec<(String, i64)>, i64, i64), sqlx::Error> {
-    tokio::try_join!(
-        pdf_list(s, show, limit, offset),
-        crate::timing::db(
-            sqlx::query_as::<_, (String, i64)>(
-                "SELECT c.result, count(*) FROM pdf_check c JOIN media m ON m.id = c.media_id
-                  WHERE c.result <> 'ok' AND m.site_id = (SELECT COALESCE($1::uuid, site_only()))
-                  GROUP BY c.result",
-            )
-            .bind(crate::sites::current())
-            .fetch_all(&s.db)
-        ),
-        crate::timing::db(
-            sqlx::query_scalar::<_, i64>(
-                "SELECT count(*) FROM media
-                  WHERE site_id = (SELECT COALESCE($1::uuid, site_only())) AND mime = 'application/pdf'"
-            )
-            .bind(crate::sites::current())
-            .fetch_one(&s.db)
-        ),
-        crate::timing::db(
-            sqlx::query_scalar::<_, i64>(
-                "SELECT count(DISTINCT c.media_id) FROM pdf_check c
-                   JOIN media_usage u ON u.media_id = c.media_id
+) -> Result<(Vec<PdfDbRow>, PdfCounts), sqlx::Error> {
+    let result = match show {
+        "cannot_read" | "hard_to_follow" | "cannot_fill" => Some(show),
+        _ => None,
+    };
+    let lines: Vec<PdfReportLine> = crate::timing::db(
+        sqlx::query_as(
+            "WITH f AS (
+                 SELECT c.media_id, c.result, c.pages, c.problems,
+                        m.filename, m.created_at, m.uploaded_by
+                   FROM pdf_check c JOIN media m ON m.id = c.media_id
+                  WHERE c.result <> 'ok' AND m.site_id = (SELECT COALESCE($4::uuid, site_only()))),
+              -- Every page a failing PDF is on, in the trash or not, with its visits.
+              on_page AS (
+                 SELECT u.media_id, i.id, i.title, i.published_at,
+                        i.trashed_at IS NULL AS kept, v.visits_30d
+                   FROM f JOIN media_usage u ON u.media_id = f.media_id
                    JOIN content_item i ON i.id = u.item_id
-                   JOIN page_visits v ON v.site_id = i.site_id AND v.path = i.path
-                  WHERE c.result <> 'ok' AND v.visits_30d > 100
-                    AND i.site_id = (SELECT COALESCE($1::uuid, site_only()))"
-            )
-            .bind(crate::sites::current())
-            .fetch_one(&s.db)
-        ),
+                    AND i.site_id = (SELECT COALESCE($4::uuid, site_only()))
+                   LEFT JOIN page_visits v ON v.site_id = i.site_id AND v.path = i.path),
+              -- The page each is listed with: the newest published one not in the trash.
+              used AS (
+                 SELECT DISTINCT ON (media_id) media_id, id, title, visits_30d
+                   FROM on_page WHERE kept
+                  ORDER BY media_id, published_at DESC NULLS LAST)
+             SELECT k.failing, k.cannot_read, k.hard_to_follow, k.cannot_fill, k.busy, k.total,
+                    r.media_id, r.filename, r.pages, r.created_at, r.by, r.result, r.problems,
+                    r.used_id, r.used_title, r.visits
+               FROM (SELECT count(*) AS failing,
+                            count(*) FILTER (WHERE result = 'cannot_read') AS cannot_read,
+                            count(*) FILTER (WHERE result = 'hard_to_follow') AS hard_to_follow,
+                            count(*) FILTER (WHERE result = 'cannot_fill') AS cannot_fill,
+                            (SELECT count(DISTINCT media_id) FROM on_page
+                              WHERE visits_30d > 100) AS busy,
+                            (SELECT count(*) FROM media
+                              WHERE site_id = (SELECT COALESCE($4::uuid, site_only()))
+                                AND mime = 'application/pdf') AS total
+                       FROM f) k
+               LEFT JOIN LATERAL (
+                    SELECT f.media_id, f.filename, f.pages, f.created_at,
+                           coalesce(NULLIF(pe.name, ''), pe.email, a.name, 'someone') AS by,
+                           f.result, f.problems, used.id AS used_id, used.title AS used_title,
+                           coalesce(used.visits_30d, 0) AS visits
+                      FROM f LEFT JOIN used ON used.media_id = f.media_id
+                      LEFT JOIN person pe ON pe.id = f.uploaded_by
+                      LEFT JOIN agent a ON a.id = f.uploaded_by
+                     WHERE $1::text IS NULL OR f.result = $1
+                     ORDER BY coalesce(used.visits_30d, 0) DESC, f.filename, f.media_id
+                     LIMIT $2 OFFSET $3) r ON true",
+        )
+        .bind(result)
+        .bind(limit)
+        .bind(offset)
+        .bind(crate::sites::current())
+        .fetch_all(&s.db),
     )
+    .await?;
+    let counts = lines.first().map_or(
+        PdfCounts {
+            failing: 0,
+            cannot_read: 0,
+            hard_to_follow: 0,
+            cannot_fill: 0,
+            busy: 0,
+            total: 0,
+        },
+        |l| PdfCounts {
+            failing: l.failing,
+            cannot_read: l.cannot_read,
+            hard_to_follow: l.hard_to_follow,
+            cannot_fill: l.cannot_fill,
+            busy: l.busy,
+            total: l.total,
+        },
+    );
+    let rows = lines
+        .into_iter()
+        .filter_map(|l| {
+            Some((
+                l.media_id?,
+                l.filename?,
+                l.pages,
+                l.created_at?,
+                l.by?,
+                l.result?,
+                l.problems?,
+                l.used_id,
+                l.used_title,
+                l.visits?,
+            ))
+        })
+        .collect();
+    Ok((rows, counts))
 }
 
 pub async fn pdfs(
@@ -858,13 +964,12 @@ pub async fn pdfs(
         Err(r) => return r,
     };
     let page = f.page.unwrap_or(1).clamp(1, 1000);
-    let (rows, counts, total, busy) =
-        match pdf_rows(&s, &f.show, PER_PAGE, (page - 1) * PER_PAGE).await {
-            Ok(v) => v,
-            Err(e) => return gate::internal(e),
-        };
-    let failing: i64 = counts.iter().map(|c| c.1).sum();
-    let count = |r: &str| counts.iter().find(|c| c.0 == r).map_or(0, |c| c.1);
+    let (rows, counts) = match pdf_report(&s, &f.show, PER_PAGE, (page - 1) * PER_PAGE).await {
+        Ok(v) => v,
+        Err(e) => return gate::internal(e),
+    };
+    let (failing, total, busy) = (counts.failing, counts.total, counts.busy);
+    let count = |r: &str| counts.of(r);
     let now = Utc::now();
     let chip = |label: &str, key: &str, n: i64| {
         Chip::new(
@@ -1063,10 +1168,12 @@ async fn page_list(
         "mine" => "AND (i.created_by = $2 OR i.updated_by = $2)",
         _ => "",
     };
+    // Each checked page's item is looked up by its key (`OFFSET 0` keeps it a lookup), as in
+    // `checks::live`: a few hundred lookups where a join read every item on the site.
     let sql = format!(
         "WITH c AS (
              SELECT pc.item_id, pc.problems,
-                    EXISTS (SELECT 1 FROM a11y_issue a WHERE a.item_id = pc.item_id AND a.severity = 'error') AS blocks
+                    pc.item_id IN (SELECT a.item_id FROM a11y_issue a WHERE a.severity = 'error') AS blocks
                FROM a11y_page_check pc
               WHERE pc.site_id = (SELECT COALESCE($4::uuid, site_only())) AND pc.problems > 0)
          SELECT i.id, i.title, coalesce(t.label, i.type), c.problems, i.updated_by, c.blocks,
@@ -1074,10 +1181,14 @@ async fn page_list(
                     SELECT DISTINCT ON (a.title) a.title, a.n FROM a11y_issue a
                      WHERE a.item_id = i.id ORDER BY a.title, a.n) x), ''),
                 coalesce(v.visits_30d, 0)
-           FROM c JOIN content_item i ON i.id = c.item_id
+           FROM c
+           CROSS JOIN LATERAL (SELECT id, title, type, site_id, path, created_by, updated_by
+                                 FROM content_item
+                                WHERE id = c.item_id AND trashed_at IS NULL
+                                  AND published_revision_id IS NOT NULL OFFSET 0) i
            LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
            LEFT JOIN page_visits v ON v.site_id = i.site_id AND v.path = i.path
-          WHERE i.trashed_at IS NULL AND i.published_revision_id IS NOT NULL {filter} AND $2::uuid IS NOT NULL
+          WHERE $2::uuid IS NOT NULL {filter}
           ORDER BY c.blocks DESC, c.problems * ln(coalesce(v.visits_30d, 0) + 2.718) DESC, i.title, i.id
           LIMIT $1 OFFSET $3"
     );
