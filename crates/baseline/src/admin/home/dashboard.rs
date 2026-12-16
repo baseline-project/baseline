@@ -190,10 +190,14 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
         }
         // One site: every content event is its own (and no condition keeps v1's plan).
         let one_site = !crate::sites::several(db).await?;
+        // The title by the item's key: joining on `i.id::text` read every item on each load.
         let sql = format!(
-            "SELECT e.actor_id, e.action, e.target_type, e.target_id, i.title, e.at
+            "SELECT e.actor_id, e.action, e.target_type, e.target_id,
+                    CASE WHEN e.target_type = 'content_item' AND e.target_id ~* '^[0-9a-f-]{{36}}$'
+                         THEN (SELECT i.title FROM content_item i WHERE i.id = e.target_id::uuid)
+                    END,
+                    e.at
                FROM audit_event e
-               LEFT JOIN content_item i ON e.target_type = 'content_item' AND i.id::text = e.target_id
               WHERE e.action LIKE 'content.%' AND e.action <> 'content.save'
                 AND ($1::uuid IS NULL OR true) {}
               ORDER BY e.id DESC LIMIT 6",

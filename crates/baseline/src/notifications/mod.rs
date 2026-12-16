@@ -214,7 +214,10 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
                 coalesce(i.title, ''), coalesce(t.label, i.type, ''), coalesce(i.created_by, e.actor_id),
                 coalesce(NULLIF(pe.name, ''), pe.email, a.name, 'Someone')
            FROM audit_event e
-           LEFT JOIN content_item i ON e.target_type = 'content_item' AND i.id::text = e.target_id
+           -- By the item's key: joining on `i.id::text` read every item each time.
+           LEFT JOIN content_item i
+             ON i.id = CASE WHEN e.target_type = 'content_item' AND e.target_id ~* '^[0-9a-f-]{36}$'
+                            THEN e.target_id::uuid END
            LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
            LEFT JOIN person pe ON pe.id = e.actor_id
            LEFT JOIN agent a ON a.id = e.actor_id
