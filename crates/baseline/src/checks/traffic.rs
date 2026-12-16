@@ -527,7 +527,10 @@ pub async fn rollup(db: &PgPool) -> sqlx::Result<()> {
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
-    tx.commit().await
+    tx.commit().await?;
+    // R08 and R09 sort by the visit counts.
+    crate::admin::reports::cache::forget();
+    Ok(())
 }
 
 /// Percentile (0..=1) in milliseconds from summed buckets: the bucket's upper bound, so it

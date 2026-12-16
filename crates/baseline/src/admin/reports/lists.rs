@@ -1,6 +1,6 @@
 //! The list reports: activity (R02), broken links (R03), not found (R05), inaccessible PDFs
 //! (R08) and pages with accessibility issues (R09).
-use super::{csv, shell};
+use super::{cache, csv, shell};
 use crate::AppState;
 use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
@@ -808,6 +808,7 @@ async fn pdf_list(
 
 /// R08's counts: every failing PDF, each chip's, all PDFs, and the failing ones on a page with
 /// over 100 visits a month.
+#[derive(Clone)]
 struct PdfCounts {
     failing: i64,
     cannot_read: i64,
@@ -964,7 +965,9 @@ pub async fn pdfs(
         Err(r) => return r,
     };
     let page = f.page.unwrap_or(1).clamp(1, 1000);
-    let (rows, counts) = match pdf_report(&s, &f.show, PER_PAGE, (page - 1) * PER_PAGE).await {
+    static CACHE: cache::Cache<(Vec<PdfDbRow>, PdfCounts)> = cache::Cache::new();
+    let report = pdf_report(&s, &f.show, PER_PAGE, (page - 1) * PER_PAGE);
+    let (rows, counts) = match CACHE.get(format!("{}/{page}", f.show), report).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };
@@ -1082,7 +1085,11 @@ pub async fn pdfs_csv(
         return r;
     }
     // The rows only: the CSV has no counts.
-    let rows = match pdf_list(&s, &f.show, 5000, 0).await {
+    static CACHE: cache::Cache<Vec<PdfDbRow>> = cache::Cache::new();
+    let rows = match CACHE
+        .get(f.show.clone(), pdf_list(&s, &f.show, 5000, 0))
+        .await
+    {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };
@@ -1153,6 +1160,10 @@ struct PagesPage {
 }
 
 type PageDbRow = (Uuid, String, String, i32, Uuid, bool, String, i64);
+
+/// R09's page of rows, its totals (pages, problems, blocking, mine, scanned) and the published
+/// page count.
+type PageReport = (Vec<PageDbRow>, (i64, i64, i64, i64, i64), i64);
 
 /// The pages with problems, the report's page of them (or the CSV's all).
 async fn page_list(
@@ -1242,7 +1253,7 @@ async fn page_rows(
     show: &str,
     limit: i64,
     offset: i64,
-) -> Result<(Vec<PageDbRow>, (i64, i64, i64, i64, i64), i64), sqlx::Error> {
+) -> Result<PageReport, sqlx::Error> {
     let (rows, (totals, published)) =
         tokio::try_join!(page_list(s, me, show, limit, offset), page_totals(s, me))?;
     Ok((rows, totals, published))
@@ -1258,11 +1269,18 @@ pub async fn pages(
         Err(r) => return r,
     };
     let page = f.page.unwrap_or(1).clamp(1, 1000);
-    let (rows, (pages, issues, blocking, mine, scanned), published) =
-        match page_rows(&s, me.id, &f.show, PER_PAGE, (page - 1) * PER_PAGE).await {
+    let (rows, (pages, issues, blocking, mine, scanned), published) = {
+        // Per person: the "Mine" count and filter are theirs.
+        static CACHE: cache::Cache<PageReport> = cache::Cache::new();
+        let report = page_rows(&s, me.id, &f.show, PER_PAGE, (page - 1) * PER_PAGE);
+        match CACHE
+            .get(format!("{}/{}/{page}", me.id, f.show), report)
+            .await
+        {
             Ok(v) => v,
             Err(e) => return gate::internal(e),
-        };
+        }
+    };
     let ids: Vec<Uuid> = rows.iter().map(|r| r.4).collect();
     let names = match fmt::Names::load(&s.db, &ids).await {
         Ok(n) => n,
@@ -1350,7 +1368,9 @@ pub async fn pages_csv(
         return r;
     }
     // The rows only: the CSV has no totals.
-    let rows = match page_list(&s, me.id, &f.show, 5000, 0).await {
+    static CACHE: cache::Cache<Vec<PageDbRow>> = cache::Cache::new();
+    let list = page_list(&s, me.id, &f.show, 5000, 0);
+    let rows = match CACHE.get(format!("{}/{}", me.id, f.show), list).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };

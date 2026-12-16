@@ -187,6 +187,7 @@ pub async fn record(
     html: &str,
     lang: &str,
 ) -> Result<(), Problem> {
+    crate::admin::reports::cache::forget();
     let report = crate::timing::tpl(|| baseline_a11y::check(html, &context(Mode::Document, lang)));
     let problems: Vec<&Issue> = report.problems().collect();
     crate::timing::db(
@@ -244,6 +245,7 @@ pub async fn record(
 
 /// Drops a page's result when visitors can no longer see it (`render_item` calls this).
 pub async fn forget(conn: &mut PgConnection, item_id: Uuid) -> Result<(), Problem> {
+    crate::admin::reports::cache::forget();
     crate::timing::db(
         sqlx::query("DELETE FROM a11y_page_check WHERE item_id = $1")
             .bind(item_id)

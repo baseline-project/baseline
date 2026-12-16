@@ -145,6 +145,8 @@ pub async fn item_changed(
     item_id: Uuid,
     type_name: &str,
 ) -> Result<Purge> {
+    // R08 and R09 list pages and where files are used.
+    crate::admin::reports::cache::forget();
     let mut purge = invalidate(
         conn,
         Some(site_id),

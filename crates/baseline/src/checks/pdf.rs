@@ -287,6 +287,7 @@ pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
             failing += 1;
         }
         let f = f.unwrap_or_default();
+        crate::admin::reports::cache::forget();
         sqlx::query(
             "INSERT INTO pdf_check (media_id, sha256, pages, tagged, has_title, has_lang, has_text,
                                     form_fields, unlabeled_fields, result, problems)

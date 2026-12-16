@@ -455,7 +455,9 @@ pub async fn record(
         .execute(&mut *tx)
         .await?;
     }
-    tx.commit().await
+    tx.commit().await?;
+    crate::admin::reports::cache::forget();
+    Ok(())
 }
 
 #[cfg(test)]
