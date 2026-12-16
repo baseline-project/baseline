@@ -52,6 +52,8 @@ steps:
     commands:
       - cargo build --release --locked -p baseline
       - ./target/release/baseline version | grep -F "$${CI_COMMIT_SHA}"
+      # This step's peak memory and peak swap, in bytes (cgroup v2), for sizing the runner.
+      - cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak || true
 
   # The image, from that binary, with no Docker daemon: deploy/image-from-binary.sh puts it on
   # the Dockerfile's runtime base with the same settings, using crane, and writes image.tar

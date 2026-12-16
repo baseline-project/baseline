@@ -19,17 +19,26 @@ services:
       POSTGRES_DB: baseline
 
 steps:
+  # The runner has 8 GB and also runs the Woodpecker server. With cargo's defaults (four
+  # crates at a time, full debug info) the test build ran out of memory compiling the baseline
+  # crate. So: two at a time, debug info as line tables only (backtraces keep file and line),
+  # and no incremental cache, which nothing here reuses.
   - name: check
     image: rust:1.99-bookworm
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
       # sqlx query macros read crates/baseline/.sqlx, not the (empty) database.
       SQLX_OFFLINE: "true"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
     commands:
       - rustup component add rustfmt clippy
       - cargo fmt --all --check
       - cargo clippy --workspace --all-targets --locked -- -D warnings
       - cargo test --workspace --locked
+      # This step's peak memory and peak swap, in bytes (cgroup v2), for sizing the runner.
+      - cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak || true
 
   # Two crates at a time, as in deploy.yaml: the runner has 8 GB and the release build has
   # peaked at 6.4 GB.
@@ -41,6 +50,7 @@ steps:
       - cargo build --release --locked -p baseline -p baseline-loadtest
       - ./target/release/baseline version
       - ./target/release/baseline routes > target/routes.json
+      - cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak || true
 
   - name: seed
     image: rust:1.99-bookworm
