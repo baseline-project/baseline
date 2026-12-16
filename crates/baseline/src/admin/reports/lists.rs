@@ -764,25 +764,26 @@ type PdfDbRow = (
     i64,
 );
 
-async fn pdf_rows(
+/// The failing PDFs, the report's page of them (or the CSV's all). The site is worked out
+/// once per statement (`checks::site_once`).
+async fn pdf_list(
     s: &AppState,
     show: &str,
     limit: i64,
     offset: i64,
-) -> Result<(Vec<PdfDbRow>, Vec<(String, i64)>, i64, i64), sqlx::Error> {
+) -> Result<Vec<PdfDbRow>, sqlx::Error> {
     let result = match show {
         "cannot_read" | "hard_to_follow" | "cannot_fill" => Some(show),
         _ => None,
     };
-    tokio::try_join!(
-        crate::timing::db(
-            sqlx::query_as::<_, PdfDbRow>(
-                "WITH used AS (
+    crate::timing::db(
+        sqlx::query_as::<_, PdfDbRow>(
+            "WITH used AS (
                      SELECT DISTINCT ON (u.media_id) u.media_id, i.id, i.title, i.path
                        FROM pdf_check c JOIN media_usage u ON u.media_id = c.media_id
                        JOIN content_item i ON i.id = u.item_id
                       WHERE c.result <> 'ok' AND i.trashed_at IS NULL
-                        AND i.site_id = COALESCE($4::uuid, site_only())
+                        AND i.site_id = (SELECT COALESCE($4::uuid, site_only()))
                       ORDER BY u.media_id, i.published_at DESC NULLS LAST)
                  SELECT m.id, m.filename, c.pages, m.created_at,
                         coalesce(NULLIF(pe.name, ''), pe.email, a.name, 'someone'),
@@ -793,19 +794,32 @@ async fn pdf_rows(
                    LEFT JOIN used ON used.media_id = c.media_id
                    LEFT JOIN page_visits v ON v.site_id = m.site_id AND v.path = used.path
                   WHERE c.result <> 'ok' AND ($1::text IS NULL OR c.result = $1)
-                    AND m.site_id = COALESCE($4::uuid, site_only())
+                    AND m.site_id = (SELECT COALESCE($4::uuid, site_only()))
                   ORDER BY coalesce(v.visits_30d, 0) DESC, m.filename, m.id LIMIT $2 OFFSET $3",
-            )
-            .bind(result)
-            .bind(limit)
-            .bind(offset)
-            .bind(crate::sites::current())
-            .fetch_all(&s.db)
-        ),
+        )
+        .bind(result)
+        .bind(limit)
+        .bind(offset)
+        .bind(crate::sites::current())
+        .fetch_all(&s.db),
+    )
+    .await
+}
+
+/// The page of rows, the count of each result, all PDFs, and how many failing ones are on
+/// pages with over 100 visits: the HTML report's data.
+async fn pdf_rows(
+    s: &AppState,
+    show: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<PdfDbRow>, Vec<(String, i64)>, i64, i64), sqlx::Error> {
+    tokio::try_join!(
+        pdf_list(s, show, limit, offset),
         crate::timing::db(
             sqlx::query_as::<_, (String, i64)>(
                 "SELECT c.result, count(*) FROM pdf_check c JOIN media m ON m.id = c.media_id
-                  WHERE c.result <> 'ok' AND m.site_id = COALESCE($1::uuid, site_only())
+                  WHERE c.result <> 'ok' AND m.site_id = (SELECT COALESCE($1::uuid, site_only()))
                   GROUP BY c.result",
             )
             .bind(crate::sites::current())
@@ -814,7 +828,7 @@ async fn pdf_rows(
         crate::timing::db(
             sqlx::query_scalar::<_, i64>(
                 "SELECT count(*) FROM media
-                  WHERE site_id = COALESCE($1::uuid, site_only()) AND mime = 'application/pdf'"
+                  WHERE site_id = (SELECT COALESCE($1::uuid, site_only())) AND mime = 'application/pdf'"
             )
             .bind(crate::sites::current())
             .fetch_one(&s.db)
@@ -826,7 +840,7 @@ async fn pdf_rows(
                    JOIN content_item i ON i.id = u.item_id
                    JOIN page_visits v ON v.site_id = i.site_id AND v.path = i.path
                   WHERE c.result <> 'ok' AND v.visits_30d > 100
-                    AND i.site_id = COALESCE($1::uuid, site_only())"
+                    AND i.site_id = (SELECT COALESCE($1::uuid, site_only()))"
             )
             .bind(crate::sites::current())
             .fetch_one(&s.db)
@@ -962,7 +976,8 @@ pub async fn pdfs_csv(
     if let Err(r) = gate::require(&s, &me, permissions::REPORTS_VIEW, "Reports").await {
         return r;
     }
-    let (rows, ..) = match pdf_rows(&s, &f.show, 5000, 0).await {
+    // The rows only: the CSV has no counts.
+    let rows = match pdf_list(&s, &f.show, 5000, 0).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };
@@ -1034,13 +1049,14 @@ struct PagesPage {
 
 type PageDbRow = (Uuid, String, String, i32, Uuid, bool, String, i64);
 
-async fn page_rows(
+/// The pages with problems, the report's page of them (or the CSV's all).
+async fn page_list(
     s: &AppState,
     me: uuid::Uuid,
     show: &str,
     limit: i64,
     offset: i64,
-) -> Result<(Vec<PageDbRow>, (i64, i64, i64, i64, i64), i64), sqlx::Error> {
+) -> Result<Vec<PageDbRow>, sqlx::Error> {
     let filter = match show {
         "blocks" => "AND c.blocks",
         "harder" => "AND NOT c.blocks",
@@ -1052,7 +1068,7 @@ async fn page_rows(
              SELECT pc.item_id, pc.problems,
                     EXISTS (SELECT 1 FROM a11y_issue a WHERE a.item_id = pc.item_id AND a.severity = 'error') AS blocks
                FROM a11y_page_check pc
-              WHERE pc.site_id = COALESCE($4::uuid, site_only()) AND pc.problems > 0)
+              WHERE pc.site_id = (SELECT COALESCE($4::uuid, site_only())) AND pc.problems > 0)
          SELECT i.id, i.title, coalesce(t.label, i.type), c.problems, i.updated_by, c.blocks,
                 coalesce((SELECT string_agg(x.title, '. ') FROM (
                     SELECT DISTINCT ON (a.title) a.title, a.n FROM a11y_issue a
@@ -1065,41 +1081,60 @@ async fn page_rows(
           ORDER BY c.blocks DESC, c.problems * ln(coalesce(v.visits_30d, 0) + 2.718) DESC, i.title, i.id
           LIMIT $1 OFFSET $3"
     );
-    let totals_sql = format!(
-                // The same pages R04 counts (`LIVE`), so the two reports agree.
-                "SELECT count(*) FILTER (WHERE c.problems > 0),
-                        coalesce(sum(c.problems), 0)::bigint,
-                        count(*) FILTER (WHERE c.problems > 0 AND EXISTS (
-                            SELECT 1 FROM a11y_issue a WHERE a.item_id = c.item_id AND a.severity = 'error')),
-                        count(*) FILTER (WHERE c.problems > 0
-                               AND (li.created_by = $1 OR li.updated_by = $1)),
-                        (SELECT count(*) FROM axe_scan x JOIN content_item xi ON xi.id = x.item_id
-                          WHERE xi.site_id = COALESCE($2::uuid, site_only()))
-                   {}",
-                crate::admin::content::checks::live(2)
-            );
-    let published_sql = crate::admin::content::checks::published(1);
-    tokio::try_join!(
-        crate::timing::db(
-            sqlx::query_as::<_, PageDbRow>(&sql)
-                .bind(limit)
-                .bind(me)
-                .bind(offset)
-                .bind(crate::sites::current())
-                .fetch_all(&s.db)
-        ),
-        crate::timing::db(
-            sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(&totals_sql)
-                .bind(me)
-                .bind(crate::sites::current())
-                .fetch_one(&s.db)
-        ),
-        crate::timing::db(
-            sqlx::query_scalar::<_, i64>(&published_sql)
-                .bind(crate::sites::current())
-                .fetch_one(&s.db)
-        ),
+    crate::timing::db(
+        sqlx::query_as::<_, PageDbRow>(&sql)
+            .bind(limit)
+            .bind(me)
+            .bind(offset)
+            .bind(crate::sites::current())
+            .fetch_all(&s.db),
     )
+    .await
+}
+
+/// The report's totals and the published page count, in one statement.
+async fn page_totals(
+    s: &AppState,
+    me: uuid::Uuid,
+) -> Result<((i64, i64, i64, i64, i64), i64), sqlx::Error> {
+    let sql = format!(
+        // The same pages R04 counts (`LIVE`), so the two reports agree.
+        // `IN` reads the error issues once; EXISTS in a FILTER probed them page by page.
+        "SELECT count(*) FILTER (WHERE c.problems > 0),
+                coalesce(sum(c.problems), 0)::bigint,
+                count(*) FILTER (WHERE c.problems > 0 AND c.item_id IN (
+                    SELECT a.item_id FROM a11y_issue a WHERE a.severity = 'error')),
+                count(*) FILTER (WHERE c.problems > 0
+                       AND (li.created_by = $1 OR li.updated_by = $1)),
+                (SELECT count(*) FROM axe_scan x JOIN content_item xi ON xi.id = x.item_id
+                  WHERE xi.site_id = (SELECT COALESCE($2::uuid, site_only()))),
+                ({})
+         {}",
+        crate::admin::content::checks::published(2),
+        crate::admin::content::checks::live(2)
+    );
+    let (pages, problems, blocking, mine, scanned, published): (i64, i64, i64, i64, i64, i64) =
+        crate::timing::db(
+            sqlx::query_as(&sql)
+                .bind(me)
+                .bind(crate::sites::current())
+                .fetch_one(&s.db),
+        )
+        .await?;
+    Ok(((pages, problems, blocking, mine, scanned), published))
+}
+
+/// The page of rows, the totals and the published count: the HTML report's data.
+async fn page_rows(
+    s: &AppState,
+    me: uuid::Uuid,
+    show: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<PageDbRow>, (i64, i64, i64, i64, i64), i64), sqlx::Error> {
+    let (rows, (totals, published)) =
+        tokio::try_join!(page_list(s, me, show, limit, offset), page_totals(s, me))?;
+    Ok((rows, totals, published))
 }
 
 pub async fn pages(
@@ -1203,7 +1238,8 @@ pub async fn pages_csv(
     if let Err(r) = gate::require(&s, &me, permissions::REPORTS_VIEW, "Reports").await {
         return r;
     }
-    let (rows, ..) = match page_rows(&s, me.id, &f.show, 5000, 0).await {
+    // The rows only: the CSV has no totals.
+    let rows = match page_list(&s, me.id, &f.show, 5000, 0).await {
         Ok(v) => v,
         Err(e) => return gate::internal(e),
     };
