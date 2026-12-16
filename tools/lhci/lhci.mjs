@@ -56,7 +56,6 @@ if (routes.some((r) => r.auth !== 'public')) {
   settings.extraHeaders = JSON.stringify({ Cookie: process.env.BASELINE_SESSION_COOKIE });
 }
 
-const minScore1 = ['error', { minScore: 1 }];
 const outDir = join(repoRoot, 'target', 'lhci');
 mkdirSync(outDir, { recursive: true });
 const local = join(repoRoot, 'tools', 'node_modules', '.bin', 'lhci');
@@ -80,14 +79,31 @@ const groups = [
 ].filter(([, rs]) => rs.length);
 let status = 0;
 for (const [name, rs, groupSettings] of groups) {
+  const urls = rs.map((r) => new URL(r.sample_path, baseUrl).href);
+  console.log(`lhci ${name}: ${urls.length} URLs, mobile, minScore 1 on all four categories${name === 'raw-theme' ? ' (target-size skipped)' : ''}`);
+  let code = await audit(name, urls, groupSettings, Number(args.runs ?? 1), 'median');
+  if (code === 0) continue;
+  // On a shared runner a page's total blocking time varies from run to run, and a page at the
+  // edge scores 0.99 one run in a few. A page below 1 is audited twice more and passes only if
+  // both score 1: the median of its three runs. A real regression fails all three.
+  const failed = printFailures(join(outDir, name));
+  if (failed.length) {
+    console.log(`lhci ${name}: ${failed.length} pages below 1; each is audited twice more and passes only if both runs score 1`);
+    code = await audit(`${name}-again`, failed, groupSettings, 2, 'pessimistic');
+    if (code !== 0) printFailures(join(outDir, `${name}-again`));
+  }
+  if (code !== 0) status = code;
+}
+process.exit(status);
+
+// One lhci run over `urls`, `runs` times each, every category asserted at 1 over the runs by
+// `aggregationMethod`. Async, so the forwarding port above keeps serving while Lighthouse runs.
+async function audit(name, urls, groupSettings, runs, aggregationMethod) {
+  const minScore1 = ['error', { minScore: 1, aggregationMethod }];
+  const dir = join(outDir, name);
   const config = {
     ci: {
-      collect: {
-        url: rs.map((r) => new URL(r.sample_path, baseUrl).href),
-        numberOfRuns: Number(args.runs ?? 1),
-        chromePath: chromePath(),
-        settings: groupSettings,
-      },
+      collect: { url: urls, numberOfRuns: runs, chromePath: chromePath(), settings: groupSettings },
       assert: {
         assertions: {
           'categories:performance': minScore1,
@@ -96,26 +112,20 @@ for (const [name, rs, groupSettings] of groups) {
           'categories:seo': minScore1,
         },
       },
-      upload: { target: 'filesystem', outputDir: join(outDir, name) },
+      upload: { target: 'filesystem', outputDir: dir },
     },
   };
   const configPath = join(outDir, `lighthouserc-${name}.json`);
   writeFileSync(configPath, JSON.stringify(config, null, 2));
-  console.log(`lhci ${name}: ${rs.length} URLs, mobile, minScore 1 on all four categories${name === 'raw-theme' ? ' (target-size skipped)' : ''}`);
-  // Async, so the forwarding port above keeps serving while Lighthouse runs.
-  const groupDir = join(outDir, name);
-  rmSync(groupDir, { recursive: true, force: true });
-  const code = await new Promise((ok) => spawn(lhci, ['autorun', `--config=${configPath}`], { stdio: 'inherit' }).on('exit', (c) => ok(c ?? 1)));
-  if (code !== 0) {
-    status = code;
-    printFailures(groupDir);
-  }
+  rmSync(dir, { recursive: true, force: true });
+  return new Promise((ok) => spawn(lhci, ['autorun', `--config=${configPath}`], { stdio: 'inherit' }).on('exit', (c) => ok(c ?? 1)));
 }
-process.exit(status);
 
-// The audits that cost each page its points, so a failure explains itself in the log.
+// The audits that cost each page its points, so a failure explains itself in the log, with the
+// machine's CPU benchmark (Lighthouse's benchmarkIndex). Returns the pages that scored below 1.
 function printFailures(dir) {
-  if (!existsSync(dir)) return;
+  const failed = new Set();
+  if (!existsSync(dir)) return [];
   for (const f of readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'manifest.json')) {
     let lhr;
     try {
@@ -129,7 +139,9 @@ function printFailures(dir) {
       const lost = cat.auditRefs
         .filter((a) => a.weight > 0 && lhr.audits[a.id] && lhr.audits[a.id].score !== null && lhr.audits[a.id].score < 1)
         .map((a) => `${a.id} (${lhr.audits[a.id].score})`);
-      console.log(`lhci: ${lhr.finalDisplayedUrl || lhr.requestedUrl} ${id} ${cat.score}: ${lost.join(', ') || 'see report'}`);
+      console.log(`lhci: ${lhr.requestedUrl} ${id} ${cat.score}: ${lost.join(', ') || 'see report'} (benchmarkIndex ${Math.round(lhr.environment?.benchmarkIndex ?? 0)})`);
+      failed.add(lhr.requestedUrl);
     }
   }
+  return [...failed];
 }

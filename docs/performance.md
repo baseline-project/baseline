@@ -36,7 +36,10 @@ run once, for the release.
    checked three times per page: at rest, with `:hover` forced on every
    interactive element, and with `:focus`/`:focus-visible` forced.
 7. `lighthouse`: **100 in performance, accessibility, best practices and
-   SEO**, mobile profile, every registered HTML route.
+   SEO**, mobile profile, every registered HTML route. Total blocking time
+   varies from run to run on the shared runner, so a page that scores below
+   1 is audited twice more and passes only if both of those score 1 (the
+   median of three runs). The log names the audits each failing page lost.
 
 To keep the shared runner free, on PRs `axe` and `lighthouse` run only when
 templates, the UI kit, routes or the tools change, and then only on the
