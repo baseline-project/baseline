@@ -21,8 +21,9 @@ services:
 steps:
   # The runner has 8 GB and also runs the Woodpecker server. With cargo's defaults (four
   # crates at a time, full debug info) the test build ran out of memory compiling the baseline
-  # crate. So: two at a time, debug info as line tables only (backtraces keep file and line),
-  # and no incremental cache, which nothing here reuses.
+  # crate; at two at a time it ran out when the crate and its unit tests compiled together.
+  # So: clippy two crates at a time, the tests one at a time, debug info as line tables only
+  # (backtraces keep file and line), and no incremental cache, which nothing here reuses.
   - name: check
     image: rust:1.99-bookworm
     environment:
@@ -36,7 +37,7 @@ steps:
       - rustup component add rustfmt clippy
       - cargo fmt --all --check
       - cargo clippy --workspace --all-targets --locked -- -D warnings
-      - cargo test --workspace --locked
+      - cargo test --workspace --locked --jobs 1
       # This step's peak memory and peak swap, in bytes (cgroup v2), for sizing the runner.
       - cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak || true
 
