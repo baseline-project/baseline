@@ -400,6 +400,23 @@ async fn sessions_list_revoke_and_expire() {
         StatusCode::OK
     );
 
+    // Seen again over a minute later: the next request marks it (idle expiry counts from it).
+    sqlx::query("UPDATE auth_session SET last_seen_at = now() - interval '2 minutes'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.get("/api/v1/auth/me", Some(&a)).await.status,
+        StatusCode::OK
+    );
+    let marked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM auth_session WHERE last_seen_at > now() - interval '1 minute'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(marked, 1);
+
     // Idle expiry.
     sqlx::query("UPDATE auth_session SET last_seen_at = now() - interval '9 hours'")
         .execute(&db)

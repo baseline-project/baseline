@@ -113,14 +113,17 @@ refuses a workflow that names a missing secret.
 | `ttfb_base_url` | The address the speed gate loads, or `off` until there is one |
 
 No step runs privileged or needs Docker: the image is made from the release binary with
-crane (`deploy/image-from-binary.sh`). The runner needs room for a release build from
-scratch: rustc has peaked at 6.4 GB of memory.
+crane (`deploy/image-from-binary.sh`). The runner needs room: compiling two crates at a
+time, the release build and the test build each filled a 7 GiB step and spilled into swap.
+Ours has 16 GB with each step capped at 14 GiB, and compiles four crates at a time (the
+tests two). Every heavy step prints its peak memory at the end of its log.
 
 If `SITE_ALLOW_FROM` is set, add the runner's address to it, or the `smoke` step gets 403.
 
 ## 6. First deploy and first run
 
-Push to `main`, or start a manual pipeline on `main`.
+Start a release: a pipeline started by hand on `main` (Woodpecker › the repository › Run
+pipeline). A push to `main` deploys nothing.
 
 - **A new server:** the `deploy` step sets everything up: database, Baseline, Caddy, and
   the nightly backup in `deploy`'s crontab. The `smoke` step prints `NOT INSTALLED YET`.

@@ -187,6 +187,7 @@ pub async fn record(
     html: &str,
     lang: &str,
 ) -> Result<(), Problem> {
+    crate::admin::reports::cache::forget();
     let report = crate::timing::tpl(|| baseline_a11y::check(html, &context(Mode::Document, lang)));
     let problems: Vec<&Issue> = report.problems().collect();
     crate::timing::db(
@@ -244,6 +245,7 @@ pub async fn record(
 
 /// Drops a page's result when visitors can no longer see it (`render_item` calls this).
 pub async fn forget(conn: &mut PgConnection, item_id: Uuid) -> Result<(), Problem> {
+    crate::admin::reports::cache::forget();
     crate::timing::db(
         sqlx::query("DELETE FROM a11y_page_check WHERE item_id = $1")
             .bind(item_id)
@@ -253,15 +255,27 @@ pub async fn forget(conn: &mut PgConnection, item_id: Uuid) -> Result<(), Proble
     Ok(())
 }
 
+/// This site, bound as `$n` (`crate::sites::current()`), worked out once per statement.
+/// `site_id = COALESCE($n::uuid, site_only())` bare runs the function for every row a plain
+/// scan reads, so Postgres walks every row of the site through an index instead: 5,000 media
+/// rows one by one where reading the table takes 203 pages.
+pub fn site_once(n: u8) -> String {
+    format!("(SELECT COALESCE(${n}::uuid, site_only()))")
+}
+
 /// The checked pages R04 and R09 both count: live (published, not in the trash) on this site,
 /// which is bound as `$n` (`crate::sites::current()`). Both reports use this and [`published`],
-/// so their numbers agree.
+/// so their numbers agree. Each checked page's item is looked up by its key (`OFFSET 0` keeps
+/// it a lookup): a few hundred lookups, where a join read every item on the site.
 pub fn live(n: u8) -> String {
     format!(
         "FROM a11y_page_check c
-   JOIN content_item li ON li.id = c.item_id
-    AND li.published_revision_id IS NOT NULL AND li.trashed_at IS NULL
-   WHERE c.site_id = COALESCE(${n}::uuid, site_only())"
+   CROSS JOIN LATERAL (SELECT li.created_by, li.updated_by FROM content_item li
+                        WHERE li.id = c.item_id
+                          AND li.published_revision_id IS NOT NULL AND li.trashed_at IS NULL
+                       OFFSET 0) li
+   WHERE c.site_id = {}",
+        site_once(n)
     )
 }
 
@@ -270,7 +284,8 @@ pub fn live(n: u8) -> String {
 pub fn published(n: u8) -> String {
     format!(
         "SELECT count(*) FROM content_item WHERE published_revision_id IS NOT NULL
-            AND trashed_at IS NULL AND site_id = COALESCE(${n}::uuid, site_only())"
+            AND trashed_at IS NULL AND site_id = {}",
+        site_once(n)
     )
 }
 
@@ -344,13 +359,12 @@ pub async fn report(
         published(1),
         live(1)
     );
-    let groups_sql =
+    let groups_sql = format!(
         "SELECT a.rule, count(*) AS n, count(DISTINCT a.item_id), min(a.title) FROM a11y_issue a
-           JOIN a11y_page_check c ON c.item_id = a.item_id
-           JOIN content_item li ON li.id = c.item_id
-            AND li.published_revision_id IS NOT NULL AND li.trashed_at IS NULL
-          WHERE c.site_id = COALESCE($1::uuid, site_only())
-          GROUP BY a.rule ORDER BY n DESC, a.rule";
+           JOIN (SELECT c.item_id {}) c ON c.item_id = a.item_id
+          GROUP BY a.rule ORDER BY n DESC, a.rule",
+        live(1)
+    );
     let (site, summary, counts) = tokio::try_join!(
         async { site(&s.db).await },
         async {
@@ -366,7 +380,7 @@ pub async fn report(
         async {
             Ok::<_, AdminError>(
                 crate::timing::db(
-                    sqlx::query_as::<_, (String, i64, i64, String)>(groups_sql)
+                    sqlx::query_as::<_, (String, i64, i64, String)>(&groups_sql)
                         .bind(crate::sites::current())
                         .fetch_all(&s.db),
                 )
@@ -380,15 +394,17 @@ pub async fn report(
     let rows: Vec<(Uuid, String, String, i64)> = match &open {
         Some(rule) => {
             crate::timing::db(
-                sqlx::query_as(
-                    "SELECT i.id, i.title, min(a.message), count(*)
+                sqlx::query_as(&format!(
+                    // Each page's title by its key: a join read every item on the site.
+                    "SELECT c.item_id, i.title, min(a.message), count(*)
                        FROM a11y_issue a
                        JOIN a11y_page_check c ON c.item_id = a.item_id
-                       JOIN content_item i ON i.id = c.item_id
-                      WHERE a.rule = $1
-                        AND c.site_id = COALESCE($3::uuid, site_only())
-                      GROUP BY i.id, i.title ORDER BY i.title, i.id LIMIT $2",
-                )
+                       CROSS JOIN LATERAL (SELECT title FROM content_item
+                                            WHERE id = c.item_id OFFSET 0) i
+                      WHERE a.rule = $1 AND c.site_id = {}
+                      GROUP BY c.item_id, i.title ORDER BY i.title, c.item_id LIMIT $2",
+                    site_once(3)
+                ))
                 .bind(rule)
                 .bind(from + PER_GROUP)
                 .bind(crate::sites::current())

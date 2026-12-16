@@ -1,7 +1,9 @@
 # Upgrade Baseline
 
-An upgrade is a deploy of a newer commit. Push to `main`; Woodpecker does the rest
-(`.woodpecker/deploy.yaml`). To deploy the same commit again, start a manual pipeline on `main`.
+An upgrade is a deploy of a newer commit. Merge to `main`, then start a release: a pipeline
+started by hand on `main` (Woodpecker › the repository › Run pipeline). It runs every gate
+(`.woodpecker/ci.yaml`) and deploys only if they all pass (`.woodpecker/deploy.yaml`). A push
+to `main` on its own deploys nothing. To deploy the same commit again, start another release.
 
 ## What a deploy does
 

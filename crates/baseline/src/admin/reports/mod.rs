@@ -15,6 +15,7 @@
 //! Reading needs `reports.view`; running a check needs `content.edit`; making a redirect needs
 //! `structure.change` (the redirects service checks it).
 pub mod api;
+pub mod cache;
 mod lists;
 #[cfg(test)]
 mod site_tests;

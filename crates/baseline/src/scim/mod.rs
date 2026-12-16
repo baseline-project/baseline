@@ -258,9 +258,17 @@ pub async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Clien
     }
     if row.stale {
         let _ = crate::timing::db(
+            // By one request: the others that found it stale skip both rows rather than queue
+            // on their locks.
             sqlx::query(
-                "WITH t AS (UPDATE scim_token SET last_used_at = now() WHERE id = $1)
-                 UPDATE scim_client SET last_sync_at = now() WHERE provider_id = $2 AND site_id = $3",
+                "WITH t AS (UPDATE scim_token SET last_used_at = now()
+                             WHERE id = (SELECT id FROM scim_token WHERE id = $1
+                                            AND (last_used_at IS NULL
+                                                 OR last_used_at < now() - interval '60 seconds')
+                                            FOR UPDATE SKIP LOCKED)
+                             RETURNING 1)
+                 UPDATE scim_client SET last_sync_at = now()
+                  WHERE provider_id = $2 AND site_id = $3 AND EXISTS (SELECT 1 FROM t)",
             )
             .bind(row.token_id)
             .bind(row.provider_id)
@@ -340,12 +348,18 @@ async fn record_error(
     let path: String = uri.path().chars().take(300).collect();
     let r = crate::timing::db(
         sqlx::query(
+            // The insert isn't visible to the delete, so keeping the newest KEEP_ERRORS - 1
+            // already there keeps KEEP_ERRORS. Only the rows past them are locked (skipping any
+            // another request is deleting): locking the kept rows too made every error cost
+            // thousands of reads, and a retrying provider sends many.
             "WITH new AS (
                 INSERT INTO scim_error (id, provider_id, site_id, method, path, status, scim_type, detail)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8))
-             DELETE FROM scim_error WHERE provider_id = $2 AND site_id = $3
-                AND id IN (SELECT id FROM scim_error WHERE provider_id = $2 AND site_id = $3
-                            ORDER BY id DESC OFFSET $9 FOR UPDATE SKIP LOCKED)",
+             DELETE FROM scim_error WHERE id IN (
+                SELECT id FROM scim_error WHERE provider_id = $2 AND site_id = $3
+                   AND id <= (SELECT id FROM scim_error WHERE provider_id = $2 AND site_id = $3
+                               ORDER BY id DESC OFFSET $9 LIMIT 1)
+                   FOR UPDATE SKIP LOCKED)",
         )
         .bind(Uuid::now_v7())
         .bind(provider)

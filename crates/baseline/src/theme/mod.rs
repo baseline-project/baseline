@@ -691,6 +691,7 @@ pub async fn item_changed(conn: &mut PgConnection, site: Uuid, item: Uuid) -> Re
 /// After a file changes (new alt text, a new file, its derivatives made, deleted): rebuild the
 /// pages that show it and tell the edge.
 pub async fn media_changed(db: &sqlx::PgPool, id: Uuid) -> Result<()> {
+    crate::admin::reports::cache::forget();
     let mut c = db.acquire().await?;
     crate::content::render::invalidate(&mut c, None, &[format!("media:{id}")])
         .await?

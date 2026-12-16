@@ -461,7 +461,9 @@ pub fn api_problem(e: ApiError) -> Response {
     match e.status.as_u16() {
         401 => see_other("/sign-in"),
         404 => not_found(),
-        500..=599 => internal(format!("{}: {}", e.code, e.message)),
+        // 503 is "not now, and here is why" (no registry set up, mail not sent): its message
+        // is for the person, so it gets the problem page below, not "Something broke".
+        500..=502 | 504..=599 => internal(format!("{}: {}", e.code, e.message)),
         _ => problem(
             e.status,
             Problem {

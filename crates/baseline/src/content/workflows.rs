@@ -274,8 +274,10 @@ pub async fn position(
 ) -> Result<Position> {
     let rows: Vec<PositionRow> = crate::timing::db(
         sqlx::query_as(
+            // The function in a subquery runs once; as a bare filter it ran for every state and
+            // every transition.
             "WITH cur AS (SELECT s.id, s.name FROM workflow_state s
-                           WHERE s.id = workflow_item_state(COALESCE($4::uuid, site_only()), $1, $2, $3))
+                           WHERE s.id = (SELECT workflow_item_state(COALESCE($4::uuid, site_only()), $1, $2, $3)))
              SELECT cur.id, cur.name, t.id, t.name, ts.id, ts.name, ts.shape, t.roles, t.agents
                FROM cur
                LEFT JOIN workflow_transition t ON t.from_state = cur.id
