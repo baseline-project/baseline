@@ -110,8 +110,12 @@ steps:
   # the browser's own size, which WCAG 2.5.8 exempts. Admin pages keep it (tools/lib/common.mjs).
   - name: axe
     image: mcr.microsoft.com/playwright:v1.61.1-noble
+    environment:
+      DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
     commands:
       - npm ci --prefix tools --no-audit --no-fund
+      # A session for the load-test administrator, for admin pages.
+      - export BASELINE_SESSION_COOKIE="$$(./target/release/baseline session-cookie)"
       - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then ONLY=--only-changed; else ONLY=; fi
       - node tools/axe/axe.mjs --base-url http://serve:8090 --manifest target/routes.json $${ONLY} --json target/axe.json
     when:
@@ -131,8 +135,12 @@ steps:
   # Same target-size exemption for raw-theme pages (a separate run with skipAudits).
   - name: lighthouse
     image: mcr.microsoft.com/playwright:v1.61.1-noble
+    environment:
+      DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
     commands:
       - test -d tools/node_modules/playwright || npm ci --prefix tools --no-audit --no-fund
+      # A session for the load-test administrator, for admin pages.
+      - export BASELINE_SESSION_COOKIE="$$(./target/release/baseline session-cookie)"
       - export CHROME_PATH="$$(node -e "console.log(require('./tools/node_modules/playwright').chromium.executablePath())")"
       - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then ONLY=--only-changed; else ONLY=; fi
       - node tools/lhci/lhci.mjs --base-url http://serve:8090 --manifest target/routes.json $${ONLY}
