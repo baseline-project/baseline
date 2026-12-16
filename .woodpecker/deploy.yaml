@@ -1,10 +1,11 @@
-# Push to main (or a manual pipeline on main), after ci passes: build the release binary,
-# make the container image from it, ship the image to the server over SSH (no registry),
-# check the live site, then gate on browser time to first byte. No step runs privileged or
-# needs a Docker daemon. docs/upgrade.md describes what the server does with a release;
-# deploy/BOOTSTRAP.md sets the server up; docs/performance.md covers the ttfb gate.
+# A release: a pipeline started by hand on main. After ci passes, every gate included: build
+# the release binary, make the container image from it, ship the image to the server over SSH
+# (no registry), check the live site, then gate on browser time to first byte. A push to main
+# deploys nothing. No step runs privileged or needs a Docker daemon. docs/upgrade.md describes
+# what the server does with a release; deploy/BOOTSTRAP.md sets the server up;
+# docs/performance.md covers the gates.
 #
-# Secrets (repository secrets, available to push and manual events):
+# Secrets (repository secrets, available to manual events only):
 #   deploy_ssh_key       private key of the deploy user; the server lets it run one command only
 #   deploy_known_hosts   the server's host key line(s), from `ssh-keyscan -t ed25519 <host>`
 #   deploy_host          the server's host name or address
@@ -32,8 +33,6 @@ variables:
       from_secret: deploy_user
 
 when:
-  - event: push
-    branch: main
   - event: manual
     branch: main
 

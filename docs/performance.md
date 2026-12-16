@@ -7,7 +7,7 @@ the site's own region: p95 time to first byte (Navigation Timing
 | Where the page comes from | Budget | Gate |
 |---|---|---|
 | Public pages: pre-rendered, served from a CDN edge | 50ms p95 browser TTFB | `tools/ttfb`, every deploy |
-| Admin screens: the origin, in the editors' region | **15ms p99 server time per route** | `baseline-loadtest run`, every PR |
+| Admin screens: the origin, in the editors' region | **15ms p99 server time per route** | `baseline-loadtest run`, every PR and every release |
 
 The origin's 15ms is what's left of the 50ms once the network round trip,
 TLS and the CDN hop are paid for. It's measured per route, at p99, under
@@ -17,15 +17,21 @@ load, with the reference site seeded.
 
 All in `.woodpecker/`. CI uses plain `cargo`.
 
-**`ci.yaml`: every PR, every push to main, and a manual pipeline on main**
+**A release is a pipeline started by hand on `main`** (Woodpecker › the
+repository › Run pipeline, branch `main`). It runs every gate below on every
+page, and deploys only after they all pass. A push to `main` runs `check` only
+and deploys nothing: the gates hold the shared runner for over an hour, so they
+run once, for the release.
+
+**`ci.yaml`: every PR, every push to main, and every release**
 
 1. `check`: `cargo fmt --check`, `clippy -D warnings`, tests (against a
-   `postgres:17` service).
+   `postgres:17` service). The only step a push to main runs.
 2. `build-release`: release build; writes the route manifest to `target/routes.json`.
 3. `seed`: the reference site (fails if it takes over 60s).
 4. `serve`: the release binary against the postgres service (detached).
 5. `loadtest`: **fails if any route's p99 server time is over 15ms**, or any
-   request errors. 2s per route on PRs, 5s on main, 8 connections.
+   request errors. 2s per route on PRs, 5s on a release, 8 connections.
 6. `axe`: **zero WCAG 2.2 A/AA violations** on every registered HTML route,
    checked three times per page: at rest, with `:hover` forced on every
    interactive element, and with `:focus`/`:focus-visible` forced.
@@ -36,9 +42,9 @@ To keep the shared runner free, on PRs `axe` and `lighthouse` run only when
 templates, the UI kit, routes or the tools change, and then only on the
 routes whose `templates` changed. A change in `crates/baseline-ui/` scans
 `/_kit` (which renders every component); a change to a base layout or to the
-tools scans everything. Main always scans everything.
+tools scans everything. A release always scans everything.
 
-**`deploy.yaml`: push to main (or a manual pipeline), after `ci`**
+**`deploy.yaml`: a release, after `ci`**
 
 1. `build`: the release binary, as the `Dockerfile`'s build stage builds it.
 2. `image`: the container image from that binary, without Docker or

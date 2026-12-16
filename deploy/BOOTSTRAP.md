@@ -120,7 +120,8 @@ If `SITE_ALLOW_FROM` is set, add the runner's address to it, or the `smoke` step
 
 ## 6. First deploy and first run
 
-Push to `main`, or start a manual pipeline on `main`.
+Start a release: a pipeline started by hand on `main` (Woodpecker › the repository › Run
+pipeline). A push to `main` deploys nothing.
 
 - **A new server:** the `deploy` step sets everything up: database, Baseline, Caddy, and
   the nightly backup in `deploy`'s crontab. The `smoke` step prints `NOT INSTALLED YET`.

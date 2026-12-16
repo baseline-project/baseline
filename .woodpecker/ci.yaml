@@ -1,12 +1,15 @@
-# Every pull request and every push to main. One workflow, so the release
-# build is shared by the gates after it. See docs/performance.md.
+# Every pull request, every push to main and every release. A release is a pipeline started by
+# hand on main: it runs every gate here on every page, and deploy.yaml deploys it only after
+# they pass. A push to main runs `check` only: the gates hold the shared runner for over an
+# hour, so they run once, for the release. One workflow, so the release build is shared by the
+# gates after it. See docs/performance.md.
 #
 # Shell variables are written $${VAR} so Woodpecker leaves them for the shell.
 when:
   - event: pull_request
   - event: push
     branch: main
-  # A deploy started by hand (deploy.yaml) waits for this workflow too.
+  # A release. deploy.yaml waits for this workflow.
   - event: manual
     branch: main
 
@@ -52,6 +55,8 @@ steps:
       - ./target/release/baseline version
       - ./target/release/baseline routes > target/routes.json
       - cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak || true
+    when:
+      - event: [pull_request, manual]
 
   - name: seed
     image: rust:1.99-bookworm
@@ -59,6 +64,8 @@ steps:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
     commands:
       - ./target/release/baseline-loadtest seed --reset --max-secs 60
+    when:
+      - event: [pull_request, manual]
 
   # The release binary against the postgres service, for the gates below.
   - name: serve
@@ -72,12 +79,16 @@ steps:
       BASELINE_FORM_LIMIT: "0"
     commands:
       - ./target/release/baseline serve
+    when:
+      - event: [pull_request, manual]
 
   # Gate: every route's p99 server time (Server-Timing app) at or under 15ms.
   - name: loadtest
     image: rust:1.99-bookworm
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
+    when:
+      - event: [pull_request, manual]
     commands:
       # A session for the load-test administrator, for auth routes.
       - export BASELINE_SESSION_COOKIE="$$(./target/release/baseline session-cookie)"
@@ -91,7 +102,7 @@ steps:
       - ./target/release/baseline-loadtest run --base-url http://serve:8090 --manifest target/routes.json --concurrency 8 --duration "$${DURATION}" --json target/loadtest.json
 
   # Gate: zero WCAG 2.2 A/AA violations at rest, with hover and with focus
-  # forced. PRs scan only routes whose templates changed; main scans all.
+  # forced. PRs scan only routes whose templates changed; a release scans all.
   # Visitor pages of the raw-HTML public theme skip axe's target-size rule: their links keep
   # the browser's own size, which WCAG 2.5.8 exempts. Admin pages keep it (tools/lib/common.mjs).
   - name: axe
@@ -110,7 +121,7 @@ steps:
             - "tools/axe/**"
             - "tools/lib/**"
             - "tools/package.json"
-      - event: push
+      - event: manual
         branch: main
 
   # Gate: Lighthouse 100 in all four categories, mobile. Same scoping as axe.
@@ -132,5 +143,5 @@ steps:
             - "tools/lhci/**"
             - "tools/lib/**"
             - "tools/package.json"
-      - event: push
+      - event: manual
         branch: main
