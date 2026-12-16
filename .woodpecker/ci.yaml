@@ -67,10 +67,13 @@ steps:
     when:
       - event: [pull_request, manual]
 
-  # The release binary against the postgres service, for the gates below.
+  # The release binary against the postgres service, for the gates below. Woodpecker kills it
+  # when the workflow ends (exit 137), which is not a failure: a server that dies early fails
+  # the gates that talk to it.
   - name: serve
     image: rust:1.99-bookworm
     detach: true
+    failure: ignore
     environment:
       DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
       BASELINE_BIND: 0.0.0.0:8090
