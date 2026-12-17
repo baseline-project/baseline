@@ -179,6 +179,20 @@ struct Event {
     sent: bool,
 }
 
+/// `2027-01-17` as the admin writes dates: "Jan 17, 2027".
+fn written(day: &str) -> Option<String> {
+    const M: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut p = day.split('-');
+    let (y, m, d) = (
+        p.next()?,
+        p.next()?.parse::<usize>().ok()?,
+        p.next()?.parse::<u32>().ok()?,
+    );
+    Some(format!("{} {d}, {y}", M.get(m.checked_sub(1)?)?))
+}
+
 /// The store's key for every reminder sent, by event id: one read for a whole page.
 const REMINDERS: &str = "reminders";
 
@@ -302,7 +316,12 @@ impl Pages for Hello {
                     .unwrap_or_default();
                 let choices: Vec<Value> = all
                     .iter()
-                    .map(|e| json!({"value": e.id, "label": if e.starts.is_empty() { e.title.clone() } else { format!("{}, {}", e.title, e.starts) }}))
+                    .map(|e| {
+                        json!({"value": e.id, "label": match written(&e.starts) {
+                            Some(d) => format!("{}, {d}", e.title),
+                            None => e.title.clone(),
+                        }})
+                    })
                     .collect();
                 let mut notices = Vec::new();
                 if let Some(e) = all.iter().find(|e| e.id == chosen) {

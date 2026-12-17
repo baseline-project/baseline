@@ -6,10 +6,17 @@
 {% block title %}{% if let Some(f) = form %}{% if f.errors.any() %}Fix this: {% endif %}{% endif %}{{ title }} · {{ ext_title }}{% endblock %}
 {% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
-{% call ui::header_open(title, icon.as_str()) %}
+{#- The kit's title row, with "From the … extension" under the title and before the buttons
+    (on a phone the buttons come after it; on desktop they stay at the right). -#}
+<div class="header xp-header">
+  <div class="header-title">{{ baseline_ui::icon_stroke(icon.as_str(), 38, "2.4") }}<h1>{{ title }}</h1></div>
+  <p class="xp-from">{{ baseline_ui::icon_stroke("puzzle", 18, "2.2") }}<span>From the <a href="{{ ext_href }}">{{ ext_title }} extension</a></span></p>
+  {%- if !buttons.is_empty() %}
+  <div class="header-actions">
   {%- for b in buttons %}{% call ui::btn(b.label.as_str(), icon = b.icon.as_str(), href = b.href.as_str(), variant = "outline") %}{% endfor %}
-{% call ui::header_close() %}
-<p class="xp-from">{{ baseline_ui::icon_stroke("puzzle", 18, "2.2") }}<span>From the <a href="{{ ext_href }}">{{ ext_title }} extension</a></span></p>
+  </div>
+  {%- endif %}
+</div>
 {%- if !done.is_empty() %}<p class="rp-notice xp-done" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
 {%- if !alert.is_empty() %}<div class="xp-alert">{% call ui::alert(alert.clone(), kind = "failed", live = true) %}</div>{% endif %}
 {%- if let Some(s) = stop %}

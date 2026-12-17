@@ -361,7 +361,7 @@ async fn a_form_is_checked_here_then_sent_to_its_tool() {
     );
     assert!(
         form.contains(&format!(
-            "<option value=\"{id}\" selected>Picnic, 2027-06-01</option>"
+            "<option value=\"{id}\" selected>Picnic, Jun 1, 2027</option>"
         )),
         "{form}"
     );

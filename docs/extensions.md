@@ -837,7 +837,8 @@ WebAssembly target:
 - `hello-1.0.bext`, `hello-1.1.bext` and `hello-1.2.bext` are the sample as built for API 1.0,
   1.1 and 1.2. They are kept to show that older extensions still run. Don't rebuild them.
 - `lab.bext` misbehaves on purpose, to test the limits, the sanitiser and the checker
-  (`examples/ext-lab`). Never install it on a real site.
+  (`examples/ext-lab`). Baseline refuses to install it unless the server runs with
+  `BASELINE_EXT_ALLOW_LAB=1` (and unsigned installs allowed); the tests allow it.
 
 After changing either example or the WIT:
 

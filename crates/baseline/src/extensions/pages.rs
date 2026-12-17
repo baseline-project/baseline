@@ -592,7 +592,10 @@ async fn view(state: &AppState, me: &CurrentPrincipal, h: &Here) -> PageView {
     PageView {
         shell,
         title: h.p.title.clone(),
-        icon: icon(&h.p.icon),
+        // Every page has a title icon: its own, else the puzzle mark.
+        icon: Some(icon(&h.p.icon))
+            .filter(|i| !i.is_empty())
+            .unwrap_or_else(|| "puzzle".into()),
         ext_title: h.x.title.clone(),
         ext_href: format!("/admin/extend/{}", h.x.name),
         buttons,

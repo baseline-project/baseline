@@ -985,6 +985,12 @@ pub(crate) async fn install_package(
     let site = crate::sites::id(db).await?;
     let m = &pkg.manifest;
     let name = m.extension.name.clone();
+    if is_lab(m) && !lab_allowed() {
+        return Err(bad(
+            "test_only",
+            "This is Lab, an extension that misbehaves on purpose for Baseline's own tests. It can't be installed on a site. (A test server can allow it with BASELINE_EXT_ALLOW_LAB=1.)",
+        ));
+    }
     if builtin::find(&name).is_some() || RESERVED.contains(&name.as_str()) {
         return Err(bad(
             "reserved_name",
@@ -1276,6 +1282,16 @@ pub(crate) async fn write_parts(
         cron::install(conn, site, name, &m.jobs).await?;
     }
     Ok(())
+}
+
+/// Lab (examples/ext-lab), the test fixture that fails on purpose.
+fn is_lab(m: &Manifest) -> bool {
+    m.extension.name == "lab" && m.extension.publisher.trim() == "Baseline project"
+}
+
+/// Lab installs only in tests, or on a server started with `BASELINE_EXT_ALLOW_LAB=1`.
+fn lab_allowed() -> bool {
+    cfg!(test) || std::env::var("BASELINE_EXT_ALLOW_LAB").is_ok_and(|v| v == "1")
 }
 
 /// Names no extension may take: Extend's own pages.

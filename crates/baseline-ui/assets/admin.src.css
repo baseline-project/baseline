@@ -3404,10 +3404,10 @@ a.row-title.wf-link:hover { text-decoration-thickness: 3px; }
 .ex-cols .panel-title { text-transform: uppercase; }
 /* v11-ext-b: Bauhaus CHECK-v11-ext fixes */
 .ex-count { margin: 0 0 0 6px; align-self: flex-end; padding-bottom: 8px; font-size: var(--text-md); color: var(--color-ink-2); white-space: nowrap; }
-a.row-title.ex-link { color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; }
+a.row-title.ex-link { color: var(--color-link); font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
 a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .ex-builtin { margin: -20px 0 32px; }
-.ex-add-link { font-weight: 700; }
+.ex-add-link { font-weight: 400; }
 /* v11-ext-b: E02 phase 2 */
 .ex-codes { display: flex; flex-direction: column; margin-top: 4px; }
 .ex-codes code { font-family: var(--font-mono); font-size: var(--text-sm); }
@@ -3530,7 +3530,9 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .up-core-acts form { margin: 0; }
 .up-notes-link { display: inline-flex; align-items: center; min-height: var(--target); }
 /* ==================== Pages extensions add (E05, E05-form, E05-failed, E05-off) ==================== */
-.xp-from { display: flex; align-items: center; gap: 8px; margin: -6px 0 24px; font-size: var(--text-sm); color: var(--color-ink-2); }
+.xp-from { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--text-sm); color: var(--color-ink-2); }
+.header.xp-header { gap: 12px; margin-bottom: 24px; }
+.xp-header .header-actions { margin-top: 6px; }
 .xp-from svg { flex: none; color: var(--color-black); }
 .xp-from a { display: inline-block; padding-block: 12px; margin-block: -12px; }
 .xp-done { margin-top: -8px; }
@@ -3563,6 +3565,13 @@ a.row-title.ex-link:hover { text-decoration-thickness: 3px; }
 .xp-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
 .xp-actions .btn { width: 100%; }
 @media (width >= 48rem) {
+  .header.xp-header {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "from from";
+    align-items: center; column-gap: 24px; row-gap: 10px; margin-bottom: 28px;
+  }
+  .xp-header .header-title { grid-area: title; }
+  .xp-header .header-actions { grid-area: actions; margin-top: 0; }
+  .xp-header .xp-from { grid-area: from; }
   .xp-stop-actions { flex-direction: row; flex-wrap: wrap; align-items: center; }
   .xp-stop-actions form { display: block; }
   .xp-back { align-self: center; }
