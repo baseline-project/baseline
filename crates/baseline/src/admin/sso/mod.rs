@@ -221,6 +221,7 @@ pub fn side_nav(shell: &Shell, current: &str) -> Vec<SideLink> {
     let mut out: Vec<SideLink> = Section::Settings
         .pages()
         .iter()
+        .filter(|&&p| shell.shows(Section::Settings, p))
         .map(|&p| link(p, Section::Settings.page_href(p), p == current))
         .collect();
     if shell.sites_page {

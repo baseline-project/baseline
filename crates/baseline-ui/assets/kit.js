@@ -59,10 +59,24 @@
     return true;
   };
 
+  // A server-drawn dialog is already modal (the page behind is inert) and focused, so it is
+  // enhanced where it stands. Moving it into a <dialog> painted its text a second time, after
+  // this script ran: on a slow CPU that late paint was the page's LCP (Lighthouse 0.99).
   const drawn = document.querySelector("body > .overlay:not(.overlay-demo):not(.md-pick-overlay)");
   if (drawn) {
     const cancel = drawn.querySelector(".dialog-foot a[href]");
-    open(drawn, cancel?.getAttribute("href") || null, null);
+    const back = cancel?.getAttribute("href") || null;
+    const close = () => {
+      drawn.remove();
+      for (const el of document.querySelectorAll("body > [inert]")) el.inert = false;
+      if (back) history.replaceState(history.state, "", back);
+    };
+    cancel?.addEventListener("click", (e) => { e.preventDefault(); close(); });
+    // As showModal did: focus starts in the dialog even where the browser skipped autofocus.
+    if (!drawn.contains(document.activeElement)) (drawn.querySelector("[autofocus]") || cancel)?.focus();
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && drawn.isConnected) { e.preventDefault(); close(); }
+    });
   }
 
   document.addEventListener("click", async (e) => {

@@ -483,6 +483,11 @@ async fn a_page_needs_its_permission_and_goes_when_its_extension_does() {
     let (_, html) = get_as(&t, &cookie, "/admin/content").await;
     assert!(!html.contains("Event reminders"), "{html}");
     assert!(html.contains(">Event places</a>"), "{html}");
+    // Event places needs content.view: it opens, with no link to Extend, which she can't open.
+    let (s, html) = get_as(&t, &cookie, "/admin/x/hello/places").await;
+    assert_eq!(s, StatusCode::OK, "{html}");
+    assert!(!html.contains("href=\"/admin/extend"), "{html}");
+    assert!(html.contains("From the Hello extension"), "{html}");
     let (s, _) = get_as(&t, &cookie, "/admin/x/hello/reminders").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     // Given "See event reminders": in the menu and shown, but without the sub-page's button

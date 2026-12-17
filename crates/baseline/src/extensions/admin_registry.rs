@@ -17,7 +17,7 @@ use super::{AccessLine, registry::Kept};
 use crate::AppState;
 use crate::admin::account::form;
 use crate::admin::gate::{self, SignedIn};
-use crate::auth::{CurrentPrincipal, permissions};
+use crate::auth::CurrentPrincipal;
 use crate::manifest::{Auth, Route, Routes};
 use askama::Template;
 use axum::{
@@ -113,7 +113,7 @@ pub fn routes(r: Routes) -> Routes {
 }
 
 async fn allowed(state: &AppState, me: &CurrentPrincipal) -> Result<(), Response> {
-    gate::require(state, me, permissions::SETTINGS_CHANGE, "Extend").await
+    gate::require(state, me, gate::EXTEND, "Extend").await
 }
 
 /// The three tabs: Installed, Available, Updates, with their counts.

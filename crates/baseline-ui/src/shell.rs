@@ -248,6 +248,8 @@ pub struct Shell {
     pub ext: Vec<ExtPages>,
     /// The current page's address, when it is an extension's (its menu entry is marked).
     pub page_href: Option<String>,
+    /// Built-in pages this person can't open: left out of the menu (see [`Shell::only`]).
+    pub hidden: Vec<(Section, &'static str)>,
 }
 
 impl Shell {
@@ -272,7 +274,24 @@ impl Shell {
             sites_page: false,
             ext: Vec::new(),
             page_href: None,
+            hidden: Vec::new(),
         }
+    }
+
+    /// Keep only the built-in pages `can_open` allows in the menu. A section left with no
+    /// pages, its own or an extension's, leaves the menu too.
+    pub fn only(mut self, can_open: impl Fn(Section, &str) -> bool) -> Self {
+        self.hidden = Section::ALL
+            .iter()
+            .flat_map(|&s| s.pages().iter().map(move |&p| (s, p)))
+            .filter(|&(s, p)| !can_open(s, p))
+            .collect();
+        self
+    }
+
+    /// Whether the menu lists `section`'s built-in `page`.
+    pub fn shows(&self, section: Section, page: &str) -> bool {
+        !self.hidden.iter().any(|&(s, p)| s == section && p == page)
     }
 
     /// The pages extensions add, for the menu (one entry per extension and section).
@@ -385,6 +404,7 @@ impl Shell {
                 let mut pages: Vec<MenuPage> = s
                     .pages()
                     .iter()
+                    .filter(|&&p| self.shows(s, p))
                     .map(|&p| MenuPage {
                         label: p.to_owned(),
                         href: s.page_href(p),
@@ -410,6 +430,7 @@ impl Shell {
                     groups: self.groups(s),
                 }
             })
+            .filter(|m| !m.pages.is_empty() || !m.groups.is_empty())
             .collect()
     }
 }
@@ -498,6 +519,30 @@ mod tests {
         );
         assert!(sub.menu()[0].groups[0].pages[0].current);
         assert_eq!(Section::from_slug("reports"), Some(Section::Reports));
+    }
+
+    #[test]
+    fn menu_leaves_out_pages_this_person_cannot_open() {
+        let s = Shell::new("Port Alder", "Edie")
+            .only(|s, p| s != Section::Extend && !(s == Section::People && p == "Roles"));
+        let m = s.menu();
+        assert!(m.iter().all(|m| m.section != Section::Extend));
+        let people = m.iter().find(|m| m.section == Section::People).unwrap();
+        assert!(people.pages.iter().all(|p| p.label != "Roles"));
+        assert!(people.pages.iter().any(|p| p.label == "People"));
+        assert!(!s.shows(Section::Extend, "Updates") && s.shows(Section::Content, "Trash"));
+        // An extension's page keeps its section in the menu.
+        let s = s.ext_pages(vec![ExtPages {
+            title: "Lab".into(),
+            section: Section::Extend,
+            pages: vec![("Pokes".into(), "/admin/x/lab/pokes".into())],
+        }]);
+        let extend = s
+            .menu()
+            .into_iter()
+            .find(|m| m.section == Section::Extend)
+            .unwrap();
+        assert!(extend.pages.is_empty() && extend.groups.len() == 1);
     }
 
     #[test]

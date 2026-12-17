@@ -439,6 +439,146 @@ async fn next_and_origin_are_checked() {
     assert_eq!(b.get("/admin/nope").await.status, StatusCode::SEE_OTHER);
 }
 
+/// QA: `/sign-in?next=/admin/x/hello/places` lands there, not on /admin, by every way in: the
+/// email step, the passkey button, password + setting up the app, and password + a code. The
+/// browser posts back what each page drew, so `next` is read from the HTML, not assumed.
+#[tokio::test]
+async fn sign_in_follows_next_by_every_way_in() {
+    const NEXT: &str = "/admin/x/hello/places";
+    const NEXT_ENC: &str = "%2Fadmin%2Fx%2Fhello%2Fplaces";
+    let db = baseline::db::test_database().await;
+    let id = dev::ensure_loadtest_admin(&db).await.unwrap();
+    let pw = "correct horse battery";
+    let hash =
+        baseline::auth::crypto::hash_password(&argon2::Params::new(8, 1, 1, None).unwrap(), pw)
+            .unwrap();
+    sqlx::query("UPDATE person SET password_hash = $2 WHERE id = $1")
+        .bind(id)
+        .bind(hash)
+        .execute(&db)
+        .await
+        .unwrap();
+    let email: String = sqlx::query_scalar("SELECT email FROM person WHERE id = $1")
+        .bind(id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let hidden_next = |html: &str| between(html, "name=\"next\" value=\"", "\"").to_string();
+
+    // A signed-out visit sends you to sign in with next.
+    let mut b = Browser::new(db.clone());
+    assert_eq!(
+        b.get(NEXT).await.location(),
+        format!("/sign-in?next={NEXT_ENC}")
+    );
+    // Email first: the form and the "passkey or password" link both carry it.
+    let p = b.get(&format!("/sign-in?next={NEXT}")).await;
+    assert_eq!(hidden_next(&p.html), NEXT);
+    assert!(
+        p.html
+            .contains(&format!("href=\"/sign-in/local?next={NEXT_ENC}\""))
+    );
+    let next = hidden_next(&p.html);
+    let p = b
+        .post("/sign-in", &[("email", &email), ("next", &next)])
+        .await;
+    assert_eq!(p.status, StatusCode::OK);
+    // The passkey button goes there after the passkey (auth.js reads data-next).
+    assert!(
+        p.html.contains(&format!("data-next=\"{NEXT}\"")),
+        "{}",
+        p.html
+    );
+    assert!(!p.html.contains("data-next=\"/admin\""));
+    let next = hidden_next(&p.html);
+
+    // Password, then set up the app: the codes page continues there.
+    let p = b
+        .post(
+            "/sign-in/local",
+            &[("email", &email), ("password", pw), ("next", &next)],
+        )
+        .await;
+    assert_eq!(p.location(), format!("/sign-in/set-up?next={NEXT_ENC}"));
+    let p = b
+        .post(&format!("/sign-in/set-up/app?next={NEXT_ENC}"), &[])
+        .await;
+    assert_eq!(p.location(), format!("/sign-in/set-up/app?next={NEXT_ENC}"));
+    let p = b.get(&format!("/sign-in/set-up/app?next={NEXT_ENC}")).await;
+    let secret = base32_decode(
+        &between(
+            &p.html,
+            "<p class=\"secret\" aria-labelledby=\"secret-label\">",
+            "</p>",
+        )
+        .replace(' ', ""),
+    );
+    let p = b
+        .post(
+            &format!("/sign-in/set-up/app/confirm?next={NEXT_ENC}"),
+            &[("code", &totp::code_at(&secret, now()))],
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::OK, "{}", p.html);
+    assert!(p.html.contains(&format!("href=\"{NEXT}\"")), "{}", p.html);
+
+    // Signed out, and back with password + a code: straight there.
+    b.post("/sign-out", &[]).await;
+    let p = b.get(&format!("/sign-in/local?next={NEXT_ENC}")).await;
+    let next = hidden_next(&p.html);
+    let p = b
+        .post(
+            "/sign-in/local",
+            &[("email", &email), ("password", pw), ("next", &next)],
+        )
+        .await;
+    assert_eq!(
+        p.location(),
+        format!("/sign-in/second-step?next={NEXT_ENC}")
+    );
+    let p = b.get(p.location()).await;
+    let next = hidden_next(&p.html);
+    // The app's step for this window was used by the setup: the step after it.
+    let p = b
+        .post(
+            "/sign-in/second-step",
+            &[
+                ("code", &totp::code_at(&secret, now() + 30)),
+                ("next", &next),
+            ],
+        )
+        .await;
+    assert_eq!(p.location(), NEXT, "{}", p.html);
+
+    // A path with markup in it is escaped wherever it is drawn: the form, the link, the button.
+    let mut c = Browser::new(db.clone());
+    let markup = "/admin/\"><script>alert(1)</script>";
+    let p = c.get(&format!("/sign-in?next={}", enc(markup))).await;
+    assert!(!p.html.contains("<script>alert(1)"), "{}", p.html);
+    let p = c
+        .post("/sign-in", &[("email", &email), ("next", markup)])
+        .await;
+    assert!(!p.html.contains("<script>alert(1)"), "{}", p.html);
+    assert!(!p.html.contains("\"><script"), "{}", p.html);
+
+    // Another site's address is never followed, by any step.
+    for bad in [
+        "//evil.example/x",
+        "/\\evil.example",
+        "https://evil.example/",
+    ] {
+        let p = c.get(&format!("/sign-in?next={}", enc(bad))).await;
+        assert!(!p.html.contains("evil.example"), "{bad}");
+        let p = c
+            .post(
+                "/sign-in/local",
+                &[("email", &email), ("password", pw), ("next", bad)],
+            )
+            .await;
+        assert_eq!(p.location(), "/sign-in/second-step", "{bad}");
+    }
+}
+
 /// T12 and P12 with an administrator, and the 403 page for someone without settings access.
 #[tokio::test]
 async fn single_sign_on_screens() {

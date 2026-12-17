@@ -219,6 +219,7 @@ try {
   await p.goto(`${B}/sign-in?next=/admin/settings/single-sign-on`);
   await audit(p, 'G01');
   await p.goto(`${B}/sign-in/local?email=dana.okafor%40portalder.test&next=/admin/settings/single-sign-on`);
+  expect(await p.locator('[data-passkey-signin]').getAttribute('data-next') === '/admin/settings/single-sign-on', 'the passkey button follows next too');
   // With passkeys the password form waits behind an outlined button, which goes once it opens.
   await audit(p, 'G01-local');
   await p.locator('summary', { hasText: 'Use a password instead' }).click();

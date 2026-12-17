@@ -10,7 +10,7 @@
     (on a phone the buttons come after it; on desktop they stay at the right). -#}
 <div class="header xp-header">
   <div class="header-title">{{ baseline_ui::icon_stroke(icon.as_str(), 38, "2.4") }}<h1>{{ title }}</h1></div>
-  <p class="xp-from">{{ baseline_ui::icon_stroke("puzzle", 18, "2.2") }}<span>From the <a href="{{ ext_href }}">{{ ext_title }} extension</a></span></p>
+  <p class="xp-from">{{ baseline_ui::icon_stroke("puzzle", 18, "2.2") }}<span>From the {% if ext_link %}<a href="{{ ext_href }}">{{ ext_title }} extension</a>{% else %}{{ ext_title }} extension{% endif %}</span></p>
   {%- if !buttons.is_empty() %}
   <div class="header-actions">
   {%- for b in buttons %}{% call ui::btn(b.label.as_str(), icon = b.icon.as_str(), href = b.href.as_str(), variant = "outline") %}{% endfor %}

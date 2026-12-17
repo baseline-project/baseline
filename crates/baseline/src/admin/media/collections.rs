@@ -63,14 +63,15 @@ struct ListPage {
 /// The kit's shell for M05: `Media / Collections`.
 async fn shell(s: &AppState, me: &Me) -> Shell {
     let site = gate::site(s).await;
-    Shell::new(site.name, me.name.clone())
-        .site(site.host, site.origin)
-        .ext_pages(crate::extensions::pages::menu_for(&|p| me.actor.can(p)))
-        .at(Section::Media, "Collections")
-        .crumbs(vec![
-            Crumb::link("Media", Section::Media.href()),
-            Crumb::here("Collections"),
-        ])
+    crate::admin::gate::menu(
+        Shell::new(site.name, me.name.clone()).site(site.host, site.origin),
+        &|p| me.actor.can(p),
+    )
+    .at(Section::Media, "Collections")
+    .crumbs(vec![
+        Crumb::link("Media", Section::Media.href()),
+        Crumb::here("Collections"),
+    ])
 }
 
 /// "Dec 2", or "Dec 2, 2025" outside this year, in the site's time zone.

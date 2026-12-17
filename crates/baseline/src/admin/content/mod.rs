@@ -420,10 +420,11 @@ pub async fn site(db: &sqlx::PgPool) -> AdminResult<Site> {
 
 /// The band, menu and crumbs for a Content page.
 pub fn shell(site: &Site, me: &Editor, section: Section, page: &str) -> Shell {
-    Shell::new(&site.name, &me.name)
-        .site(&site.host, &site.origin)
-        .ext_pages(crate::extensions::pages::menu_for(&|p| me.can(p)))
-        .at(section, page)
+    crate::admin::gate::menu(
+        Shell::new(&site.name, &me.name).site(&site.host, &site.origin),
+        &|p| me.can(p),
+    )
+    .at(section, page)
 }
 
 /// A Lucide icon name the kit has, or `fallback` (type icons are chosen by site builders).

@@ -29,7 +29,7 @@ use super::{DbHost, tools};
 use crate::AppState;
 use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
-use crate::auth::{ApiError, CurrentPrincipal, permissions};
+use crate::auth::{ApiError, CurrentPrincipal};
 use crate::manifest::{Auth, Body, Route, Routes};
 use askama::Template;
 use axum::{
@@ -546,6 +546,8 @@ struct PageView {
     icon: String,
     ext_title: String,
     ext_href: String,
+    /// "From the … extension" links to E02 only for those who may open it.
+    ext_link: bool,
     buttons: Vec<Button>,
     /// A message after a change ("The reminder is marked as sent.").
     done: String,
@@ -598,6 +600,7 @@ async fn view(state: &AppState, me: &CurrentPrincipal, h: &Here) -> PageView {
             .unwrap_or_else(|| "puzzle".into()),
         ext_title: h.x.title.clone(),
         ext_href: format!("/admin/extend/{}", h.x.name),
+        ext_link: me.can(gate::EXTEND),
         buttons,
         done: String::new(),
         alert: String::new(),
@@ -658,7 +661,7 @@ async fn off(state: &AppState, me: &CurrentPrincipal, h: &Here) -> Response {
         let first = s.pages().first().copied().unwrap_or(s.label());
         (first.to_owned(), s.href())
     };
-    let may = me.can(permissions::SETTINGS_CHANGE);
+    let may = me.can(gate::EXTEND);
     v.stop = Some(Stop {
         mark: "off",
         title: format!("The {} extension is turned off", h.x.title),
