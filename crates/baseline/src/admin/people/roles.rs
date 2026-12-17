@@ -372,17 +372,21 @@ async fn list(State(state): State<AppState>, SignedIn(me): SignedIn) -> Response
 
 pub struct PermLine {
     pub id: String,
-    pub key: &'static str,
-    pub label: &'static str,
-    pub help: &'static str,
+    pub key: String,
+    pub label: String,
+    pub help: String,
     /// Where the permission is limited, in words ("In their departments").
     pub limit: &'static str,
     pub checked: bool,
 }
 
 pub struct PermGroup {
-    pub name: &'static str,
+    pub name: String,
     pub perms: Vec<PermLine>,
+    /// An extension's group (P05-ext): the puzzle mark and "Extension".
+    pub ext: bool,
+    /// Its extension is off: the boxes can't be changed, and say why.
+    pub locked: bool,
 }
 
 pub struct Member {
@@ -404,6 +408,8 @@ struct RolePage {
     name: String,
     description: String,
     groups: Vec<PermGroup>,
+    /// Any extension groups: the "From extensions" panel says how they work.
+    from_extensions: bool,
     /// The administrator role: every permission, always.
     everything: bool,
     can_change: bool,
@@ -418,26 +424,66 @@ struct RolePage {
     error_name: String,
 }
 
-fn groups(perms: &[String], everything: bool) -> Vec<PermGroup> {
+fn groups(perms: &[String], everything: bool, ext: &[ExtGroup]) -> Vec<PermGroup> {
     let cat = catalogue();
-    GROUPS
+    let mut out: Vec<PermGroup> = GROUPS
         .iter()
         .map(|g| PermGroup {
-            name: g,
+            name: (*g).to_owned(),
             perms: cat
                 .iter()
                 .filter(|p| p.0 == *g)
                 .map(|p| PermLine {
                     id: format!("perm-{}", p.1.replace('.', "-")),
-                    key: p.1,
-                    label: p.2,
-                    help: p.3,
+                    key: p.1.to_owned(),
+                    label: p.2.to_owned(),
+                    help: p.3.to_owned(),
                     limit: limit_of(p.1),
                     checked: everything || grants(perms, p.1),
                 })
                 .collect(),
+            ext: false,
+            locked: false,
         })
         .filter(|g| !g.perms.is_empty())
+        .collect();
+    // After Baseline's own groups, one per extension, A to Z (P05-ext).
+    out.extend(ext.iter().map(|g| {
+        PermGroup {
+            name: g.title.clone(),
+            perms: g
+                .perms
+                .iter()
+                .map(|(key, label, help)| PermLine {
+                    id: format!("perm-{}", key.replace('.', "-")),
+                    key: key.clone(),
+                    label: label.clone(),
+                    help: help.clone(),
+                    limit: "",
+                    checked: everything || grants(perms, key),
+                })
+                .collect(),
+            ext: true,
+            locked: !g.enabled,
+        }
+    }));
+    out
+}
+
+/// An extension's permissions on this site (`extensions::pages::perm_groups`).
+type ExtGroup = crate::extensions::pages::PermGroup;
+
+async fn ext_groups(state: &AppState) -> Vec<ExtGroup> {
+    crate::extensions::pages::perm_groups(&state.db)
+        .await
+        .unwrap_or_default()
+}
+
+/// The extension permissions a role page can change: those of extensions that are on.
+fn editable(ext: &[ExtGroup]) -> Vec<String> {
+    ext.iter()
+        .filter(|g| g.enabled)
+        .flat_map(|g| g.perms.iter().map(|p| p.0.clone()))
         .collect()
 }
 
@@ -482,7 +528,23 @@ async fn render_role(
         None => (String::new(), String::new(), vec![]),
     };
     let everything = id == Some(ADMIN_ROLE_ID) || perms.iter().any(|p| p == "*");
-    let (name, description, perms) = x.form.unwrap_or((name, description, perms));
+    let ext = ext_groups(state).await;
+    // A failed save shows what was ticked, but a locked group always shows what the role has.
+    let (name, description, perms) = match x.form {
+        Some((n, d, mut ticked)) => {
+            for g in ext.iter().filter(|g| !g.enabled) {
+                ticked.retain(|t| !g.perms.iter().any(|p| p.0 == *t));
+                ticked.extend(
+                    g.perms
+                        .iter()
+                        .filter(|p| grants(&perms, &p.0))
+                        .map(|p| p.0.clone()),
+                );
+            }
+            (n, d, ticked)
+        }
+        None => (name, description, perms),
+    };
     let (people, agents, members) = match id {
         Some(id) => {
             let rows: Vec<(Uuid, String, bool, i64, i64)> = crate::timing::db(
@@ -559,7 +621,8 @@ async fn render_role(
         } else {
             "Add role"
         },
-        groups: groups(&perms, everything),
+        from_extensions: !ext.is_empty(),
+        groups: groups(&perms, everything, &ext),
         everything,
         can_change: me.can(permissions::SETTINGS_CHANGE)
             && !everything
@@ -639,18 +702,18 @@ fn parse_role_form(pairs: &[(String, String)]) -> (String, String, Vec<String>) 
 }
 
 /// The new permission list: what was ticked, plus what the role held that this screen does not
-/// show (so saving never drops a permission another module added).
-fn merged(old: &[String], ticked: Vec<String>) -> Vec<String> {
+/// let anyone change (so saving never drops a permission another module added, nor one of an
+/// extension that is off or removed and held for 30 days). `ext` are the extension
+/// permissions the screen can change.
+fn merged(old: &[String], ticked: Vec<String>, ext: &[String]) -> Vec<String> {
     let cat = catalogue();
+    let known = |p: &str| cat.iter().any(|c| c.1 == p) || ext.iter().any(|e| e == p);
     let shown = |p: &str| {
-        cat.iter().any(|c| c.1 == p)
+        known(p)
             || p.strip_suffix(".*")
                 .is_some_and(|area| cat.iter().any(|c| c.1.starts_with(&format!("{area}."))))
     };
-    let mut out: Vec<String> = ticked
-        .into_iter()
-        .filter(|p| cat.iter().any(|c| c.1 == p))
-        .collect();
+    let mut out: Vec<String> = ticked.into_iter().filter(|p| known(p)).collect();
     out.extend(old.iter().filter(|p| !shown(p) && *p != "*").cloned());
     out.sort();
     out.dedup();
@@ -702,11 +765,12 @@ async fn save(
         .await;
     }
     let fixed = id == ADMIN_ROLE_ID || old.iter().any(|p| p == "*");
+    let ext = editable(&ext_groups(&state).await);
     let input = RoleInput {
         slug: None,
         name: Some(name),
         description: Some(description),
-        permissions: (!fixed).then(|| merged(&old, ticked)),
+        permissions: (!fixed).then(|| merged(&old, ticked, &ext)),
     };
     match people::update_role(State(state.clone()), me.clone(), Path(id), ApiJson(input)).await {
         Ok(_) => gate::see_other(&format!("{BASE}/{id}?done=saved")),
@@ -761,7 +825,11 @@ async fn create(
         slug: None,
         name: Some(name.clone()),
         description: Some(description.clone()),
-        permissions: Some(merged(&[], ticked.clone())),
+        permissions: Some(merged(
+            &[],
+            ticked.clone(),
+            &editable(&ext_groups(&state).await),
+        )),
     };
     match people::create_role(State(state.clone()), me.clone(), ApiJson(input)).await {
         Ok((_, Json(v))) => gate::see_other(&format!(
@@ -864,7 +932,11 @@ pub async fn who_can(state: &AppState, perm: &str, ty: Option<&str>) -> ApiResul
         .fetch_all(&state.db),
     )
     .await?;
-    let effect = effect_of(perm);
+    let effect = if perm.starts_with("ext.") {
+        ext_effect(state, perm).await
+    } else {
+        effect_of(perm)
+    };
     let content = perm.starts_with("content.");
     let where_ = |deps: &[String]| -> String {
         if deps.is_empty() {
@@ -931,6 +1003,47 @@ pub async fn who_can(state: &AppState, perm: &str, ty: Option<&str>) -> ApiResul
     Ok(WhoCan { can, ask })
 }
 
+/// What an extension's permission lets an agent do: the most its tools that need it do
+/// (a page alone only shows things).
+async fn ext_effect(state: &AppState, perm: &str) -> Effect {
+    let effects: Vec<String> = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT effect FROM extension_tool
+              WHERE site_id = COALESCE($1::uuid, site_only()) AND permission = $2",
+        )
+        .bind(crate::sites::current())
+        .bind(perm)
+        .fetch_all(&state.db),
+    )
+    .await
+    .unwrap_or_default();
+    let rank = |e: &str| {
+        ["read", "draft", "publish", "delete", "admin"]
+            .iter()
+            .position(|x| *x == e)
+    };
+    effects
+        .iter()
+        .max_by_key(|e| rank(e))
+        .map(|e| crate::extensions::tools::effect_of(e))
+        .unwrap_or(Effect::Read)
+}
+
+/// A permission's words: Baseline's, or the extension's own ("See event reminders").
+async fn label_in(state: &AppState, perm: &str) -> String {
+    if perm.starts_with("ext.") {
+        ext_groups(state)
+            .await
+            .iter()
+            .flat_map(|g| g.perms.iter())
+            .find(|p| p.0 == perm)
+            .map(|p| p.1.clone())
+            .unwrap_or_else(|| perm.to_owned())
+    } else {
+        label_of(perm)
+    }
+}
+
 async fn who_can_api(
     State(state): State<AppState>,
     me: CurrentPrincipal,
@@ -949,7 +1062,7 @@ async fn who_can_api(
     };
     Ok(Json(json!({
         "permission": perm,
-        "label": label_of(&perm),
+        "label": label_in(&state, &perm).await,
         "can": w.can.iter().map(view).collect::<Vec<_>>(),
         "must_ask_first": w.ask.iter().map(|l| {
             json!({"name": l.name, "kind": "agent", "role": l.role, "why": l.detail})
@@ -1031,6 +1144,17 @@ async fn who_can_page(
             actions.push(Choice::new(key, &label_of(key), "", perm == key));
         }
     }
+    // Extensions' own permissions too, named with their extension.
+    for g in ext_groups(&state).await {
+        for (key, label, _) in &g.perms {
+            actions.push(Choice::new(
+                key,
+                &format!("{label} ({} extension)", g.title),
+                "",
+                perm == *key,
+            ));
+        }
+    }
     let w = match who_can(&state, &perm, ty.as_deref()).await {
         Ok(w) => w,
         Err(e) => return gate::api_problem(e),
@@ -1095,9 +1219,24 @@ mod tests {
         assert_eq!(
             merged(
                 &s(&["content.view", "x.custom", "content.*"]),
-                s(&["content.edit"])
+                s(&["content.edit"]),
+                &[]
             ),
             s(&["content.edit", "x.custom"])
+        );
+        // An extension's permissions change only while it is on; an off one's are kept.
+        let on = s(&["ext.hello.see"]);
+        assert_eq!(
+            merged(
+                &s(&["ext.hello.see", "ext.lab.poke"]),
+                s(&["ext.lab.poke"]),
+                &on
+            ),
+            s(&["ext.lab.poke"])
+        );
+        assert_eq!(
+            merged(&s(&["ext.lab.poke"]), s(&["ext.hello.see"]), &on),
+            s(&["ext.hello.see", "ext.lab.poke"])
         );
         assert_eq!(
             action_label("content.publish", Some("Service")),

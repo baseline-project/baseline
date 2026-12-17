@@ -237,6 +237,7 @@ impl IntoResponse for PageError {
 pub(crate) async fn shell(
     conn: &mut PgConnection,
     user: &str,
+    actor: &Actor,
     page: &str,
     crumbs: Vec<Crumb>,
 ) -> Result<(Shell, Uuid), Problem> {
@@ -258,6 +259,7 @@ pub(crate) async fn shell(
     let host = crate::admin::gate::band_host(&origin);
     let mut s = Shell::new(name, user)
         .site(host, origin)
+        .ext_pages(crate::extensions::pages::menu_for(&|p| actor.can(p)))
         .at(Section::Structure, page);
     if !crumbs.is_empty() {
         let mut all = vec![Crumb::link("Structure", Section::Structure.href())];

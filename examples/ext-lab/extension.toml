@@ -2,8 +2,8 @@
 name = "lab"
 title = "Lab"
 description = "Misbehaves on purpose, for Baseline's tests. Do not install it on a real site."
-version = "0.1.0"
-api = "1.2"
+version = "0.2.0"
+api = "1.3"
 publisher = "Baseline project"
 licence = "MIT OR Apache-2.0"
 icon = "puzzle"
@@ -43,6 +43,139 @@ kind = "boolean"
 [[section]]
 name = "fetch"
 label = "Tries the network while drawing"
+
+[[tool]]
+name = "stall"
+title = "Stall"
+description = "Spins forever, so a form that sends to it fails."
+effect = "draft"
+permission = "poke"
+required = ["name"]
+
+[tool.input.name]
+type = "string"
+
+[tool.input.note]
+type = "string"
+
+[tool.input.kinds]
+type = "array"
+
+[tool.input.loud]
+type = "boolean"
+
+[[tool]]
+name = "say_no"
+title = "Say no"
+description = "Refuses, with a reason."
+effect = "draft"
+permission = "poke"
+
+[tool.input.name]
+type = "string"
+
+[[permission]]
+name = "poke"
+label = "Poke the lab"
+help = "Its pages fail on purpose."
+
+[[page]]
+name = "spin"
+title = "Spins"
+section = "content"
+icon = "refresh-cw"
+permission = "poke"
+
+[[page.column]]
+name = "name"
+label = "Name"
+
+[[page]]
+name = "refuse"
+title = "Refuses"
+section = "content"
+icon = "ban"
+permission = "poke"
+
+[[page.column]]
+name = "name"
+label = "Name"
+
+[[page.button]]
+label = "Fill in a form"
+page = "form"
+
+[[page]]
+name = "form"
+title = "A form that fails"
+section = "content"
+icon = "clipboard"
+permission = "poke"
+kind = "form"
+parent = "refuse"
+tool = "stall"
+submit = "Send it"
+
+[[page.field]]
+name = "name"
+label = "Name"
+kind = "text"
+required = true
+max_length = 40
+
+[[page.field]]
+name = "note"
+label = "Note"
+kind = "long_text"
+
+[[page.field]]
+name = "kinds"
+label = "Kinds"
+kind = "checkboxes"
+
+[[page.field.option]]
+value = "a"
+label = "Kind A"
+
+[[page.field.option]]
+value = "b"
+label = "Kind B"
+
+[[page.field]]
+name = "loud"
+label = "Loud"
+kind = "switch"
+
+[[page]]
+name = "no"
+title = "A form that is refused"
+section = "content"
+icon = "clipboard"
+permission = "poke"
+kind = "form"
+parent = "refuse"
+tool = "say_no"
+
+[[page.field]]
+name = "name"
+label = "Name"
+kind = "text"
+
+[[page]]
+name = "bad"
+title = "Draws a colour"
+section = "reports"
+icon = "palette"
+permission = "poke"
+
+[[page.column]]
+name = "name"
+label = "Name"
+
+[[page.column]]
+name = "state"
+label = "State"
+kind = "status"
 
 [access]
 read = ["page"]

@@ -422,6 +422,7 @@ pub async fn site(db: &sqlx::PgPool) -> AdminResult<Site> {
 pub fn shell(site: &Site, me: &Editor, section: Section, page: &str) -> Shell {
     Shell::new(&site.name, &me.name)
         .site(&site.host, &site.origin)
+        .ext_pages(crate::extensions::pages::menu_for(&|p| me.can(p)))
         .at(section, page)
 }
 

@@ -51,7 +51,7 @@ fn variant(f: impl Fn(&str) -> String) -> Vec<u8> {
 
 fn version(to: &str) -> impl Fn(&str) -> String {
     let to = to.to_owned();
-    move |m: &str| m.replace("version = \"1.2.0\"", &format!("version = \"{to}\""))
+    move |m: &str| m.replace("version = \"1.3.0\"", &format!("version = \"{to}\""))
 }
 
 /// Greet: the sample under another name, so two extensions can be listed.
@@ -195,14 +195,14 @@ async fn installing_from_the_registry_checks_signatures_and_the_tick() {
             "This can access",
             "Sends the country code in its settings to date.nager.at.",
             "I have read what this extension can access",
-            "name=\"version\" value=\"1.2.0\"",
+            "name=\"version\" value=\"1.3.0\"",
         ] {
             assert!(e03.contains(want), "{want} missing");
         }
 
         // The tick is checked on the server, by the form and by the API.
         let (s, page) = t
-            .send_form(A, "/admin/extend/available/hello/install", "version=1.2.0")
+            .send_form(A, "/admin/extend/available/hello/install", "version=1.3.0")
             .await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(page.contains("Tick the box to say you have read what it can access."));
@@ -228,7 +228,7 @@ async fn installing_from_the_registry_checks_signatures_and_the_tick() {
             .send_form(
                 A,
                 "/admin/extend/available/hello/install",
-                "read=1&version=1.2.0",
+                "read=1&version=1.3.0",
             )
             .await;
         assert_eq!(s, StatusCode::SEE_OTHER);
@@ -252,7 +252,7 @@ async fn installing_from_the_registry_checks_signatures_and_the_tick() {
         let mut tampered = fixture("hello.bext");
         let at = tampered.len() - 2000;
         tampered[at] ^= 1;
-        std::fs::write(dir_of(&src).join("packages/hello-1.2.0.bext"), &tampered).unwrap();
+        std::fs::write(dir_of(&src).join("packages/hello-1.3.0.bext"), &tampered).unwrap();
         let (s, body) = install_api(&t, B, "hello", json!({"read_access": true})).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert_eq!(body["error"]["code"], "bad_signature");
@@ -371,7 +371,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
     crate::backups::site_tests::backup_dir();
     let t = two().await;
     let first = registry_dir(
-        &[listed(fixture("hello.bext")), listed(greet("1.2.0"))],
+        &[listed(fixture("hello.bext")), listed(greet("1.3.0"))],
         None,
         &root(),
     );
@@ -385,7 +385,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
     .await;
     // Next: Hello asks to reach another host; Greet fixes a security problem; a new Baseline.
     let more = variant(|m| {
-        version("1.3.0")(m).replace(
+        version("1.4.0")(m).replace(
             "http = [\"date.nager.at\"]",
             "http = [\"date.nager.at\", \"calendar.portalder.gov\"]",
         )
@@ -403,7 +403,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
                 changes: vec!["Events go into the town calendar.".into()],
             },
             Listed {
-                bytes: greet("1.2.1"),
+                bytes: greet("1.3.1"),
                 security: true,
                 changes: vec!["Fixes a bug that let anyone read draft greetings.".into()],
             },
@@ -433,7 +433,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
         let hello = &rows[2];
         assert_eq!(
             (hello["from"].as_str(), hello["to"].as_str()),
-            (Some("1.2.0"), Some("1.3.0"))
+            (Some("1.3.0"), Some("1.4.0"))
         );
         assert_eq!(hello["adds_access"], true);
         assert_eq!(hello["access"][0]["change"], "added");
@@ -460,7 +460,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
             "Everything else it can access stays the same.",
             "I have read what this update can access",
             "Update all updates Greet now. Hello waits until its box is ticked.",
-            "1.2.0 to 1.3.0",
+            "1.3.0 to 1.4.0",
         ] {
             assert!(e04.contains(want), "{want} missing");
         }
@@ -515,9 +515,9 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
         .unwrap();
         assert_eq!((status.as_str(), backup.as_str()), ("done", "complete"));
         let (_, greet) = t.get(A, "/api/v1/extensions/greet").await;
-        assert_eq!(v(&greet)["version"], "1.2.1");
+        assert_eq!(v(&greet)["version"], "1.3.1");
         let (_, hello) = t.get(A, "/api/v1/extensions/hello").await;
-        assert_eq!(v(&hello)["version"], "1.2.0");
+        assert_eq!(v(&hello)["version"], "1.3.0");
         let (_, e04) = t.get(A, "/admin/extend/updates").await;
         assert!(e04.contains("Backup made, then updated Greet."), "{e04}");
 
@@ -534,7 +534,7 @@ async fn updates_show_access_changes_and_update_all_waits_for_the_tick() {
         super::updates::run(&t.db, id).await.unwrap();
         let (_, hello) = t.get(A, "/api/v1/extensions/hello").await;
         let hello = v(&hello);
-        assert_eq!(hello["version"], "1.3.0");
+        assert_eq!(hello["version"], "1.4.0");
         assert_eq!(
             hello["hosts"],
             json!(["date.nager.at", "calendar.portalder.gov"])
@@ -656,7 +656,7 @@ async fn remove_holds_everything_for_30_days_and_installing_again_brings_it_back
     for want in [
         "What happens to your content",
         "1 Event comes off the site and is kept, hidden, for 30 days.",
-        "The Upcoming events listing and 2 agent tools are removed.",
+        "The Upcoming events listing, 5 agent tools and 2 pages are removed.",
         "Install it again within 30 days and everything comes back. After that the Events are deleted for good.",
         "Turn it off instead: nothing is removed",
         "Keep it",
@@ -708,14 +708,14 @@ async fn remove_holds_everything_for_30_days_and_installing_again_brings_it_back
 
     // Installed again from the Available tab (from the package it kept): everything comes back.
     let (s, page) = t
-        .send_form(A, "/admin/extend/available/hello/install", "version=1.2.0")
+        .send_form(A, "/admin/extend/available/hello/install", "version=1.3.0")
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
     let (s, page) = t
         .send_form(
             A,
             "/admin/extend/available/hello/install",
-            "read=1&version=1.2.0",
+            "read=1&version=1.3.0",
         )
         .await;
     assert_eq!(s, StatusCode::SEE_OTHER, "{page}");

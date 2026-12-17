@@ -9,16 +9,20 @@
 //!   own field type, checked and drawn here. Saves are checked (`check`); publishing one makes a
 //!   draft announcement page (`after_publish`).
 //! - Two tools for agents: `count_events` and `draft_event`.
+//! - Two admin pages under Content (API 1.3): Event reminders, a list with a filter, row actions
+//!   and a Send a reminder form, and Event places. Baseline draws them from extension.toml; the
+//!   extension only hands over rows and choices (`Pages`). Sending goes through the
+//!   `send_reminder` tool, which keeps the reminder in the store.
 //! - A nightly job (`holidays`) asks date.nager.at for the next public holidays (`http`) and keeps
 //!   them in the extension's store (`kv`); the `hello.holidays` section shows them. Writing the
 //!   key draws the pages that show them again.
 //!
 //! Build it with `./build.sh` (see docs/extensions.md).
 use baseline_ext_sdk::{
-    Fields, Hooks, Item, Problem, RenderInput, SaveInput, Section, Tools, content, esc, http, kv,
-    settings,
+    Fields, Hooks, Item, PageInput, Pages, Problem, RenderInput, SaveInput, Section, Tools,
+    content, esc, http, kv, settings,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 struct Hello;
 
@@ -135,7 +139,211 @@ impl Tools for Hello {
                 let id = content::create_draft("event", title, &values)?;
                 Ok(serde_json::json!({"id": id, "status": "draft"}).to_string())
             }
+            "send_reminder" => {
+                let event = a["event"].as_str().unwrap_or("").trim();
+                if content::get(event).is_none() {
+                    return Err("Choose one of the published events.".into());
+                }
+                let who: Vec<Value> = a["who"].as_array().cloned().unwrap_or_default();
+                let note = a["note"].as_str().unwrap_or("").trim();
+                let mut all = reminders();
+                all.insert(event.to_owned(), json!({"who": who, "note": note}));
+                kv::set(REMINDERS, &Value::Object(all).to_string())?;
+                Ok(json!({"event": event, "sent": true}).to_string())
+            }
+            "mark_sent" | "forget_reminder" => {
+                let id = a["id"].as_str().unwrap_or("").trim();
+                if content::get(id).is_none() {
+                    return Err("That event is not published.".into());
+                }
+                let mut all = reminders();
+                if name == "mark_sent" {
+                    all.insert(id.to_owned(), json!({}));
+                } else {
+                    all.remove(id);
+                }
+                kv::set(REMINDERS, &Value::Object(all).to_string())?;
+                Ok(json!({"event": id}).to_string())
+            }
             other => Err(format!("Hello has no tool called {other}.")),
+        }
+    }
+}
+
+/// An event as the pages show it.
+struct Event {
+    id: String,
+    title: String,
+    starts: String,
+    place: String,
+    sent: bool,
+}
+
+/// `2027-01-17` as the admin writes dates: "Jan 17, 2027".
+fn written(day: &str) -> Option<String> {
+    const M: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut p = day.split('-');
+    let (y, m, d) = (
+        p.next()?,
+        p.next()?.parse::<usize>().ok()?,
+        p.next()?.parse::<u32>().ok()?,
+    );
+    Some(format!("{} {d}, {y}", M.get(m.checked_sub(1)?)?))
+}
+
+/// The store's key for every reminder sent, by event id: one read for a whole page.
+const REMINDERS: &str = "reminders";
+
+fn reminders() -> serde_json::Map<String, Value> {
+    kv::get(REMINDERS)
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default()
+}
+
+fn events() -> Vec<Event> {
+    let sent = reminders();
+    content::list("event", 50)
+        .into_iter()
+        .map(|e| {
+            let v: Value = serde_json::from_str(&e.values).unwrap_or(Value::Null);
+            let sent = sent.contains_key(&e.id);
+            Event {
+                starts: v["starts"].as_str().unwrap_or("").to_owned(),
+                place: v["place__address"].as_str().unwrap_or("").trim().to_owned(),
+                id: e.id,
+                title: e.title,
+                sent,
+            }
+        })
+        .collect()
+}
+
+impl Pages for Hello {
+    fn load(input: PageInput) -> Result<String, String> {
+        match input.page.as_str() {
+            "reminders" => {
+                let mut all = events();
+                // Soonest first.
+                all.sort_by(|a, b| a.starts.cmp(&b.starts).then(a.title.cmp(&b.title)));
+                let sent = all.iter().filter(|e| e.sent).count();
+                let want = input
+                    .filters
+                    .iter()
+                    .find(|(k, _)| k == "reminder")
+                    .map(|(_, v)| v.as_str());
+                let shown: Vec<&Event> = all
+                    .iter()
+                    .filter(|e| match want {
+                        Some("sent") => e.sent,
+                        Some("not_sent") => !e.sent,
+                        _ => true,
+                    })
+                    .collect();
+                let size = input.page_size.max(1) as usize;
+                let skip = (input.page_number.max(1) as usize - 1) * size;
+                let rows: Vec<Value> = shown
+                    .iter()
+                    .skip(skip)
+                    .take(size)
+                    .map(|e| {
+                        let reminder = if e.sent {
+                            json!({"mark": "passed", "text": "Sent"})
+                        } else if e.place.is_empty() {
+                            json!({"mark": "warning", "text": "No place yet"})
+                        } else {
+                            json!({"mark": "off", "text": "Not sent"})
+                        };
+                        let actions = if e.sent {
+                            json!(["remind", "forget"])
+                        } else {
+                            json!(["remind", "mark_sent"])
+                        };
+                        json!({
+                            "id": e.id,
+                            "cells": {
+                                "event": {"text": e.title, "href": format!("/admin/content/{}", e.id)},
+                                "starts": e.starts,
+                                "reminder": reminder,
+                                "place": if e.place.is_empty() { "No place".to_owned() } else { e.place.clone() },
+                            },
+                            "actions": actions,
+                        })
+                    })
+                    .collect();
+                Ok(json!({
+                    "rows": rows,
+                    "total": shown.len(),
+                    "counts": {"reminder": {"": all.len(), "sent": sent, "not_sent": all.len() - sent}},
+                })
+                .to_string())
+            }
+            "places" => {
+                let mut places: Vec<(String, usize)> = Vec::new();
+                for e in events().into_iter().filter(|e| !e.place.is_empty()) {
+                    match places.iter_mut().find(|(p, _)| *p == e.place) {
+                        Some((_, n)) => *n += 1,
+                        None => places.push((e.place, 1)),
+                    }
+                }
+                places.sort();
+                let size = input.page_size.max(1) as usize;
+                let skip = (input.page_number.max(1) as usize - 1) * size;
+                let rows: Vec<Value> = places
+                    .iter()
+                    .skip(skip)
+                    .take(size)
+                    .enumerate()
+                    .map(|(i, (p, n))| {
+                        json!({"id": format!("{}", skip + i), "cells": {
+                            "place": p,
+                            "events": if *n == 1 { "1 event".to_owned() } else { format!("{n} events") },
+                        }})
+                    })
+                    .collect();
+                Ok(json!({"rows": rows, "total": places.len()}).to_string())
+            }
+            "remind" => {
+                let all = events();
+                let typed: Value = serde_json::from_str(&input.values).unwrap_or(json!({}));
+                let chosen = typed["event"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| (!input.id.is_empty()).then(|| input.id.clone()))
+                    .or_else(|| all.iter().find(|e| !e.sent).map(|e| e.id.clone()))
+                    .unwrap_or_default();
+                let choices: Vec<Value> = all
+                    .iter()
+                    .map(|e| {
+                        json!({"value": e.id, "label": match written(&e.starts) {
+                            Some(d) => format!("{}, {d}", e.title),
+                            None => e.title.clone(),
+                        }})
+                    })
+                    .collect();
+                let mut notices = Vec::new();
+                if let Some(e) = all.iter().find(|e| e.id == chosen) {
+                    if e.place.is_empty() {
+                        notices.push(json!({
+                            "mark": "warning",
+                            "text": format!("{} has no place yet. The reminder says the place is to be announced.", e.title),
+                            "link": {"label": "Add a place", "href": format!("/admin/content/{}", e.id)},
+                        }));
+                    }
+                    if e.sent {
+                        notices.push(json!({"mark": "passed", "text": "A reminder was already sent for this event."}));
+                    }
+                }
+                Ok(json!({
+                    "values": {"event": chosen, "who": ["signed_up", "staff"]},
+                    "choices": {"event": choices},
+                    "notices": notices,
+                })
+                .to_string())
+            }
+            other => Err(format!("Hello has no page called {other}.")),
         }
     }
 }

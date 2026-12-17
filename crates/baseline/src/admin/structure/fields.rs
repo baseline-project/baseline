@@ -365,6 +365,7 @@ async fn context(
     let (shell, _) = shell(
         c,
         &ed.name,
+        &ed.actor,
         of.menu_page(),
         vec![
             of.list_crumb(),

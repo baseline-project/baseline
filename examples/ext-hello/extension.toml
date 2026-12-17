@@ -1,9 +1,9 @@
 [extension]
 name = "hello"
 title = "Hello"
-description = "A friendly greeting, the newest pages, events with a place and a time, and public holidays."
-version = "1.2.0"
-api = "1.2"
+description = "A friendly greeting, the newest pages, events with a place and a time, reminders for them, and public holidays."
+version = "1.3.0"
+api = "1.3"
 publisher = "Baseline project"
 licence = "MIT OR Apache-2.0"
 icon = "hand-helping"
@@ -171,6 +171,187 @@ name = "holidays"
 title = "Fetch public holidays"
 description = "Asks date.nager.at for the next public holidays and keeps them for the Public holidays section."
 schedule = "0 3 * * *"
+
+[[tool]]
+name = "send_reminder"
+title = "Send an event reminder"
+description = "Marks an event as reminded, with who gets the reminder and a note. Nothing is emailed yet."
+effect = "draft"
+permission = "send_reminders"
+required = ["event"]
+
+[tool.input.event]
+type = "string"
+description = "The event's id"
+
+[tool.input.who]
+type = "array"
+description = "Who gets it: signed_up, staff, press"
+
+[tool.input.note]
+type = "string"
+description = "A note at the top"
+
+[[tool]]
+name = "mark_sent"
+title = "Mark a reminder as sent"
+description = "Marks an event's reminder as sent, with no note."
+effect = "draft"
+permission = "send_reminders"
+required = ["id"]
+
+[tool.input.id]
+type = "string"
+description = "The event's id"
+
+[[tool]]
+name = "forget_reminder"
+title = "Forget a reminder"
+description = "Forgets that an event's reminder was sent."
+effect = "delete"
+permission = "send_reminders"
+required = ["id"]
+
+[tool.input.id]
+type = "string"
+description = "The event's id"
+
+[[permission]]
+name = "see_reminders"
+label = "See event reminders"
+
+[[permission]]
+name = "send_reminders"
+label = "Send event reminders"
+help = "Marks events as reminded, with a note."
+
+[[page]]
+name = "reminders"
+title = "Event reminders"
+section = "content"
+icon = "bell"
+permission = "see_reminders"
+size = 10
+empty = "No events yet. Events you publish show here."
+
+[[page.column]]
+name = "event"
+label = "Event"
+kind = "link"
+
+[[page.column]]
+name = "starts"
+label = "When"
+kind = "time"
+
+[[page.column]]
+name = "reminder"
+label = "Reminder"
+kind = "status"
+
+[[page.column]]
+name = "place"
+label = "Place"
+kind = "muted"
+
+[[page.filter]]
+name = "reminder"
+label = "Reminder"
+
+[[page.filter.option]]
+value = "not_sent"
+label = "Not sent"
+
+[[page.filter.option]]
+value = "sent"
+label = "Sent"
+
+[[page.button]]
+label = "Send a reminder"
+icon = "send"
+page = "remind"
+
+[[page.action]]
+name = "remind"
+label = "Write a reminder"
+icon = "pencil"
+page = "remind"
+
+[[page.action]]
+name = "mark_sent"
+label = "Mark as sent"
+icon = "check"
+tool = "mark_sent"
+
+[[page.action]]
+name = "forget"
+label = "Forget the reminder"
+icon = "trash-2"
+tool = "forget_reminder"
+danger = true
+
+[[page]]
+name = "remind"
+title = "Send a reminder"
+section = "content"
+icon = "send"
+permission = "send_reminders"
+kind = "form"
+parent = "reminders"
+tool = "send_reminder"
+submit = "Send the reminder"
+submit_icon = "send"
+done = "The reminder is marked as sent."
+
+[[page.field]]
+name = "event"
+label = "Event"
+kind = "select"
+required = true
+
+[[page.field]]
+name = "who"
+label = "Who gets it"
+kind = "checkboxes"
+help = "Each group gets its own copy."
+
+[[page.field.option]]
+value = "signed_up"
+label = "People who signed up"
+
+[[page.field.option]]
+value = "staff"
+label = "Staff"
+
+[[page.field.option]]
+value = "press"
+label = "The press"
+hint = "Only for events open to the public."
+
+[[page.field]]
+name = "note"
+label = "Note at the top"
+kind = "long_text"
+help = "Optional. Shown above the event's details."
+max_length = 500
+
+[[page]]
+name = "places"
+title = "Event places"
+section = "content"
+icon = "map-pin"
+permission = "content.view"
+empty = "No event has a place yet."
+
+[[page.column]]
+name = "place"
+label = "Place"
+kind = "text"
+
+[[page.column]]
+name = "events"
+label = "Events"
+kind = "muted"
 
 [access]
 read = ["page", "event"]

@@ -1,7 +1,7 @@
 # Extensions
 
 An extension adds section types, content types, listings, field types, tools for AI agents,
-hooks, a settings form and scheduled jobs to a Baseline site. It can also call the hosts it names
+hooks, a settings form, scheduled jobs, admin pages and permissions to a Baseline site. It can also call the hosts it names
 and keep data of its own. It is a WebAssembly component, written in
 any language that targets the component model (Rust is the easiest today), packed with a small
 manifest into a `.bext` file and installed on one site.
@@ -20,22 +20,22 @@ Extensions run in a sandbox inside the server:
   checked for accessibility like any section.
 - Extensions can't add JavaScript or CSS to public pages.
 
-This covers phases 1 to 4 of Extend:
+This covers phases 1 to 5 of Extend:
 
 - API 1.0: sections.
 - API 1.1: content types, listings, field types, tools, hooks and settings.
 - API 1.2: the network, a store and scheduled jobs.
 - The registry, signed packages and updates, with Remove keeping content for 30 days.
-
-Admin pages for extensions (phase 5) come later.
+- API 1.3: admin pages, drawn by Baseline from the manifest, and permissions on People › Roles.
 
 - Runtime and packages: `crates/baseline-ext`.
 - The API (WIT) and the Rust guest SDK: `crates/baseline-ext-sdk`. Both are MIT OR Apache-2.0,
   because they are compiled into every extension.
 - Signatures, the registry index and the update diff: `crates/baseline-ext` (`signing`,
   `registry`, `diff`).
-- Storage, the page store, the registry fetch, updates, the admin screens (E01 to E04) and the
-  JSON API: `crates/baseline/src/extensions`.
+- Storage, the page store, the registry fetch, updates, the admin screens (E01 to E05) and the
+  JSON API: `crates/baseline/src/extensions`. The pages an extension adds are
+  `crates/baseline/src/extensions/pages.rs`.
 - Sample extension: `examples/ext-hello`.
 
 ## Write one in Rust
@@ -554,6 +554,229 @@ schedule = "0 3 * * *"                 # cron on the site's clock, or @hourly, @
 - Network failures are reported in plain words ("did not answer", "did not answer in time"). The
   technical reason goes to the server log.
 
+## API 1.3: admin pages and permissions
+
+Set `api = "1.3"`. Older extensions keep running unchanged. With the Rust SDK, implement `Pages`
+too, or write `baseline_ext_sdk::no_pages!(Hello);` (`only_sections!` includes it). The sample's
+Event reminders and Event places pages use every part.
+
+An extension doesn't draw its pages. It declares them in the manifest, and Baseline draws each
+one with its own kit: the menu entry, the crumbs, the title row, "From the … extension", a list's
+columns, filters, pager and Actions menus, a form's fields, error summary and buttons, and what
+shows when something goes wrong. The extension only hands over data, as JSON (`pages.load`).
+No custom HTML, styles, scripts, colours, tabs or charts. Every page looks and behaves like
+Baseline's own, works without JavaScript, and passes the same accessibility checks.
+
+### Permissions
+
+```toml
+[[permission]]
+name = "see_reminders"          # ext.hello.see_reminders on the site
+label = "See event reminders"   # a plain sentence starting with a verb
+help = ""                       # optional, under the label
+
+[[permission]]
+name = "send_reminders"
+label = "Send event reminders"
+help = "Marks events as reminded, with a note."
+```
+
+- Each extension with permissions gets its own group on People › Roles, after Baseline's
+  groups, A to Z: the puzzle mark, its name and "Extension" (P05-ext). "Who can do this?" lists
+  them too.
+- A new extension starts with every box empty on every role except site administrators, who
+  can always do everything.
+- **Turned off**: the group stays, its boxes can't be changed, and it says "Turned off. These
+  come back as they are when the extension is turned on." Saving the role keeps them as they
+  were.
+- **Removed**: the group goes, and the ticks are kept. Installed again within 30 days, they're
+  back. After that, `extensions.sweep` takes them off every role.
+- **Updates**: an update that drops a permission takes it off every role. One that adds a
+  permission starts with every box empty. E04 says so: "Adds a permission: Plan event reminders.
+  No role has it yet, except site administrators."
+- Roles are shared by every site. A permission another site's copy of the extension still has
+  stays.
+- A `[[tool]]` and a `[[page]]` can name one of the extension's own permissions (`"send_reminders"`)
+  or a Baseline permission (`"content.view"`).
+
+### Pages
+
+```toml
+[[page]]
+name = "reminders"              # /admin/x/hello/reminders
+title = "Event reminders"
+section = "content"             # content, media, structure, people, reports or settings
+icon = "bell"                   # a Lucide name
+permission = "see_reminders"    # one of its own, or a Baseline permission
+kind = "list"                   # list (the default) or form
+size = 10                       # rows per page of the pager (1 to 100, default 20)
+empty = "No events yet. Events you publish show here."
+
+[[page.column]]
+name = "event"
+label = "Event"
+kind = "link"                   # text, link, time, status or muted
+
+[[page.filter]]                 # "All" comes first by itself
+name = "reminder"
+label = "Reminder"
+[[page.filter.option]]
+value = "not_sent"
+label = "Not sent"
+[[page.filter.option]]
+value = "sent"
+label = "Sent"
+
+[[page.button]]                 # in the title row: one of its sub-pages
+label = "Send a reminder"
+icon = "send"
+page = "remind"
+
+[[page.action]]                 # each row's Actions menu: a sub-page, or a tool
+name = "remind"
+label = "Write a reminder"
+icon = "pencil"
+page = "remind"                 # opened with ?id=<the row's id>
+[[page.action]]
+name = "forget"
+label = "Forget the reminder"
+icon = "trash-2"
+tool = "forget_reminder"        # called with {"id": "<the row's id>"} when it takes an id
+danger = true                   # red, last, and asked about first
+
+[[page]]
+name = "remind"
+title = "Send a reminder"
+section = "content"
+icon = "send"
+permission = "send_reminders"
+kind = "form"
+parent = "reminders"            # a sub-page: Content / Event reminders / Send a reminder
+tool = "send_reminder"          # what Save sends the form to
+submit = "Send the reminder"
+submit_icon = "send"
+done = "The reminder is marked as sent."
+
+[[page.field]]
+name = "event"                  # must be one of the tool's inputs
+label = "Event"                 # required: a field with no label is refused
+kind = "select"                 # text, long_text, number, date, select, checkboxes,
+required = true                 # radios, switch or media (a file from Media)
+[[page.field]]
+name = "who"
+label = "Who gets it"
+kind = "checkboxes"
+help = "Each group gets its own copy."
+[[page.field.option]]           # or leave the options out and send them as choices
+value = "press"
+label = "The press"
+hint = "Only for events open to the public."
+```
+
+Where pages sit:
+
+- In the section's menu, after Baseline's own pages, under a 1px rule, the extension's name and
+  the puzzle mark (E05-menu). One group per extension, extensions A to Z.
+- At most five pages per extension in the menu. More hang off one of them with
+  `parent = "…"`, as sub-pages: Section / Page / Sub-page. A title-row button, a link column or a
+  row action opens them.
+- A page under Settings is in the Settings page list too, in the same group.
+- Its address is `/admin/x/<extension>/<page>`, never shown as a name.
+- A person sees a page only when their role has its permission. Without it the page isn't in
+  their menu, and its address is the 403 page. Buttons and actions that open a page or run a
+  tool they may not use aren't shown.
+
+The rules Baseline enforces, at install and on every page:
+
+- Every form field has a label, and is one of the form's tool's inputs.
+- A status comes from the kit's marks, with words: `passed`, `working`, `off`, `draft`,
+  `in-review`, `scheduled`, `archived`, `warning` or `failed`. Anything else refuses the page.
+- A row has one Actions menu. Red actions come last, and ask first.
+- Links go inside the admin only (`/admin/…`); others are drawn as plain words.
+- A page that changes something does it through one of the extension's tools, so the tool's
+  permission, the audit log and the agent rules apply.
+- Forms are fixed for each version. The extension supplies only values and choices.
+- Filters and the pager are Baseline's. The extension declares the filters and gets what was
+  picked.
+
+### `pages.load`
+
+```rust
+use baseline_ext_sdk::{PageInput, Pages};
+use serde_json::json;
+
+impl Pages for Hello {
+    fn load(input: PageInput) -> Result<String, String> {
+        match input.page.as_str() {
+            "reminders" => Ok(json!({
+                "rows": [{
+                    "id": "0193…",
+                    "cells": {
+                        "event": {"text": "Budget hearing", "href": "/admin/content/0193…"},
+                        "starts": "2027-01-25T19:00:00-08:00",
+                        "reminder": {"mark": "passed", "text": "Sent"},
+                        "place": "Town hall"
+                    },
+                    "actions": ["remind", "forget"]
+                }],
+                "total": 12,
+                "counts": {"reminder": {"": 12, "sent": 1, "not_sent": 11}}
+            }).to_string()),
+            "remind" => Ok(json!({
+                "values": {"event": "0193…", "who": ["staff"]},
+                "choices": {"event": [{"value": "0193…", "label": "Budget hearing, Jan 25"}]},
+                "notices": [{"mark": "warning", "text": "Budget hearing has no place yet.",
+                             "link": {"label": "Add a place", "href": "/admin/content/0193…"}}]
+            }).to_string()),
+            other => Err(format!("no page called {other}")),
+        }
+    }
+}
+```
+
+`PageInput` has the page's name, the row's `id` (from `?id=`), the filters picked (declared ones
+only), the page number and size, and for a form what was typed so far (`values`, a JSON object;
+`{}` the first time).
+
+- **A list** returns its rows (at most `size`), each with an `id`, its cells by column, and,
+  optionally, which of the declared actions apply to it. `total` sizes the pager. `counts` puts
+  numbers on the filter chips (`""` is "All"). Cells: text (or a number) for text and muted
+  columns; for `time`, an RFC 3339 instant ("Jan 25, 7:00 pm", in the site's time zone, with
+  "Times are … time." under the list) or a day (`2027-01-25`, "Jan 25"); for `status`,
+  `{"mark", "text"}`; for `link`, `{"text", "href"}`, or text that opens the column's `page`
+  with the row's id.
+- **A form** returns its starting `values`, `choices` for select, checkboxes and radios fields
+  that list no options of their own, and `notices` (a mark, words and an optional link), shown
+  under its first field. The form is drawn from the manifest. The first time, the values come from
+  here. After that, Baseline keeps what was typed.
+
+On Save, Baseline checks what was typed against the declaration (required, lengths, numbers,
+dates, the options it lists), shows problems in the error summary and at each field, and only
+then sends it to the tool: text as strings, numbers as numbers, tick boxes as an array, a switch
+as true or false, and `id` when the tool takes one. A tool's own refusal (`Err`) appears in the
+error summary. Once it's done, the page it hangs off says `done`.
+
+`load` runs like a section: a fresh sandbox, reading content, settings and the store, never
+writing or reaching the network. Limits: fuel for about a quarter of a second, 32 MB, 512 KB of
+output and 200 reads, and the person waits at most two seconds.
+
+### When things go wrong
+
+- **No answer, a crash or a refusal** (E05-failed): the title, the "From" line and "This page
+  could not be shown", with why in plain words ("The Hello extension did not answer in time.
+  Nothing was changed."), Try again and Back. A crash counts towards turning the extension off,
+  as a section's does.
+- **A form that fails on Save**: Baseline draws the declared form again with what the person
+  sent, and the same notice above it. Nothing typed is lost.
+- **Turned off** (E05-off): its pages leave the menu. The address says "The Hello extension is
+  turned off". Someone who can manage extensions gets "Turn on Hello", which comes back to the
+  page; anyone else is told to ask a site administrator.
+- **Removed**: the address is the standard Not found page.
+
+E02 lists the pages under "What it adds" ("Two pages under Content: Event reminders and Event
+places", each a link), E03's install dialog says the same, and E04 says which pages and
+permissions an update adds or removes.
+
 ## How a section gets onto a page
 
 1. An editor adds a `hello.greeting` section. Its edit form comes from the manifest's fields, and
@@ -573,13 +796,14 @@ schedule = "0 3 * * *"                 # cron on the site's clock, or @hourly, @
 
 ### Limits per call
 
-| | Section, field display | Save check, field check | Tool | After-publish hook, scheduled job |
-|---|---|---|---|---|
-| Fuel | 200,000,000 (a normal section uses about 25,000) | 5,000,000 | 4,000,000,000 | 60,000,000,000 |
-| Memory | 32 MB | 16 MB | 64 MB | 64 MB |
-| Output | 256 KB | 64 KB | 1 MB | 1 MB |
-| Host calls (content, store, network) | 200 | none | 500 | 2,000 |
-| Network | none | none | 8 MB | 8 MB; jobs also stop after 30 s |
+| | Section, field display | Page data | Save check, field check | Tool | After-publish hook, scheduled job |
+|---|---|---|---|---|---|
+| Fuel | 200,000,000 (a normal section uses about 25,000) | 500,000,000 | 5,000,000 | 4,000,000,000 | 60,000,000,000 |
+| Memory | 32 MB | 32 MB | 16 MB | 64 MB | 64 MB |
+| Output | 256 KB | 512 KB | 64 KB | 1 MB | 1 MB |
+| Host calls (content, store, network) | 200 | 200 | none | 500 | 2,000 |
+| Network | none | none | none | 8 MB | 8 MB; jobs also stop after 30 s |
+| Wall clock | | 2 s | | | jobs 30 s |
 
 Running past a limit stops the call. The section draws nothing and the failure is logged. Three
 failures in a row turn the extension off, and E02 shows the reason.
@@ -609,11 +833,12 @@ write to that folder.
 The tests use prebuilt packages in `crates/baseline-ext/tests/fixtures`, so CI doesn't need the
 WebAssembly target:
 
-- `hello.bext` is the sample (`examples/ext-hello`), API 1.2.
-- `hello-1.0.bext` and `hello-1.1.bext` are the sample as built for API 1.0 and 1.1. They are
-  kept to show that older extensions still run. Don't rebuild them.
+- `hello.bext` is the sample (`examples/ext-hello`), API 1.3.
+- `hello-1.0.bext`, `hello-1.1.bext` and `hello-1.2.bext` are the sample as built for API 1.0,
+  1.1 and 1.2. They are kept to show that older extensions still run. Don't rebuild them.
 - `lab.bext` misbehaves on purpose, to test the limits, the sanitiser and the checker
-  (`examples/ext-lab`). Never install it on a real site.
+  (`examples/ext-lab`). Baseline refuses to install it unless the server runs with
+  `BASELINE_EXT_ALLOW_LAB=1` (and unsigned installs allowed); the tests allow it.
 
 After changing either example or the WIT:
 
@@ -623,7 +848,7 @@ scripts/build-ext-fixtures.sh
 
 Then commit the `.bext` files.
 
-## WIT reference: `baseline:ext@1.2.0`
+## WIT reference: `baseline:ext@1.3.0`
 
 The file is `crates/baseline-ext-sdk/wit/baseline-ext.wit`. It is the source of truth; what
 follows is a summary. Version 1.x only grows. New functions arrive marked `@since`, and nothing in
@@ -631,7 +856,7 @@ follows is a summary. Version 1.x only grows. New functions arrive marked `@sinc
 and the one before it for 12 months.
 
 ```wit
-package baseline:ext@1.2.0;
+package baseline:ext@1.3.0;
 
 interface types {
     record item {
@@ -689,6 +914,18 @@ interface tools {              // 1.1
     call: func(name: string, args: string) -> result<string, string>;   // JSON in and out
 }
 
+interface pages {              // 1.3
+    record page-input {
+        page: string,          // its name in extension.toml
+        id: string,            // ?id=, empty for none
+        filters: list<tuple<string, string>>,   // declared filters and options only
+        page-number: u32,
+        page-size: u32,
+        values: string,        // a form: what was typed, a JSON object
+    }
+    load: func(input: page-input) -> result<string, string>;   // JSON: rows, or values and choices
+}
+
 interface hooks {              // 1.1
     use types.{item, problem}; // problem: { field: string, message: string }
     record save-input { type-name: string, title: string, values: string }
@@ -712,6 +949,7 @@ world extension {
     export hooks;              // 1.1
     export fields;             // 1.1
     export jobs;               // 1.2
+    export pages;              // 1.3
 }
 ```
 
@@ -729,3 +967,4 @@ world extension {
 | `http.fetch(req)` | A request to a declared host, through the SSRF guard. Refused while drawing or checking |
 | `kv.get` / `set` / `delete` / `keys` | Its store on this site. Reading `k` while drawing adds `ext-data:<name>:<k>` |
 | `jobs.run(name)` | One of its `[[job]]`s, on schedule. `ok(note)` and `err(reason)` show on E02 |
+| `pages.load(input)` | One of its `[[page]]`s' data, while a person waits: rows and a total, or a form's values, choices and notices. `err(reason)` shows "This page could not be shown" |

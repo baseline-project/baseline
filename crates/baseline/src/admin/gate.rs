@@ -232,6 +232,8 @@ pub async fn shell(state: &AppState, me: &CurrentPrincipal) -> Shell {
         .sites(sites, add)
         // Settings › Sites: install administrators only, on every install.
         .sites_page(install_admin && me.can(permissions::SETTINGS_CHANGE))
+        // The pages extensions add (E05-menu), those `me` may see.
+        .ext_pages(crate::extensions::pages::menu_for(&|p| me.can(p)))
 }
 
 // ---- Rendering ----------------------------------------------------------------

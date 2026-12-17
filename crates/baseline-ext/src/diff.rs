@@ -4,7 +4,8 @@
 //!   update that adds any ([`Diff::adds_access`]) is left out of "Update all" and needs the
 //!   person to tick "I have read what this update can access".
 //! - **What it adds** added or removed: sections, content types, listings, field types, tools
-//!   and jobs. One that removes a section type still on pages is blocked (the server counts).
+//!   jobs, pages and permissions. One that removes a section type still on pages is blocked (the
+//!   server counts).
 use crate::manifest::Manifest;
 use serde::Serialize;
 
@@ -29,6 +30,12 @@ pub struct Diff {
     pub tools_removed: Vec<String>,
     pub jobs_added: Vec<String>,
     pub jobs_removed: Vec<String>,
+    /// Page names (API 1.3).
+    pub pages_added: Vec<String>,
+    pub pages_removed: Vec<String>,
+    /// Permission names, without the `ext.<name>.` prefix (API 1.3).
+    pub permissions_added: Vec<String>,
+    pub permissions_removed: Vec<String>,
 }
 
 fn sets(old: &[String], new: &[String]) -> (Vec<String>, Vec<String>) {
@@ -83,7 +90,19 @@ impl Diff {
             &names(&old.jobs, |s| &s.name),
             &names(&new.jobs, |s| &s.name),
         );
+        let (pages_added, pages_removed) = sets(
+            &names(&old.pages, |s| &s.name),
+            &names(&new.pages, |s| &s.name),
+        );
+        let (permissions_added, permissions_removed) = sets(
+            &names(&old.permissions, |s| &s.name),
+            &names(&new.permissions, |s| &s.name),
+        );
         Diff {
+            pages_added,
+            pages_removed,
+            permissions_added,
+            permissions_removed,
             read_added,
             read_removed,
             write_added,

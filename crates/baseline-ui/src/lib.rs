@@ -35,7 +35,8 @@ pub mod theme;
 
 pub use icons::{Icon, icon, icon_body, icon_names, icon_stroke};
 pub use shell::{
-    ADMIN, Crumb, MenuPage, MenuSection, SITES_PAGE, Section, Shell, SiteChoice, initials, slug,
+    ADMIN, Crumb, ExtPages, MenuGroup, MenuPage, MenuSection, SITES_PAGE, Section, Shell,
+    SiteChoice, initials, slug,
 };
 pub use theme::{Theme, theme_attr};
 

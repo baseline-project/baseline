@@ -143,7 +143,14 @@ async fn render_list(
     dialog: Option<Dialog>,
     status: StatusCode,
 ) -> PageResult {
-    let (shell, _) = shell(c, &ed.name, "Workflows", vec![Crumb::here("Workflows")]).await?;
+    let (shell, _) = shell(
+        c,
+        &ed.name,
+        &ed.actor,
+        "Workflows",
+        vec![Crumb::here("Workflows")],
+    )
+    .await?;
     let all = svc::list(c).await?;
     let rows = all
         .iter()
@@ -395,6 +402,7 @@ async fn render_one(
     let (shell, _) = shell(
         c,
         &ed.name,
+        &ed.actor,
         "Workflows",
         vec![
             Crumb::link("Workflows", LIST_HREF),

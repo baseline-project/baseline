@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.0
+- Event reminders and Event places: two pages under Content, with a Send a reminder form, and two permissions.
+
 ## 1.2.0
 - Public holidays: a nightly job asks date.nager.at and keeps them in the store; a section shows them.
 

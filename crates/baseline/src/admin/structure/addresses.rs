@@ -263,6 +263,7 @@ async fn render(
     let (shell, site) = shell(
         c,
         &ed.name,
+        &ed.actor,
         "Addresses",
         vec![
             Crumb::link(
@@ -554,6 +555,7 @@ async fn render_form(
     let (shell, _) = shell(
         c,
         &ed.name,
+        &ed.actor,
         "Addresses",
         vec![
             Crumb::link(

@@ -70,6 +70,26 @@
 //! kind = "text"
 //! ```
 //!
+//! API 1.3 adds permissions and admin pages, drawn by Baseline from the manifest:
+//!
+//! ```toml
+//! [[permission]]                 # ext.hello.see_reminders on People › Roles
+//! name = "see_reminders"
+//! label = "See event reminders"  # a plain sentence starting with a verb
+//!
+//! [[page]]                       # /admin/x/hello/reminders
+//! name = "reminders"
+//! title = "Event reminders"
+//! section = "content"            # content, media, structure, people, reports or settings
+//! icon = "bell"
+//! permission = "see_reminders"   # one of its own, or a Baseline permission like content.view
+//! kind = "list"                  # list or form
+//! [[page.column]]
+//! name = "event"
+//! label = "Event"
+//! kind = "link"                  # text, link, time, status or muted
+//! ```
+//!
 //! Unknown keys are refused: a manifest that asks for something this Baseline cannot do (writing
 //! content, sending data off the site) fails at install instead of half-working.
 use serde::{Deserialize, Serialize};
@@ -97,6 +117,214 @@ pub struct Manifest {
     pub settings: Vec<serde_json::Value>,
     #[serde(default, rename = "job")]
     pub jobs: Vec<JobDef>,
+    /// Permissions it adds to People › Roles (API 1.3), each `ext.<name>.<permission>`.
+    #[serde(default, rename = "permission")]
+    pub permissions: Vec<PermissionDef>,
+    /// Admin pages it adds (API 1.3), at `/admin/x/<name>/<page>`.
+    #[serde(default, rename = "page")]
+    pub pages: Vec<PageDef>,
+}
+
+/// A permission it adds (API 1.3): a box on every role, empty except on site administrators.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionDef {
+    pub name: String,
+    /// A plain sentence starting with a verb: "See agenda packets".
+    pub label: String,
+    #[serde(default)]
+    pub help: String,
+}
+
+/// An admin page it adds (API 1.3). Baseline draws all of it from this definition and its kit;
+/// the extension only supplies rows (a list) or values and choices (a form).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PageDef {
+    pub name: String,
+    pub title: String,
+    /// The main menu section it sits in: one of [`PAGE_SECTIONS`].
+    pub section: String,
+    #[serde(default = "puzzle")]
+    pub icon: String,
+    /// Who sees it: one of its own `[[permission]]`s by name, or a Baseline permission
+    /// (`content.view`).
+    pub permission: String,
+    /// `list` or `form`.
+    #[serde(default = "list_kind")]
+    pub kind: String,
+    /// A sub-page hangs off this page (not in the menu): Section / Page / Sub-page.
+    #[serde(default)]
+    pub parent: String,
+    /// A list: rows per page of the pager.
+    #[serde(default = "twenty")]
+    pub size: u32,
+    /// A list: what it says when there are no rows.
+    #[serde(default)]
+    pub empty: String,
+    #[serde(default, rename = "column")]
+    pub columns: Vec<ColumnDef>,
+    #[serde(default, rename = "filter")]
+    pub filters: Vec<FilterDef>,
+    /// A list: each row's Actions menu.
+    #[serde(default, rename = "action")]
+    pub actions: Vec<ActionDef>,
+    /// Buttons in the title row, each to one of its sub-pages.
+    #[serde(default, rename = "button")]
+    pub buttons: Vec<ButtonDef>,
+    /// A form: its fields, fixed for this version.
+    #[serde(default, rename = "field")]
+    pub fields: Vec<PageFieldDef>,
+    /// A form: the `[[tool]]` it sends what was typed to.
+    #[serde(default)]
+    pub tool: String,
+    /// A form: the main button's words ("Build the packet"), and its icon.
+    #[serde(default)]
+    pub submit: String,
+    #[serde(default)]
+    pub submit_icon: String,
+    /// A form: what the page it goes back to says once the tool has run.
+    #[serde(default)]
+    pub done: String,
+}
+
+impl PageDef {
+    /// In the main menu (not a sub-page).
+    pub fn in_menu(&self) -> bool {
+        self.parent.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnDef {
+    pub name: String,
+    pub label: String,
+    /// One of [`COLUMN_KINDS`].
+    #[serde(default = "text_kind")]
+    pub kind: String,
+    /// A link column: the sub-page each row's link opens (with the row's id).
+    #[serde(default)]
+    pub page: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FilterDef {
+    pub name: String,
+    pub label: String,
+    /// After "All", which is always first.
+    #[serde(default, rename = "option")]
+    pub options: Vec<OptionDef>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OptionDef {
+    pub value: String,
+    pub label: String,
+    /// Small words under it in a list of tick boxes or radios.
+    #[serde(default)]
+    pub hint: String,
+}
+
+/// An item in each row's Actions menu: a sub-page (with the row's id) or a tool (sent the
+/// row's id as `id`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ActionDef {
+    pub name: String,
+    pub label: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub tool: String,
+    /// Red, last, and asked about first.
+    #[serde(default)]
+    pub danger: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ButtonDef {
+    pub label: String,
+    #[serde(default)]
+    pub icon: String,
+    pub page: String,
+}
+
+/// A form field. `select`, `checkboxes` and `radios` take their options from here or, when
+/// none are listed, from the extension (`choices`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PageFieldDef {
+    pub name: String,
+    pub label: String,
+    /// One of [`FIELD_KINDS`].
+    pub kind: String,
+    #[serde(default)]
+    pub help: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub max_length: Option<u32>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default, rename = "option")]
+    pub options: Vec<OptionDef>,
+}
+
+/// Where a page may sit: every main menu section but Extend.
+pub const PAGE_SECTIONS: &[&str] = &[
+    "content",
+    "media",
+    "structure",
+    "people",
+    "reports",
+    "settings",
+];
+/// List columns: plain text, a link, a time (in the site's zone), a status (mark and words),
+/// or quieter text.
+pub const COLUMN_KINDS: &[&str] = &["text", "link", "time", "status", "muted"];
+/// Form fields, in the kit's controls.
+pub const FIELD_KINDS: &[&str] = &[
+    "text",
+    "long_text",
+    "number",
+    "date",
+    "select",
+    "checkboxes",
+    "radios",
+    "switch",
+    "media",
+];
+/// The status marks a list may use (shape, colour and words; the extension gives the words).
+pub const MARKS: &[&str] = &[
+    "passed",
+    "working",
+    "off",
+    "draft",
+    "in-review",
+    "scheduled",
+    "archived",
+    "warning",
+    "failed",
+];
+/// The most pages an extension puts in the menu; more hang off them as sub-pages.
+pub const MENU_PAGES: usize = 5;
+
+fn list_kind() -> String {
+    "list".into()
+}
+fn text_kind() -> String {
+    "text".into()
+}
+fn twenty() -> u32 {
+    20
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -363,7 +591,7 @@ impl Manifest {
                 "Content types, listings, field types, tools, hooks, settings and writing need api = \"1.1\".",
             );
         }
-        if self.sections.is_empty() && !v11 && self.jobs.is_empty() {
+        if self.sections.is_empty() && !v11 && self.jobs.is_empty() && self.pages.is_empty() {
             return err("The extension adds nothing this Baseline can use: add a [[section]].");
         }
         if self.sections.len() > 32 {
@@ -412,8 +640,364 @@ impl Manifest {
         }
         self.check_v11()?;
         self.check_v12()?;
+        self.check_v13()?;
         Ok(())
     }
+
+    /// The site's name for one of its permissions, or a Baseline permission as it is:
+    /// `see_packets` → `ext.meetings.see_packets`; `content.view` stays.
+    pub fn permission_key(&self, name: &str) -> String {
+        if name.contains('.') {
+            name.to_owned()
+        } else {
+            format!("ext.{}.{name}", self.extension.name)
+        }
+    }
+
+    pub fn page(&self, name: &str) -> Option<&PageDef> {
+        self.pages.iter().find(|p| p.name == name)
+    }
+}
+
+/// A Baseline permission as a manifest may name it: `area.action`, lower case.
+fn baseline_permission(s: &str) -> bool {
+    !s.starts_with("ext.")
+        && s.len() <= 64
+        && s.split('.').count() >= 2
+        && s.split('.').all(|p| machine(p, 40))
+}
+
+impl Manifest {
+    fn check_v13(&self) -> Result<(), ManifestError> {
+        let v13 = !self.pages.is_empty() || !self.permissions.is_empty();
+        if v13 && self.api_version().is_some_and(|(_, minor)| minor < 3) {
+            return err("Pages and permissions need api = \"1.3\".");
+        }
+        if self.permissions.len() > 20 {
+            return err("An extension can add at most 20 permissions.");
+        }
+        let mut seen = std::collections::HashSet::new();
+        for p in &self.permissions {
+            if !machine(&p.name, 48) || !seen.insert(&p.name) {
+                return err(format!(
+                    "The permission name {:?} is not lower-case letters, digits and _, or is used twice.",
+                    p.name
+                ));
+            }
+            let label = p.label.trim();
+            if label.is_empty()
+                || label.chars().count() > 120
+                || !label.starts_with(|c: char| c.is_uppercase())
+            {
+                return err(format!(
+                    "The permission {} needs a label: a plain sentence starting with a verb, like \"See agenda packets\" (at most 120 characters).",
+                    p.name
+                ));
+            }
+            if p.help.chars().count() > 200 {
+                return err(format!(
+                    "The permission {}'s help is longer than 200 characters.",
+                    p.name
+                ));
+            }
+        }
+        let own_perm = |n: &str| self.permissions.iter().any(|p| p.name == n);
+        let perm_ok = |n: &str| {
+            if n.contains('.') {
+                baseline_permission(n)
+            } else {
+                own_perm(n)
+            }
+        };
+        for t in &self.tools {
+            if let Some(p) = &t.permission
+                && !perm_ok(p)
+            {
+                return err(format!(
+                    "The tool {} needs the permission {p:?}: name one of its own [[permission]]s or a Baseline permission like content.view.",
+                    t.name
+                ));
+            }
+        }
+        if self.pages.len() > 20 {
+            return err("An extension can add at most 20 pages.");
+        }
+        if self.pages.iter().filter(|p| p.in_menu()).count() > MENU_PAGES {
+            return err(format!(
+                "At most {MENU_PAGES} pages can be in the menu. Hang the others off one of them with parent = \"...\"."
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for p in &self.pages {
+            self.check_page(p, perm_ok(&p.permission), &mut seen)?;
+        }
+        Ok(())
+    }
+
+    fn check_page<'a>(
+        &'a self,
+        p: &'a PageDef,
+        perm_ok: bool,
+        seen: &mut std::collections::HashSet<&'a str>,
+    ) -> Result<(), ManifestError> {
+        let n = &p.name;
+        if !machine(n, 48) || !seen.insert(n.as_str()) {
+            return err(format!(
+                "The page name {n:?} is not lower-case letters, digits and _, or is used twice."
+            ));
+        }
+        let page = |what: String| ManifestError(format!("The page {n} {what}"));
+        if p.title.trim().is_empty() || p.title.chars().count() > 80 {
+            return Err(page("needs a title of at most 80 characters.".into()));
+        }
+        if !PAGE_SECTIONS.contains(&p.section.as_str()) {
+            return Err(page(format!(
+                "names the section {:?}: use content, media, structure, people, reports or settings (Extend is for managing extensions).",
+                p.section
+            )));
+        }
+        if !icon_name(&p.icon) {
+            return Err(page("has an icon that is not a Lucide name.".into()));
+        }
+        if !perm_ok {
+            return Err(page(format!(
+                "needs the permission {:?}: name one of its own [[permission]]s or a Baseline permission like content.view.",
+                p.permission
+            )));
+        }
+        if !p.parent.is_empty() {
+            match self.page(&p.parent) {
+                Some(parent) if parent.in_menu() && parent.name != *n => {
+                    if parent.section != p.section {
+                        return Err(page(format!(
+                            "hangs off {} but names another section.",
+                            parent.name
+                        )));
+                    }
+                }
+                _ => {
+                    return Err(page(format!(
+                        "hangs off {:?}, which is not one of its pages in the menu.",
+                        p.parent
+                    )));
+                }
+            }
+        }
+        let sub = |name: &str| self.page(name).is_some_and(|s| s.parent == *n);
+        for b in &p.buttons {
+            if b.label.trim().is_empty() || !sub(&b.page) {
+                return Err(page(format!(
+                    "has a button to {:?}, which is not one of its sub-pages (or the button has no words).",
+                    b.page
+                )));
+            }
+            if !b.icon.is_empty() && !icon_name(&b.icon) {
+                return Err(page("has a button icon that is not a Lucide name.".into()));
+            }
+        }
+        if p.buttons.len() > 2 {
+            return Err(page("has more than two buttons.".into()));
+        }
+        let tool = |t: &str| self.tools.iter().find(|x| x.name == t);
+        match p.kind.as_str() {
+            "list" => {
+                if !p.fields.is_empty() || !p.tool.is_empty() || !p.submit.is_empty() {
+                    return Err(page(
+                        "is a list, so it has no fields, tool or submit.".into(),
+                    ));
+                }
+                if p.columns.is_empty() || p.columns.len() > 8 {
+                    return Err(page("needs 1 to 8 columns.".into()));
+                }
+                if !(1..=100).contains(&p.size) {
+                    return Err(page("has a size outside 1 to 100.".into()));
+                }
+                if !matches!(p.columns[0].kind.as_str(), "text" | "link") {
+                    return Err(page(
+                        "must start with a text or link column: it names each row.".into(),
+                    ));
+                }
+                let mut names = std::collections::HashSet::new();
+                for c in &p.columns {
+                    if !machine(&c.name, 48) || !names.insert(&c.name) {
+                        return Err(page(format!(
+                            "has a column name {:?} that is not usable or is used twice.",
+                            c.name
+                        )));
+                    }
+                    if c.label.trim().is_empty() || c.label.chars().count() > 60 {
+                        return Err(page(format!("has a column {} with no label.", c.name)));
+                    }
+                    if !COLUMN_KINDS.contains(&c.kind.as_str()) {
+                        return Err(page(format!(
+                            "has a column {} of kind {:?}: use text, link, time, status or muted.",
+                            c.name, c.kind
+                        )));
+                    }
+                    if !c.page.is_empty() && (c.kind != "link" || !sub(&c.page)) {
+                        return Err(page(format!(
+                            "has a column {} that opens {:?}, which is not one of its sub-pages (only link columns open pages).",
+                            c.name, c.page
+                        )));
+                    }
+                }
+                if p.filters.len() > 3 {
+                    return Err(page("has more than three filters.".into()));
+                }
+                let mut names = std::collections::HashSet::new();
+                for f in &p.filters {
+                    if !machine(&f.name, 48)
+                        || !names.insert(&f.name)
+                        || f.label.trim().is_empty()
+                        || f.options.is_empty()
+                        || f.options.len() > 10
+                    {
+                        return Err(page(format!(
+                            "has a filter {:?} without a usable name, a label, or 1 to 10 options.",
+                            f.name
+                        )));
+                    }
+                    check_options(&f.options)
+                        .map_err(|w| page(format!("has a filter {}: {w}", f.name)))?;
+                }
+                if p.actions.len() > 6 {
+                    return Err(page("has more than six actions on a row.".into()));
+                }
+                let mut names = std::collections::HashSet::new();
+                let mut danger = false;
+                for a in &p.actions {
+                    if !machine(&a.name, 48) || !names.insert(&a.name) || a.label.trim().is_empty()
+                    {
+                        return Err(page(format!(
+                            "has an action {:?} without a usable name or label.",
+                            a.name
+                        )));
+                    }
+                    if !a.icon.is_empty() && !icon_name(&a.icon) {
+                        return Err(page(format!(
+                            "has an action {} whose icon is not a Lucide name.",
+                            a.name
+                        )));
+                    }
+                    match (a.page.is_empty(), a.tool.is_empty()) {
+                        (false, true) if sub(&a.page) && !a.danger => {}
+                        (true, false) if tool(&a.tool).is_some() => {}
+                        _ => {
+                            return Err(page(format!(
+                                "has an action {} that must name one of its sub-pages or one of its tools (a red one, a tool).",
+                                a.name
+                            )));
+                        }
+                    }
+                    if danger && !a.danger {
+                        return Err(page(format!(
+                            "puts {} after a red action: red ones go last.",
+                            a.name
+                        )));
+                    }
+                    danger |= a.danger;
+                }
+            }
+            "form" => {
+                if !p.columns.is_empty() || !p.filters.is_empty() || !p.actions.is_empty() {
+                    return Err(page(
+                        "is a form, so it has no columns, filters or actions.".into(),
+                    ));
+                }
+                let Some(t) = tool(&p.tool) else {
+                    return Err(page(format!(
+                        "sends to the tool {:?}, which is not one of its [[tool]]s.",
+                        p.tool
+                    )));
+                };
+                if p.fields.is_empty() || p.fields.len() > 30 {
+                    return Err(page("needs 1 to 30 fields.".into()));
+                }
+                if p.submit.chars().count() > 40 || p.done.chars().count() > 200 {
+                    return Err(page(
+                        "has a submit over 40 characters or done over 200.".into(),
+                    ));
+                }
+                if !p.submit_icon.is_empty() && !icon_name(&p.submit_icon) {
+                    return Err(page("has a submit icon that is not a Lucide name.".into()));
+                }
+                let mut names = std::collections::HashSet::new();
+                for f in &p.fields {
+                    if !machine(&f.name, 48) || !names.insert(&f.name) || f.name == "id" {
+                        return Err(page(format!(
+                            "has a field name {:?} that is not usable, is used twice, or is id.",
+                            f.name
+                        )));
+                    }
+                    if f.label.trim().is_empty() || f.label.chars().count() > 120 {
+                        return Err(page(format!(
+                            "has a field {} with no label. Every field needs one.",
+                            f.name
+                        )));
+                    }
+                    if !FIELD_KINDS.contains(&f.kind.as_str()) {
+                        return Err(page(format!(
+                            "has a field {} of kind {:?}: use text, long_text, number, date, select, checkboxes, radios, switch or media.",
+                            f.name, f.kind
+                        )));
+                    }
+                    if !t.input.contains_key(&f.name) {
+                        return Err(page(format!(
+                            "has a field {} that the tool {} does not take as an input.",
+                            f.name, t.name
+                        )));
+                    }
+                    if !f.options.is_empty() {
+                        if !matches!(f.kind.as_str(), "select" | "checkboxes" | "radios") {
+                            return Err(page(format!(
+                                "lists options for {}, which is not a select, checkboxes or radios.",
+                                f.name
+                            )));
+                        }
+                        check_options(&f.options)
+                            .map_err(|w| page(format!("has a field {}: {w}", f.name)))?;
+                    }
+                    if f.help.chars().count() > 200 {
+                        return Err(page(format!(
+                            "has a field {} with help over 200 characters.",
+                            f.name
+                        )));
+                    }
+                }
+            }
+            other => {
+                return Err(page(format!("has kind {other:?}: use list or form.")));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_options(options: &[OptionDef]) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for o in options {
+        if o.value.is_empty()
+            || o.value.len() > 64
+            || !o
+                .value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            || !seen.insert(&o.value)
+        {
+            return Err(format!(
+                "the option value {:?} is empty, too long, not letters, digits, _ and -, or used twice.",
+                o.value
+            ));
+        }
+        if o.label.trim().is_empty() || o.label.chars().count() > 80 || o.hint.chars().count() > 120
+        {
+            return Err(format!(
+                "the option {} needs a label of at most 80 characters.",
+                o.value
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A host name as `http = [...]` takes it: lower case, with a dot, not an IP address.
@@ -687,8 +1271,8 @@ read = ["page"]
                 .0
                 .contains("five minutes")
         );
-        let api = OK.replace("api = \"1.0\"", "api = \"1.3\"");
-        assert!(Manifest::parse(&api).unwrap_err().0.contains("API 1.3"));
+        let api = OK.replace("api = \"1.0\"", "api = \"1.4\"");
+        assert!(Manifest::parse(&api).unwrap_err().0.contains("API 1.4"));
         let api2 = OK.replace("api = \"1.0\"", "api = \"2.0\"");
         assert!(Manifest::parse(&api2).is_err());
         let unknown = format!("{OK}\n[adds]\ntools = [\"x\"]\n");
@@ -698,6 +1282,146 @@ read = ["page"]
                 .0
                 .contains("unknown field")
         );
+    }
+
+    const PAGES: &str = r#"
+[extension]
+name = "meetings"
+title = "Meeting agendas"
+version = "1.4.2"
+api = "1.3"
+
+[[tool]]
+name = "build"
+title = "Build a packet"
+description = "Builds it."
+effect = "draft"
+permission = "build_packets"
+[tool.input.meeting]
+type = "string"
+
+[[permission]]
+name = "see_packets"
+label = "See agenda packets"
+
+[[permission]]
+name = "build_packets"
+label = "Build and send agenda packets"
+help = "Emails the packet to board members."
+
+[[page]]
+name = "packets"
+title = "Agenda packets"
+section = "content"
+icon = "calendar-check"
+permission = "see_packets"
+[[page.column]]
+name = "meeting"
+label = "Meeting"
+kind = "link"
+[[page.filter]]
+name = "packet"
+label = "Packet"
+[[page.filter.option]]
+value = "ready"
+label = "Ready"
+[[page.button]]
+label = "Build a packet"
+icon = "plus"
+page = "build"
+
+[[page]]
+name = "build"
+title = "Build a packet"
+section = "content"
+permission = "build_packets"
+kind = "form"
+parent = "packets"
+tool = "build"
+[[page.field]]
+name = "meeting"
+label = "Meeting"
+kind = "select"
+"#;
+
+    #[test]
+    fn pages_and_permissions_are_checked() {
+        let m = Manifest::parse(PAGES).unwrap();
+        assert_eq!(m.permission_key("see_packets"), "ext.meetings.see_packets");
+        assert_eq!(m.permission_key("content.view"), "content.view");
+        assert!(m.page("build").is_some_and(|p| !p.in_menu()));
+        // Pages need API 1.3.
+        let old = PAGES.replace("api = \"1.3\"", "api = \"1.2\"");
+        assert!(Manifest::parse(&old).unwrap_err().0.contains("1.3"));
+        let bad = |from: &str, to: &str, says: &str| {
+            let t = PAGES.replacen(from, to, 1);
+            assert_ne!(t, PAGES, "{from}");
+            let e = Manifest::parse(&t).unwrap_err().0;
+            assert!(e.contains(says), "{from} → {e}");
+        };
+        // Not under Extend, and a permission it has.
+        bad(
+            "section = \"content\"",
+            "section = \"extend\"",
+            "Extend is for",
+        );
+        bad(
+            "permission = \"see_packets\"",
+            "permission = \"see_all\"",
+            "needs the permission",
+        );
+        bad(
+            "permission = \"build_packets\"\n[tool.input",
+            "permission = \"nope\"\n[tool.input",
+            "The tool build",
+        );
+        // Every form field needs a label, and the tool must take it.
+        bad(
+            "label = \"Meeting\"\nkind = \"select\"",
+            "label = \"\"\nkind = \"select\"",
+            "no label",
+        );
+        bad(
+            "name = \"meeting\"\nlabel = \"Meeting\"\nkind = \"select\"",
+            "name = \"when\"\nlabel = \"Meeting\"\nkind = \"select\"",
+            "does not take",
+        );
+        bad(
+            "tool = \"build\"",
+            "tool = \"nosuch\"",
+            "not one of its [[tool]]s",
+        );
+        // A sub-page hangs off a page in the menu, and buttons go to sub-pages.
+        bad("parent = \"packets\"", "parent = \"build\"", "sub-pages");
+        let t = PAGES.replace(
+            "[[page.button]]\nlabel = \"Build a packet\"\nicon = \"plus\"\npage = \"build\"\n",
+            "",
+        );
+        let e = Manifest::parse(&t.replace("parent = \"packets\"", "parent = \"nosuch\""))
+            .unwrap_err()
+            .0;
+        assert!(e.contains("hangs off"), "{e}");
+        bad(
+            "page = \"build\"",
+            "page = \"packets\"",
+            "not one of its sub-pages",
+        );
+        bad("kind = \"link\"", "kind = \"chart\"", "text or link column");
+        bad(
+            "label = \"See agenda packets\"",
+            "label = \"see agenda packets\"",
+            "starting with a verb",
+        );
+        // At most five pages in the menu; sub-pages don't count.
+        let mut many = PAGES.to_owned();
+        for i in 0..4 {
+            many.push_str(&format!(
+                "\n[[page]]\nname = \"p{i}\"\ntitle = \"P{i}\"\nsection = \"reports\"\npermission = \"content.view\"\n[[page.column]]\nname = \"n\"\nlabel = \"N\"\n"
+            ));
+        }
+        assert!(Manifest::parse(&many).is_ok());
+        many.push_str("\n[[page]]\nname = \"p9\"\ntitle = \"P9\"\nsection = \"reports\"\npermission = \"content.view\"\n[[page.column]]\nname = \"n\"\nlabel = \"N\"\n");
+        assert!(Manifest::parse(&many).unwrap_err().0.contains("At most 5"));
     }
 
     #[test]

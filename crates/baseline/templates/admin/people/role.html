@@ -30,22 +30,29 @@
     <input type="hidden" name="name" value="{{ name }}">
     {%- endif %}
     {%- for g in groups %}
-    <fieldset class="pp-group">
+    <fieldset class="pp-group{% if g.ext %} pp-group-ext{% endif %}"{% if g.locked %} aria-describedby="{{ g.perms[0].id }}-off"{% endif %}>
+      {%- if g.ext %}
+      <legend class="pp-group-title">{{ baseline_ui::icon_stroke("puzzle", 24, "2.2") }}<span>{{ g.name }}</span><span class="pp-group-tag">Extension</span></legend>
+      {%- else %}
       <legend class="pp-group-title">{{ g.name }}</legend>
+      {%- endif %}
       {%- for p in g.perms %}
       <label class="pp-perm" for="{{ p.id }}">
-        <input class="checkbox" type="checkbox" id="{{ p.id }}" name="perm" value="{{ p.key }}"{% if p.checked %} checked{% endif %}{% if !can_change %} disabled{% endif %}{% if !p.help.is_empty() || !p.limit.is_empty() %} aria-describedby="{{ p.id }}-help"{% endif %}>
+        <input class="checkbox" type="checkbox" id="{{ p.id }}"{% if !g.locked %} name="perm"{% endif %} value="{{ p.key }}"{% if p.checked %} checked{% endif %}{% if !can_change || g.locked %} disabled{% endif %}{% if !p.help.is_empty() || !p.limit.is_empty() %} aria-describedby="{{ p.id }}-help"{% endif %}>
         <span class="pp-perm-text"><span>{{ p.label }}</span>{% if !p.help.is_empty() || !p.limit.is_empty() %}<span class="help" id="{{ p.id }}-help">{% if !p.help.is_empty() %}{{ p.help }}{% endif %}{% if !p.help.is_empty() && !p.limit.is_empty() %} {% endif %}{% if !p.limit.is_empty() %}{{ p.limit }}.{% endif %}</span>{% endif %}</span>
       </label>
       {%- endfor %}
+      {%- if g.locked %}<p class="pp-group-off" id="{{ g.perms[0].id }}-off">Turned off. These come back as they are when the extension is turned on.</p>{% endif %}
     </fieldset>
     {%- endfor %}
     {%- if can_change %}
     <div class="pp-actions pp-actions-end">{% call ui::btn(button) %}</div>
     {%- endif %}
   </form>
+  {%- if !id.is_empty() || from_extensions %}
+  <aside class="pp-side" aria-label="About this role">
+  {%- endif %}
   {%- if !id.is_empty() %}
-  <aside class="pp-side" aria-labelledby="holders-title">
     <section class="panel">
       <h2 class="panel-title" id="holders-title">Who has this role</h2>
       <p class="pp-counts"><span><strong>{{ people }}</strong> {% if people == 1 %}person{% else %}people{% endif %}</span><span><strong>{{ agents }}</strong> {% if agents == 1 %}agent{% else %}agents{% endif %}</span></p>
@@ -57,6 +64,16 @@
       {%- if people + agents > 0 %}<a href="{{ see_all }}">See all {{ people + agents }}<span class="sr-only"> with this role</span></a>{% endif %}
       <a href="{{ example_href }}">{{ example }}</a>
     </section>
+  {%- endif %}
+  {%- if from_extensions %}
+    <section class="panel pp-from-ext" aria-labelledby="from-ext-title">
+      <h2 class="panel-title" id="from-ext-title">From extensions</h2>
+      <p>Each extension that adds pages or tools lists what it lets people do, after Baseline's own groups.</p>
+      <p>A new extension starts with every box empty, except for site administrators.</p>
+      <a href="/admin/extend">See all extensions</a>
+    </section>
+  {%- endif %}
+  {%- if !id.is_empty() || from_extensions %}
   </aside>
   {%- endif %}
 </div>

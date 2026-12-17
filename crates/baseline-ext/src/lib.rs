@@ -25,16 +25,16 @@ pub mod runtime;
 pub mod sanitize;
 pub mod signing;
 
-pub use manifest::{Access, Manifest, ManifestError, SectionDef};
+pub use manifest::{Access, Manifest, ManifestError, PageDef, PermissionDef, SectionDef};
 pub use package::{Package, PackageError};
 pub use runtime::{
     ContentRead, ExtError, Grants, HttpRequest, HttpResponse, Item, Limits, Loaded, NoContent,
-    RenderInput, Runtime,
+    PageInput, RenderInput, Runtime,
 };
 
-/// The extension API this host runs: `baseline:ext@1.2`.
+/// The extension API this host runs: `baseline:ext@1.3`.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 2;
+pub const API_MINOR: u32 = 3;
 
 /// The WIT for `baseline:ext@1`, as extension authors get it.
 pub const WIT: &str = include_str!("../../baseline-ext-sdk/wit/baseline-ext.wit");

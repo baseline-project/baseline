@@ -5,7 +5,7 @@
 // MIT OR Apache-2.0, not Baseline's own licence, because they are compiled into every extension.
 //
 // Version 1.x only grows: new functions arrive with `@since`, and nothing in 1.0 changes shape.
-package baseline:ext@1.2.0;
+package baseline:ext@1.3.0;
 
 /// Types shared by the interfaces below.
 interface types {
@@ -185,8 +185,49 @@ interface jobs {
     run: func(name: string) -> result<string, string>;
 }
 
+/// Admin pages the extension adds (`[[page]]` in extension.toml), at `/admin/x/<name>/<page>`.
+///
+/// Baseline draws every page itself, from the manifest and its own kit: the menu, the title,
+/// the "From the … extension" line, a list's columns, filters, pager and Actions menus, a
+/// form's fields and its error handling. The extension supplies only data, as JSON. Like
+/// drawing a section, `load` can read content, settings and the store, but can't write or reach
+/// the network: a page that changes something sends it to one of its tools.
+@since(version = 1.3.0)
+interface pages {
+    record page-input {
+        /// The page's name in extension.toml, e.g. `packets`.
+        page: string,
+        /// The row the page is about (`?id=`, from a row's link or action); empty for none.
+        id: string,
+        /// A list: the filter options chosen, by filter name. Only declared filters and
+        /// options arrive; "All" sends nothing.
+        filters: list<tuple<string, string>>,
+        /// A list: which page of rows (1 is the first) and how many rows on it.
+        page-number: u32,
+        page-size: u32,
+        /// A form: what was typed so far, a JSON object (`{}` the first time).
+        values: string,
+    }
+
+    /// What the page shows, as JSON.
+    ///
+    /// A list: `{"rows": [{"id": "…", "cells": {"<column>": …}, "actions": ["<action>", …]}],
+    /// "total": 12, "counts": {"<filter>": {"<option>": 4, "": 12}}}`. A cell is text, or for a
+    /// status column `{"mark": "passed", "text": "Ready"}`, a time column an RFC 3339 instant,
+    /// a link column `{"text": "…", "href": "/admin/…"}` (or text, opening the column's page).
+    /// `actions` leaves out what doesn't apply to that row (all when absent).
+    ///
+    /// A form: `{"values": {"<field>": …}, "choices": {"<field>": [{"value": "…", "label": "…",
+    /// "hint": "…"}]}, "notices": [{"mark": "warning", "text": "…", "link": {"label": "…",
+    /// "href": "/admin/…"}}]}`. All parts are optional.
+    ///
+    /// `err` with a short reason shows "This page could not be shown".
+    load: func(input: page-input) -> result<string, string>;
+}
+
 /// What an extension is. In 1.0 it read content and drew sections; 1.1 added content types,
-/// tools, hooks, field types and settings; 1.2 adds the network, a store and scheduled jobs.
+/// tools, hooks, field types and settings; 1.2 added the network, a store and scheduled jobs;
+/// 1.3 adds admin pages.
 /// Older extensions keep working: Baseline uses only what a component imports and exports.
 world extension {
     import content-read;
@@ -207,4 +248,6 @@ world extension {
     export fields;
     @since(version = 1.2.0)
     export jobs;
+    @since(version = 1.3.0)
+    export pages;
 }

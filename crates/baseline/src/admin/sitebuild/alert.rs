@@ -162,6 +162,7 @@ async fn draw(
     let (shell, site) = crate::admin::structure::shell(
         &mut c,
         &me.name,
+        &me.actor,
         "Alert bar",
         vec![Crumb::here("Alert bar")],
     )

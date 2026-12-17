@@ -40,6 +40,8 @@ pub use exports::baseline::ext::fields::Guest as Fields;
 pub use exports::baseline::ext::hooks::{Guest as Hooks, SaveInput};
 /// Its scheduled jobs (API 1.2).
 pub use exports::baseline::ext::jobs::Guest as Jobs;
+/// Its admin pages' data (API 1.3): rows for a list, values and choices for a form, as JSON.
+pub use exports::baseline::ext::pages::{Guest as Pages, PageInput};
 /// What to implement: draw one section.
 pub use exports::baseline::ext::section::Guest as Section;
 /// What a section asks to draw.
@@ -82,8 +84,8 @@ pub mod settings {
     pub use crate::baseline::ext::settings::get;
 }
 
-/// For an extension with no tools, hooks, field types or jobs: implements those interfaces as
-/// empty.
+/// For an extension with no tools, hooks, field types, jobs or pages: implements those
+/// interfaces as empty.
 /// `baseline_ext_sdk::only_sections!(Hello);` before `baseline_ext_sdk::export!(Hello);`.
 #[macro_export]
 macro_rules! only_sections {
@@ -116,6 +118,20 @@ macro_rules! only_sections {
         impl $crate::Jobs for $t {
             fn run(name: String) -> Result<String, String> {
                 Err(format!("no job called {name}"))
+            }
+        }
+        $crate::no_pages!($t);
+    };
+}
+
+/// For an extension with no admin pages (API 1.3): implements `Pages` as empty.
+/// `baseline_ext_sdk::no_pages!(Hello);` before `baseline_ext_sdk::export!(Hello);`.
+#[macro_export]
+macro_rules! no_pages {
+    ($t:ty) => {
+        impl $crate::Pages for $t {
+            fn load(input: $crate::PageInput) -> Result<String, String> {
+                Err(format!("no page called {}", input.page))
             }
         }
     };

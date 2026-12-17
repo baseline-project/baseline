@@ -36,6 +36,7 @@ pub fn register(r: Routes) -> Routes {
     let r = crate::extensions::settings::routes(r);
     let r = crate::extensions::admin::routes(r);
     let r = crate::extensions::admin_registry::routes(r);
+    let r = crate::extensions::pages::routes(r);
     crate::mcp::routes(r)
 }
 

@@ -408,6 +408,7 @@ pub(crate) async fn shell(s: &AppState, me: &Me, extra: Vec<Crumb>) -> Shell {
     let site = gate::site(s).await;
     let shell = Shell::new(site.name, me.name.clone())
         .site(site.host, site.origin)
+        .ext_pages(crate::extensions::pages::menu_for(&|p| me.actor.can(p)))
         .at(Section::Media, "Library");
     if extra.is_empty() {
         return shell;

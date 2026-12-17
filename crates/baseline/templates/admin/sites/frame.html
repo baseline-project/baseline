@@ -9,6 +9,9 @@
   <nav class="side-nav" aria-label="Settings pages">
     <ul>
       {%- for l in side %}
+      {%- if !l.group.is_empty() %}
+      <li class="side-ext">{{ baseline_ui::icon_stroke("puzzle", 16, "2.4") }}<span>{{ l.group }}</span></li>
+      {%- endif %}
       <li><a href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.label }}</a></li>
       {%- endfor %}
     </ul>

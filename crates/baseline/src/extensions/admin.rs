@@ -258,7 +258,16 @@ pub struct AddsLine {
 }
 
 pub(crate) fn adds_lines(v: &View) -> Vec<AddsLine> {
-    adds_lines_of(&v.adds)
+    let mut lines = adds_lines_of(&v.adds);
+    if !v.enabled {
+        // Its pages are not there while it is off.
+        for l in lines.iter_mut().filter(|l| l.lead.contains(" under ")) {
+            for n in &mut l.names {
+                n.href.clear();
+            }
+        }
+    }
+    lines
 }
 
 /// "What it adds" (E02) and "This will add" (E03), from its parts.
@@ -288,6 +297,29 @@ pub(crate) fn adds_lines_of(adds: &[super::Adds]) -> Vec<AddsLine> {
         if !names.is_empty() {
             out.push(AddsLine {
                 lead: count_lead(names.len(), one, many),
+                names,
+                codes: Vec::new(),
+            });
+        }
+    }
+    // "Two pages under Content: Agenda packets and Boards and committees" (E02, E03).
+    for section in baseline_ui::Section::ALL {
+        let names: Vec<NameLink> = adds
+            .iter()
+            .filter(|a| a.kind == "page" && a.lead == section.label())
+            .map(|a| NameLink {
+                name: a.label.clone(),
+                href: format!("{}/{}", super::pages::BASE, a.name),
+            })
+            .collect();
+        if !names.is_empty() {
+            let under = section.label();
+            out.push(AddsLine {
+                lead: count_lead(
+                    names.len(),
+                    &format!("page under {under}"),
+                    &format!("pages under {under}"),
+                ),
                 names,
                 codes: Vec::new(),
             });
@@ -681,8 +713,19 @@ async fn toggle(
             Err(e) => return gate::internal(e),
         }
     }
+    // From one of its pages (E05-off): back to that page once it is on.
+    let page = f
+        .back
+        .strip_prefix(&format!("{}/{name}/", super::pages::BASE))
+        .filter(|p| {
+            !p.is_empty()
+                && p.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
+        .map(|p| super::pages::href(&name, p));
     match super::set_enabled(&state.db, me.id, &name, on).await {
         Ok(_) if f.back == "list" => gate::see_other(&format!("/admin/extend#ext-{name}")),
+        Ok(_) if on && page.is_some() => gate::see_other(&page.unwrap_or_default()),
         Ok(_) => gate::see_other(&format!(
             "/admin/extend/{name}?done={}",
             if on { "on" } else { "off" }
@@ -886,8 +929,12 @@ async fn remove_words(
     if tools > 0 {
         gone.push(count(tools, "agent tool", "agent tools"));
     }
+    let pages = v.adds.iter().filter(|a| a.kind == "page").count() as i64;
+    if pages > 0 {
+        gone.push(count(pages, "page", "pages"));
+    }
     if !gone.is_empty() {
-        let one = listings.len() + tools as usize == 1;
+        let one = listings.len() + tools as usize + pages as usize == 1;
         lines.push(format!(
             "{} {} removed.",
             super::and_list(&gone),
