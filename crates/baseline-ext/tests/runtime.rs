@@ -3,7 +3,8 @@
 //! with scripts/build-ext-fixtures.sh.
 use baseline_ext::runtime::BoxFuture;
 use baseline_ext::{
-    ContentRead, ExtError, Grants, Item, Limits, NoContent, Package, RenderInput, Runtime,
+    ContentRead, ExtError, Grants, Item, Limits, NoContent, Package, PageInput, RenderInput,
+    Runtime,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -297,13 +298,13 @@ impl ContentRead for Writer {
 #[tokio::test]
 async fn hello_1_1_tools_hooks_fields_and_settings() {
     let pkg = Package::read(&fixture("hello.bext")).unwrap();
-    assert_eq!(pkg.manifest.extension.api, "1.2");
-    assert_eq!(pkg.manifest.tools.len(), 2);
+    assert_eq!(pkg.manifest.extension.api, "1.3");
+    assert_eq!(pkg.manifest.tools.len(), 5);
     let rt = Runtime::global();
     let ext = rt.load(&pkg.sha256, &pkg.wasm, HELLO).unwrap();
     assert_eq!(
         ext.exports(),
-        vec!["section", "tools", "hooks", "fields", "jobs"]
+        vec!["section", "tools", "hooks", "fields", "jobs", "pages"]
     );
     let drafts = Arc::new(Mutex::new(Vec::new()));
     let host = || {
@@ -423,4 +424,132 @@ async fn the_network_is_linked_only_when_hosts_are_named() {
         err.to_string().contains("network can't be reached"),
         "{err}"
     );
+}
+
+/// Two published events, one with a place; the store says nothing was sent.
+struct Events;
+
+impl ContentRead for Events {
+    fn get(&mut self, id: String) -> BoxFuture<'_, Option<Item>> {
+        Box::pin(async move { (id == "e1").then(|| event("e1", "Picnic", "2027-01-12", "")) })
+    }
+    fn list(&mut self, t: String, _l: u32) -> BoxFuture<'_, Vec<Item>> {
+        Box::pin(async move {
+            if t != "event" {
+                return Vec::new();
+            }
+            vec![
+                event("e2", "Budget hearing", "2027-01-20", "Town hall"),
+                event("e1", "Picnic", "2027-01-12", ""),
+            ]
+        })
+    }
+}
+
+fn event(id: &str, title: &str, starts: &str, place: &str) -> Item {
+    Item {
+        id: id.into(),
+        type_name: "hello.event".into(),
+        title: title.into(),
+        values: serde_json::json!({"starts": starts, "place__address": place}).to_string(),
+        ..Item::default()
+    }
+}
+
+fn page(name: &str) -> PageInput {
+    PageInput {
+        page: name.into(),
+        page_number: 1,
+        page_size: 10,
+        values: "{}".into(),
+        ..PageInput::default()
+    }
+}
+
+#[tokio::test]
+async fn hello_hands_over_rows_and_choices_for_its_pages() {
+    let pkg = Package::read(&fixture("hello.bext")).unwrap();
+    assert_eq!(pkg.manifest.pages.len(), 3);
+    let rt = Runtime::new(None).unwrap();
+    let ext = rt.load(&pkg.sha256, &pkg.wasm, HELLO).unwrap();
+    let out = rt
+        .load_page(&ext, page("reminders"), Box::new(Events), Limits::PAGE)
+        .await
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["total"], 2);
+    // Soonest first, with the kit's marks.
+    assert_eq!(v["rows"][0]["cells"]["event"]["text"], "Picnic");
+    assert_eq!(v["rows"][0]["cells"]["reminder"]["mark"], "warning");
+    assert_eq!(v["rows"][1]["cells"]["reminder"]["mark"], "off");
+    assert_eq!(v["counts"]["reminder"]["sent"], 0);
+    // A filter the host passes on.
+    let sent = PageInput {
+        filters: vec![("reminder".into(), "sent".into())],
+        ..page("reminders")
+    };
+    let out = rt
+        .load_page(&ext, sent, Box::new(Events), Limits::PAGE)
+        .await
+        .unwrap();
+    assert!(out.contains("\"total\":0"), "{out}");
+    // A form: the choices and a notice for the chosen event.
+    let out = rt
+        .load_page(&ext, page("remind"), Box::new(Events), Limits::PAGE)
+        .await
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["choices"]["event"].as_array().unwrap().len(), 2);
+    assert_eq!(v["values"]["event"], "e2");
+    let picnic = PageInput {
+        values: r#"{"event":"e1"}"#.into(),
+        ..page("remind")
+    };
+    let out = rt
+        .load_page(&ext, picnic, Box::new(Events), Limits::PAGE)
+        .await
+        .unwrap();
+    assert!(out.contains("Picnic has no place yet"), "{out}");
+    let err = rt
+        .load_page(&ext, page("nosuch"), Box::new(Events), Limits::PAGE)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ExtError::Guest(_)), "{err}");
+}
+
+#[tokio::test]
+async fn a_page_that_spins_is_stopped() {
+    let pkg = Package::read(&fixture("lab.bext")).unwrap();
+    let rt = Runtime::new(None).unwrap();
+    let ext = rt.load(&pkg.sha256, &pkg.wasm, LAB).unwrap();
+    let t = std::time::Instant::now();
+    let err = rt
+        .load_page(&ext, page("spin"), Box::new(NoContent), Limits::PAGE)
+        .await
+        .unwrap_err();
+    assert!(err.is_trap(), "{err}");
+    assert!(
+        t.elapsed() < baseline_ext::runtime::PAGE_DEADLINE,
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_1_2_extension_still_runs_on_a_1_3_host() {
+    let pkg = Package::read(&fixture("hello-1.2.bext")).unwrap();
+    assert_eq!(pkg.manifest.extension.api, "1.2");
+    let rt = Runtime::new(None).unwrap();
+    let ext = rt
+        .load(&pkg.sha256, &pkg.wasm, Grants::of(&pkg.manifest))
+        .unwrap();
+    assert_eq!(
+        ext.exports(),
+        vec!["section", "tools", "hooks", "fields", "jobs"]
+    );
+    let err = rt
+        .load_page(&ext, page("reminders"), Box::new(NoContent), Limits::PAGE)
+        .await
+        .unwrap_err();
+    assert_eq!(err, ExtError::Missing("pages"));
 }

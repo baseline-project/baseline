@@ -33,7 +33,7 @@ mod bindings {
 }
 
 use bindings::baseline::ext::{content_read, content_write, http, kv, settings, types};
-use bindings::exports::baseline::ext::{fields, hooks, jobs, section, tools};
+use bindings::exports::baseline::ext::{fields, hooks, jobs, pages, section, tools};
 
 /// What one call may use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +74,15 @@ impl Limits {
         host_calls: 500,
     };
 
+    /// Loading an admin page's data while a person waits (API 1.3): a fraction of a second.
+    /// The server also stops waiting after [`PAGE_DEADLINE`].
+    pub const PAGE: Limits = Limits {
+        fuel: 500_000_000,
+        memory: 32 << 20,
+        output: 512 << 10,
+        host_calls: 200,
+    };
+
     /// A background job (after publish): up to about thirty seconds.
     pub const JOB: Limits = Limits {
         fuel: 60_000_000_000,
@@ -81,6 +90,21 @@ impl Limits {
         output: 1 << 20,
         host_calls: 2_000,
     };
+}
+
+/// How long a person waits for an extension's page data before "This page could not be shown".
+pub const PAGE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What an admin page asks the extension for (`baseline:ext/pages.page-input`, API 1.3).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageInput {
+    pub page: String,
+    pub id: String,
+    pub filters: Vec<(String, String)>,
+    pub page_number: u32,
+    pub page_size: u32,
+    /// A JSON object.
+    pub values: String,
 }
 
 /// A content item as the host hands it to the guest (`baseline:ext/types.item`).
@@ -349,6 +373,7 @@ pub struct Loaded {
     hooks: Option<hooks::GuestIndices>,
     fields: Option<fields::GuestIndices>,
     jobs: Option<jobs::GuestIndices>,
+    pages: Option<pages::GuestIndices>,
 }
 
 impl Loaded {
@@ -369,6 +394,9 @@ impl Loaded {
         }
         if self.jobs.is_some() {
             v.push("jobs");
+        }
+        if self.pages.is_some() {
+            v.push("pages");
         }
         v
     }
@@ -482,11 +510,13 @@ impl Runtime {
         let hooks = hooks::GuestIndices::new(&pre).ok();
         let fields = fields::GuestIndices::new(&pre).ok();
         let jobs = jobs::GuestIndices::new(&pre).ok();
+        let pages = pages::GuestIndices::new(&pre).ok();
         if section.is_none()
             && tools.is_none()
             && hooks.is_none()
             && fields.is_none()
             && jobs.is_none()
+            && pages.is_none()
         {
             return Err(ExtError::Invalid(
                 "It is not a Baseline extension: it exports none of baseline:ext@1's interfaces."
@@ -502,6 +532,7 @@ impl Runtime {
             hooks,
             fields,
             jobs,
+            pages,
         });
         if let Ok(mut m) = self.loaded.lock() {
             m.insert((sha256.to_owned(), grants), loaded.clone());
@@ -748,6 +779,34 @@ impl Runtime {
         let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
         let out = g
             .call_run(&mut store, name)
+            .await
+            .map_err(|e| trap(&e, &limits))?;
+        sized(out, &limits)
+    }
+}
+
+impl Runtime {
+    /// Loads an admin page's data (API 1.3): JSON for the host to draw, or why not.
+    pub async fn load_page(
+        &self,
+        loaded: &Loaded,
+        input: PageInput,
+        host: Box<dyn ContentRead>,
+        limits: Limits,
+    ) -> Result<String, ExtError> {
+        let idx = loaded.pages.as_ref().ok_or(ExtError::Missing("pages"))?;
+        let (mut store, inst) = self.start(loaded, host, &limits).await?;
+        let g = idx.load(&mut store, &inst).map_err(|e| trap(&e, &limits))?;
+        let input = pages::PageInput {
+            page: input.page,
+            id: input.id,
+            filters: input.filters,
+            page_number: input.page_number,
+            page_size: input.page_size,
+            values: input.values,
+        };
+        let out = g
+            .call_load(&mut store, &input)
             .await
             .map_err(|e| trap(&e, &limits))?;
         sized(out, &limits)
