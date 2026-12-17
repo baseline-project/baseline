@@ -546,6 +546,26 @@ mod tests {
         assert_eq!(sign_in_url("https://x"), "/sign-in");
     }
 
+    /// QA's cases for `?next=` on sign-in: a path here is followed, anything else is /admin.
+    #[test]
+    fn next_accepts_only_paths_on_this_site() {
+        assert_eq!(next_or_default(Some("/admin/x")), "/admin/x");
+        // Encoded slashes stay one path on this site: no browser reads them as `//host`.
+        assert_eq!(next_or_default(Some("/%2F%2Fevil")), "/%2F%2Fevil");
+        for bad in [
+            "//evil.com",
+            "/\\evil.com",
+            "https://evil.com",
+            "",
+            "/admin\n/x",
+            "/admin\r\nSet-Cookie: x=1",
+        ] {
+            assert_eq!(safe_next(bad), None, "{bad:?}");
+            assert_eq!(next_or_default(Some(bad)), DEFAULT_NEXT, "{bad:?}");
+        }
+        assert_eq!(next_or_default(None), DEFAULT_NEXT);
+    }
+
     #[test]
     fn articles() {
         assert_eq!(article("Administrator"), "an");
