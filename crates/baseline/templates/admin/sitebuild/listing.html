@@ -65,7 +65,7 @@
     <select class="sel" id="sort" name="sort">{% for o in sorts %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
   {% call ui::panel_close() %}
   {% call ui::panel_open("Fields to show") %}
-    <p class="help">Choose a position to change the order<span data-sort-hint="fields-list" hidden>, or drag a grip</span>.</p>
+    <p class="help">Choose a position to change the order<span data-sort-hint="fields-list">, or drag a grip</span>.</p>
     {%- if !self.err("fields").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("fields") }}</p>{% endif %}
     <ul class="sb-fields" id="fields-list" data-sort="form">
       {%- for f in fields %}
