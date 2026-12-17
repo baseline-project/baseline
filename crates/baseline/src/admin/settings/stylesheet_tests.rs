@@ -77,7 +77,12 @@ async fn the_settings_screen_uploads_replaces_and_removes() {
             && page.contains("name=\"fonts\" type=\"file\"")
     );
     assert!(!page.contains("Remove stylesheet"), "nothing to remove yet");
-    assert!(!page.contains("<script>"), "no script of its own");
+    // The shell's one line (kit/head.html) aside.
+    let own = page.replace(
+        "<script>document.documentElement.classList.add(\"js\")</script>",
+        "",
+    );
+    assert!(!own.contains("<script>"), "no script of its own");
 
     // Nothing chosen.
     let got = upload(&t, &[("css", Some(""), b""), ("fonts", Some(""), b"")]).await;

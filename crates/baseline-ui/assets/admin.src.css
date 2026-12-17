@@ -2934,20 +2934,23 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .im-progress-note { margin: -4px 0 0; }
 .im-note-h { display: inline-flex; align-items: center; gap: 8px; }
 /* Drag to reorder (sort.js). The grips show only when the script runs; the Position selects stay
-   the keyboard and no-JS path. 44px grips in a left gutter, out of each row's grid. */
+   the keyboard and no-JS path. 44px grips in a left gutter, out of each row's grid. `.js` is set
+   before first paint (kit/head.html) so the gutter, grips and hints are there from the first frame:
+   sort.js loads async and would otherwise move the rows when it runs. */
 .grip { display: none; }
-.sortable > [data-sort-id] { position: relative; padding-left: calc(var(--target) + 8px); }
-.sortable .grip {
+:where(.js) [data-sort-hint] { display: inline; }
+:is(.sortable, :where(.js) [data-sort]) > [data-sort-id] { position: relative; padding-left: calc(var(--target) + 8px); }
+:is(.sortable, :where(.js) [data-sort]) .grip {
   position: absolute; left: 0; top: var(--grip-top, 50%); translate: 0 -50%;
   display: inline-flex; align-items: center; justify-content: center;
   width: var(--target); height: var(--target); color: var(--color-ink-2);
   cursor: grab; touch-action: none;
 }
-.sortable .grip:hover { color: var(--color-black); }
-.sortable .grip .icon { width: 20px; height: 20px; }
-.sortable > .fm-q { --grip-top: 36px; }
-.sortable > .sb-link-row.sb-sub { padding-left: calc(var(--target) + 40px); }
-@media (width >= 48rem) { .sortable > .sb-link-row.sb-sub { padding-left: calc(var(--target) + 8px); } }
+:is(.sortable, :where(.js) [data-sort]) .grip:hover { color: var(--color-black); }
+:is(.sortable, :where(.js) [data-sort]) .grip .icon { width: 20px; height: 20px; }
+:is(.sortable, :where(.js) [data-sort]) > .fm-q { --grip-top: 36px; }
+:is(.sortable, :where(.js) [data-sort]) > .sb-link-row.sb-sub { padding-left: calc(var(--target) + 40px); }
+@media (width >= 48rem) { :is(.sortable, :where(.js) [data-sort]) > .sb-link-row.sb-sub { padding-left: calc(var(--target) + 8px); } }
 .sort-on, .sort-on * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .sort-lift { z-index: 2; background: var(--color-white); box-shadow: 0 0 0 2px var(--color-black), 0 8px 16px rgb(0 0 0 / .18); }
 .sort-busy { opacity: .6; pointer-events: none; }
@@ -3042,11 +3045,11 @@ a.row-title.fm-title:hover{text-decoration-thickness:3px}
 .sort-msg:empty { display: none; }
 /* Phone: the grip sits beside the row's name (its first line), not the middle of a tall row. */
 @media (width < 48rem) {
-  .sortable > [data-sort-id] { --grip-top: 28px; }
-  .sortable > .sb-link-row { --grip-top: 22px; }
-  .sortable > .fm-q { --grip-top: 36px; }
+  :is(.sortable, :where(.js) [data-sort]) > [data-sort-id] { --grip-top: 28px; }
+  :is(.sortable, :where(.js) [data-sort]) > .sb-link-row { --grip-top: 22px; }
+  :is(.sortable, :where(.js) [data-sort]) > .fm-q { --grip-top: 36px; }
 }
-.sortable .grip:hover { background: var(--color-soft); box-shadow: inset 0 0 0 2px var(--color-black); }
+:is(.sortable, :where(.js) [data-sort]) .grip:hover { background: var(--color-soft); box-shadow: inset 0 0 0 2px var(--color-black); }
 /* S02/S06 position selects read "1 of 3". */
 .st-row { grid-template-columns: 104px minmax(0,1fr) auto; }
 .st-def { grid-template-columns: 104px 24px minmax(0,1fr) auto; }
