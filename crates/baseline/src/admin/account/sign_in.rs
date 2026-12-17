@@ -42,6 +42,10 @@ pub fn routes(r: Routes) -> Routes {
         Route {
             path: "/sign-in",
             body: form("email=someone%40example.org"),
+            // Draws the passkey-or-password page itself, so the email stays out of addresses.
+            kind: Kind::Html,
+            expect_status: 200,
+            templates: T_LOCAL,
             ..Route::POST
         },
         post(continue_with_email),
@@ -188,11 +192,9 @@ struct SignInPage {
     local_href: String,
 }
 
-fn local_href(email: &str, next: &str) -> String {
+/// The passkey-or-password page, carrying `next` but never the email (see `continue_with_email`).
+fn local_href(next: &str) -> String {
     let mut q = url::form_urlencoded::Serializer::new(String::new());
-    if !email.is_empty() {
-        q.append_pair("email", email);
-    }
     if next != gate::DEFAULT_NEXT {
         q.append_pair("next", next);
     }
@@ -231,7 +233,7 @@ async fn render_sign_in(
     let page = SignInPage {
         site: gate::site(state).await,
         providers: provider_buttons(state, &next).await,
-        local_href: local_href(&email, &next),
+        local_href: local_href(&next),
         email,
         next,
         error,
@@ -296,7 +298,9 @@ async fn continue_with_email(
         Ok(axum::Json(v)) if v["method"] == "sso" => {
             gate::see_other(v["redirect_url"].as_str().unwrap_or("/sign-in"))
         }
-        Ok(_) => gate::see_other(&local_href(&email.to_lowercase(), &next)),
+        // Drawn here, not redirected to: an address with the email in it would leave it in
+        // access logs and browser history.
+        Ok(_) => render_local(&state, email.to_lowercase(), next, String::new(), false).await,
         Err(e) => with_status(
             e.status,
             render_sign_in(&state, email, next, e.message, String::new()).await,
@@ -544,11 +548,11 @@ async fn sign_out(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn local_links_keep_email_and_next() {
-        assert_eq!(super::local_href("", "/admin"), "/sign-in/local");
+    fn local_links_keep_next_and_never_the_email() {
+        assert_eq!(super::local_href("/admin"), "/sign-in/local");
         assert_eq!(
-            super::local_href("a@b.org", "/admin/account"),
-            "/sign-in/local?email=a%40b.org&next=%2Fadmin%2Faccount"
+            super::local_href("/admin/account"),
+            "/sign-in/local?next=%2Fadmin%2Faccount"
         );
     }
 }

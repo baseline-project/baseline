@@ -177,7 +177,8 @@ try {
   await n.goto(`${B}/sign-in?next=/admin/account`);
   await n.fill('#email', 'dana.okafor@portalder.test');
   await clickText(n, 'button', 'Continue');
-  expect(at(n, '/sign-in/local'), 'an email with no provider goes to passkey or password');
+  expect(await n.locator('#password').count() === 1, 'an email with no provider goes to passkey or password');
+  expect(!n.url().includes('portalder'), 'the email is never put in the address');
   expect(!(await n.locator('summary', { hasText: 'Use a password instead' }).isVisible()), 'without script the password form is open, with no button above it');
   await n.fill('#password', 'wrong password!!');
   await clickText(n, 'button', 'Sign in');
