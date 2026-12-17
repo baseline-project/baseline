@@ -23,7 +23,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, Uri, header, request::Parts},
     response::{Html, IntoResponse, Response},
 };
-use baseline_ui::Shell;
+use baseline_ui::{Section, Shell};
 
 /// Where a sign-in lands when no `next` is given.
 pub const DEFAULT_NEXT: &str = "/admin";
@@ -227,13 +227,53 @@ pub async fn shell(state: &AppState, me: &CurrentPrincipal) -> Shell {
     let host = band_host(&origin);
     // H05: the switcher, only when this person can reach more than one site.
     let (sites, add) = crate::sites::admin::shell_sites(state, me, install_admin).await;
-    Shell::new(name, me.name.clone())
+    let shell = Shell::new(name, me.name.clone())
         .site(host, origin)
         .sites(sites, add)
         // Settings › Sites: install administrators only, on every install.
-        .sites_page(install_admin && me.can(permissions::SETTINGS_CHANGE))
-        // The pages extensions add (E05-menu), those `me` may see.
-        .ext_pages(crate::extensions::pages::menu_for(&|p| me.can(p)))
+        .sites_page(install_admin && me.can(permissions::SETTINGS_CHANGE));
+    menu(shell, &|p| me.can(p))
+}
+
+/// Who may open Extend (E01–E04). Its handlers and the menu both ask this.
+pub const EXTEND: &str = permissions::SETTINGS_CHANGE;
+
+/// The permissions that open a built-in menu page: any one will do; none, anyone signed in.
+/// Each is the check that page's handler makes, by the same constant; `tests/admin_menu.rs`
+/// opens every page with each permission alone, so a handler and its entry here can't drift.
+pub fn page_permissions(section: Section, page: &str) -> &'static [&'static str] {
+    use crate::auth::permissions as p;
+    match (section, page) {
+        (Section::Content, "Import") => &[p::SETTINGS_CHANGE],
+        (Section::Content, _) => &[p::CONTENT_VIEW],
+        (Section::Media, _) => &[p::MEDIA_VIEW],
+        (Section::Structure, "Alert bar") => &[p::CONTENT_PUBLISH],
+        (Section::Structure, "Forms") => &[p::FORMS_CHANGE, p::FORMS_SUBMISSIONS_VIEW],
+        (Section::Structure, _) => &[p::STRUCTURE_CHANGE],
+        (Section::People, "Role mapping") => &[p::SETTINGS_CHANGE],
+        (Section::People, "Waiting for approval") => &[p::AGENTS_REVIEW],
+        (Section::People, "Audit log") => &[p::AUDIT_VIEW],
+        (Section::People, _) => &[p::PEOPLE_VIEW],
+        (Section::Reports, "Accessibility") => &[p::CONTENT_VIEW],
+        (Section::Reports, "Agent activity") => &[p::AGENTS_REVIEW],
+        (Section::Reports, _) => &[p::REPORTS_VIEW],
+        (Section::Extend, _) => &[EXTEND],
+        (Section::Settings, _) => &[p::SETTINGS_CHANGE],
+    }
+}
+
+/// Whether someone whose permissions `can` answers may open a built-in menu page.
+pub fn may_open(section: Section, page: &str, can: &dyn Fn(&str) -> bool) -> bool {
+    let need = page_permissions(section, page);
+    need.is_empty() || need.iter().any(|q| can(q))
+}
+
+/// The menu for someone whose permissions `can` answers: the built-in pages they can open, and
+/// the pages extensions add that they may see (E05-menu, each gated on its page's permission).
+pub fn menu(shell: Shell, can: &dyn Fn(&str) -> bool) -> Shell {
+    shell
+        .only(|s, p| may_open(s, p, can))
+        .ext_pages(crate::extensions::pages::menu_for(can))
 }
 
 // ---- Rendering ----------------------------------------------------------------

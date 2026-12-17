@@ -257,10 +257,9 @@ pub(crate) async fn shell(
         )
     })?;
     let host = crate::admin::gate::band_host(&origin);
-    let mut s = Shell::new(name, user)
-        .site(host, origin)
-        .ext_pages(crate::extensions::pages::menu_for(&|p| actor.can(p)))
-        .at(Section::Structure, page);
+    let mut s =
+        crate::admin::gate::menu(Shell::new(name, user).site(host, origin), &|p| actor.can(p))
+            .at(Section::Structure, page);
     if !crumbs.is_empty() {
         let mut all = vec![Crumb::link("Structure", Section::Structure.href())];
         all.extend(crumbs);

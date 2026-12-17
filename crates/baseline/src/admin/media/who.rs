@@ -168,15 +168,16 @@ async fn draw(
             name: r.name,
         })
         .collect();
-    let shell = Shell::new(site.name, me.name.clone())
-        .site(site.host, site.origin)
-        .ext_pages(crate::extensions::pages::menu_for(&|p| me.actor.can(p)))
-        .at(Section::Media, "Collections")
-        .crumbs(vec![
-            Crumb::link("Media", Section::Media.href()),
-            Crumb::link("Collections", BASE),
-            Crumb::here(&c.name),
-        ]);
+    let shell = crate::admin::gate::menu(
+        Shell::new(site.name, me.name.clone()).site(site.host, site.origin),
+        &|p| me.actor.can(p),
+    )
+    .at(Section::Media, "Collections")
+    .crumbs(vec![
+        Crumb::link("Media", Section::Media.href()),
+        Crumb::link("Collections", BASE),
+        Crumb::here(&c.name),
+    ]);
     let page = WhoPage {
         shell,
         id: c.id.to_string(),
