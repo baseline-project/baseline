@@ -359,10 +359,10 @@ async fn install_then_password_and_totp_without_script() {
             &[("email", "Dana@Portalder.gov"), ("next", "/admin/account")],
         )
         .await;
-    assert_eq!(
-        p.location(),
-        "/sign-in/local?email=dana%40portalder.gov&next=%2Fadmin%2Faccount"
-    );
+    // The password step is drawn in answer to the post: the email never goes in an address.
+    assert_eq!(p.status, StatusCode::OK);
+    assert!(p.html.contains("dana@portalder.gov"));
+    assert!(p.html.contains(r#"name="next" value="/admin/account""#));
     let p = b
         .post(
             "/sign-in/local",
@@ -414,7 +414,9 @@ async fn next_and_origin_are_checked() {
             &[("email", "a@example.org"), ("next", "//evil.example/x")],
         )
         .await;
-    assert_eq!(p.location(), "/sign-in/local?email=a%40example.org");
+    assert_eq!(p.status, StatusCode::OK);
+    assert!(p.html.contains("a@example.org"));
+    assert!(!p.html.contains("evil.example"));
     let p = b.get("/sign-in?next=https://evil.example/").await;
     assert!(!p.html.contains("evil.example"));
     let p = b
