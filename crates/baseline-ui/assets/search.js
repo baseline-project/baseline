@@ -2,6 +2,9 @@
    submits to /admin/search, a results page. With it, typing in the band (or ⌘K / Ctrl+K, or the
    phone's search button) opens a dialog that loads /admin/search?fragment=1 as you type.
    Pattern: a combobox input with a listbox of grouped options (aria-activedescendant). */
+// Loaded async, so Chrome's first layout is not counted against this script (see
+// docs/performance.md): it runs now if the page is parsed, or once it is.
+((run) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", run, { once: true }) : run()))(() => {
 (() => {
   const band = document.getElementById("band-q");
   const phone = document.querySelector("a.band-search-m");
@@ -95,3 +98,4 @@
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); open(""); }
   });
 })();
+});

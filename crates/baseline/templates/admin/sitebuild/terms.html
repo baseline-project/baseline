@@ -11,7 +11,7 @@
   {% call ui::link("Taxonomies", back, icon = "arrow-left") %}
   <div class="sb-meta-lines">
     <p>{{ meta }}</p>
-    <p>Edit a term to rename or move it.<span data-sort-hint="terms" hidden> Or drag its grip; drag right to put it under the term above.</span></p>
+    <p>Edit a term to rename or move it.{% if sortable %}<span data-sort-hint="terms"> Or drag its grip; drag right to put it under the term above.</span>{% endif %}</p>
   </div>
 </div>
 {%- if saved %}<div class="sb-saved">{% call ui::alert("Saved.", kind = "saved", live = true) %}</div>{% endif %}
@@ -63,5 +63,5 @@
 {%- if rows.is_empty() && !adding %}
 <p class="sb-empty">No terms yet. Use Add term to make the first.</p>
 {%- endif %}
-<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
+<script src="{{ baseline_ui::assets::url("sort.js") }}" async></script>
 {% endblock %}

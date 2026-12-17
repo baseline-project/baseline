@@ -1,5 +1,8 @@
 /* Baseline admin: optional enhancement for <details data-dd> dropdowns. Everything works without it.
    Adds: one dropdown open at a time, close on outside click, Escape closes and returns focus. */
+// Loaded async, so Chrome's first layout is not counted against this script (see
+// docs/performance.md): it runs now if the page is parsed, or once it is.
+((run) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", run, { once: true }) : run()))(() => {
 (() => {
   const open = () => document.querySelectorAll("details[data-dd][open]");
   const close = (d, focus) => {
@@ -105,3 +108,4 @@
     if (form && !e.target.matches("[data-count-ignore], [name=save], [name=name]")) update(form);
   });
 })();
+});

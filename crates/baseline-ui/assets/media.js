@@ -2,6 +2,9 @@
 // - M02: drop files or choose them, and each uploads at once with a progress bar.
 // - M03: click the picture to move the focal point.
 // - M04: preview the new file before replacing.
+// Loaded async, so Chrome's first layout is not counted against this script (see
+// docs/performance.md): it runs now if the page is parsed, or once it is.
+((run) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", run, { once: true }) : run()))(() => {
 (() => {
   const kb = (n) => n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB' : Math.round(n / 1e3) + ' KB';
 
@@ -136,3 +139,4 @@
     preview.replaceChildren(img);
   });
 })();
+});

@@ -1,6 +1,9 @@
 /* Baseline admin: passkeys (WebAuthn), the single sign-on hint and the Copy button.
    No framework. Everything else on these screens works without this file; passkeys cannot,
    because the browser only offers WebAuthn to script. Their buttons start hidden and show here. */
+// Loaded async, so Chrome's first layout is not counted against this script (see
+// docs/performance.md): it runs now if the page is parsed, or once it is.
+((run) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", run, { once: true }) : run()))(() => {
 (() => {
   "use strict";
 
@@ -202,3 +205,4 @@
     field.addEventListener("blur", check);
   }
 })();
+});

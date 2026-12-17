@@ -14,7 +14,7 @@
   <div>
     <h2 class="sr-only" id="links-h">Links</h2>
     <p class="sb-lead sb-count-line">{{ lead }}</p>
-    <p class="sb-lead">Edit a link to rename it, point it somewhere else, move it or put it under another link. Menus go one level deep.<span data-sort-hint="links" hidden> Or drag a link by its grip, and to the right to put it under the link above.</span></p>
+    <p class="sb-lead">Edit a link to rename it, point it somewhere else, move it or put it under another link. Menus go one level deep.{% if sortable %}<span data-sort-hint="links"> Or drag a link by its grip, and to the right to put it under the link above.</span>{% endif %}</p>
   </div>
   {%- if rows.is_empty() %}
   <p class="sb-empty" style="border-top:var(--rule);padding-top:12px">No links yet. Add the first with Add a link.</p>
@@ -109,5 +109,5 @@
   </form>
 </div>
 </div>
-<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
+<script src="{{ baseline_ui::assets::url("sort.js") }}" async></script>
 {% endblock %}

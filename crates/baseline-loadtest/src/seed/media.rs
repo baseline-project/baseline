@@ -1,8 +1,11 @@
 //! Media (migrations 0401–0402): the library's rows and where each file is used.
 //!
-//! Rows only: no files are written, so derivatives are never made and the screens show
-//! placeholders, as they do for a file whose sizes are still being made. Usage rows are written
-//! directly (the content seed's revisions don't name media), as the content triggers would.
+//! Rows, and one file: `id media 0`'s original (`fixtures/harbor-ferry-dock.jpg`) goes into the
+//! media store the server uses (`baseline::media::store::from_env`), because its screens, the
+//! route manifest's samples, show the original. No other files are written, so derivatives are
+//! never made and the other screens show placeholders, as they do for a file whose sizes are
+//! still being made. Usage rows are written directly (the content seed's revisions don't name
+//! media), as the content triggers would.
 //!
 //! Fixed rows the route manifest uses as samples:
 //! - `id media 0`: `harbor-ferry-dock.jpg`, 2400 × 1600, used on content 0, 1 and 2.
@@ -13,6 +16,17 @@ use super::{BoxFuture, Outcome, SeedCx, Seeder};
 use std::collections::BTreeSet;
 
 pub struct Media;
+
+/// `id media 0`'s file: a 2400 × 1600 JPEG.
+const FERRY: &[u8] = include_bytes!("../../fixtures/harbor-ferry-dock.jpg");
+
+fn sha256_hex(b: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
 
 const KINDS: &[(&str, &str, &str, &str, u64)] = &[
     // kind, ext, mime, label, weight
@@ -121,6 +135,12 @@ impl Seeder for Media {
                     _ => rng.range(1_000_000, 9_000_000) as i64,
                 };
                 let sha: String = (0..4).map(|_| format!("{:016x}", rng.next_u64())).collect();
+                // Media 0 is a real file (after the draws above, so every other row is unchanged).
+                let (size, sha) = if n == 0 {
+                    (FERRY.len() as i64, sha256_hex(FERRY))
+                } else {
+                    (size, sha)
+                };
                 let (wd, ht) = if n == 0 {
                     (2400, 1600)
                 } else {
@@ -181,6 +201,14 @@ impl Seeder for Media {
                 w.end_row().await?;
             }
             let mut rows = w.finish().await?;
+            let sha = sha256_hex(FERRY);
+            baseline::media::store::from_env()
+                .put(
+                    &format!("o/{}/{sha}.jpg", &sha[..2]),
+                    bytes::Bytes::from_static(FERRY),
+                    "image/jpeg",
+                )
+                .await?;
 
             let mut u = cx
                 .copy("media_usage", &["media_id", "item_id", "section", "field"])
@@ -268,4 +296,20 @@ async fn collections(
     }
     rows += w.finish().await?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_ferry_fixture_is_the_jpeg_media_0_describes() {
+        // JPEG start-of-image, and the SOF0 frame's height and width (1600, 2400).
+        assert_eq!(&super::FERRY[..2], &[0xff, 0xd8]);
+        let sof = super::FERRY
+            .windows(2)
+            .position(|w| w == [0xff, 0xc0])
+            .unwrap();
+        let h = u16::from_be_bytes([super::FERRY[sof + 5], super::FERRY[sof + 6]]);
+        let w = u16::from_be_bytes([super::FERRY[sof + 7], super::FERRY[sof + 8]]);
+        assert_eq!((w, h), (2400, 1600));
+    }
 }

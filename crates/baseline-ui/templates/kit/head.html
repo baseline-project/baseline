@@ -3,6 +3,8 @@
 <meta name="description" content="Baseline: manage your site's content, people and settings.">
 <link rel="preload" href="{{ baseline_ui::assets::url("fonts/schibsted-grotesk-latin-wght-normal.woff2") }}" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="{{ baseline_ui::assets::url("favicon.svg") }}" type="image/svg+xml">
+{# Before first paint: what sort.js will show (grips, drag hints) takes its room from the start. #}
+<script>document.documentElement.classList.add("js")</script>
 <link rel="stylesheet" href="{{ baseline_ui::assets::url("admin.css") }}">
-<script src="{{ baseline_ui::assets::url("kit.js") }}" defer></script>
-<script src="{{ baseline_ui::assets::url("search.js") }}" defer></script>
+<script src="{{ baseline_ui::assets::url("kit.js") }}" async></script>
+<script src="{{ baseline_ui::assets::url("search.js") }}" async></script>

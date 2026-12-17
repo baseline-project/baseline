@@ -35,6 +35,7 @@ const INLINE_SCRIPT_TEMPLATES: &[&str] = &[
     include_str!("../../templates/forms/form.html"),
     include_str!("../../templates/admin/forms/answers.html"),
     include_str!("../../templates/admin/editor/preview.html"),
+    include_str!("../../../baseline-ui/templates/kit/head.html"),
 ];
 
 /// The body of every plain `<script>` (no `src`, no `type`) in `html`.

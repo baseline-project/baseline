@@ -67,7 +67,7 @@
 
   <section class="st-start" aria-labelledby="start-h">
     <h3 id="start-h">New {{ plural }} start with</h3>
-    <p class="help" style="margin:2px 0 10px">Choose a position to reorder<span data-sort-hint="defaults-list" hidden>, or drag a grip</span>. Editors can change this on any page.</p>
+    <p class="help" style="margin:2px 0 10px">Choose a position to reorder<span data-sort-hint="defaults-list">, or drag a grip</span>. Editors can change this on any page.</p>
     <input type="hidden" name="defaults_shown" value="1">
     {%- if !self.err("default_sections").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ self.err("default_sections") }}</p>{% endif %}
     {%- if defaults.is_empty() %}
@@ -124,5 +124,5 @@
 </div>
 </form>
 {% endblock %}
-{% block after %}{% include "admin/structure/_dialog.html" %}<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
+{% block after %}{% include "admin/structure/_dialog.html" %}<script src="{{ baseline_ui::assets::url("sort.js") }}" async></script>
 {% endblock %}

@@ -70,7 +70,8 @@ const browser = await launchChromium();
 const found = [];
 try {
   for (const { route, url } of targets) for (const scheme of SCHEMES) {
-    const ctx = await browser.newContext({ reducedMotion: 'no-preference', colorScheme: scheme });
+    // bypassCSP: the pages' script-src allows only their own scripts, and axe is added inline.
+    const ctx = await browser.newContext({ reducedMotion: 'no-preference', colorScheme: scheme, bypassCSP: true });
     const cookie = url.startsWith('http') ? sessionCookie(route, baseUrl) : null;
     if (cookie) await ctx.addCookies([cookie]);
     const page = await ctx.newPage();
