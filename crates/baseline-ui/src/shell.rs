@@ -110,6 +110,11 @@ impl Section {
         slug(self.label())
     }
 
+    /// The section by its slug (`content`), for the pages extensions add.
+    pub fn from_slug(slug: &str) -> Option<Section> {
+        Section::ALL.into_iter().find(|s| s.slug() == slug)
+    }
+
     /// The section's first page.
     pub fn href(self) -> String {
         format!("{ADMIN}/{}", self.slug())
@@ -170,13 +175,34 @@ pub struct MenuSection {
     /// Drawn open on first render (used by the gallery for N01).
     pub open: bool,
     pub pages: Vec<MenuPage>,
+    /// Pages extensions add here: one group per extension, A to Z, after a 1px rule (E05-menu).
+    pub groups: Vec<MenuGroup>,
 }
 
 #[derive(Clone, Debug)]
 pub struct MenuPage {
-    pub label: &'static str,
+    pub label: String,
     pub href: String,
     pub current: bool,
+}
+
+/// One extension's pages in a section's dropdown, under its name and the puzzle mark.
+#[derive(Clone, Debug)]
+pub struct MenuGroup {
+    /// "dd-ext-content-0": names the group's list.
+    pub id: String,
+    pub title: String,
+    pub pages: Vec<MenuPage>,
+}
+
+/// An extension's pages for the menu, as [`Shell::ext_pages`] takes them: the ones this person
+/// may see, at most five, in the manifest's order.
+#[derive(Clone, Debug)]
+pub struct ExtPages {
+    pub title: String,
+    pub section: Section,
+    /// (title, href).
+    pub pages: Vec<(String, String)>,
 }
 
 /// Settings › Sites (H05): listed for install administrators only (`Shell::sites_page`).
@@ -218,6 +244,10 @@ pub struct Shell {
     pub switch_action: String,
     /// Settings › Sites in the menu, for install administrators.
     pub sites_page: bool,
+    /// Pages extensions add (E05-menu), grouped by extension and section.
+    pub ext: Vec<ExtPages>,
+    /// The current page's address, when it is an extension's (its menu entry is marked).
+    pub page_href: Option<String>,
 }
 
 impl Shell {
@@ -240,7 +270,63 @@ impl Shell {
             add_site_href: None,
             switch_action: format!("{ADMIN}/sites/switch"),
             sites_page: false,
+            ext: Vec::new(),
+            page_href: None,
         }
+    }
+
+    /// The pages extensions add, for the menu (one entry per extension and section).
+    pub fn ext_pages(mut self, mut ext: Vec<ExtPages>) -> Self {
+        ext.sort_by_key(|e| e.title.to_lowercase());
+        self.ext = ext;
+        self
+    }
+
+    /// Mark an extension's page current: `Section / Page`, or with `parent`,
+    /// `Section / Parent / Page` (the parent is the one marked in the menu).
+    pub fn at_ext(
+        mut self,
+        section: Section,
+        page: &str,
+        href: &str,
+        parent: Option<(&str, &str)>,
+    ) -> Self {
+        self.section = Some(section);
+        self.page = Some(page.to_owned());
+        let mut crumbs = vec![Crumb::link(section.label(), section.href())];
+        match parent {
+            Some((title, parent_href)) => {
+                crumbs.push(Crumb::link(title, parent_href));
+                self.page_href = Some(parent_href.to_owned());
+            }
+            None => self.page_href = Some(href.to_owned()),
+        }
+        crumbs.push(Crumb::here(page));
+        self.crumbs = crumbs;
+        self
+    }
+
+    /// The extension groups shown in `section`'s dropdown and the Settings list.
+    pub fn groups(&self, section: Section) -> Vec<MenuGroup> {
+        let current = self.section == Some(section);
+        self.ext
+            .iter()
+            .filter(|e| e.section == section && !e.pages.is_empty())
+            .enumerate()
+            .map(|(i, e)| MenuGroup {
+                id: format!("dd-ext-{}-{i}", section.slug()),
+                title: e.title.clone(),
+                pages: e
+                    .pages
+                    .iter()
+                    .map(|(label, href)| MenuPage {
+                        label: label.clone(),
+                        current: current && self.page_href.as_deref() == Some(href.as_str()),
+                        href: href.clone(),
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     /// H05: the site switcher's sites (and "Add a site"). Drawn only with two or more sites.
@@ -300,14 +386,16 @@ impl Shell {
                     .pages()
                     .iter()
                     .map(|&p| MenuPage {
-                        label: p,
+                        label: p.to_owned(),
                         href: s.page_href(p),
-                        current: current && self.page.as_deref() == Some(p),
+                        current: current
+                            && self.page_href.is_none()
+                            && self.page.as_deref() == Some(p),
                     })
                     .collect();
                 if s == Section::Settings && self.sites_page {
                     pages.push(MenuPage {
-                        label: SITES_PAGE,
+                        label: SITES_PAGE.to_owned(),
                         href: format!("{ADMIN}/sites"),
                         current: current && self.page.as_deref() == Some(SITES_PAGE),
                     });
@@ -319,6 +407,7 @@ impl Shell {
                     current,
                     open: self.open == Some(s),
                     pages,
+                    groups: self.groups(s),
                 }
             })
             .collect()
@@ -354,6 +443,61 @@ mod tests {
     fn menu_has_sso_pages() {
         assert!(Section::People.pages().contains(&"Role mapping"));
         assert!(Section::Settings.pages().contains(&"Single sign-on"));
+    }
+
+    #[test]
+    fn extension_pages_come_last_in_their_section_a_to_z() {
+        let page = |t: &str, h: &str| (t.to_owned(), h.to_owned());
+        let s = Shell::new("Port Alder", "Dana Okafor")
+            .ext_pages(vec![
+                ExtPages {
+                    title: "Parking permits".into(),
+                    section: Section::Content,
+                    pages: vec![page("Permit applications", "/admin/x/parking/apps")],
+                },
+                ExtPages {
+                    title: "Meeting agendas".into(),
+                    section: Section::Content,
+                    pages: vec![
+                        page("Agenda packets", "/admin/x/meetings/packets"),
+                        page("Boards and committees", "/admin/x/meetings/boards"),
+                    ],
+                },
+            ])
+            .at_ext(
+                Section::Content,
+                "Agenda packets",
+                "/admin/x/meetings/packets",
+                None,
+            );
+        let m = s.menu();
+        let content = m.iter().find(|m| m.section == Section::Content).unwrap();
+        assert!(content.current);
+        assert!(content.pages.iter().all(|p| !p.current));
+        assert_eq!(content.groups[0].title, "Meeting agendas");
+        assert_eq!(content.groups[1].title, "Parking permits");
+        assert!(content.groups[0].pages[0].current);
+        assert!(!content.groups[0].pages[1].current);
+        assert!(
+            m.iter()
+                .filter(|m| m.section != Section::Content)
+                .all(|m| m.groups.is_empty())
+        );
+        assert_eq!(s.crumbs.len(), 2);
+        // A sub-page: Section / Page / Sub-page, its page marked in the menu.
+        let sub = s.clone().at_ext(
+            Section::Content,
+            "Build a packet",
+            "/admin/x/meetings/build",
+            Some(("Agenda packets", "/admin/x/meetings/packets")),
+        );
+        assert_eq!(sub.crumbs.len(), 3);
+        assert_eq!(
+            sub.crumbs[1].href.as_deref(),
+            Some("/admin/x/meetings/packets")
+        );
+        assert!(sub.menu()[0].groups[0].pages[0].current);
+        assert_eq!(Section::from_slug("reports"), Some(Section::Reports));
     }
 
     #[test]

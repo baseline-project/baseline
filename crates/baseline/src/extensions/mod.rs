@@ -30,6 +30,9 @@
 //! - **Accessibility.** Sample values in the package are drawn and checked at install; a
 //!   blocking problem refuses it. Every fragment then goes through the same checks as core
 //!   sections in the editor (C16) and at publish.
+//! - **Pages and permissions** (API 1.3, [`pages`]): admin pages Baseline draws from the
+//!   manifest, with the extension's data, in the menu of the section they name; and permissions
+//!   that get their own group on People › Roles.
 pub mod admin;
 pub mod admin_registry;
 pub mod api;
@@ -38,12 +41,15 @@ pub mod cron;
 pub mod hooks;
 pub mod kv;
 pub mod net;
+pub mod pages;
 #[cfg(test)]
 mod phase2_tests;
 #[cfg(test)]
 mod phase3_tests;
 #[cfg(test)]
 mod phase4_tests;
+#[cfg(test)]
+mod phase5_tests;
 pub mod registry;
 pub mod settings;
 #[cfg(test)]
@@ -374,6 +380,18 @@ pub(crate) async fn describe_in(
             format!("{}.{}", m.extension.name, f.name),
             &f.label,
         )
+    }));
+    // Pages in the menu (API 1.3): "Two pages under Content: …". Sub-pages hang off them.
+    adds.extend(m.pages.iter().filter(|p| p.in_menu()).map(|p| {
+        Adds {
+            kind: "page",
+            name: format!("{}/{}", m.extension.name, p.name),
+            label: p.title.clone(),
+            lead: baseline_ui::Section::from_slug(&p.section)
+                .map(|s| s.label().to_owned())
+                .unwrap_or_default(),
+            href: String::new(),
+        }
     }));
     let reads = full_types(m, &m.access.read);
     let writes = full_types(m, &m.access.write);
@@ -884,6 +902,7 @@ pub(crate) fn prepare(m: &Manifest) -> Result<Prepared, ApiError> {
     settings::fields_of(m)?;
     for t in &m.tools {
         if let Some(p) = &t.permission
+            && p.contains('.')
             && tools::permission(p).is_none()
         {
             return Err(bad(
@@ -895,6 +914,28 @@ pub(crate) fn prepare(m: &Manifest) -> Result<Prepared, ApiError> {
             ));
         }
     }
+    for p in &m.pages {
+        if p.permission.contains('.') && tools::permission(&p.permission).is_none() {
+            return Err(bad(
+                "invalid_manifest",
+                format!(
+                    "The page {} needs the permission {:?}, which Baseline doesn't have.",
+                    p.name, p.permission
+                ),
+            ));
+        }
+        for f in &p.filters {
+            if pages::RESERVED_QUERY.contains(&f.name.as_str()) {
+                return Err(bad(
+                    "invalid_manifest",
+                    format!(
+                        "The page {} has a filter called {}: pick another name.",
+                        p.name, f.name
+                    ),
+                ));
+            }
+        }
+    }
     Ok(Prepared { sections, types })
 }
 
@@ -903,6 +944,12 @@ pub(crate) async fn load_checked(pkg: &Package) -> Result<(), ApiError> {
     let loaded = Runtime::global()
         .load(&pkg.sha256, &pkg.wasm, Grants::of(&pkg.manifest))
         .map_err(|e| bad("invalid_component", format!("It can't be installed. {e}")))?;
+    if !pkg.manifest.pages.is_empty() && !loaded.exports().contains(&"pages") {
+        return Err(bad(
+            "invalid_component",
+            "It can't be installed. Its manifest adds pages, but its component has no data for them: export pages (API 1.3).",
+        ));
+    }
     check_samples(pkg, &loaded).await
 }
 
@@ -1195,7 +1242,7 @@ pub(crate) async fn write_parts(
             .bind(t.title.trim())
             .bind(t.description.trim())
             .bind(&t.effect)
-            .bind(t.permission.as_deref())
+            .bind(t.permission.as_deref().map(|p| m.permission_key(p)))
             .bind(
                 json!({"type": "object", "properties": props, "required": t.required,
                          "additionalProperties": false}),
@@ -1517,6 +1564,17 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<usize> {
         .bind(&name)
         .fetch_optional(&mut *tx)
         .await?;
+        // Gone for good: its permissions come off every role (unless another site has it).
+        let keys: Vec<String> = m
+            .as_ref()
+            .map(|m| {
+                m.permissions
+                    .iter()
+                    .map(|p| m.permission_key(&p.name))
+                    .collect()
+            })
+            .unwrap_or_default();
+        pages::drop_ticks(&mut tx, &keys).await?;
         crate::auth::audit::record(
             &mut *tx,
             by,
@@ -2035,6 +2093,7 @@ pub(crate) async fn trapped(
             extension = name,
             "extensions: turned off after repeated failures"
         );
+        pages::forget(site, name);
         let m = manifest_of(conn, site, name).await?;
         let sections = m.as_ref().map(section_names).unwrap_or_default();
         // The pages are sent to the edge purge when the job draws them again.

@@ -82,7 +82,7 @@ async fn shell(
     page: &str,
     crumbs: Vec<Crumb>,
 ) -> Result<(Shell, Uuid), Problem> {
-    crate::admin::structure::shell(c, &ed.name, page, crumbs).await
+    crate::admin::structure::shell(c, &ed.name, &ed.actor, page, crumbs).await
 }
 
 fn html(status: StatusCode, body: askama::Result<String>) -> PageResult {

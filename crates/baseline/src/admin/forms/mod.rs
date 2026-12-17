@@ -148,7 +148,7 @@ async fn shell(
     if all.len() == 1 {
         all = vec![Crumb::here("Forms")];
     }
-    crate::admin::structure::shell(c, &staff.name, "Forms", all).await
+    crate::admin::structure::shell(c, &staff.name, &staff.actor, "Forms", all).await
 }
 
 fn html(status: StatusCode, body: askama::Result<String>) -> PageResult {

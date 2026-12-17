@@ -1,0 +1,121 @@
+{#- E05 a page an extension adds, drawn by Baseline from its manifest: the title row, "From the …
+    extension", then a list (E05), a form (E05-form), "This page could not be shown"
+    (E05-failed) or "… is turned off" (E05-off). A red row action asks first (a dialog). -#}
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{% if let Some(f) = form %}{% if f.errors.any() %}Fix this: {% endif %}{% endif %}{{ title }} · {{ ext_title }}{% endblock %}
+{% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+{% call ui::header_open(title, icon.as_str()) %}
+  {%- for b in buttons %}{% call ui::btn(b.label.as_str(), icon = b.icon.as_str(), href = b.href.as_str(), variant = "outline") %}{% endfor %}
+{% call ui::header_close() %}
+<p class="xp-from">{{ baseline_ui::icon_stroke("puzzle", 18, "2.2") }}<span>From the <a href="{{ ext_href }}">{{ ext_title }} extension</a></span></p>
+{%- if !done.is_empty() %}<p class="rp-notice xp-done" role="status">{% call ui::status("passed", label = done.clone()) %}</p>{% endif %}
+{%- if !alert.is_empty() %}<div class="xp-alert">{% call ui::alert(alert.clone(), kind = "failed", live = true) %}</div>{% endif %}
+{%- if let Some(s) = stop %}
+<div class="box xp-stop"{% if s.mark == "warning" %} role="alert"{% endif %}>
+  {% call ui::mark(s.mark) %}
+  <div><h2 class="xp-stop-title">{{ s.title }}</h2><p>{{ s.body }}</p></div>
+</div>
+{%- if !s.retry.is_empty() || !s.turn_on.is_empty() || form.is_none() %}
+<div class="xp-stop-actions">
+  {%- if !s.retry.is_empty() %}{% call ui::btn("Try again", icon = "refresh-cw", href = s.retry.as_str()) %}{% endif %}
+  {%- if !s.turn_on.is_empty() %}
+  <form method="post" action="{{ ext_href }}/toggle">
+    <input type="hidden" name="on" value="1">
+    <input type="hidden" name="back" value="{{ here }}">
+    {% call ui::btn(s.turn_on.as_str(), icon = "power") %}
+  </form>
+  {%- endif %}
+  {%- if form.is_none() %}<a class="xp-back" href="{{ s.back_href }}">{{ s.back_label }}</a>{% endif %}
+</div>
+{%- endif %}
+{%- if !s.foot.is_empty() %}<p class="xp-foot">{{ s.foot }}</p>{% endif %}
+{%- endif %}
+{%- if let Some(l) = list %}
+{%- if l.filters.len() == 1 %}
+{%- for f in l.filters %}{% call ui::chips(f.chips.as_slice(), label = f.label.as_str()) %}{% endfor %}
+{%- else %}
+{%- for f in l.filters %}
+<div class="xp-filter"><span class="xp-filter-label" aria-hidden="true">{{ f.label }}</span>{% call ui::chips(f.chips.as_slice(), label = f.label.as_str()) %}</div>
+{%- endfor %}
+{%- endif %}
+{%- if l.rows.is_empty() %}
+<p class="xp-empty">{{ l.empty }}</p>
+{%- else %}
+<table class="tbl xp-tbl">
+  <caption class="sr-only">{{ title }}</caption>
+  <thead><tr>{% for c in l.cols %}<th scope="col">{{ c.label }}</th>{% endfor %}{% if l.has_actions %}<th scope="col" class="cell-act"><span class="sr-only">Actions</span></th>{% endif %}</tr></thead>
+  <tbody>
+    {%- for r in l.rows %}
+    <tr>
+      {%- for c in r.cells %}
+      <td class="{% if loop.first %}cell-main{% else %}cell-block{% endif %}{% if c.kind == "muted" %} cell-muted{% endif %}">
+        {%- if c.kind == "status" %}{% call ui::status(c.mark, label = c.text.clone()) %}
+        {%- else if c.kind == "link" && !c.href.is_empty() %}<a href="{{ c.href }}">{{ c.text }}</a>
+        {%- else %}{{ c.text }}{% endif -%}
+      </td>
+      {%- endfor %}
+      {%- if l.has_actions %}<td class="cell-act">{% if !r.actions.is_empty() %}{% call ui::actions(r.actions.as_slice(), row = r.name.as_str()) %}{% endif %}</td>{% endif %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- if !l.pages.is_empty() %}{% call ui::pager(l.range.as_str(), l.pages.as_slice(), next_href = l.next_href.as_str(), label = title.as_str(), prev_href = l.prev_href.as_str()) %}{% endif %}
+{%- if !l.foot.is_empty() || !zone.is_empty() %}<p class="xp-range">{% if !l.foot.is_empty() %}{{ l.foot }}{% endif %}{% if !l.foot.is_empty() && !zone.is_empty() %} {% endif %}{{ zone }}</p>{% endif %}
+{%- endif %}
+{%- if let Some(f) = form %}
+<form class="xp-form" method="post" action="{{ f.action }}" novalidate>
+  {% call ui::error_summary(f.errors) %}
+  {%- for fl in f.fields %}
+  {%- if fl.kind == "long_text" %}
+  {% call ui::fld_area(fl.id.as_str(), fl.label.as_str(), value = fl.value.as_str(), help = fl.help.as_str(), error = fl.error.as_str(), rows = 4) %}
+  {%- else if fl.kind == "select" || fl.kind == "media" %}
+  {% call ui::fld_sel(fl.id.as_str(), fl.label.as_str(), fl.choices.as_slice(), help = fl.help.as_str(), error = fl.error.as_str()) %}
+  {%- else if fl.kind == "checkboxes" || fl.kind == "radios" %}
+  <fieldset class="fld xp-set"{% if !fl.help.is_empty() || !fl.error.is_empty() %} aria-describedby="{% if !fl.help.is_empty() %}{{ fl.id }}-help{% endif %}{% if !fl.help.is_empty() && !fl.error.is_empty() %} {% endif %}{% if !fl.error.is_empty() %}{{ fl.id }}-error{% endif %}"{% endif %}>
+    <legend class="lbl"><span class="lbl-text">{{ fl.label }}</span>{% if !fl.help.is_empty() %}<span class="help" id="{{ fl.id }}-help">{{ fl.help }}</span>{% endif %}</legend>
+    {%- for o in fl.options %}
+    {%- if fl.kind == "radios" %}
+    {% call ui::check(o.id.as_str(), o.label.as_str(), fl.id.as_str(), value = o.value.as_str(), checked = o.checked, kind = "radio", help = o.hint.as_str()) %}
+    {%- else %}
+    {% call ui::check(o.id.as_str(), o.label.as_str(), fl.id.as_str(), value = o.value.as_str(), checked = o.checked, help = o.hint.as_str()) %}
+    {%- endif %}
+    {%- endfor %}
+    {%- if !fl.error.is_empty() %}<p class="fld-error" id="{{ fl.id }}-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ fl.error }}</p>{% endif %}
+  </fieldset>
+  {%- else if fl.kind == "switch" %}
+  {% call ui::switch(fl.id.as_str(), fl.label.as_str(), fl.id.as_str(), checked = fl.on, help = fl.help.as_str()) %}
+  {%- else %}
+  {% call ui::fld_inp(fl.id.as_str(), fl.label.as_str(), value = fl.value.as_str(), help = fl.help.as_str(), error = fl.error.as_str(), itype = fl.itype) %}
+  {%- endif %}
+  {%- if loop.first %}
+  {%- for n in f.notices %}
+  <div class="box xp-notice">
+    {% call ui::mark(n.mark) %}
+    <div><p class="xp-notice-text">{{ n.text }}</p>{% if !n.link_href.is_empty() %}<a href="{{ n.link_href }}">{{ n.link_label }}</a>{% endif %}</div>
+  </div>
+  {%- endfor %}
+  {%- endif %}
+  {%- endfor %}
+  <div class="xp-actions">
+    {% call ui::btn(f.submit.as_str(), icon = f.submit_icon.as_str()) %}
+    {% call ui::btn("Cancel", href = f.cancel.as_str(), variant = "outline") %}
+  </div>
+</form>
+{%- endif %}
+{% endblock %}
+{% block after %}
+{%- if let Some(c) = confirm %}
+{% call ui::overlay_open() %}
+<form method="post" action="{{ c.action }}" id="xp-confirm-form" novalidate></form>
+{% call ui::dialog_open("xp-confirm", c.title) %}
+  <p class="x04-p">{{ c.body }}</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Keep it</span></a>
+  {% call ui::btn(c.label.as_str(), icon = c.icon.as_str(), danger = true, form = "xp-confirm-form") %}
+{% call ui::dialog_close() %}
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

@@ -152,7 +152,7 @@ async fn a_content_type_with_a_field_type_a_check_and_an_after_publish_hook() {
         "{dlg}"
     );
     assert!(dlg.contains("After that the Events are deleted for good."));
-    assert!(dlg.contains("The Upcoming events listing and 2 agent tools are removed."));
+    assert!(dlg.contains("The Upcoming events listing, 5 agent tools and 2 pages are removed."));
     assert!(dlg.contains("form=\"rm-form\""));
     // The editor's form groups the field type's parts.
     let (_, form) = t.get(A, &format!("/admin/content/{id}")).await;
@@ -382,7 +382,8 @@ async fn settings_are_a_form_and_pages_that_read_them_are_drawn_again() {
     for want in [
         "One content type: <a class=\"ex-add-link\" href=\"/admin/structure/content-types/hello.event\">Event</a>",
         "One listing: <a class=\"ex-add-link\" href=\"/admin/structure/listings/hello.upcoming\">Upcoming events</a>",
-        "Two tools for AI agents (MCP):",
+        "Five tools for AI agents (MCP):",
+        "Two pages under Content:",
         "<code>hello.count_events</code>",
         "Makes drafts of Events and Pages",
         "Save settings",

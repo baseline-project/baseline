@@ -200,29 +200,47 @@ impl EditForm {
 }
 
 pub struct SideLink {
-    pub label: &'static str,
+    pub label: String,
     pub href: String,
     pub current: bool,
+    /// The first page of an extension's group: the extension's name, drawn above it under a
+    /// 1px rule with the puzzle mark (as in the menu). Empty otherwise.
+    pub group: String,
 }
 
 /// Settings' own page list (desktop), beside the menu's dropdown: the menu's Settings pages
-/// for this shell (Sites only for install administrators).
+/// for this shell (Sites only for install administrators), then the pages extensions add under
+/// Settings, in the same groups as the menu.
 pub fn side_nav(shell: &Shell, current: &str) -> Vec<SideLink> {
+    let link = |label: &str, href: String, current: bool| SideLink {
+        label: label.to_owned(),
+        href,
+        current,
+        group: String::new(),
+    };
     let mut out: Vec<SideLink> = Section::Settings
         .pages()
         .iter()
-        .map(|&p| SideLink {
-            label: p,
-            href: Section::Settings.page_href(p),
-            current: p == current,
-        })
+        .map(|&p| link(p, Section::Settings.page_href(p), p == current))
         .collect();
     if shell.sites_page {
-        out.push(SideLink {
-            label: baseline_ui::SITES_PAGE,
-            href: format!("{}/sites", baseline_ui::ADMIN),
-            current: current == baseline_ui::SITES_PAGE,
-        });
+        out.push(link(
+            baseline_ui::SITES_PAGE,
+            format!("{}/sites", baseline_ui::ADMIN),
+            current == baseline_ui::SITES_PAGE,
+        ));
+    }
+    for g in shell.groups(Section::Settings) {
+        for (i, p) in g.pages.into_iter().enumerate() {
+            out.push(SideLink {
+                group: if i == 0 {
+                    g.title.clone()
+                } else {
+                    String::new()
+                },
+                ..link(&p.label, p.href, false)
+            });
+        }
     }
     out
 }

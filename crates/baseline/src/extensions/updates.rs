@@ -551,7 +551,12 @@ async fn blocked(
 }
 
 /// What changes, in words: the publisher's notes, then what it adds or drops.
-fn change_words(old: &Manifest, new: &Manifest, d: &Diff, notes: &[String]) -> Vec<String> {
+pub(crate) fn change_words(
+    old: &Manifest,
+    new: &Manifest,
+    d: &Diff,
+    notes: &[String],
+) -> Vec<String> {
     let mut out: Vec<String> = notes
         .iter()
         .map(|n| n.trim().to_owned())
@@ -613,6 +618,41 @@ fn change_words(old: &Manifest, new: &Manifest, d: &Diff, notes: &[String]) -> V
     };
     out.extend(tools(&d.tools_added, "Adds"));
     out.extend(tools(&d.tools_removed, "Removes"));
+    // Pages and permissions (API 1.3), in words.
+    let page = |m: &Manifest, n: &str| -> String {
+        m.page(n)
+            .map(|p| {
+                let under = baseline_ui::Section::from_slug(&p.section)
+                    .map(|s| s.label())
+                    .unwrap_or("Content");
+                format!("the {} page under {under}", p.title)
+            })
+            .unwrap_or_else(|| format!("the {n} page"))
+    };
+    for n in &d.pages_added {
+        out.push(format!("Adds {}.", page(new, n)));
+    }
+    for n in &d.pages_removed {
+        out.push(format!("Removes {}.", page(old, n)));
+    }
+    let perm = |m: &Manifest, n: &str| {
+        m.permissions
+            .iter()
+            .find(|p| p.name == n)
+            .map_or_else(|| n.to_owned(), |p| p.label.clone())
+    };
+    for n in &d.permissions_added {
+        out.push(format!(
+            "Adds a permission: {}. No role has it yet, except site administrators.",
+            perm(new, n)
+        ));
+    }
+    for n in &d.permissions_removed {
+        out.push(format!(
+            "Removes a permission: {}. Roles that have it lose it.",
+            perm(old, n)
+        ));
+    }
     if out.is_empty() {
         out.push("No changes to what it adds or can access.".into());
     }
@@ -1086,6 +1126,13 @@ pub(crate) async fn apply(
     )
     .await?;
     super::write_parts(&mut tx, site, name, m, p, Some(&old)).await?;
+    // A permission it no longer has comes off every role (one it adds starts on none).
+    let dropped: Vec<String> = d
+        .permissions_removed
+        .iter()
+        .map(|n| old.permission_key(n))
+        .collect();
+    super::pages::drop_ticks(&mut tx, &dropped).await?;
     let mut purge = if restore {
         super::unhold(&mut tx, site, name).await?
     } else {

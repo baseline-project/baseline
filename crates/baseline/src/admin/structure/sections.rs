@@ -124,7 +124,7 @@ struct ListPage {
 
 async fn list(State(s): State<AppState>, ed: Editor) -> PageResult {
     let mut c = s.db.acquire().await?;
-    let (shell, site) = shell(&mut c, &ed.name, "Sections", Vec::new()).await?;
+    let (shell, site) = shell(&mut c, &ed.name, &ed.actor, "Sections", Vec::new()).await?;
     // "Used on pages" is the maintained counter (migration 0320).
     let rows: Vec<(String, String, String, String, i32, bool, i64)> = crate::timing::db(
         sqlx::query_as(
@@ -222,6 +222,7 @@ async fn render(
     let (shell, _) = shell(
         c,
         &ed.name,
+        &ed.actor,
         "Sections",
         vec![
             Crumb::link(

@@ -170,6 +170,7 @@ async fn draw(
         .collect();
     let shell = Shell::new(site.name, me.name.clone())
         .site(site.host, site.origin)
+        .ext_pages(crate::extensions::pages::menu_for(&|p| me.actor.can(p)))
         .at(Section::Media, "Collections")
         .crumbs(vec![
             Crumb::link("Media", Section::Media.href()),

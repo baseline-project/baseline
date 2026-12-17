@@ -76,6 +76,16 @@
           {%- for p in m.pages %}
           <li><a class="dd-link" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}>{{ p.label }}</a></li>
           {%- endfor %}
+          {#- Pages extensions add: one group per extension, under its name (E05-menu). -#}
+          {%- for g in m.groups %}
+          <li class="dd-ext"><span class="dd-ext-title" id="{{ g.id }}">{{ baseline_ui::icon_stroke("puzzle", 16, "2.4") }}<span>{{ g.title }}</span></span>
+            <ul aria-labelledby="{{ g.id }}">
+              {%- for p in g.pages %}
+              <li><a class="dd-link" href="{{ p.href }}"{% if p.current %} aria-current="page"{% endif %}>{{ p.label }}</a></li>
+              {%- endfor %}
+            </ul>
+          </li>
+          {%- endfor %}
         </ul>
       </details>
     </li>

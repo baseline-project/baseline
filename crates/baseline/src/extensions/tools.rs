@@ -113,7 +113,7 @@ pub async fn refresh_site(db: &PgPool) {
                 title,
                 description,
                 effect: effect_of(&effect),
-                permission: perm.as_deref().and_then(permission),
+                permission: perm.as_deref().and_then(super::pages::tool_permission),
                 input,
             },
         )
@@ -121,6 +121,7 @@ pub async fn refresh_site(db: &PgPool) {
     if let Ok(mut m) = TOOLS.write() {
         m.insert(site, tools);
     }
+    super::pages::refresh_menu(db, site).await;
 }
 
 fn site_tools() -> Vec<Tool> {

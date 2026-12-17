@@ -4,7 +4,8 @@
 //! The reference profile is the site the performance budget is measured
 //! against: 10,000 content items, 5,000 media rows and 50 editors. It must
 //! seed in under 60s. Forms add 50,000 answers (`forms.rs`); a second language, Spanish, has a
-//! third of the published pages translated (`translations.rs`).
+//! third of the published pages translated (`translations.rs`). The sample extension is
+//! installed with its pages and a dozen events (`extensions.rs`).
 //!
 //! # Adding a seeder
 //!
@@ -27,6 +28,7 @@ pub mod activity;
 pub mod content;
 pub mod copy;
 pub mod editors;
+pub mod extensions;
 pub mod forms;
 pub mod media;
 pub mod ops;
@@ -97,6 +99,7 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
         Box::new(sitebuild::SiteBuild),
         Box::new(forms::Forms),
         Box::new(translations::Translations),
+        Box::new(extensions::Extensions),
     ]
 }
 
