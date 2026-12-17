@@ -10,6 +10,9 @@
      data-depth and the list data-sort-depth (the deepest level); drag sideways to nest.
    With the script, a Position select in a form list moves its row at once, with the same line.
    Rows glide into place unless reduced motion is asked for. */
+// Loaded async, so Chrome's first layout is not counted against this script (see
+// docs/performance.md): it runs now if the page is parsed, or once it is.
+((run) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", run, { once: true }) : run()))(() => {
 (() => {
   if (!document.querySelector("[data-sort]")) return;
   const STEP = 32;
@@ -223,3 +226,4 @@
 
   for (const l of document.querySelectorAll("[data-sort]")) enable(l);
 })();
+});

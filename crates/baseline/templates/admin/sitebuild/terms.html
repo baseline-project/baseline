@@ -63,5 +63,5 @@
 {%- if rows.is_empty() && !adding %}
 <p class="sb-empty">No terms yet. Use Add term to make the first.</p>
 {%- endif %}
-<script src="{{ baseline_ui::assets::url("sort.js") }}" defer></script>
+<script src="{{ baseline_ui::assets::url("sort.js") }}" async></script>
 {% endblock %}

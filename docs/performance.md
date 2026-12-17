@@ -36,10 +36,13 @@ run once, for the release.
    checked three times per page: at rest, with `:hover` forced on every
    interactive element, and with `:focus`/`:focus-visible` forced.
 7. `lighthouse`: **100 in performance, accessibility, best practices and
-   SEO**, mobile profile, every registered HTML route. Total blocking time
-   varies from run to run on the shared runner, so a page that scores below
-   1 is audited twice more and passes only if both of those score 1 (the
-   median of three runs). The log names the audits each failing page lost.
+   SEO**, mobile profile, every registered HTML route. The log names the
+   audits each failing page lost. Admin scripts load `async`, not `defer`:
+   a deferred script runs in the same task as Chrome's first style and
+   layout, so Lighthouse's simulation counted that whole task as the
+   script's and, on the runner's slower CPU, as blocking time (0.97–0.99 on
+   pages that scored 1 elsewhere). Each script waits for the page to be
+   parsed itself.
 
 To keep the shared runner free, on PRs `axe` and `lighthouse` run only when
 templates, the UI kit, routes or the tools change, and then only on the
