@@ -8,7 +8,7 @@ Baseline is an open-source content management system, inspired by Drupal and wri
 - **Inline editing:** edit the page as visitors see it, in sections.
 - **Agents are first-class:** every admin screen has a matching MCP tool, and agents work under roles and approvals, just like people.
 
-Status: early development. Not ready for production.
+Status: in production. It runs the public demo at [demo.baseline.city](https://demo.baseline.city).
 
 ## Develop
 
