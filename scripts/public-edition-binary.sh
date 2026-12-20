@@ -40,6 +40,13 @@ Something broke on our side
 /admin/people/
 admin.css
 /x/{ext}
+wasmtime
+cranelift
+lettre
+openidconnect
+argon2
+totp_rs
+baseline_ui
 '
 
 # What the public binary must have, so an empty or wrong file does not pass.

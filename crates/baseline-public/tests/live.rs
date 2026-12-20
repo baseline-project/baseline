@@ -104,6 +104,7 @@ async fn start(url: &str, port: u16) -> Server {
         .env("BASELINE_PUBLIC_RATE_SEARCH", "0")
         .env("BASELINE_PUBLIC_RATE_API", "0")
         .env("BASELINE_PUBLIC_RATE_MCP", "0")
+        .env("BASELINE_PUBLIC_RATE_PAGES", "0")
         .env("RUST_LOG", "warn")
         .stdout(Stdio::null())
         .spawn()

@@ -186,6 +186,8 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
     );
     let r = api::routes(r, limits);
     let r = mcp::routes(r, limits);
+    // The pages too: a page missing from the store is drawn on request (RT-PUB-11).
+    let pages = || middleware::from_fn_with_state(limits.pages.clone(), limits::rate);
     // Last: the catch-all for the site's pages, redirects and the not-found page.
     r.add(
         Route {
@@ -193,7 +195,7 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
             templates: &["crates/baseline/templates/theme/default/page.html"],
             ..Route::GET
         },
-        get(crate::content::render::serve),
+        get(crate::content::render::serve).layer(pages()),
     )
     .add(
         Route {
@@ -202,7 +204,7 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
             templates: &["crates/baseline/templates/theme/default/page.html"],
             ..Route::GET
         },
-        get(crate::content::render::serve),
+        get(crate::content::render::serve).layer(pages()),
     )
 }
 
@@ -212,7 +214,7 @@ pub fn manifest() -> Vec<Route> {
 }
 
 /// The public router: [`register`]'s routes, in the site of the request's host, with the
-/// security headers and Server-Timing, and no cookies.
+/// security headers, and no cookies.
 pub fn router(state: AppState, limits: limits::Limits) -> Router {
     let https = state.config.origin.starts_with("https://");
     let headers = Arc::new(crate::routes::guard::Headers::new(https));
@@ -228,7 +230,7 @@ pub fn router(state: AppState, limits: limits::Limits) -> Router {
             crate::routes::guard::public_guard,
         ))
         .layer(middleware::from_fn(no_cookies))
-        .layer(middleware::from_fn(crate::timing::server_timing))
+    // No Server-Timing: how long its queries took is nobody's business here (RT-PUB-10).
 }
 
 /// Nothing here sets a cookie. Should a handler ever try, the header is dropped and logged.
@@ -445,6 +447,14 @@ commands:
 /// `baseline-public`'s `main`.
 pub async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Pages, the sitemap and the feed draw addresses with this box's own address, never the
+    // management side's in the copied site row (RT-PUB-7). The import draws pages too.
+    if matches!(
+        args.first().map(String::as_str),
+        None | Some("serve" | "snapshot")
+    ) {
+        set_origin()?;
+    }
     match args.first().map(String::as_str) {
         None | Some("serve") => serve().await,
         Some("check") => {
@@ -504,6 +514,27 @@ pub async fn main() -> anyhow::Result<()> {
             std::process::exit(2);
         }
     }
+}
+
+/// `BASELINE_ORIGIN`, which the public edition needs: the address visitors reach it at.
+fn set_origin() -> anyhow::Result<()> {
+    let origin = std::env::var("BASELINE_ORIGIN").map_err(|_| {
+        anyhow::anyhow!(
+            "BASELINE_ORIGIN is not set: the public address of this site (https://www.example.gov), \
+             which every absolute address on its pages, sitemap and feed starts with"
+        )
+    })?;
+    let parsed = url::Url::parse(origin.trim())
+        .map_err(|e| anyhow::anyhow!("BASELINE_ORIGIN {origin:?}: {e}"))?;
+    anyhow::ensure!(
+        matches!(parsed.scheme(), "http" | "https")
+            && parsed.host_str().is_some()
+            && parsed.path() == "/"
+            && parsed.query().is_none(),
+        "BASELINE_ORIGIN {origin:?} must be a scheme and host only, like https://www.example.gov"
+    );
+    crate::sites::set_public_origin(origin.trim());
+    Ok(())
 }
 
 async fn serve() -> anyhow::Result<()> {

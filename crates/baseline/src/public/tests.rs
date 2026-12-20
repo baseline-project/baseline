@@ -126,11 +126,14 @@ fn the_schema_version_is_the_newest_migration() {
 
 // ---- Against a database --------------------------------------------------------------------
 
+/// The public box's own address in these tests; the seeded site's is https://portalder.gov.
+const ORIGIN: &str = "https://www.public.example";
+
 fn config(url: &str) -> Config {
     Config {
         bind: "127.0.0.1:0".into(),
         database_url: url.into(),
-        origin: "http://localhost".into(),
+        origin: ORIGIN.into(),
         allow_unsigned_extensions: false,
     }
 }
@@ -157,6 +160,7 @@ async fn seeded() -> (PgPool, String) {
 async fn public_app(url: &str, limits: limits::Limits) -> Router {
     let db = connect(url).await.unwrap();
     crate::settings::runtime::refresh(&db).await;
+    crate::sites::set_public_origin(ORIGIN);
     router(
         AppState {
             db,
@@ -177,6 +181,7 @@ fn get(uri: &str) -> Request<Body> {
 fn mcp_post(body: &str) -> Request<Body> {
     Request::post("/mcp")
         .header("content-type", "application/json")
+        .header("host", "www.public.example")
         .header("accept", "application/json, text/event-stream")
         .body(Body::from(body.to_owned()))
         .unwrap()
@@ -802,4 +807,112 @@ async fn the_role_can_only_read_and_the_audit_says_so() {
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn mcp_takes_json_to_this_site_only() {
+    let (_admin, url) = seeded().await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let with = |name: &str, value: &str| {
+        let mut r = mcp_post(mcp::SAMPLE);
+        r.headers_mut().insert(
+            axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            value.parse().unwrap(),
+        );
+        r
+    };
+    assert_eq!(send(&app, mcp_post(mcp::SAMPLE)).await.status(), 200);
+    assert_eq!(
+        send(&app, with("content-type", "text/plain"))
+            .await
+            .status(),
+        415
+    );
+    assert_eq!(
+        send(
+            &app,
+            with("content-type", "application/x-www-form-urlencoded")
+        )
+        .await
+        .status(),
+        415
+    );
+    assert_eq!(
+        send(
+            &app,
+            with("content-type", "application/json; charset=utf-8")
+        )
+        .await
+        .status(),
+        200
+    );
+    assert_eq!(
+        send(&app, with("host", "intranet.internal")).await.status(),
+        421
+    );
+    assert_eq!(
+        send(&app, with("origin", "https://evil.example"))
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(send(&app, with("origin", ORIGIN)).await.status(), 200);
+    let mut no_host = mcp_post(mcp::SAMPLE);
+    no_host.headers_mut().remove("host");
+    assert_eq!(send(&app, no_host).await.status(), 421);
+}
+
+#[tokio::test]
+async fn addresses_are_this_boxs_own() {
+    let (admin, url) = seeded().await;
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let stored: String = sqlx::query_scalar("SELECT origin FROM site")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    for uri in [
+        path.as_str(),
+        "/sitemap.xml",
+        "/rss.xml",
+        "/search?q=seeded",
+        "/no-such-page",
+    ] {
+        let res = send(&app, get(uri)).await;
+        assert!(!res.headers().contains_key("server-timing"), "{uri}");
+        let body = axum::body::to_bytes(res.into_body(), 8 << 20)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(!body.contains(&stored), "{uri} names {stored}");
+        if uri != "/no-such-page" {
+            assert!(body.contains(ORIGIN), "{uri} does not name {ORIGIN}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn pages_have_a_rate_too() {
+    let (_admin, url) = seeded().await;
+    let mut limits = limits::Limits::new(0, 0, 0, true);
+    limits.pages = limits::Limiter::new("pages", 2, true);
+    let app = public_app(&url, limits).await;
+    let from = |ip: &str| {
+        let mut r = get("/no-such-page");
+        r.headers_mut()
+            .insert("x-forwarded-for", ip.parse().unwrap());
+        r
+    };
+    assert_eq!(send(&app, from("2001:db8::1")).await.status(), 404);
+    assert_eq!(send(&app, from("2001:db8::2")).await.status(), 404);
+    assert_eq!(
+        send(&app, from("2001:db8::3")).await.status(),
+        429,
+        "same /64"
+    );
 }
