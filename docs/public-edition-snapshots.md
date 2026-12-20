@@ -23,7 +23,9 @@ It holds what visitors can see, and nothing else:
   `extensions`, `translation`);
 - media rows and files that published content refers to.
 
-It never holds people, password hashes, TOTP secrets, passkeys, recovery codes, sessions, agent,
+Of people it holds only a byline: for each person or agent credited on live content, their id
+and display name (`public_person`), so listings that show an author name them. It never holds
+email addresses, roles, password hashes, TOTP secrets, passkeys, recovery codes, sessions, agent,
 SCIM or form tokens, drafts or unpublished revisions, revision messages, the audit log,
 notifications, forms and their submissions, jobs, backups, or extensions and their settings and
 secrets. Who wrote or last changed something is blanked (only a page's creator id stays, for
@@ -212,5 +214,4 @@ delta's checksum will not match.
 - One public database pair serves one site.
 - The public box shows only what the last snapshot held: scheduled publishing, "Unpublish on"
   and previews happen on the management side, and reach the public box with the next snapshot.
-- Listings that show an author show "Someone": names of people are never sent.
 - Extensions, and what their sections drew, are not sent.

@@ -404,9 +404,11 @@ async fn a_snapshot_holds_published_content_and_no_secrets() {
     let person = Uuid::now_v7();
     sqlx::raw_sql(&format!(
         "INSERT INTO principal (id, kind) VALUES ('{person}', 'person');
-         INSERT INTO person (id, name, email, status, password_hash)
-              VALUES ('{person}', 'Seekrit Person', 'seekrit.person@example.org', 'active',
-                      '$argon2id$v=19$m=19456,t=2,p=1$SECRETPWHASHSALT$SECRETPWHASHVALUE');
+         INSERT INTO person (id, name, email, status, password_hash, sso_subject, sso_groups,
+                             last_sign_in_method, emergency_access, install_admin)
+              VALUES ('{person}', 'Harriet Vane', 'harriet.vane@example.org', 'active',
+                      '$argon2id$v=19$m=19456,t=2,p=1$SECRETPWHASHSALT$SECRETPWHASHVALUE',
+                      'SSO-SECRET-SUBJECT', '{{SSO-SECRET-GROUP}}', 'password', true, true);
          INSERT INTO totp (person_id, secret_enc) VALUES ('{person}', 'TOTP-SECRET-BYTES'::bytea);
          INSERT INTO passkey (id, person_id, credential_id, name, passkey)
               VALUES (gen_random_uuid(), '{person}', 'PASSKEY-CRED'::bytea, 'PASSKEY-SECRET-NAME',
@@ -445,6 +447,19 @@ async fn a_snapshot_holds_published_content_and_no_secrets() {
         .await;
     m.edit(&live, "Ferry DRAFT-TITLE-ZQXJ", "<p>NEWER-DRAFT-WORDS</p>")
         .await;
+    // Harriet wrote the live page: her byline goes, nothing else of hers. A person who wrote
+    // only a draft is not named at all.
+    let draft_author = Uuid::now_v7();
+    sqlx::raw_sql(&format!(
+        "UPDATE content_item SET created_by = '{person}' WHERE id = '{live}';
+         INSERT INTO principal (id, kind) VALUES ('{draft_author}', 'person');
+         INSERT INTO person (id, name, email, status)
+              VALUES ('{draft_author}', 'Draft Only Author', 'draft.only@example.org', 'active');
+         UPDATE content_item SET created_by = '{draft_author}' WHERE path = '/never';"
+    ))
+    .execute(db)
+    .await
+    .unwrap();
     // The index the management side keeps has the draft's words.
     crate::sites::scope(m.site, crate::search::index::sync(db))
         .await
@@ -459,11 +474,19 @@ async fn a_snapshot_holds_published_content_and_no_secrets() {
     .await
     .unwrap();
     assert!(hashes.len() >= 3);
-    let person_names: Vec<String> =
-        sqlx::query_scalar("SELECT email FROM person UNION ALL SELECT name FROM agent")
-            .fetch_all(db)
-            .await
-            .unwrap();
+    // Every value of every person row but Harriet's id and name, and every agent's name.
+    let person_values: Vec<String> = sqlx::query_scalar(
+        "SELECT v FROM person p, jsonb_each_text(to_jsonb(p) - 'id' - 'created_at' - 'updated_at') e(k, v)
+          WHERE v IS NOT NULL AND length(v) > 5 AND k NOT IN ('status', 'last_sign_in_method')
+            AND NOT (p.id = $1 AND k = 'name')
+         UNION SELECT name FROM agent",
+    )
+    .bind(person)
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert!(person_values.contains(&"harriet.vane@example.org".to_owned()));
+    assert!(person_values.contains(&"Draft Only Author".to_owned()));
 
     let (file, manifest) = m.export(None, &key()).await;
     let opened = Opened::open(&file).unwrap();
@@ -519,8 +542,9 @@ async fn a_snapshot_holds_published_content_and_no_secrets() {
     }
     let mut secrets: Vec<String> = [
         "SECRETPWHASHVALUE",
-        "seekrit.person@example.org",
-        "Seekrit Person",
+        "harriet.vane@example.org",
+        "SSO-SECRET-SUBJECT",
+        "SSO-SECRET-GROUP",
         "TOTP-SECRET-BYTES",
         "PASSKEY-SECRET-NAME",
         "PASSKEY-SECRET-JSON",
@@ -544,11 +568,22 @@ async fn a_snapshot_holds_published_content_and_no_secrets() {
     .map(|s| s.to_string())
     .collect();
     secrets.extend(hashes);
-    secrets.extend(person_names.into_iter().filter(|n| n.len() > 3));
+    secrets.extend(person_values);
     for s in &secrets {
         assert!(!text.contains(s.as_str()), "{s} is in the snapshot's rows");
         assert!(!raw.contains(s.as_str()), "{s} is in the snapshot's bytes");
     }
+    // The byline: exactly id, name and site, for the one credited person.
+    let bylines: Vec<Value> = format::decode_rows(&opened.read(&mm, format::SITE_PART).unwrap())
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.table == "public_person")
+        .map(|r| serde_json::from_str(&r.json).unwrap())
+        .collect();
+    assert_eq!(
+        bylines,
+        [json!({"id": person, "name": "Harriet Vane", "site_id": m.site})]
+    );
     // And what is published is there.
     assert!(text.contains("The ferry leaves at noon."));
     assert!(text.contains("\"Ferry times\""));
@@ -1057,6 +1092,59 @@ async fn deltas_are_refused_out_of_order_on_an_empty_site_replayed_or_tampered()
         live::read(&p.target.state_dir).unwrap().unwrap().live,
         before.live.unwrap().live
     );
+}
+
+#[tokio::test]
+async fn a_listing_shows_its_authors_by_name_on_the_public_side() {
+    let m = manage().await;
+    let p = public().await;
+    let harriet = Uuid::now_v7();
+    sqlx::raw_sql(&format!(
+        "INSERT INTO principal (id, kind) VALUES ('{harriet}', 'person');
+         INSERT INTO person (id, name, email, status)
+              VALUES ('{harriet}', 'Harriet Vane', 'harriet.vane@example.org', 'active');
+         INSERT INTO listing (id, site_id, machine_name, label, content_type, fields)
+              VALUES (gen_random_uuid(), '{}', 'latest', 'Latest', 'page', '[\"title\", \"author\"]');",
+        m.site
+    ))
+    .execute(&m.db)
+    .await
+    .unwrap();
+    let story = m.publish("Ferry times", "/ferry", "<p>Noon.</p>").await;
+    sqlx::query("UPDATE content_item SET created_by = $1 WHERE id = $2")
+        .bind(harriet)
+        .bind(Uuid::parse_str(&story).unwrap())
+        .execute(&m.db)
+        .await
+        .unwrap();
+    let news = m.draft("News", "/news", "<p>The latest.</p>").await;
+    m.ok(
+        "PUT",
+        &format!("/api/v1/content/{news}/draft"),
+        Some(json!({"values": {"title": "News"},
+                    "sections": [{"type": "listing", "values": {"listing": "latest"}}]})),
+    )
+    .await;
+    m.act(&news, "publish").await;
+    p.import(&m.export(None, &key()).await.0).await.unwrap();
+    assert_same(&m, &p).await;
+    let (s, body) = p.page("/news").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Harriet Vane"), "{body}");
+    assert!(!body.contains("harriet.vane@example.org"));
+    // The public database holds her name and nothing else about her.
+    let db = p.db().await;
+    let people: i64 = sqlx::query_scalar("SELECT count(*) FROM person")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(people, 0);
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM public_person")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(names, ["Harriet Vane"]);
+    db.close().await;
 }
 
 #[tokio::test]

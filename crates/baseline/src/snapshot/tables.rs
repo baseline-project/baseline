@@ -9,7 +9,8 @@
 //! `snapshot verify` (what is there now). Two tables are derived on the management side and read
 //! as stored on the public side: the search index and its words.
 //!
-//! Nothing outside this list is ever read for a snapshot: not people, sessions, passkeys, TOTP,
+//! Nothing outside this list is ever read for a snapshot: not people (only the display name of
+//! those credited on live content, `public_person`), not sessions, passkeys, TOTP,
 //! tokens, drafts, the audit log, notifications, forms, jobs or extensions.
 use super::Error;
 use sha2::{Digest, Sha256};
@@ -530,6 +531,37 @@ pub static TABLES: &[Table] = &[
             " ORDER BY 1"
         ),
         stored: None,
+    },
+    // Bylines: the display name of each person or agent credited on live content (a page's
+    // creator, which listings show as its author). Nothing else about them.
+    Table {
+        name: "public_person",
+        phase: Phase::Dependent,
+        prune: Prune::Early,
+        key: "t.id::text",
+        scope: "t.site_id = $1",
+        conflict: "(site_id, id)",
+        update: true,
+        export: concat!(
+            "WITH credited AS (SELECT DISTINCT i.created_by AS id FROM content_item i
+                                WHERE i.site_id = $1 AND ",
+            live!("i"),
+            ")
+             SELECT p.id::text, NULL::uuid,
+                    jsonb_build_object('site_id', $1::uuid, 'id', p.id, 'name', p.name)::text
+               FROM (SELECT DISTINCT ON (x.id) x.id, x.name FROM (
+                       SELECT pe.id, btrim(pe.name) AS name, 0 AS o FROM person pe
+                        WHERE pe.id IN (SELECT id FROM credited) AND btrim(pe.name) <> ''
+                       UNION ALL
+                       SELECT a.id, btrim(a.name), 1 FROM agent a
+                        WHERE a.id IN (SELECT id FROM credited) AND btrim(a.name) <> ''
+                     ) x ORDER BY x.id, x.o) p
+              ORDER BY 1"
+        ),
+        stored: Some(
+            "SELECT t.id::text, NULL::uuid, to_jsonb(t)::text FROM public_person t
+              WHERE t.site_id = $1 ORDER BY 1",
+        ),
     },
     // Words of live titles, for "did you mean".
     Table {
