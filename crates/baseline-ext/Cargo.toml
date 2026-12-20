@@ -9,8 +9,8 @@ rust-version.workspace = true
 
 [dependencies]
 # 48 is a long-term-support release; keep to its line (and the toolchain it needs).
-wasmtime = { version = "48.0.11", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async"] }
-wit-component = { version = "0.254", default-features = false }
+wasmtime = { version = "48.0.11", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async"], optional = true }
+wit-component = { version = "0.254", default-features = false, optional = true }
 serde.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
@@ -22,6 +22,12 @@ ed25519-dalek = "3"
 base64 = "0.22"
 scraper = { version = "0.27", default-features = false }
 ego-tree = "0.11"
+
+[features]
+default = ["runtime"]
+# The WebAssembly host. Without it: manifests, packages, signing and the sanitiser only (what the
+# public edition needs to check snapshot signatures).
+runtime = ["dep:wasmtime", "dep:wit-component"]
 
 [dev-dependencies]
 tokio.workspace = true

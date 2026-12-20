@@ -205,12 +205,13 @@ pub async fn page(db: &PgPool, path: &str) -> Result<Option<Page>> {
     .await?;
     let html = match stored {
         Some(h) => h,
-        None => {
-            crate::extensions::on_request_path(crate::content::render::render_item(&mut conn, p.id))
-                .await?
-                .map(|r| r.html)
-                .unwrap_or_default()
-        }
+        None => crate::extensions::on_request_path(crate::content::render::draw_for_visitor(
+            &mut conn, p.id, None,
+        ))
+        .await?
+        .page()
+        .map(|r| r.html)
+        .unwrap_or_default(),
     };
     let body = crate::content::render::without_forms(main_of(&html).to_owned());
     Ok(Some(Page {

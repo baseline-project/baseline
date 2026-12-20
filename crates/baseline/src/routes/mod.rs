@@ -11,6 +11,7 @@ use axum::{Router, middleware};
 pub mod auth;
 #[cfg(feature = "manage")]
 pub mod content;
+pub mod feeds;
 pub mod guard;
 pub mod health;
 #[cfg(feature = "manage")]
@@ -27,6 +28,7 @@ pub fn register(r: Routes) -> Routes {
     let r = crate::media::routes(r);
     let r = crate::theme::site_building_routes(r);
     let r = crate::forms::routes(r);
+    let r = feeds::routes(r);
     let r = content::routes(r);
     let r = crate::content::views::routes(r);
     let r = crate::content::translate_api::routes(r);

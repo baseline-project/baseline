@@ -17,7 +17,6 @@
 //! when that finds little, titles by trigram similarity (so "permt" does too). Synonyms from T05 widen the query ("dump" also
 //! finds "transfer station"); pinned results come first. Only a few hundred candidates are
 //! ranked, so a common word costs the same as a rare one.
-#[cfg(feature = "manage")]
 pub mod index;
 #[cfg(all(test, feature = "manage"))]
 mod site_tests;

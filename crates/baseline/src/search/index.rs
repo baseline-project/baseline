@@ -4,7 +4,9 @@
 //! one and indexes them in batches; it runs as a job every minute (`checks::TASKS`), so a save
 //! is findable by its words within a minute (titles are found at once, from `content_item`).
 //! Items in the trash, or of a type T05 leaves out, are dropped from the index.
+#[cfg(feature = "manage")]
 use crate::checks::activity::{self, Level};
+#[cfg(feature = "manage")]
 use crate::jobs::Handlers;
 use crate::settings::store::{self, SearchSettings};
 use serde_json::Value;
@@ -17,6 +19,7 @@ pub const REBUILD_JOB: &str = "search.rebuild";
 
 const BATCH: i64 = 500;
 
+#[cfg(feature = "manage")]
 pub fn handlers(h: Handlers) -> Handlers {
     h.on(SYNC_JOB, |db, _| {
         Box::pin(async move {
@@ -187,6 +190,7 @@ pub async fn sync(db: &PgPool) -> sqlx::Result<i64> {
     Ok(done)
 }
 
+#[cfg(feature = "manage")]
 /// Empties this site's index and builds it again; search keeps working from titles meanwhile.
 pub async fn rebuild(db: &PgPool) -> anyhow::Result<i64> {
     let start = Instant::now();

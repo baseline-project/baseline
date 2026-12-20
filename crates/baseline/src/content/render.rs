@@ -202,7 +202,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    fn page(self) -> Option<Rendered> {
+    pub(crate) fn page(self) -> Option<Rendered> {
         match self {
             Outcome::Page(p) => Some(p),
             _ => None,
@@ -225,6 +225,17 @@ pub async fn render_translated(
     lang: &str,
 ) -> Result<Outcome> {
     render_item_inner(conn, item_id, true, Some(lang)).await
+}
+
+/// The page a visitor's request missed in the store: drawn and kept, as [`render_item`] and
+/// [`render_translated`] do; in the public edition drawn only, since its connections are
+/// read-only (`snapshot` import fills the store there).
+pub(crate) async fn draw_for_visitor(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    lang: Option<&str>,
+) -> Result<Outcome> {
+    render_item_inner(conn, item_id, cfg!(feature = "manage"), lang).await
 }
 
 /// A later page of a page's listings (`?page=2`): drawn on request, never stored, so the store
@@ -593,56 +604,52 @@ async fn render_item_body(
                 dependencies: deps,
             }));
         }
-        // Keep it. The public edition draws pages on request and keeps none (its database is
-        // read-only): this is not compiled there.
-        #[cfg(feature = "manage")]
-        {
-            // The stored page's language: '' for the default address.
-            let page_lang = if asked.is_default {
-                String::new()
-            } else {
-                asked.code.clone()
-            };
-            timing::db(
-                sqlx::query("DELETE FROM rendered_page WHERE item_id = $1 AND lang = $3 AND path <> $2")
-                    .bind(item_id)
-                    .bind(&public_path)
-                    .bind(&page_lang)
-                    .execute(&mut *conn),
-            )
-            .await?;
-            timing::db(
-                sqlx::query(
-                    "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                     ON CONFLICT (site_id, path) DO UPDATE SET
-                        item_id = excluded.item_id, revision_id = excluded.revision_id, html = excluded.html,
-                        etag = excluded.etag, dependencies = excluded.dependencies, lang = excluded.lang,
-                        rendered_at = now()",
-                )
-                .bind(row.site_id)
-                .bind(&public_path)
+        // The stored page's language: '' for the default address.
+        let page_lang = if asked.is_default {
+            String::new()
+        } else {
+            asked.code.clone()
+        };
+        timing::db(
+            sqlx::query("DELETE FROM rendered_page WHERE item_id = $1 AND lang = $3 AND path <> $2")
                 .bind(item_id)
-                .bind(row.revision_id)
-                .bind(&html)
-                .bind(&etag)
-                .bind(&deps)
+                .bind(&public_path)
                 .bind(&page_lang)
                 .execute(&mut *conn),
+        )
+        .await?;
+        timing::db(
+            sqlx::query(
+                "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 ON CONFLICT (site_id, path) DO UPDATE SET
+                    item_id = excluded.item_id, revision_id = excluded.revision_id, html = excluded.html,
+                    etag = excluded.etag, dependencies = excluded.dependencies, lang = excluded.lang,
+                    rendered_at = now()",
+            )
+            .bind(row.site_id)
+            .bind(&public_path)
+            .bind(item_id)
+            .bind(row.revision_id)
+            .bind(&html)
+            .bind(&etag)
+            .bind(&deps)
+            .bind(&page_lang)
+            .execute(&mut *conn),
+        )
+        .await?;
+        #[cfg(feature = "manage")]
+        if asked.is_default {
+            // The accessibility report (R04) keeps one result per page: its original.
+            crate::admin::content::record_checks(
+                conn,
+                row.site_id,
+                item_id,
+                row.revision_id,
+                &html,
+                &default.code,
             )
             .await?;
-            if asked.is_default {
-                // The accessibility report (R04) keeps one result per page: its original.
-                crate::admin::content::record_checks(
-                    conn,
-                    row.site_id,
-                    item_id,
-                    row.revision_id,
-                    &html,
-                    &default.code,
-                )
-                .await?;
-            }
         }
         Ok(Outcome::Page(Rendered {
             path: public_path,
@@ -1417,7 +1424,7 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
     )
     .await?;
     if let Some(id) = item
-        && let Some(page) = render_item(&mut tx, id).await?
+        && let Some(page) = draw_for_visitor(&mut tx, id, None).await?.page()
     {
         tx.commit().await?;
         return Ok(page_response(page.html, &page.etag, headers));
@@ -1471,7 +1478,7 @@ async fn serve_translated(
     )
     .await?;
     if let Some(id) = item {
-        let out = render_translated(&mut tx, id, code).await?;
+        let out = draw_for_visitor(&mut tx, id, Some(code)).await?;
         tx.commit().await?;
         return Ok(match out {
             Outcome::Page(p) => page_response(p.html, &p.etag, headers),

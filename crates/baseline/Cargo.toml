@@ -10,7 +10,7 @@ rust-version.workspace = true
 [dependencies]
 baseline-ui = { path = "../baseline-ui", optional = true }
 baseline-a11y = { path = "../baseline-a11y" }
-baseline-ext = { path = "../baseline-ext", optional = true }
+baseline-ext = { path = "../baseline-ext", default-features = false }
 scraper = { version = "0.27", default-features = false }
 axum = { workspace = true, features = ["multipart"] }
 askama.workspace = true
@@ -62,7 +62,7 @@ default = ["manage"]
 # docs/public-edition.md), and none of that is compiled.
 manage = [
     "dep:baseline-ui",
-    "dep:baseline-ext",
+    "baseline-ext/runtime",
     "dep:webauthn-rs",
     "dep:openidconnect",
     "dep:argon2",

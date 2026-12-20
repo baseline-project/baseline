@@ -81,6 +81,8 @@ fn the_route_table_is_read_only_and_public() {
         "/healthz",
         "/media/{*key}",
         "/site-theme/{hash}/{*file}",
+        "/sitemap.xml",
+        "/rss.xml",
     ] {
         assert!(routes.iter().any(|r| r.path == want), "{want} is missing");
     }
@@ -256,8 +258,28 @@ async fn it_serves_reads_and_refuses_writes_without_cookies() {
     .fetch_one(&admin)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO redirect (id, site_id, from_path, to_path, status_code, created_by)
+         SELECT gen_random_uuid(), id, '/old-address', $1, 301, gen_random_uuid() FROM site",
+    )
+    .bind(&path)
+    .execute(&admin)
+    .await
+    .unwrap();
     let app = public_app(&url, limits::Limits::default()).await;
+    // A redirect, on a read-only connection: followed, not counted.
+    let res = send(&app, get("/old-address")).await;
+    assert_eq!(res.status(), 301);
+    assert_eq!(res.headers()["location"], path.as_str());
+    let hits: i64 =
+        sqlx::query_scalar("SELECT hits FROM redirect WHERE from_path = '/old-address'")
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(hits, 0);
     for uri in [
+        "/sitemap.xml".to_owned(),
+        "/rss.xml".to_owned(),
         path.clone(),
         "/no-such-page".to_owned(),
         "/search?q=seeded".to_owned(),
@@ -287,7 +309,7 @@ async fn it_serves_reads_and_refuses_writes_without_cookies() {
         .await;
         assert_eq!(head.status(), res.status(), "HEAD {uri}");
     }
-    // The page drew on a read-only connection and nothing was stored.
+    // The page was a cache miss: it drew on a read-only connection and nothing was stored.
     let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM rendered_page")
         .fetch_one(&admin)
         .await

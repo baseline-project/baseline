@@ -5,7 +5,7 @@
 //! cannot change it:
 //!
 //! - **Routes** ([`register`]): the public pages (`/`, `/{*path}`, which also answer
-//!   redirects and the not-found page), media files, the site's stylesheet and fonts, the site
+//!   redirects and the not-found page), the sitemap and RSS feed, media files, the site's stylesheet and fonts, the site
 //!   search, health, the read-only content API ([`api`]) and the read-only MCP endpoint
 //!   ([`mcp`]). GET and HEAD only, except `POST /mcp` (JSON-RPC needs a body). Anything else
 //!   answers 404 or 405.
@@ -23,7 +23,6 @@ pub mod api;
 pub mod limits;
 pub mod mcp;
 pub mod read;
-pub mod snapshot;
 #[cfg(test)]
 mod tests;
 
@@ -169,6 +168,7 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
     let r = crate::routes::health::routes(r);
     let r = crate::media::serve::routes(r);
     let r = crate::theme::stylesheet::file_routes(r);
+    let r = crate::routes::feeds::routes(r);
     let r = r.add(
         Route {
             path: "/search",
@@ -283,7 +283,10 @@ commands:
   healthcheck
             ask the server on this machine (BASELINE_BIND's port) for /healthz.json and
             exit 0 only if it is healthy
-  snapshot  load a published snapshot from the management side (see `snapshot help`)
+  snapshot import|verify|rollback
+            load a signed snapshot from the management side, check the live database
+            against it, or go back to the previous one (docs/public-edition-snapshots.md);
+            the import uses its own writer role, BASELINE_IMPORT_DATABASE_URL
 ";
 
 /// `baseline-public`'s `main`.
@@ -316,7 +319,10 @@ pub async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some("healthcheck") => healthcheck(),
-        Some("snapshot") => snapshot::main(&args[1..]).await,
+        Some("snapshot") => {
+            // Import, verify and roll back only: keys and exports are the management side's.
+            std::process::exit(crate::snapshot::cli::run(&args[1..], true).await?);
+        }
         Some("help" | "--help" | "-h") => {
             print!("{USAGE}");
             Ok(())

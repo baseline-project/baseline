@@ -51,7 +51,9 @@ fn db_name(url: &str) -> String {
 }
 
 async fn make_role(owner: &str) {
-    let db = sqlx::PgPool::connect(owner).await.expect("connect as owner");
+    let db = sqlx::PgPool::connect(owner)
+        .await
+        .expect("connect as owner");
     // Found at run time, from wherever the test runs in the repository.
     let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
         .map(std::path::PathBuf::from)
@@ -161,6 +163,25 @@ async fn the_running_public_edition_changes_nothing() {
         );
     }
 
+    // A page missing from the store, and a redirect, for the server to answer on that role.
+    let owner_db = sqlx::PgPool::connect(&owner).await.unwrap();
+    sqlx::query("DELETE FROM rendered_page WHERE path = '/about'")
+        .execute(&owner_db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM redirect WHERE from_path = '/live-old-address'")
+        .execute(&owner_db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO redirect (id, site_id, from_path, to_path, status_code, created_by)
+         SELECT gen_random_uuid(), id, '/live-old-address', '/about', 301, gen_random_uuid()
+           FROM site ORDER BY created_at LIMIT 1",
+    )
+    .execute(&owner_db)
+    .await
+    .unwrap();
+
     let port = free_port();
     let _server = start(&url, port).await;
     let client = reqwest::Client::builder()
@@ -220,7 +241,39 @@ async fn the_running_public_edition_changes_nothing() {
         let res = client.get(format!("{base}{path}")).send().await.unwrap();
         assert_eq!(res.status(), 200, "{path}");
         assert!(res.headers().get("set-cookie").is_none(), "{path}");
-        assert!(res.headers().get("content-security-policy").is_some(), "{path}");
+        assert!(
+            res.headers().get("content-security-policy").is_some(),
+            "{path}"
+        );
+    }
+    // The cache miss: drawn on request, not kept.
+    let res = client.get(format!("{base}/about")).send().await.unwrap();
+    assert_eq!(res.status(), 200, "/about, not in the store");
+    assert!(res.text().await.unwrap().contains("</html>"));
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM rendered_page WHERE path = '/about'")
+        .fetch_one(&owner_db)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0, "the public server stored a page");
+    // The redirect: followed, not counted.
+    let res = client
+        .get(format!("{base}/live-old-address"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 301);
+    assert_eq!(res.headers()["location"], "/about");
+    let hits: i64 =
+        sqlx::query_scalar("SELECT hits FROM redirect WHERE from_path = '/live-old-address'")
+            .fetch_one(&owner_db)
+            .await
+            .unwrap();
+    assert_eq!(hits, 0, "the public server counted a hit");
+    // The feeds.
+    for (path, kind) in [("/sitemap.xml", "<urlset"), ("/rss.xml", "<rss")] {
+        let res = client.get(format!("{base}{path}")).send().await.unwrap();
+        assert_eq!(res.status(), 200, "{path}");
+        assert!(res.text().await.unwrap().contains(kind), "{path}");
     }
     let list: Value = client
         .get(format!("{base}/api/public/v1/pages?limit=500"))

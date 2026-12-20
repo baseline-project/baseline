@@ -24,7 +24,8 @@ pub mod format;
 pub mod import;
 pub mod live;
 pub mod tables;
-#[cfg(test)]
+// They drive the manage build's router and seed through its modules.
+#[cfg(all(test, feature = "manage"))]
 mod tests;
 
 pub use format::{Kind, Manifest};
