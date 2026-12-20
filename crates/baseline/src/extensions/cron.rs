@@ -27,7 +27,7 @@ pub const DEADLINE: Duration = Duration::from_secs(30);
 
 /// When `schedule` next fires after `now`, on the site's clock.
 pub fn next_at(schedule: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    use crate::admin::content::fmt::{from_local, local, site_zone_name, tz};
+    use crate::fmt::{from_local, local, site_zone_name, tz};
     let zone = tz(&site_zone_name());
     let s = baseline_ext::cron::Schedule::parse(schedule).ok()?;
     let next = s.next_after(local(now, &zone))?;

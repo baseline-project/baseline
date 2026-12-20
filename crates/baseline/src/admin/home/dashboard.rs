@@ -1,9 +1,9 @@
 //! H01 Home: what is waiting on me, my drafts, what changed lately, and the site checks.
 use crate::AppState;
-use crate::admin::content::fmt::{self, Names};
 use crate::admin::gate::{self, SignedIn};
-use crate::auth::permissions;
 use crate::checks::status;
+use crate::fmt::{self, Names};
+use crate::permissions;
 use askama::Template;
 use axum::{extract::State, response::Response};
 use baseline_ui::Shell;

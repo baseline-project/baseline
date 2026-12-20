@@ -64,7 +64,7 @@ pub async fn verify(state: &AppState, stored: Option<String>, pw: &str) -> ApiRe
 
 /// The site requires every password account to have a second step.
 pub async fn second_step_required(state: &AppState) -> bool {
-    crate::admin::settings::store::get::<crate::admin::settings::store::SignIn>(&state.db)
+    crate::settings::store::get::<crate::settings::store::SignIn>(&state.db)
         .await
         .require_second_step
 }

@@ -169,7 +169,7 @@ pub async fn shell_sites(
     if sites.len() < 2 {
         return (Vec::new(), None);
     }
-    let add = (install_admin && me.can(crate::auth::permissions::SETTINGS_CHANGE))
+    let add = (install_admin && me.can(crate::permissions::SETTINGS_CHANGE))
         .then(|| "/admin/sites/new".to_owned());
     let choices = sites
         .into_iter()

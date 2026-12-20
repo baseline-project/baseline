@@ -54,7 +54,7 @@ pub fn check(input: &str) -> Result<Checked, String> {
             }
             let (name, attrs, self_closing) = split_tag(tag)?;
             // Settings › Text formats can turn groups of these off.
-            if let Some(why) = crate::admin::settings::runtime::format_refused(name) {
+            if let Some(why) = crate::settings::runtime::format_refused(name) {
                 return Err(why.into());
             }
             let parent = stack.last().copied();
@@ -241,6 +241,11 @@ pub(crate) fn decode_entities(s: &str) -> Result<String, String> {
     }
     out.push_str(rest);
     Ok(out)
+}
+
+/// Percent-encode a query value (as `admin::gate::enc`).
+pub fn enc(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
 /// Escapes text for HTML element content and double-quoted attributes.

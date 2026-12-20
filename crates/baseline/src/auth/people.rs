@@ -1040,7 +1040,7 @@ pub async fn invite(
         .unwrap_or_default();
     // "Dec 11, 2026" on the site's clock.
     let expires_day = {
-        use crate::admin::content::fmt;
+        use crate::fmt;
         fmt::local(expires, &fmt::tz(&fmt::site_zone_name()))
             .format("%b %-d, %Y")
             .to_string()

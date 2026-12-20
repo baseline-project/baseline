@@ -104,7 +104,7 @@ pub struct Editor {
 }
 
 /// The permission every Structure screen and write needs.
-pub const PERMISSION: &str = crate::auth::permissions::STRUCTURE_CHANGE;
+pub const PERMISSION: &str = crate::permissions::STRUCTURE_CHANGE;
 
 /// The screens' gate, on main's shared helpers (`admin::gate`): signed out goes to sign-in
 /// (`SignedIn`), without [`PERMISSION`] is the X03 page, and a form post must come from our

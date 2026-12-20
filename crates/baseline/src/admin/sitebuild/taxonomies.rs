@@ -614,7 +614,7 @@ async fn terms_page(
         .collect();
     let meta = format!(
         "{}, used by {}.",
-        crate::admin::content::fmt::count(all.len() as i64, "term", "terms"),
+        crate::fmt::count(all.len() as i64, "term", "terms"),
         if used.is_empty() {
             "no content type yet".to_owned()
         } else {

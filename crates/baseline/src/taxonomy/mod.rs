@@ -10,7 +10,9 @@
 //!   rename, a move or a delete invalidates exactly those (and, for a move, the term's old and
 //!   new ancestors, whose "and everything under it" listings change).
 
+#[cfg(feature = "manage")]
 pub mod api;
+#[cfg(feature = "manage")]
 pub mod ops;
 
 use crate::content::error::{FieldError, Problem, Result};
@@ -23,7 +25,7 @@ use sqlx::PgConnection;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-pub use crate::auth::permissions::STRUCTURE_CHANGE as PERMISSION;
+pub use crate::permissions::STRUCTURE_CHANGE as PERMISSION;
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
 pub struct Vocabulary {

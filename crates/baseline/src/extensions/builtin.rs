@@ -14,7 +14,7 @@
 //!
 //! Which are off is a site setting (`extensions` in `site_setting`), read on hot paths from
 //! memory (`admin::settings::runtime`).
-use crate::admin::settings::store::Setting;
+use crate::settings::store::Setting;
 use axum::{extract::Request, middleware::Next, response::Response};
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,11 @@ pub const REDIRECTS: &str = "redirects";
 pub const LINK_CHECKER: &str = "link_checker";
 pub const IMPORT: &str = "import";
 
+/// The modules in [`BUILTINS`]' order: a module's bit is its place here.
+pub const NAMES: &[&str] = &[FORMS, SEARCH, REDIRECTS, LINK_CHECKER, IMPORT];
+
+/// What E01 and E02 show of each. Not in the public edition, which has no admin.
+#[cfg(feature = "manage")]
 pub const BUILTINS: &[Builtin] = &[
     Builtin {
         name: FORMS,
@@ -118,16 +123,14 @@ pub const BUILTINS: &[Builtin] = &[
     },
 ];
 
+#[cfg(feature = "manage")]
 pub fn find(name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.name == name)
 }
 
 /// The bit for a module in the runtime's `builtins_off`.
 pub fn bit(name: &str) -> u32 {
-    BUILTINS
-        .iter()
-        .position(|b| b.name == name)
-        .map_or(0, |i| 1 << i)
+    NAMES.iter().position(|n| *n == name).map_or(0, |i| 1 << i)
 }
 
 /// Which first-party modules are off on this site.
@@ -149,7 +152,20 @@ impl Off {
 
 /// Whether a first-party module is on for this request's site.
 pub fn on(name: &str) -> bool {
-    crate::admin::settings::runtime::builtins_off() & bit(name) == 0
+    crate::settings::runtime::builtins_off() & bit(name) == 0
+}
+
+/// What a turned-off module's address answers: the admin's 404 page, or in the public edition
+/// the plain one.
+fn off_page() -> Response {
+    #[cfg(feature = "manage")]
+    {
+        crate::admin::gate::not_found()
+    }
+    #[cfg(not(feature = "manage"))]
+    {
+        crate::public::not_found()
+    }
 }
 
 /// A layer for a module's routes: 404 while it is off.
@@ -157,7 +173,7 @@ pub async fn gate_import(req: Request, next: Next) -> Response {
     if on(IMPORT) {
         next.run(req).await
     } else {
-        crate::admin::gate::not_found()
+        off_page()
     }
 }
 
@@ -165,7 +181,7 @@ pub async fn gate_search(req: Request, next: Next) -> Response {
     if on(SEARCH) {
         next.run(req).await
     } else {
-        crate::admin::gate::not_found()
+        off_page()
     }
 }
 
@@ -173,7 +189,7 @@ pub async fn gate_forms(req: Request, next: Next) -> Response {
     if on(FORMS) {
         next.run(req).await
     } else {
-        crate::admin::gate::not_found()
+        off_page()
     }
 }
 
@@ -182,4 +198,13 @@ pub fn import_gate(
     m: axum::routing::MethodRouter<crate::AppState>,
 ) -> axum::routing::MethodRouter<crate::AppState> {
     m.layer(axum::middleware::from_fn(gate_import))
+}
+
+#[cfg(all(test, feature = "manage"))]
+mod tests {
+    #[test]
+    fn names_are_the_builtins_in_order() {
+        let names: Vec<&str> = super::BUILTINS.iter().map(|b| b.name).collect();
+        assert_eq!(names, super::NAMES);
+    }
 }

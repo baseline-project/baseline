@@ -1,4 +1,4 @@
-//! Words and numbers as the frames write them: "12 min ago", "1,284", "In review".
+//! Words and numbers as the frames write them (moved from `admin::content::fmt`, which re-exports it): "12 min ago", "1,284", "In review".
 
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use std::collections::HashMap;
@@ -75,12 +75,12 @@ const MONTHS: [&str; 12] = [
 /// Sets the zone every admin time is shown in (the site's, from Site basics), for this request's
 /// site. Called at start-up, once a minute and when Site basics saves.
 pub fn set_site_zone(name: &str) {
-    crate::admin::settings::runtime::set_zone(name);
+    crate::settings::runtime::set_zone(name);
 }
 
 /// The site's time zone name (`UTC` until set).
 pub fn site_zone_name() -> String {
-    crate::admin::settings::runtime::zone().unwrap_or_else(|| "UTC".into())
+    crate::settings::runtime::zone().unwrap_or_else(|| "UTC".into())
 }
 
 /// `at` on the site's clock.

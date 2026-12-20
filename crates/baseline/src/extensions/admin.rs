@@ -393,7 +393,7 @@ pub struct JobRow {
 }
 
 fn job_rows(v: &View) -> Vec<JobRow> {
-    use crate::admin::content::fmt::{clock, day};
+    use crate::fmt::{clock, day};
     let now = chrono::Utc::now();
     let at = |t: chrono::DateTime<chrono::Utc>| format!("{}, {}", day(t, now), clock(t));
     v.jobs
@@ -526,7 +526,7 @@ async fn page(
     let installed = match (&v.installed_at, v.built_in) {
         (_, true) => "With Baseline".to_owned(),
         (Some(at), false) => {
-            let day = crate::admin::content::fmt::day(*at, chrono::Utc::now());
+            let day = crate::fmt::day(*at, chrono::Utc::now());
             let from = if v.from_registry {
                 "from the extension list"
             } else {
@@ -841,7 +841,7 @@ async fn remove_words(
     site: uuid::Uuid,
     v: &View,
 ) -> sqlx::Result<(Vec<String>, String)> {
-    use crate::admin::content::fmt::{count, num};
+    use crate::fmt::{count, num};
     let mut lines = Vec::new();
     let types: Vec<&super::Adds> = v.adds.iter().filter(|a| a.kind == "content_type").collect();
     let names: Vec<String> = types.iter().map(|a| a.name.clone()).collect();

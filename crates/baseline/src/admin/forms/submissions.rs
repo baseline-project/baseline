@@ -99,7 +99,7 @@ const PER_PAGE: i64 = 25;
 /// `Dec 5, 2026, 3:12 pm` in `tz`.
 fn when(at: DateTime<Utc>, tz: &str) -> String {
     use chrono::Timelike;
-    let fmt = crate::admin::content::fmt::local(at, &crate::admin::content::fmt::tz(tz));
+    let fmt = crate::fmt::local(at, &crate::fmt::tz(tz));
     let (pm, h12) = fmt.hour12();
     format!(
         "{}, {h12}:{:02} {}",
@@ -201,12 +201,12 @@ impl Filter {
 
     /// ` AND …` for these filters.
     fn push(&self, qb: &mut QueryBuilder<'_, Postgres>) {
-        let zone = crate::admin::content::fmt::tz(&crate::admin::content::fmt::site_zone_name());
+        let zone = crate::fmt::tz(&crate::fmt::site_zone_name());
         let at = |d: &str, plus: i64| {
             chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
                 .ok()
                 .and_then(|d| (d + chrono::Duration::days(plus)).and_hms_opt(0, 0, 0))
-                .and_then(|n| crate::admin::content::fmt::from_local(n, &zone))
+                .and_then(|n| crate::fmt::from_local(n, &zone))
         };
         match self.show.as_str() {
             "new" => {
@@ -322,9 +322,9 @@ async fn count_filtered(
 
 /// The last day an answer sent at `at` is kept: "Dec 5, 2027".
 fn kept_until(at: DateTime<Utc>, days: i64) -> String {
-    crate::admin::content::fmt::local(
+    crate::fmt::local(
         at + chrono::Duration::days(days),
-        &crate::admin::content::fmt::tz(&crate::admin::content::fmt::site_zone_name()),
+        &crate::fmt::tz(&crate::fmt::site_zone_name()),
     )
     .format("%b %-d, %Y")
     .to_string()
@@ -417,7 +417,7 @@ async fn list(
         Err(r) => return Ok(r),
     };
     let f = row.form();
-    let tz = crate::admin::content::fmt::site_zone_name();
+    let tz = crate::fmt::site_zone_name();
     let filter = Filter::read(&q);
     let cursor = if let Ok(a) = Uuid::parse_str(q.get("after")) {
         Cursor::After(a)
@@ -551,7 +551,7 @@ async fn list(
             base: base.clone(),
             lines,
             summary,
-            zone: crate::admin::content::fmt::zone_line(),
+            zone: crate::fmt::zone_line(),
             prev,
             next,
             csv: format!("{}/answers.csv", href(&name)),
@@ -704,7 +704,7 @@ async fn one_answer(
     let r = fapi::read_one(&mut c, f.id, id, staff.actor.id).await?;
     let newer = neighbour(&mut c, f.id, &r, true).await?;
     let older = neighbour(&mut c, f.id, &r, false).await?;
-    let tz = crate::admin::content::fmt::site_zone_name();
+    let tz = crate::fmt::site_zone_name();
     let base = format!("{}/answers", href(&name));
     let title = format!("Answer {}", svc::reference(r.id));
     let (shell, _) = shell(
@@ -763,7 +763,7 @@ async fn one_answer(
             confirming: q.has("delete"),
             here,
             back: base.clone(),
-            zone: crate::admin::content::fmt::zone_line(),
+            zone: crate::fmt::zone_line(),
             kept: kept_until(r.created_at, days),
             newer: newer.map(|i| format!("{base}/{i}")).unwrap_or_default(),
             older: older.map(|i| format!("{base}/{i}")).unwrap_or_default(),

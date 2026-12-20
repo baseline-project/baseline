@@ -111,7 +111,7 @@ pub async fn first(
     me: Editor,
     Path(id): Path<Uuid>,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let mut c = s.db.acquire().await?;
     let site = crate::content::items::current_site(&mut c).await?;
     let langs = languages::load(&mut c, site).await?;
@@ -593,7 +593,7 @@ pub async fn page(
     Path((id, lang)): Path<(Uuid, String)>,
     RawQuery(q): RawQuery,
 ) -> AdminResult {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     draw(&s, &me, id, &lang, &done_of(&q), None, None, StatusCode::OK).await
 }
 
@@ -604,7 +604,7 @@ pub async fn save(
     Path((id, lang)): Path<(Uuid, String)>,
     body: String,
 ) -> AdminResult {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     let mut posted: HashMap<String, Vec<String>> = HashMap::new();
     for (k, v) in url::form_urlencoded::parse(body.as_bytes()) {
         posted
@@ -731,7 +731,7 @@ pub async fn ask(
     me: Editor,
     Path((id, lang)): Path<(Uuid, String)>,
 ) -> AdminResult {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     translations::request(&s.db, &me.actor, id, &lang).await?;
     Ok(see_other(&format!(
         "/admin/content/{id}/translate/{lang}?done=asked"
@@ -743,7 +743,7 @@ pub async fn accept(
     me: Editor,
     Path((id, lang, sid)): Path<(Uuid, String, Uuid)>,
 ) -> AdminResult {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     match translations::accept(&s.db, &me.actor, sid).await {
         Ok(_) => Ok(see_other(&format!(
             "/admin/content/{id}/translate/{lang}?done=accepted"
@@ -760,7 +760,7 @@ pub async fn dismiss(
     me: Editor,
     Path((id, lang, sid)): Path<(Uuid, String, Uuid)>,
 ) -> AdminResult {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     translations::dismiss(&s.db, &me.actor, sid, "").await?;
     Ok(see_other(&format!(
         "/admin/content/{id}/translate/{lang}?done=dismissed"

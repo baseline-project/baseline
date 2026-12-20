@@ -1,6 +1,9 @@
 //! Bakes the git sha into the binary for `/healthz.json`.
 //! Order: `BASELINE_GIT_SHA`, Woodpecker's `CI_COMMIT_SHA`, `git rev-parse HEAD`.
 //!
+//! Also sets `BASELINE_SCHEMA_VERSION`: the newest migration in `migrations/` (its number), which
+//! the public edition checks the database against (`public::check_schema`).
+//!
 //! Also writes `$OUT_DIR/demo_theme.rs` for `src/demo.rs`: the demo site's stylesheet and
 //! fonts, when `demo/cabot/theme/` is there at build time, and nothing when it is not.
 use std::path::Path;
@@ -54,8 +57,25 @@ fn demo_theme() {
     std::fs::write(Path::new(&out).join("demo_theme.rs"), code).expect("write demo_theme.rs");
 }
 
+/// The largest number a `migrations/NNNN_name.sql` file starts with.
+fn schema_version() {
+    println!("cargo:rerun-if-changed=migrations");
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+    let newest = std::fs::read_dir(Path::new(&manifest).join("migrations"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".sql"))
+        .filter_map(|n| n.split('_').next()?.parse::<i64>().ok())
+        .max()
+        .unwrap_or(0);
+    println!("cargo:rustc-env=BASELINE_SCHEMA_VERSION={newest}");
+}
+
 fn main() {
     demo_theme();
+    schema_version();
     println!("cargo:rerun-if-env-changed=BASELINE_GIT_SHA");
     println!("cargo:rerun-if-env-changed=CI_COMMIT_SHA");
     let sha = std::env::var("BASELINE_GIT_SHA")

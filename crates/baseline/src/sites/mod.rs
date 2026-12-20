@@ -17,9 +17,13 @@
 //! - Background work (jobs, the scheduler, nightly checks) runs in [`scope`] for the site it is
 //!   about. Outside any scope, [`id`] answers the only site, or refuses when there are several,
 //!   so nothing falls through to the wrong site.
+#[cfg(feature = "manage")]
 pub mod admin;
+#[cfg(feature = "manage")]
 pub mod api;
+#[cfg(feature = "manage")]
 pub mod handoff;
+#[cfg(feature = "manage")]
 pub mod manage;
 
 use axum::{
@@ -133,6 +137,7 @@ impl From<NoSite> for crate::content::error::Problem {
     }
 }
 
+#[cfg(feature = "manage")]
 impl From<NoSite> for crate::auth::ApiError {
     fn from(e: NoSite) -> Self {
         crate::auth::ApiError::new(e.status(), e.code(), e.message())
@@ -191,6 +196,7 @@ impl From<IdError> for crate::content::error::Problem {
     }
 }
 
+#[cfg(feature = "manage")]
 impl From<IdError> for crate::auth::ApiError {
     fn from(e: IdError) -> Self {
         match e {
@@ -232,6 +238,7 @@ pub async fn may_change_shared(db: &sqlx::PgPool, principal: Uuid) -> sqlx::Resu
     Ok(!several(db).await? || is_install_admin(db, principal).await?)
 }
 
+#[cfg(feature = "manage")]
 /// The refusal for [`may_change_shared`], as API JSON.
 pub fn shared_forbidden() -> crate::auth::ApiError {
     crate::auth::ApiError::forbidden(
@@ -401,12 +408,19 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
         Ok((Resolved::NotInstalled, _)) => next.run(req).await,
         Err(e) => {
             tracing::error!(error = %e, "site lookup failed");
-            crate::admin::gate::internal(e)
+            #[cfg(feature = "manage")]
+            {
+                crate::admin::gate::internal(e)
+            }
+            #[cfg(not(feature = "manage"))]
+            {
+                crate::public::internal(e)
+            }
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod h05_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 pub(crate) mod tests;

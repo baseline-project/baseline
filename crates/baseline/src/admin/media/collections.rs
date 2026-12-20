@@ -109,7 +109,7 @@ async fn draw(
     let clock = clock?;
     let can_edit = me.can(media::MEDIA_EDIT);
     let can_delete = me.can(media::MEDIA_DELETE);
-    let can_who = me.can(crate::auth::permissions::SETTINGS_CHANGE);
+    let can_who = me.can(crate::permissions::SETTINGS_CHANGE);
     let rows = list
         .iter()
         .map(|c| {

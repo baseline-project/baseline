@@ -209,6 +209,7 @@ pub fn apply_basics(b: &Basics) {
 }
 
 /// Settings › MCP and API: the policy a new agent starts with.
+#[cfg(feature = "manage")]
 pub fn default_agent_policy() -> crate::agents::Policy {
     match read().agent_policy {
         3 => crate::agents::Policy::ReadOnly,
@@ -268,6 +269,7 @@ async fn refresh_site(db: &PgPool, zone: &str) {
     apply_basics(&store::get::<Basics>(db).await);
     apply_mcp(&store::get::<Mcp>(db).await);
     apply_builtins(&store::get::<crate::extensions::builtin::Off>(db).await);
+    #[cfg(feature = "manage")]
     crate::extensions::tools::refresh_site(db).await;
 }
 

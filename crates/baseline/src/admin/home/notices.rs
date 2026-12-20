@@ -1,8 +1,8 @@
 //! H03 Notifications: today's and earlier, unread marked, each with its one action. Opening
 //! one (its button is a small form) marks it read and goes where it points.
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
+use crate::fmt;
 use crate::notifications;
 use askama::Template;
 use axum::{

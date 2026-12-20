@@ -281,7 +281,7 @@ async fn create(
         .map(str::trim)
         .filter(|z| !z.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(crate::admin::content::fmt::site_zone_name);
+        .unwrap_or_else(crate::fmt::site_zone_name);
     if jiff::tz::TimeZone::get(&zone).is_err() {
         return Err(ApiError::bad_request(
             "invalid_time_zone",

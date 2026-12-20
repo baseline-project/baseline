@@ -41,9 +41,9 @@ pub mod api;
 #[cfg(test)]
 pub(crate) mod site_tests;
 
-use crate::admin::settings::store::{self, Setting};
 use crate::configsync::tar;
 use crate::jobs::{self, Handlers, Job};
+use crate::settings::store::{self, Setting};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};

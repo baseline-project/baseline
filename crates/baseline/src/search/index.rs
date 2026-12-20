@@ -4,9 +4,9 @@
 //! one and indexes them in batches; it runs as a job every minute (`checks::TASKS`), so a save
 //! is findable by its words within a minute (titles are found at once, from `content_item`).
 //! Items in the trash, or of a type T05 leaves out, are dropped from the index.
-use crate::admin::settings::store::{self, SearchSettings};
 use crate::checks::activity::{self, Level};
 use crate::jobs::Handlers;
+use crate::settings::store::{self, SearchSettings};
 use serde_json::Value;
 use sqlx::PgPool;
 use std::time::Instant;
@@ -212,7 +212,7 @@ pub async fn rebuild(db: &PgPool) -> anyhow::Result<i64> {
         "Search",
         &format!(
             "Search index rebuilt. {} in {} seconds.",
-            crate::admin::content::fmt::count(total, "page", "pages"),
+            crate::fmt::count(total, "page", "pages"),
             start.elapsed().as_secs().max(1)
         ),
     )

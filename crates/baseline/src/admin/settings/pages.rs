@@ -2,10 +2,10 @@
 use super::runtime;
 use super::store::{self, Basics, Cache, Formats, Mcp, Privacy, SearchSettings};
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
 use crate::auth::{CurrentPrincipal, permissions};
 use crate::checks::activity::{self, Level};
+use crate::fmt;
 use crate::jobs::{self, Job};
 use crate::search;
 use askama::Template;

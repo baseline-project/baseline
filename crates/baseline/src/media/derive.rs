@@ -19,6 +19,7 @@
 //! it twice writes the same keys.
 
 use super::{Media, store};
+#[cfg(feature = "manage")]
 use crate::jobs;
 use anyhow::Context;
 use image::{DynamicImage, ImageDecoder, ImageReader, imageops::FilterType};
@@ -120,6 +121,7 @@ pub fn can_derive(ext: &str) -> bool {
     matches!(ext, "jpg" | "png" | "webp")
 }
 
+#[cfg(feature = "manage")]
 /// Queue (re)making `id`'s derivatives.
 pub async fn queue<'e>(db: impl PgExecutor<'e>, id: Uuid) -> sqlx::Result<()> {
     jobs::enqueue(
@@ -416,6 +418,7 @@ pub fn make_all(
     Ok(out)
 }
 
+#[cfg(feature = "manage")]
 /// The job: make and store `payload.id`'s derivatives, then record them if the file is
 /// still the one they were made from.
 pub async fn run(db: &PgPool, payload: &Value) -> anyhow::Result<()> {

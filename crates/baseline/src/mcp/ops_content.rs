@@ -4,12 +4,12 @@ use super::registry::{Class, Effect, Op, array, integer, obj, object, one_of, st
 use crate::manifest::Method;
 use serde_json::{Map, Value, json};
 
-use crate::auth::permissions::{
+use crate::permissions::{
     CONTENT_DELETE as DELETE, CONTENT_EDIT as EDIT, CONTENT_PUBLISH as PUBLISH,
     CONTENT_VIEW as VIEW,
 };
 
-use crate::auth::permissions::STRUCTURE_CHANGE as STRUCTURE;
+use crate::permissions::STRUCTURE_CHANGE as STRUCTURE;
 
 const STATUSES: &[&str] = &["draft", "in_review", "scheduled", "published", "archived"];
 const ACTIONS: &[&str] = &[

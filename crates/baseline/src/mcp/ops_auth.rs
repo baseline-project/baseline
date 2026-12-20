@@ -2,10 +2,10 @@
 //! handlers check permissions themselves too; the ones here are what the gate checks first and
 //! what `tools/list` shows. See `crate::mcp::registry`.
 use super::registry::{Effect, Op, array, boolean, integer, obj, one_of, string, uuid};
-use crate::auth::permissions::{
+use crate::manifest::Method;
+use crate::permissions::{
     AGENTS_CONNECT, PEOPLE_INVITE, PEOPLE_MANAGE, PEOPLE_VIEW, SETTINGS_CHANGE,
 };
-use crate::manifest::Method;
 use serde_json::{Value, json};
 
 fn person_id() -> Value {

@@ -2,9 +2,9 @@
 //! results page. With script, `search.js` opens the ⌘K overlay and loads
 //! `?fragment=1` (just the grouped results, as listbox options) as you type.
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
-use crate::auth::permissions;
+use crate::fmt;
+use crate::permissions;
 use crate::search::{self, ContentQuery, Hit};
 use askama::Template;
 use axum::{

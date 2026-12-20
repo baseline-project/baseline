@@ -247,7 +247,7 @@ async fn render(
     .ok()
     .flatten()
     .unwrap_or_else(|| "UTC".into());
-    let zone_words = match crate::admin::content::fmt::zone_place(&zone_name) {
+    let zone_words = match crate::fmt::zone_place(&zone_name) {
         p if p == zone_name => p,
         p => format!("{p} time"),
     };
@@ -297,7 +297,7 @@ async fn render(
                     format!(
                         "{from}Signed in {}, {} {zone_words}, with {how}.",
                         super::day(at),
-                        crate::admin::content::fmt::clock(at)
+                        crate::fmt::clock(at)
                     )
                 } else {
                     format!(

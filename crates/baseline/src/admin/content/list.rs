@@ -418,7 +418,7 @@ pub async fn page(
     me: Editor,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let p = Params::parse(q.as_deref().unwrap_or(""));
     let site = site(&s.db).await?;
     render(&s, &site, me, &p, ViewForm::default(), StatusCode::OK).await
@@ -774,7 +774,7 @@ async fn render(
     };
     let view_cur = current.map(|v| CurrentView {
         name: v.name.clone(),
-        mine: v.mine || me.can(crate::auth::permissions::PEOPLE_MANAGE),
+        mine: v.mine || me.can(crate::permissions::PEOPLE_MANAGE),
         shared: v.role_name.as_ref().map_or_else(
             || "Only you see this view.".to_string(),
             |r| format!("Every {} sees this view in their list.", role_one(r)),
@@ -881,8 +881,8 @@ async fn render(
             confirm,
             filtered: p.in_use() > 0,
             clear_href: "/admin/content".into(),
-            can_edit: me.can(crate::auth::permissions::CONTENT_EDIT),
-            can_publish: me.can(crate::auth::permissions::CONTENT_PUBLISH),
+            can_edit: me.can(crate::permissions::CONTENT_EDIT),
+            can_publish: me.can(crate::permissions::CONTENT_PUBLISH),
             views: view_chips,
             active,
             view_mine: view_cur.as_ref().is_some_and(|v| v.mine),
@@ -986,7 +986,7 @@ pub async fn save_view(
     me: Editor,
     body: String,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let f = Posted::parse(&body);
     let p = Params::parse(&body);
     create_view(&s, me, &p, &f, false).await
@@ -1040,7 +1040,7 @@ pub async fn apply_sheet(
     me: Editor,
     body: String,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let f = Posted::parse(&body);
     let mut p = Params::parse(&body);
     // A view picked in the sheet wins over the filter fields, which still show the old view's.
@@ -1077,7 +1077,7 @@ pub async fn change_view(
     Path(id): Path<Uuid>,
     body: String,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let f = Posted::parse(&body);
     let mut form = ViewForm {
         open: true,
@@ -1127,7 +1127,7 @@ pub async fn delete_view(
     Path(id): Path<Uuid>,
     body: String,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let f = Posted::parse(&body);
     let mut tx = s.db.begin().await?;
     let v = views::get(&mut tx, &me.actor, id).await?;
@@ -1408,7 +1408,7 @@ fn notice(p: &Params) -> Option<Notice> {
 
 /// Runs a confirmed bulk op, one item at a time, then goes back to the list.
 pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     let f = Posted::parse(&body);
     let op = f.str("op");
     let ids: Vec<Uuid> = f

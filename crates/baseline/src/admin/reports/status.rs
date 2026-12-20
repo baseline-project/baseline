@@ -1,9 +1,9 @@
 //! R01 Site status: what needs attention, every check by group, and speed from live traffic:
 //! visitors' time to first byte (the beacon) and the slowest routes by server time.
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
 use crate::checks::{status, traffic};
+use crate::fmt;
 use askama::Template;
 use axum::{extract::State, response::Response};
 use baseline_ui::Shell;

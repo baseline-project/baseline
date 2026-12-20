@@ -323,7 +323,7 @@ pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
             "PDF check",
             &format!(
                 "PDF check read {}; {} cannot be used by everyone.",
-                crate::admin::content::fmt::count(rows.len() as i64, "file", "files"),
+                crate::fmt::count(rows.len() as i64, "file", "files"),
                 failing
             ),
         )

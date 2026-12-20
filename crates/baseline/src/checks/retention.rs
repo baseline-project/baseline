@@ -8,9 +8,9 @@
 //! | Trash | `trash_days` (at most 30: the content module empties it at 30 regardless) |
 //! | Audit log | append-only by design (a database trigger refuses deletes); `audit_days` is a floor, never less than a year |
 //! | Form submissions | `submissions_days`, the most any form keeps them: `forms::work::retention`, nightly |
-use crate::admin::settings::store::{self, Privacy};
 use crate::checks::activity::{self, Level};
 use crate::jobs::Handlers;
+use crate::settings::store::{self, Privacy};
 use sqlx::PgPool;
 
 pub const JOB: &str = "retention.enforce";

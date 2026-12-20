@@ -1,6 +1,8 @@
 //! Agents and MCP end to end, through the real router, against a throwaway database per test:
 //! tokens, the MCP handshake and tools, permissions, the four policies, approvals, the call
 //! log, OAuth, and the agent HTTP path.
+// The manage build only: the public edition has none of this (docs/public-edition.md).
+#![cfg(feature = "manage")]
 use axum::{
     Router,
     body::Body,

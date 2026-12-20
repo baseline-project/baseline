@@ -1,5 +1,7 @@
 //! The admin menu lists only the pages this person can open: each built-in page is checked
 //! against its handler, permission by permission, and the Editor role's menu has no Extend.
+// The manage build only: the public edition has none of this (docs/public-edition.md).
+#![cfg(feature = "manage")]
 use axum::{
     Router,
     body::Body,

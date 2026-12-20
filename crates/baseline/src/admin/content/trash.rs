@@ -44,7 +44,7 @@ pub async fn page(
     me: Editor,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let q = pairs(q.as_deref().unwrap_or(""));
     let get = |k: &str| q.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str());
     let (site, list, ctypes) = tokio::try_join!(
@@ -99,14 +99,14 @@ pub async fn page(
                 left_lower: lower_first(&left),
                 actions: {
                     let mut a = Vec::new();
-                    if me.can(crate::auth::permissions::CONTENT_EDIT) {
+                    if me.can(crate::permissions::CONTENT_EDIT) {
                         a.push(ActionItem::post(
                             "Restore",
                             "undo-2",
                             &format!("/admin/content/trash/{}/restore", r.id),
                         ));
                     }
-                    if me.can(crate::auth::permissions::CONTENT_DELETE) {
+                    if me.can(crate::permissions::CONTENT_DELETE) {
                         a.push(
                             ActionItem::link(
                                 "Delete for good",
@@ -141,7 +141,7 @@ pub async fn restore(
     me: Editor,
     Path(id): Path<Uuid>,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     super::on_this_site(&s.db, id).await?;
     let (_, purge) = items::untrash(&s.db, &me.actor, id).await?;
     purge.send();
@@ -153,7 +153,7 @@ pub async fn delete(
     me: Editor,
     Path(id): Path<Uuid>,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_DELETE)?;
+    me.need(crate::permissions::CONTENT_DELETE)?;
     super::on_this_site(&s.db, id).await?;
     items::delete_for_good(&s.db, &me.actor, id).await?.send();
     Ok(see_other("/admin/content/trash?done=delete"))

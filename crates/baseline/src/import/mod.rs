@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-pub use crate::auth::permissions::SETTINGS_CHANGE as PERMISSION;
+pub use crate::permissions::SETTINGS_CHANGE as PERMISSION;
 
 /// The job kind. Payload: `{"run": "<uuid>"}`.
 pub const JOB: &str = "import.step";

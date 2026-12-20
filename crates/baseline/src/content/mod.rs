@@ -30,6 +30,7 @@ pub mod fields;
 pub mod html;
 pub mod items;
 pub mod languages;
+#[cfg(feature = "manage")]
 pub mod page;
 pub mod path;
 pub mod plain;
@@ -37,25 +38,29 @@ pub mod redirects;
 pub mod render;
 pub mod schema;
 pub mod seed;
+#[cfg(feature = "manage")]
 pub mod suggestions;
+#[cfg(feature = "manage")]
 pub mod translate_api;
 pub mod translations;
 pub mod types;
 pub mod validate;
+#[cfg(feature = "manage")]
 pub mod views;
 pub mod workflow;
 pub mod workflows;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod not_found_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod site_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod translation_site_tests;
 
 pub use actor::Actor;
 pub use error::Problem;
+#[cfg(feature = "manage")]
 pub use items::spawn_scheduler;
 pub use render::{EdgePurger, NoopPurger, set_edge_purger};

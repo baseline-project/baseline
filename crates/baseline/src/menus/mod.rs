@@ -8,7 +8,9 @@
 //!   [`item_changed`] invalidates the menus that link to it; a publish that changes neither
 //!   leaves every page alone (`menu_link.seen_path`, `seen_live`).
 
+#[cfg(feature = "manage")]
 pub mod api;
+#[cfg(feature = "manage")]
 pub mod ops;
 
 use crate::content::error::{FieldError, Problem, Result};
@@ -21,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-pub use crate::auth::permissions::STRUCTURE_CHANGE as PERMISSION;
+pub use crate::permissions::STRUCTURE_CHANGE as PERMISSION;
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
 pub struct Menu {

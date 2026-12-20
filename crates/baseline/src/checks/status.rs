@@ -1,7 +1,7 @@
 //! The site checks (H01 "Site checks", R01 Site status): one query for every count, then each
 //! check as a status, its words and where to fix it.
-use crate::admin::content::fmt;
-use crate::admin::settings::store::{self, EmailSettings, SearchSettings};
+use crate::fmt;
+use crate::settings::store::{self, EmailSettings, SearchSettings};
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 

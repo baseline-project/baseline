@@ -1,5 +1,7 @@
 //! Home, search, notifications, settings and reports through the real router, against a
 //! throwaway database per test (`baseline::db::test_database`), signed in as the load-test administrator.
+// The manage build only: the public edition has none of this (docs/public-edition.md).
+#![cfg(feature = "manage")]
 use axum::{
     Router,
     body::Body,

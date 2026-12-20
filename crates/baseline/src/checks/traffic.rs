@@ -287,7 +287,7 @@ pub async fn record(State(app): State<AppState>, req: Request, next: Next) -> Re
 }
 
 async fn signed_in_only(app: &AppState, req: Request) -> Result<Request, Response> {
-    if !crate::admin::settings::runtime::signed_in_only() {
+    if !crate::settings::runtime::signed_in_only() {
         return Ok(req);
     }
     // The pages, and the search over them (its results are their titles and words).

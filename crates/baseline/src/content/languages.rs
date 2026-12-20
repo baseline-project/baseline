@@ -19,7 +19,7 @@ use super::audit;
 use super::error::{FieldError, Problem, Result};
 use super::render::Purge;
 use super::schema::{FieldDef, FieldKind};
-use crate::admin::settings::store::{self, Setting};
+use crate::settings::store::{self, Setting};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -361,7 +361,7 @@ pub async fn add(
     actor: &Actor,
     input: AddInput,
 ) -> Result<(Language, Purge)> {
-    actor.require(crate::auth::permissions::SETTINGS_CHANGE)?;
+    actor.require(crate::permissions::SETTINGS_CHANGE)?;
     let site_id = super::items::current_site(conn).await?;
     let code = input.code.trim().to_owned();
     if code.is_empty() {
@@ -479,7 +479,7 @@ pub async fn update(
     code: &str,
     input: UpdateInput,
 ) -> Result<(Language, Purge)> {
-    actor.require(crate::auth::permissions::SETTINGS_CHANGE)?;
+    actor.require(crate::permissions::SETTINGS_CHANGE)?;
     let site_id = super::items::current_site(conn).await?;
     let langs = load(conn, site_id).await?;
     let Some(l) = langs.get(code).cloned() else {
@@ -531,7 +531,7 @@ pub async fn update(
                 format!(
                     "{} has {} translated pages, so it cannot be the default: the default language is the one pages are written in. Remove those translations first.",
                     l.name,
-                    crate::admin::content::fmt::num(n)
+                    crate::fmt::num(n)
                 ),
             ));
         }
@@ -582,7 +582,7 @@ pub async fn update(
 
 /// Removes a language and every translation into it. Not the default.
 pub async fn remove(conn: &mut PgConnection, actor: &Actor, code: &str) -> Result<Purge> {
-    actor.require(crate::auth::permissions::SETTINGS_CHANGE)?;
+    actor.require(crate::permissions::SETTINGS_CHANGE)?;
     let site_id = super::items::current_site(conn).await?;
     let langs = load(conn, site_id).await?;
     let Some(l) = langs.get(code) else {
@@ -675,7 +675,7 @@ pub async fn save_settings(
     actor: &Actor,
     input: SettingsInput,
 ) -> Result<(Settings, Purge)> {
-    actor.require(crate::auth::permissions::SETTINGS_CHANGE)?;
+    actor.require(crate::permissions::SETTINGS_CHANGE)?;
     let site_id = super::items::current_site(conn).await?;
     let mut s = settings(conn).await;
     let all: Vec<String> = super::types::content_types(conn)

@@ -206,7 +206,7 @@ fn registry_note(k: &Kept) -> String {
 }
 
 fn checked_words(k: &Kept) -> String {
-    use crate::admin::content::fmt::{clock, day};
+    use crate::fmt::{clock, day};
     match k.fetched_at {
         Some(t) => {
             let now = chrono::Utc::now();

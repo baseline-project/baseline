@@ -8,9 +8,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-baseline-ui = { path = "../baseline-ui" }
+baseline-ui = { path = "../baseline-ui", optional = true }
 baseline-a11y = { path = "../baseline-a11y" }
-baseline-ext = { path = "../baseline-ext" }
+baseline-ext = { path = "../baseline-ext", optional = true }
 scraper = { version = "0.27", default-features = false }
 axum = { workspace = true, features = ["multipart"] }
 askama.workspace = true
@@ -27,28 +27,51 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tower.workspace = true
 tower-http.workspace = true
-webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "conditional-ui"] }
-openidconnect = "4.1.0"
-argon2 = { version = "0.5", features = ["std"] }
-totp-rs = "5"
-aes-gcm = "0.10"
+webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "conditional-ui"], optional = true }
+openidconnect = { version = "4.1.0", optional = true }
+argon2 = { version = "0.5", features = ["std"], optional = true }
+totp-rs = { version = "5", optional = true }
+aes-gcm = { version = "0.10", optional = true }
 sha2 = "0.10"
 rand = "0.9"
 base64 = "0.22"
 url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1-rustls-tls"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1-rustls-tls"], optional = true }
 jiff = "1.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "avif"] }
 hmac = "0.12"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-lopdf = { version = "0.48.0", default-features = false }
+lopdf = { version = "0.48.0", default-features = false, optional = true }
 ego-tree = "0.11"
 toml = { version = "1", default-features = false, features = ["std", "parse", "display", "serde"] }
 flate2 = "1"
 
+[[bin]]
+name = "baseline"
+path = "src/main.rs"
+# The management server. The public edition is the baseline-public package.
+required-features = ["manage"]
+
 [features]
+default = ["manage"]
+# Everything that changes the site or signs anyone in: the admin, sign-in and single sign-on,
+# SCIM, MCP and agents, email, jobs, extensions (their runtime), forms, import, backups and the
+# demo loader. Without it the library is the read-only public edition (`baseline-public`,
+# docs/public-edition.md), and none of that is compiled.
+manage = [
+    "dep:baseline-ui",
+    "dep:baseline-ext",
+    "dep:webauthn-rs",
+    "dep:openidconnect",
+    "dep:argon2",
+    "dep:totp-rs",
+    "dep:qrcode",
+    "dep:lettre",
+    "dep:lopdf",
+    "dep:aes-gcm",
+]
 # TODO(auth): trusts the x-baseline-principal header. Development only; see content::actor.
 dev-principal = []
 

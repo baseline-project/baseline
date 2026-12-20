@@ -137,7 +137,7 @@ pub const TASKS: &[Task] = &[
 
 /// Whether `task` is due at `now`, given when it last ran. Nightly tasks follow the site's clock.
 pub fn due(when: When, last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
-    let zone = crate::admin::content::fmt::tz(&crate::admin::content::fmt::site_zone_name());
+    let zone = crate::fmt::tz(&crate::fmt::site_zone_name());
     due_in(when, last, now, &zone)
 }
 
@@ -148,7 +148,7 @@ fn due_in(
     now: DateTime<Utc>,
     zone: &jiff::tz::TimeZone,
 ) -> bool {
-    use crate::admin::content::fmt::{from_local, local};
+    use crate::fmt::{from_local, local};
     let Some(last) = last else { return true };
     match when {
         When::Every(d) => now - last >= chrono::Duration::from_std(d).unwrap_or_default(),
@@ -258,7 +258,7 @@ pub fn spawn(db: PgPool) {
         }
     });
     tokio::spawn(async move {
-        crate::admin::settings::runtime::refresh(&db).await;
+        crate::settings::runtime::refresh(&db).await;
         let mut every = tokio::time::interval(Duration::from_secs(60));
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         every.tick().await;
@@ -267,7 +267,7 @@ pub fn spawn(db: PgPool) {
             if let Err(e) = traffic::flush(&db).await {
                 tracing::warn!(error = %e, "checks: traffic flush failed");
             }
-            crate::admin::settings::runtime::refresh(&db).await;
+            crate::settings::runtime::refresh(&db).await;
         }
     });
 }
@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn nightly_tasks_follow_the_site_clock() {
         // 2:00 am in Los Angeles is 10:00 UTC in December.
-        let la = crate::admin::content::fmt::tz("America/Los_Angeles");
+        let la = crate::fmt::tz("America/Los_Angeles");
         let at = |d, h, m| Utc.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
         let w = When::Daily(2, 0);
         assert!(!due_in(w, Some(at(3, 10, 0)), at(4, 9, 59), &la));

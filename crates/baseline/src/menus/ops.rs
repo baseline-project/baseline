@@ -1,7 +1,7 @@
 //! Menu operations (`super::api`), for agents. All need `structure.change`.
-use crate::auth::permissions::STRUCTURE_CHANGE as STRUCTURE;
 use crate::manifest::Method;
 use crate::mcp::registry::{Effect, Op, array, obj, object, string, uuid};
+use crate::permissions::STRUCTURE_CHANGE as STRUCTURE;
 use serde_json::{Value, json};
 
 fn named(extra: Value, required: &[&str]) -> Value {

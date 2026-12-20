@@ -11,11 +11,11 @@
 //! - Sessions commit on Send for review, on accepting a suggestion, when the page is left
 //!   (`navigator.sendBeacon`), and after 10 minutes without an edit ([`spawn_sweeper`]).
 
-use crate::auth::permissions as perm;
 use crate::content::items::{self, ItemView, SaveInput as DraftInput};
 use crate::content::schema::{ContentType, FieldDef, FieldKind, SectionType};
 use crate::content::validate::{self, Section, SectionInput};
 use crate::content::{Actor, Problem, types};
+use crate::permissions as perm;
 use crate::timing;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;

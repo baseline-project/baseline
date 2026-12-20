@@ -369,7 +369,7 @@ async fn draw(
     };
     let page = SettingsPage {
         has_menus: !tops.is_empty(),
-        menu_can: me.can(crate::auth::permissions::STRUCTURE_CHANGE),
+        menu_can: me.can(crate::permissions::STRUCTURE_CHANGE),
         menu_on,
         menu_help,
         menu_single: if tops.len() == 1 {
@@ -505,7 +505,7 @@ pub async fn page(
     Path(id): Path<Uuid>,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let mut c = s.db.acquire().await?;
     let item = super::get_here(&mut c, &me.actor, id).await?;
     drop(c);
@@ -546,7 +546,7 @@ pub async fn save(
     Path(id): Path<Uuid>,
     body: String,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     let f = Posted::parse(&body);
     let mut c = s.db.acquire().await?;
     let mut item = super::get_here(&mut c, &me.actor, id).await?;
@@ -760,7 +760,7 @@ pub async fn save(
     // 5. Show in menu: after publishing, so a page going live with its new link rebuilds the
     //    pages showing the menu once.
     if let Some((on, menu, parent, label)) = p.menu.clone()
-        && me.can(crate::auth::permissions::STRUCTURE_CHANGE)
+        && me.can(crate::permissions::STRUCTURE_CHANGE)
     {
         let place = on.then(|| crate::menus::PlaceInput {
             menu,
@@ -799,7 +799,7 @@ pub async fn remove_redirect(
     me: Editor,
     Path((id, rid)): Path<(Uuid, Uuid)>,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     super::on_this_site(&s.db, id).await?;
     super::redirect_on_this_site(&s.db, rid).await?;
     redirects::delete(&s.db, &me.actor, rid).await?;

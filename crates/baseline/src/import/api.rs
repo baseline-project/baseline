@@ -15,10 +15,10 @@
 
 use super::{PERMISSION, SourceInput};
 use crate::AppState;
-use crate::auth::permissions::SETTINGS_CHANGE;
 use crate::content::{Actor, Problem};
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
 use crate::mcp::registry::{Effect, Op, integer, obj, string, uuid};
+use crate::permissions::SETTINGS_CHANGE;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;

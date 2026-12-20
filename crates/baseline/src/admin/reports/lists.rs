@@ -2,11 +2,11 @@
 //! (R08) and pages with accessibility issues (R09).
 use super::{cache, csv, shell};
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
-use crate::auth::permissions;
 use crate::checks::{activity, links as checker, pdf};
+use crate::fmt;
 use crate::jobs::{self, Job};
+use crate::permissions;
 use askama::Template;
 use axum::{
     Form,

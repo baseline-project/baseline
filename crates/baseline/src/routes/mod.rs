@@ -1,13 +1,22 @@
+//! The manage build's router (`router`, `register`). The public edition has its own
+//! (`crate::public::router`), built from the public routes only.
+#[cfg(feature = "manage")]
 use crate::AppState;
+#[cfg(feature = "manage")]
 use crate::manifest::{Route, Routes};
+#[cfg(feature = "manage")]
 use axum::{Router, middleware};
 
+#[cfg(feature = "manage")]
 pub mod auth;
+#[cfg(feature = "manage")]
 pub mod content;
 pub mod guard;
 pub mod health;
+#[cfg(feature = "manage")]
 pub mod kit;
 
+#[cfg(feature = "manage")]
 /// Every module's routes. Add yours here: `let r = my_module::routes(r);`.
 /// See `crate::manifest` and docs/performance.md.
 pub fn register(r: Routes) -> Routes {
@@ -40,11 +49,13 @@ pub fn register(r: Routes) -> Routes {
     crate::mcp::routes(r)
 }
 
+#[cfg(feature = "manage")]
 /// The route manifest, as `baseline routes` prints it.
 pub fn manifest() -> Vec<Route> {
     register(Routes::new()).into_list()
 }
 
+#[cfg(feature = "manage")]
 pub fn router(state: AppState) -> Router {
     // The agent gate on every route, and in-process dispatch for MCP (see crate::mcp).
     let routes = register(Routes::new())
@@ -66,6 +77,7 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(crate::timing::server_timing))
 }
 
+#[cfg(feature = "manage")]
 /// Room for the signed-in person's Theme choice, which the kit draws as `data-theme` on `<html>`
 /// (see `baseline_ui::theme`). Set where the session is looked up.
 async fn theme_scope(
@@ -75,7 +87,7 @@ async fn theme_scope(
     baseline_ui::theme::scope(next.run(req)).await
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod tests {
     use super::*;
     use crate::manifest::{Auth, Method};
@@ -143,7 +155,7 @@ mod tests {
                 }
                 let text = std::fs::read_to_string(&path).unwrap();
                 for (i, line) in text.lines().enumerate() {
-                    if line.trim() == "#[cfg(test)]" {
+                    if line.trim() == "#[cfg(test)]" || line.trim().starts_with("#[cfg(all(test") {
                         break; // test routers are fine
                     }
                     let code = line.split("//").next().unwrap_or("");

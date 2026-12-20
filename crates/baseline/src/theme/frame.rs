@@ -17,7 +17,7 @@ use sqlx::PgConnection;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-pub use crate::auth::permissions::STRUCTURE_CHANGE as PERMISSION;
+pub use crate::permissions::STRUCTURE_CHANGE as PERMISSION;
 
 /// The regions a person can fill, in page order.
 pub const REGIONS: &[(&str, &str, &str)] = &[

@@ -1,7 +1,7 @@
 //! Form operations (`super::api`), for agents.
-use crate::auth::permissions::{FORMS_CHANGE, FORMS_SUBMISSIONS_VIEW};
 use crate::manifest::Method;
 use crate::mcp::registry::{Effect, Op, array, boolean, integer, obj, one_of, string, uuid};
+use crate::permissions::{FORMS_CHANGE, FORMS_SUBMISSIONS_VIEW};
 use serde_json::{Value, json};
 
 fn definition() -> Value {

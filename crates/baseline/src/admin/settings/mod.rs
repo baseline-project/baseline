@@ -28,10 +28,10 @@ pub mod api;
 mod backups;
 mod languages;
 pub(crate) mod pages;
-pub mod runtime;
+/// In `crate::settings`, so the public edition reads them without the admin.
+pub use crate::settings::{runtime, store};
 #[cfg(test)]
 mod site_tests;
-pub mod store;
 mod stylesheet;
 #[cfg(test)]
 mod stylesheet_tests;

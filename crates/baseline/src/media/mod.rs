@@ -28,19 +28,21 @@
 //! | `media.edit` | alt text, caption, credit, focal point, crops; replace the file |
 //! | `media.delete` | delete a file |
 
+#[cfg(feature = "manage")]
 pub mod api;
 pub mod collections;
 pub mod derive;
 pub mod html;
+#[cfg(feature = "manage")]
 pub mod ops;
 pub mod serve;
 pub mod service;
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod site_tests;
 pub mod sniff;
 pub mod store;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 pub(crate) mod tests;
 
 pub use crate::content::Actor;
@@ -50,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{LazyLock, OnceLock};
 use uuid::Uuid;
 
-pub use crate::auth::permissions::{MEDIA_DELETE, MEDIA_EDIT, MEDIA_UPLOAD, MEDIA_VIEW};
+pub use crate::permissions::{MEDIA_DELETE, MEDIA_EDIT, MEDIA_UPLOAD, MEDIA_VIEW};
 
 /// What kind of file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -310,6 +312,7 @@ pub fn max_bytes() -> i64 {
     *MAX_BYTES
 }
 
+#[cfg(feature = "manage")]
 /// Start the derivative worker with the server.
 pub fn handlers(h: crate::jobs::Handlers) -> crate::jobs::Handlers {
     h.on(derive::JOB, |db, payload| {
@@ -317,6 +320,7 @@ pub fn handlers(h: crate::jobs::Handlers) -> crate::jobs::Handlers {
     })
 }
 
+#[cfg(feature = "manage")]
 /// Every media route: the JSON API and the files.
 pub fn routes(r: crate::manifest::Routes) -> crate::manifest::Routes {
     let r = api::routes(r);

@@ -12,10 +12,10 @@
 //! Downloads are `GET /admin/settings/backups-and-environments/{id}/download` (a file, not JSON).
 use super::{KEEP, SCHEDULES, Schedule};
 use crate::AppState;
-use crate::admin::settings::store;
 use crate::auth::{ApiError, CurrentPrincipal, permissions};
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
 use crate::mcp::registry::{Effect, Op, boolean, integer, obj, one_of, string, uuid};
+use crate::settings::store;
 use axum::{
     Json,
     extract::{Path, State},

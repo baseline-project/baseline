@@ -1,5 +1,7 @@
 //! Regression tests from the pre-production security pass, through the real router, against a
 //! throwaway database per test. Each test names the hole it keeps closed.
+// The manage build only: the public edition has none of this (docs/public-edition.md).
+#![cfg(feature = "manage")]
 use axum::{
     Router,
     body::Body,

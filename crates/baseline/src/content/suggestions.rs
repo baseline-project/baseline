@@ -67,7 +67,7 @@ pub async fn list(
     item_id: Uuid,
     status: Option<&str>,
 ) -> Result<Vec<Suggestion>> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
 
     Ok(crate::timing::db(
         sqlx::query_as::<_, Suggestion>(
@@ -97,7 +97,7 @@ pub async fn create(
     item_id: Uuid,
     input: SuggestInput,
 ) -> Result<Suggestion> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -154,7 +154,7 @@ pub async fn create(
 }
 
 pub async fn accept(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(Suggestion, items::ItemView)> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -244,7 +244,7 @@ pub async fn dismiss(
     id: Uuid,
     input: DismissInput,
 ) -> Result<Suggestion> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let reason = input.reason.trim();

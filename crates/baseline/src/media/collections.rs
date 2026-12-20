@@ -15,9 +15,9 @@
 //! | add or remove files | `media.edit`, and may add to it |
 
 use super::service::Result;
-use crate::auth::permissions as perm;
 use crate::content::error::FieldError;
 use crate::content::{Actor, Problem, audit};
+use crate::permissions as perm;
 use crate::timing;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
