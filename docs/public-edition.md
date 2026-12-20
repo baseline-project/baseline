@@ -53,18 +53,26 @@ snapshots, one way (docs/public-edition-snapshots.md).
   with its own and refuses to start on a mismatch. Run the release that matches the management
   side.
 - **Limits, with no sign-in in front.**
-  - Per client address, per minute: search 30, the API 120, MCP 60. Over that it answers `429`
-    with `Retry-After`.
+  - Per client address (IPv4, or IPv6 /64), per minute: search 30, the API 120, MCP 60, pages
+    600. Over that it answers `429` with `Retry-After`.
   - Queries over 200 characters are refused.
   - Lists return at most 50 items a page.
   - An MCP request body is at most 64 KiB.
 
 ## The database role
 
-Run `deploy/public-readonly-role.sql` as the database's owner in the public box's database:
+The server reads with one role that can only SELECT. With the snapshot import's two databases
+(blue/green, docs/public-edition-snapshots.md), the import grants it each database before that
+database goes live: name it in `BASELINE_PUBLIC_READ_ROLE`. The snapshot doc calls it
+`baseline_reader`; this doc's script calls it `baseline_public`. They are the same role, so use
+one name for both.
+
+`deploy/public-readonly-role.sql` makes that role, and grants it one database, for a box set
+up by hand without the import's blue/green. Run it as a superuser or a role with CREATEROLE
+(owning the database is not enough to make a role), in that database:
 
 ```sh
-psql "$OWNER_URL" -v password="'a long random password'" -f deploy/public-readonly-role.sql
+psql "$ADMIN_URL" -v password="'a long random password'" -f deploy/public-readonly-role.sql
 ```
 
 It makes `baseline_public` with these rights:
@@ -73,21 +81,47 @@ It makes `baseline_public` with these rights:
 - it can't write anything, create anything or make a temporary table;
 - it defaults to read-only transactions.
 
-Run it again after a snapshot adds tables. Only the snapshot import writes, with its own writer
-role (`BASELINE_IMPORT_DATABASE_URL`), which the server never sees.
+Only the snapshot import writes, with its own writer role (`BASELINE_IMPORT_DATABASE_URL`),
+which the server never sees.
 
 Give the server only what the snapshot carries. A copy of the whole management database would
 expose password hashes and sessions to a SELECT-everything role.
 
-## Running it
+## Building it
 
-Build it on its own: a workspace build turns `manage` on, and that binary refuses to run.
+Build the package on its own, so the `manage` feature stays off:
 
 ```sh
 cargo build --release -p baseline-public
 ```
 
-Then check it against the database and start it:
+- **A build that selects other packages as well** (`--workspace`, or `-p baseline-public -p
+  baseline`) unifies features and turns `manage` back on.
+  - That binary links the management side.
+  - It refuses to run.
+- **With corgi**, use a root that holds `baseline-public` alone:
+
+  ```sh
+  corgi build --release -p baseline-public --root public-bin
+  ```
+
+  `corgi.toml`:
+
+  ```toml
+  [roots.public-bin]
+  packages = ["baseline-public"]
+  ```
+
+  A plain `corgi build -p baseline-public` resolves the whole workspace and gets the refusing
+  binary.
+- **`scripts/public-edition-deps.sh`** checks that the dependency tree has no
+  management-side crate (wasmtime, sign-in, mail and the admin's UI) and that `manage` is off.
+- **`scripts/public-edition-binary.sh`** greps the built binary for the same.
+- CI runs both on the release build it ships.
+
+## Running it
+
+Check it against the database, then start it:
 
 ```sh
 DATABASE_URL=postgres://baseline_public:…@db/baseline ./target/release/baseline-public check
@@ -97,33 +131,49 @@ BASELINE_BIND=0.0.0.0:8090 BASELINE_ORIGIN=https://www.example.gov \
 ```
 
 - `check` verifies the schema version and that writes are refused, then exits.
-- `BASELINE_MEDIA_*` work as in the manage build: point it at a copy of the media files, or the
-  snapshot's.
+- **`BASELINE_ORIGIN` is required**, for `serve` and for `snapshot`.
+  - It is the address visitors reach this box at.
+  - Every absolute address on its pages, sitemap, feed and language links starts with it, never
+    with the management side's address in the copied site.
+  - The import draws pages with it too. After changing it, import a full snapshot again so the
+    stored pages follow.
+- `BASELINE_MEDIA_*` must point at the media store the snapshot import writes. Never point them
+  at a copy of the management side's files, which hold unpublished files too.
 
 ### Settings
 
 | Variable | Default | What |
 |---|---|---|
 | `DATABASE_URL` | (none) | the SELECT-only role |
+| `BASELINE_ORIGIN` | (none: required) | the public address (`https://` adds HSTS); also the only `Host` `/mcp` answers |
 | `BASELINE_BIND` | `127.0.0.1:8090` | address to listen on |
-| `BASELINE_ORIGIN` | `http://localhost:8090` | the public address (`https://` adds HSTS) |
-| `BASELINE_PUBLIC_RATE_SEARCH`, `_API`, `_MCP` | 30, 120, 60 | requests a minute per address; 0 for none |
-| `BASELINE_PUBLIC_TRUST_PROXY` | off | behind a proxy that appends the client to `X-Forwarded-For`, use its last entry as the client's address |
+| `BASELINE_PUBLIC_RATE_SEARCH`, `_API`, `_MCP`, `_PAGES` | 30, 120, 60, 600 | requests a minute per IPv4 address or IPv6 /64; 0 for none |
+| `BASELINE_PUBLIC_TRUST_PROXY` | off | behind one proxy that appends the client to `X-Forwarded-For`: use that header's last entry, when it is exactly an address |
+
+- **MCP**: `POST /mcp` takes `Content-Type: application/json` only. Its `Host` must be
+  `BASELINE_ORIGIN`'s, and an `Origin` header, if sent, must be `BASELINE_ORIGIN`.
+- **No Server-Timing**: responses don't carry the manage build's timing header.
 
 ## How it is checked
 
-- **In-process tests** (`cargo test -p baseline --no-default-features`, in `public::tests`):
+- **In-process tests** (`corgi test -p baseline --no-default-features --root public`, in
+  `public::tests`):
   - the route table allows GET and HEAD only, plus the one `POST /mcp`;
   - no route sits under `/admin`, `/api` (except `/api/public/`), `/scim`, `/sign-in` and the
     rest, and none needs auth;
-  - MCP lists read tools only;
+  - MCP lists read tools only, and takes JSON to this site only;
   - connections refuse writes;
   - the schema check refuses a mismatch;
-  - the limits hold;
-  - a cache miss and a redirect are served without writing.
-- **The binary** (`scripts/public-edition-binary.sh baseline-public baseline`): none of the
-  admin's, sign-in's, SCIM's or MCP write tools' strings are in it. Each one is checked to be
-  in the manage binary, so no check passes by being impossible.
+  - the limits hold: per address and per /64, with least-recently-used forgetting, and a strict
+    `X-Forwarded-For`;
+  - a cache miss and a redirect are served without writing;
+  - addresses are the box's own.
+- **The dependencies and the binary** (`scripts/public-edition-deps.sh`, and
+  `scripts/public-edition-binary.sh baseline-public baseline`):
+  - no management-side crate is linked;
+  - none of the admin's, sign-in's, SCIM's or MCP write tools' strings are in the binary.
+
+  Each string is checked to be in the manage binary, so no check passes by being impossible.
 - **Live** (`crates/baseline-public/tests/live.rs`, ignored by default): the built binary on a
   seeded database, on the role from `deploy/public-readonly-role.sql`.
   - Every write method on every route of the manage build answers 404 or 405.
@@ -131,4 +181,4 @@ BASELINE_BIND=0.0.0.0:8090 BASELINE_ORIGIN=https://www.example.gov \
   - The role cannot write.
   - A cache miss and a redirect are served and leave no trace.
 
-CI runs all three, plus axe and Lighthouse against the public build's pages (`.woodpecker/ci.yaml`).
+CI runs all of these, plus axe and Lighthouse against the public build's pages (`.woodpecker/ci.yaml`).

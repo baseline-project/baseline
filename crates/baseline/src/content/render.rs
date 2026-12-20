@@ -291,6 +291,10 @@ async fn render_item_body(
         .fetch_optional(&mut *conn),
     )
     .await?;
+    let row = row.map(|r| LiveRow {
+        origin: crate::sites::shown_origin(r.origin),
+        ..r
+    });
     let Some(row) = row else {
         // The public edition stores nothing (its database is read-only).
         #[cfg(feature = "manage")]
@@ -911,7 +915,8 @@ pub async fn render_section(
                     .bind(id)
                     .fetch_optional(&mut *conn),
                 )
-                .await?,
+                .await?
+                .map(|(path, origin)| (path, crate::sites::shown_origin(origin))),
                 None => None,
             };
             let li: String = v
@@ -1223,6 +1228,7 @@ async fn draw_not_found(
             .fetch_one(&mut *conn),
     )
     .await?;
+    let origin = crate::sites::shown_origin(origin);
     let langs = super::languages::load(conn, site).await?;
     let default = langs.default_language().clone();
     let shown = lang

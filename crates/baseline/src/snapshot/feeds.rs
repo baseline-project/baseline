@@ -28,6 +28,8 @@ async fn origin(conn: &mut PgConnection, site: Uuid) -> sqlx::Result<String> {
         .bind(site)
         .fetch_one(conn)
         .await?;
+    // The public edition's own address, not the management side's (RT-PUB-7).
+    let o = crate::sites::shown_origin(o);
     Ok(o.trim_end_matches('/').to_owned())
 }
 

@@ -1,12 +1,15 @@
 //! Limits for a public box with no sign-in: what one address may ask, and how much.
 //!
 //! - **Rates, per client address and per minute** ([`Limiter`], a token bucket): the site
-//!   search (`/search` and the API's search), the content API, and MCP each have their own.
-//!   Over the rate is `429 Too Many Requests` with `Retry-After`. Defaults below; set with
-//!   `BASELINE_PUBLIC_RATE_SEARCH`, `…_RATE_API` and `…_RATE_MCP` (requests a minute, 0 for no
-//!   limit).
+//!   search (`/search` and the API's search), the content API, MCP and the site's pages each
+//!   have their own. Over the rate is `429 Too Many Requests` with `Retry-After`. Defaults
+//!   below; set with `BASELINE_PUBLIC_RATE_SEARCH`, `…_RATE_API`, `…_RATE_MCP` and
+//!   `…_RATE_PAGES` (requests a minute, 0 for no limit).
+//! - **Per address** means per IPv4 address, or per IPv6 /64 ([`key_of`]). At most 100,000 are
+//!   remembered; past that the least recently seen is forgotten (RT-PUB-5).
 //! - **The client address** is the connection's. Behind a proxy that appends the client to
-//!   `X-Forwarded-For`, set `BASELINE_PUBLIC_TRUST_PROXY=1` to use its last entry instead.
+//!   `X-Forwarded-For`, set `BASELINE_PUBLIC_TRUST_PROXY=1` to use that header's last entry:
+//!   only if it is exactly an address, otherwise the connection's (RT-PUB-6).
 //! - **Query length** ([`MAX_QUERY`]): a longer `q` (or MCP `query`) is refused with 400.
 //!   Search reads only the first 100 characters anyway (`search::clean`).
 //! - **Result size**: at most [`MAX_LIMIT`] items a page; search pages are 20 results, 50 pages.
@@ -15,8 +18,8 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -32,86 +35,142 @@ pub const SEARCH_PER_MINUTE: u32 = 30;
 pub const API_PER_MINUTE: u32 = 120;
 pub const MCP_PER_MINUTE: u32 = 60;
 
-/// Addresses remembered at most; past that, the fullest buckets (the quiet addresses) go.
+/// Requests a minute per address for the site's pages (`/`, any page's address).
+pub const PAGES_PER_MINUTE: u32 = 600;
+
+/// Addresses remembered at most; past that, the least recently seen is forgotten.
 const MAX_ADDRESSES: usize = 100_000;
+
+/// What a bucket is kept under: an IPv4 address, or an IPv6 address's /64 (one subscriber's
+/// network is usually a whole /64, and IPv4 written as IPv6 counts as IPv4).
+pub fn key_of(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(Ipv6Addr::from(
+                u128::from(v6) & 0xffff_ffff_ffff_ffff_0000_0000_0000_0000,
+            )),
+        },
+    }
+}
+
+/// The buckets, with the order they were last used in (least recent first), so a full table
+/// forgets one quiet address at a time and never resets anyone's.
+#[derive(Default)]
+struct Buckets {
+    by_key: HashMap<IpAddr, (f64, Instant, u64)>,
+    order: BTreeMap<u64, IpAddr>,
+    next: u64,
+}
 
 /// A token bucket per address: `per_minute` requests, refilled evenly.
 pub struct Limiter {
     pub name: &'static str,
     per_minute: u32,
     trust_proxy: bool,
-    buckets: Mutex<HashMap<IpAddr, (f64, Instant)>>,
+    max: usize,
+    buckets: Mutex<Buckets>,
 }
 
 impl Limiter {
     pub fn new(name: &'static str, per_minute: u32, trust_proxy: bool) -> Arc<Self> {
+        Self::with_capacity(name, per_minute, trust_proxy, MAX_ADDRESSES)
+    }
+
+    /// With room for `max` addresses (tests).
+    pub fn with_capacity(
+        name: &'static str,
+        per_minute: u32,
+        trust_proxy: bool,
+        max: usize,
+    ) -> Arc<Self> {
         Arc::new(Self {
             name,
             per_minute,
             trust_proxy,
-            buckets: Mutex::new(HashMap::new()),
+            max: max.max(1),
+            buckets: Mutex::new(Buckets::default()),
         })
     }
 
-    /// Takes one request for `ip`: `Err(seconds to wait)` when it has none left.
+    /// How many addresses it remembers now.
+    pub fn remembered(&self) -> usize {
+        self.buckets.lock().map_or(0, |b| b.by_key.len())
+    }
+
+    /// Takes one request for `ip` (by [`key_of`]): `Err(seconds to wait)` when it has none left.
     pub fn take(&self, ip: IpAddr) -> Result<(), u64> {
         if self.per_minute == 0 {
             return Ok(());
         }
+        let key = key_of(ip);
         let cap = f64::from(self.per_minute);
         let per_sec = cap / 60.0;
         let now = Instant::now();
-        let Ok(mut map) = self.buckets.lock() else {
+        let Ok(mut b) = self.buckets.lock() else {
             return Ok(());
         };
-        if map.len() >= MAX_ADDRESSES && !map.contains_key(&ip) {
-            // Forget the addresses that have been quiet long enough to be full again.
-            map.retain(|_, (tokens, at)| {
-                *tokens + now.duration_since(*at).as_secs_f64() * per_sec < cap
-            });
-            if map.len() >= MAX_ADDRESSES {
-                map.clear();
+        let stamp = b.next;
+        b.next += 1;
+        let (mut tokens, at) = match b.by_key.get(&key) {
+            Some(&(tokens, at, old)) => {
+                b.order.remove(&old);
+                (tokens, at)
             }
-        }
-        let (tokens, at) = map.entry(ip).or_insert((cap, now));
-        *tokens = (*tokens + now.duration_since(*at).as_secs_f64() * per_sec).min(cap);
-        *at = now;
-        if *tokens >= 1.0 {
-            *tokens -= 1.0;
+            None => {
+                while b.by_key.len() >= self.max {
+                    let Some((_, oldest)) = b.order.pop_first() else {
+                        break;
+                    };
+                    b.by_key.remove(&oldest);
+                }
+                (cap, now)
+            }
+        };
+        tokens = (tokens + now.duration_since(at).as_secs_f64() * per_sec).min(cap);
+        let out = if tokens >= 1.0 {
+            tokens -= 1.0;
             Ok(())
         } else {
-            Err(((1.0 - *tokens) / per_sec).ceil().max(1.0) as u64)
-        }
+            Err(((1.0 - tokens) / per_sec).ceil().max(1.0) as u64)
+        };
+        b.by_key.insert(key, (tokens, now, stamp));
+        b.order.insert(stamp, key);
+        out
     }
 
-    /// The client's address: the connection's, or with `trust_proxy` the last
-    /// `X-Forwarded-For` entry. Unspecified when neither is known (in-process tests).
+    /// The client's address: the connection's; or, with `trust_proxy`, the last
+    /// `X-Forwarded-For` entry, the one the proxy in front added. That entry must be an address
+    /// and nothing else: anything else, or no header, is the connection's address.
+    /// Unspecified when neither is known (in-process tests).
     pub fn client(&self, req: &Request) -> IpAddr {
-        if self.trust_proxy
-            && let Some(ip) = req
-                .headers()
-                .get_all("x-forwarded-for")
-                .iter()
-                .filter_map(|v| v.to_str().ok())
-                .flat_map(|v| v.split(','))
-                .filter_map(|s| s.trim().parse::<IpAddr>().ok())
-                .next_back()
-        {
-            return ip;
-        }
-        req.extensions()
+        let socket = req
+            .extensions()
             .get::<ConnectInfo<SocketAddr>>()
             .map(|c| c.0.ip())
-            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        if !self.trust_proxy {
+            return socket;
+        }
+        forwarded_for(req.headers()).unwrap_or(socket)
     }
 }
 
-/// The three limiters, one per kind of route.
+/// The right-most `X-Forwarded-For` entry, if it is exactly an IP address.
+pub fn forwarded_for(headers: &axum::http::HeaderMap) -> Option<IpAddr> {
+    let last_header = headers.get_all("x-forwarded-for").iter().next_back()?;
+    let last = last_header.to_str().ok()?.rsplit(',').next()?.trim();
+    last.parse::<IpAddr>().ok()
+}
+
+/// The limiters, one per kind of route.
 #[derive(Clone)]
 pub struct Limits {
     pub search: Arc<Limiter>,
     pub api: Arc<Limiter>,
     pub mcp: Arc<Limiter>,
+    pub pages: Arc<Limiter>,
 }
 
 impl Default for Limits {
@@ -126,6 +185,7 @@ impl Limits {
             search: Limiter::new("search", search, trust_proxy),
             api: Limiter::new("api", api, trust_proxy),
             mcp: Limiter::new("mcp", mcp, trust_proxy),
+            pages: Limiter::new("pages", PAGES_PER_MINUTE, trust_proxy),
         }
     }
 
@@ -139,12 +199,18 @@ impl Limits {
         };
         let trust = std::env::var("BASELINE_PUBLIC_TRUST_PROXY")
             .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"));
-        Self::new(
+        let mut limits = Self::new(
             rate("BASELINE_PUBLIC_RATE_SEARCH", SEARCH_PER_MINUTE),
             rate("BASELINE_PUBLIC_RATE_API", API_PER_MINUTE),
             rate("BASELINE_PUBLIC_RATE_MCP", MCP_PER_MINUTE),
             trust,
-        )
+        );
+        limits.pages = Limiter::new(
+            "pages",
+            rate("BASELINE_PUBLIC_RATE_PAGES", PAGES_PER_MINUTE),
+            trust,
+        );
+        limits
     }
 }
 
@@ -177,16 +243,9 @@ pub fn too_many(wait: u64) -> Response {
 
 /// Whether the query string's `q` is longer than [`MAX_QUERY`] characters.
 pub fn query_too_long(query: Option<&str>) -> bool {
-    query.unwrap_or("").split('&').any(|kv| {
-        kv.strip_prefix("q=").is_some_and(|v| {
-            let v = v.replace('+', " ");
-            let decoded: String = url::form_urlencoded::parse(format!("q={v}").as_bytes())
-                .map(|(_, v)| v.into_owned())
-                .next()
-                .unwrap_or_default();
-            decoded.chars().count() > MAX_QUERY
-        })
-    })
+    // Keys decoded as the handlers decode them (`%71` is `q`).
+    url::form_urlencoded::parse(query.unwrap_or("").as_bytes())
+        .any(|(k, v)| k == "q" && v.chars().count() > MAX_QUERY)
 }
 
 /// Middleware: 400 for a `q` over [`MAX_QUERY`] characters.
@@ -234,6 +293,36 @@ mod tests {
         // 200 characters that are 600 bytes encoded are fine.
         let accents = "%C3%A9".repeat(MAX_QUERY);
         assert!(!query_too_long(Some(&format!("q={accents}"))));
+        // The key decoded, as the handlers read it (RT-PUB-9).
+        assert!(query_too_long(Some(&format!("%71={long}"))));
+    }
+
+    #[test]
+    fn ipv6_counts_by_its_64() {
+        let l = Limiter::new("t", 2, false);
+        let a: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:ffff:1:2:3".parse().unwrap();
+        let other: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert!(l.take(a).is_ok());
+        assert!(l.take(b).is_ok());
+        assert!(l.take(a).is_err(), "the same /64");
+        assert!(l.take(other).is_ok(), "another /64");
+        let mapped: IpAddr = "::ffff:203.0.113.5".parse().unwrap();
+        assert_eq!(key_of(mapped), "203.0.113.5".parse::<IpAddr>().unwrap());
+    }
+
+    #[test]
+    fn a_full_table_forgets_the_least_recent_and_resets_no_one() {
+        let l = Limiter::with_capacity("t", 1, false, 3);
+        let busy: IpAddr = "203.0.113.1".parse().unwrap();
+        assert!(l.take(busy).is_ok());
+        assert!(l.take(busy).is_err());
+        // Many new addresses, the busy one asking again between them.
+        for i in 0..50u8 {
+            assert!(l.take(IpAddr::V4(Ipv4Addr::new(198, 51, 100, i))).is_ok());
+            assert!(l.take(busy).is_err(), "still held after {i}");
+        }
+        assert_eq!(l.remembered(), 3);
     }
 
     #[test]
@@ -249,6 +338,18 @@ mod tests {
             trusting.client(&req("198.51.100.1, 203.0.113.9")),
             "203.0.113.9".parse::<IpAddr>().unwrap()
         );
+        // The last entry must be exactly an address; anything else is the connection's.
+        for bad in [
+            "203.0.113.9, garbage",
+            "203.0.113.9, ",
+            "203.0.113.9, 198.51.100.1:80",
+        ] {
+            assert_eq!(
+                trusting.client(&req(bad)),
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                "{bad}"
+            );
+        }
         let not = Limiter::new("t", 1, false);
         assert_eq!(
             not.client(&req("203.0.113.9")),

@@ -11,13 +11,15 @@
 //! - **Limits.** The MCP rate per address, a body of at most `limits::MCP_BODY_MAX` bytes, the
 //!   query length cap, and the API's page size.
 //! - JSON-RPC 2.0, one message per request (no batches). A notification is answered `202`.
+//! - **Only as JSON, only to this site** ([`refused`]): `Content-Type: application/json`, a
+//!   `Host` that is `BASELINE_ORIGIN`'s, and no `Origin` but `BASELINE_ORIGIN`.
 use super::limits::{self, Limits, MAX_QUERY};
 use super::read;
 use crate::AppState;
 use crate::manifest::{Body, Kind, Route, Routes};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -146,7 +148,53 @@ fn error(id: Value, code: i64, message: &str) -> Response {
     )
 }
 
-async fn endpoint(State(s): State<AppState>, body: Bytes) -> Response {
+/// Who may call: a JSON body (a page on another site cannot send one without asking first), to
+/// this site's own host, from no page or this site's own (RT-PUB-8). `None` when allowed.
+pub fn refused(headers: &HeaderMap, origin: &str) -> Option<(StatusCode, &'static str)> {
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"));
+    if !json {
+        return Some((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Send JSON-RPC as application/json.",
+        ));
+    }
+    let ours = url::Url::parse(origin).ok();
+    let authority = ours.as_ref().and_then(|u| {
+        let host = u.host_str()?.to_ascii_lowercase();
+        Some(match u.port() {
+            Some(p) => format!("{host}:{p}"),
+            None => host,
+        })
+    });
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(|h| h.trim().to_ascii_lowercase());
+    if authority.is_none() || host != authority {
+        return Some((StatusCode::MISDIRECTED_REQUEST, "Not this site's address."));
+    }
+    if let Some(from) = headers.get(header::ORIGIN) {
+        let mine = ours
+            .map(|u| u.origin().ascii_serialization())
+            .unwrap_or_default();
+        if from.to_str().ok() != Some(mine.as_str()) {
+            return Some((StatusCode::FORBIDDEN, "Not from this site."));
+        }
+    }
+    None
+}
+
+async fn endpoint(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some((status, why)) = refused(&headers, &s.config.origin) {
+        return json_response(
+            status,
+            &json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": why}}),
+        );
+    }
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
         return json_response(
             StatusCode::BAD_REQUEST,
