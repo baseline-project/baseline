@@ -242,28 +242,179 @@ pub async fn no_cookies(req: Request, next: Next) -> Response {
     res
 }
 
-/// Connects (read-only), checks the schema, loads the settings the pages read, and builds the
-/// router. Runs no migration and starts no background work but the settings refresh.
-pub async fn app(config: Config) -> anyhow::Result<Router> {
-    let db = connect(&config.database_url).await?;
-    check_schema(&db).await?;
+// ---- Which database: live.json, and swapping on SIGHUP (RT-PUB-1) ------------------------
+
+/// Where the snapshot import keeps `live.json` (`BASELINE_PUBLIC_STATE_DIR`).
+pub fn state_dir() -> std::path::PathBuf {
+    std::env::var("BASELINE_PUBLIC_STATE_DIR")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(crate::snapshot::live::DEFAULT_STATE_DIR))
+}
+
+/// The database name in a connection URL ("" when it names none).
+fn database_of(url: &str) -> String {
+    url::Url::parse(url)
+        .map(|u| u.path().trim_start_matches('/').to_owned())
+        .unwrap_or_default()
+}
+
+/// The URL to serve from now: `DATABASE_URL` (the SELECT-only role) pointed at the database
+/// `live.json` names, when the snapshot import keeps one. A `DATABASE_URL` that names another
+/// database is refused: leave the database out of it, and the server follows `live.json`.
+pub fn serving_url(url: &str, dir: &std::path::Path) -> anyhow::Result<String> {
+    let Some(l) = crate::snapshot::live::read(dir)? else {
+        return Ok(url.to_owned());
+    };
+    let named = database_of(url);
+    anyhow::ensure!(
+        named.is_empty() || named == l.live,
+        "DATABASE_URL names the database {named:?}, but {} says {:?} is live: leave the \
+         database out of DATABASE_URL so the server follows the snapshot import",
+        dir.join(crate::snapshot::live::FILE).display(),
+        l.live
+    );
+    Ok(crate::snapshot::live::database_url(url, &l.live)?)
+}
+
+/// One database being served: its pool and the router over it.
+struct Generation {
+    database: String,
+    db: PgPool,
+    router: Router,
+}
+
+/// The server's database, swappable while it runs ([`Serving::reload`]). Requests are answered
+/// by whichever database is current when they arrive; a request already running finishes on
+/// the one it started on.
+#[derive(Clone)]
+pub struct Serving {
+    current: Arc<std::sync::RwLock<Arc<Generation>>>,
+    config: Arc<Config>,
+    limits: limits::Limits,
+    state_dir: std::path::PathBuf,
+}
+
+impl Serving {
+    /// Connects (read-only) to the live database, checks its schema and loads the settings the
+    /// pages read. Runs no migration.
+    pub async fn open(
+        config: Config,
+        limits: limits::Limits,
+        state_dir: std::path::PathBuf,
+    ) -> anyhow::Result<Serving> {
+        let config = Arc::new(config);
+        let first = generation(&config, &limits, &state_dir).await?;
+        Ok(Serving {
+            current: Arc::new(std::sync::RwLock::new(Arc::new(first))),
+            config,
+            limits,
+            state_dir,
+        })
+    }
+
+    /// The database being served now.
+    pub fn database(&self) -> String {
+        self.now().database.clone()
+    }
+
+    pub fn db(&self) -> PgPool {
+        self.now().db.clone()
+    }
+
+    fn now(&self) -> Arc<Generation> {
+        self.current
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Reads `live.json` again. When it names another database: connects to it, checks it, and
+    /// serves from it; the old pool takes no new requests, and is closed once the requests on it
+    /// have finished (at most a minute). On any error the current database stays.
+    /// `Ok(false)`: it was already being served.
+    pub async fn reload(&self) -> anyhow::Result<bool> {
+        let url = serving_url(&self.config.database_url, &self.state_dir)?;
+        if database_of(&url) == self.database() {
+            return Ok(false);
+        }
+        let next = generation(&self.config, &self.limits, &self.state_dir).await?;
+        let old = std::mem::replace(
+            &mut *self.current.write().unwrap_or_else(|e| e.into_inner()),
+            Arc::new(next),
+        );
+        tracing::info!(from = %old.database, to = %self.database(), "public: now serving another database");
+        tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+            while Arc::strong_count(&old) > 1 && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            old.db.close().await;
+            tracing::info!(database = %old.database, "public: the previous database's connections are closed");
+        });
+        Ok(true)
+    }
+
+    /// The router: each request goes to the current database's.
+    pub fn router(&self) -> Router {
+        let me = self.clone();
+        let svc = tower::service_fn(move |req: Request| {
+            let generation = me.now();
+            async move {
+                let mut router = generation.router.clone();
+                let res = tower::Service::call(&mut router, req).await;
+                drop(generation);
+                res
+            }
+        });
+        Router::new().fallback_service(svc) // manifest: exempt — every route is in `register`, inside
+    }
+}
+
+async fn generation(
+    config: &Arc<Config>,
+    limits: &limits::Limits,
+    state_dir: &std::path::Path,
+) -> anyhow::Result<Generation> {
+    let url = serving_url(&config.database_url, state_dir)?;
+    let db = connect(&url).await?;
+    if let Err(e) = check_schema(&db).await {
+        db.close().await;
+        return Err(e);
+    }
     crate::settings::runtime::refresh(&db).await;
-    // Settings › Speed and cache, Text formats and the rest, as the management side last saved
-    // them (in the copy this reads): once a minute, as the manage build does.
-    let refresh = db.clone();
+    let state = AppState {
+        db: db.clone(),
+        config: config.clone(),
+    };
+    Ok(Generation {
+        database: database_of(&url),
+        db,
+        router: router(state, limits.clone()),
+    })
+}
+
+/// Connects (read-only) to the live database, checks the schema, loads the settings the pages
+/// read, and builds the router. Runs no migration and starts no background work but the
+/// settings refresh.
+pub async fn app(config: Config) -> anyhow::Result<Router> {
+    let serving = Serving::open(config, limits::Limits::from_env(), state_dir()).await?;
+    spawn_refresh(serving.clone());
+    Ok(serving.router())
+}
+
+/// Settings › Speed and cache, Text formats and the rest, as the management side last saved
+/// them (in the copy this reads): once a minute, as the manage build does.
+fn spawn_refresh(serving: Serving) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(60));
         tick.tick().await;
         loop {
             tick.tick().await;
-            crate::settings::runtime::refresh(&refresh).await;
+            crate::settings::runtime::refresh(&serving.db()).await;
         }
     });
-    let state = AppState {
-        db,
-        config: Arc::new(config),
-    };
-    Ok(router(state, limits::Limits::from_env()))
 }
 
 // ---- The command line ----------------------------------------------------------------------
@@ -276,8 +427,10 @@ site from DATABASE_URL, which should be a role with SELECT grants only; it never
 never migrates.
 
 commands:
-  serve     run the server (default)
-  check     connect, check the schema version and that writes are refused, and exit
+  serve     run the server (default); with snapshots it serves the database live.json
+            names, and on SIGHUP reads live.json again and moves to the new one
+  check     connect, check the schema version, that writes are refused and that the role
+            can only read (from the catalogs), and exit
   routes    print the route manifest as JSON
   version   print version, git sha and the schema version this build expects
   healthcheck
@@ -296,14 +449,33 @@ pub async fn main() -> anyhow::Result<()> {
         None | Some("serve") => serve().await,
         Some("check") => {
             let config = Config::from_env()?;
-            let db = connect(&config.database_url).await?;
+            let url = serving_url(&config.database_url, &state_dir())?;
+            let db = connect(&url).await?;
             check_schema(&db).await?;
             let refused = sqlx::query("CREATE TEMPORARY TABLE baseline_public_check (x int)")
                 .execute(&db)
                 .await
                 .is_err();
             anyhow::ensure!(refused, "the connection accepted a write");
-            println!("schema version {SCHEMA_VERSION}: ok; writes are refused");
+            // What the role itself may do, from the catalogs, not this connection's settings.
+            let role: String = sqlx::query_scalar("SELECT session_user::text")
+                .fetch_one(&db)
+                .await?;
+            let problems = crate::snapshot::roles::audit(&db, &role).await?;
+            if !problems.is_empty() {
+                for p in &problems {
+                    eprintln!("not read-only: {p}");
+                }
+                anyhow::bail!(
+                    "the role {role} can do more than read {} (run deploy/public-readonly-role.sql \
+                     as a superuser in that database)",
+                    database_of(&url)
+                );
+            }
+            println!(
+                "schema version {SCHEMA_VERSION}: ok; database {}; role {role} can only read",
+                database_of(&url)
+            );
             Ok(())
         }
         Some("routes") => {
@@ -343,18 +515,58 @@ async fn serve() -> anyhow::Result<()> {
         .init();
     let config = Config::from_env()?;
     let bind = config.bind.clone();
-    let app = app(config).await?;
+    // SIGHUP's default is to end the process: take it over before anything else.
+    #[cfg(unix)]
+    let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    let serving = Serving::open(config, limits::Limits::from_env(), state_dir()).await?;
+    spawn_refresh(serving.clone());
+    #[cfg(unix)]
+    {
+        let serving = serving.clone();
+        tokio::spawn(async move {
+            while hup.recv().await.is_some() {
+                match serving.reload().await {
+                    Ok(true) => {}
+                    Ok(false) => tracing::info!(
+                        database = %serving.database(),
+                        "public: SIGHUP: live.json names the database already served"
+                    ),
+                    Err(e) => tracing::error!(
+                        error = %e,
+                        database = %serving.database(),
+                        "public: SIGHUP: kept serving the current database"
+                    ),
+                }
+            }
+        });
+    }
+    let app = serving.router();
     let listener = tokio::net::TcpListener::bind(&bind).await?;
-    tracing::info!(%bind, schema = SCHEMA_VERSION, "baseline-public listening (read-only)");
+    tracing::info!(%bind, schema = SCHEMA_VERSION, database = %serving.database(),
+                   "baseline-public listening (read-only)");
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
+    .with_graceful_shutdown(shutdown())
     .await?;
     Ok(())
+}
+
+/// Ctrl-C or SIGTERM.
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// `baseline-public healthcheck`: GET /healthz.json on this machine, for container checks.

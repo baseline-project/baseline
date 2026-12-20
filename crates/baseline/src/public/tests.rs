@@ -578,3 +578,228 @@ async fn limits_hold() {
         limits::MAX_LIMIT
     );
 }
+
+// ---- Red-team fixes: the live database, media, the role ------------------------------------
+
+/// The server URL with no database in it: the server follows live.json.
+fn server_url() -> String {
+    let base = std::env::var("DATABASE_URL").unwrap();
+    base.rsplit_once('/').unwrap().0.to_owned()
+}
+
+async fn named(db: &PgPool) -> String {
+    sqlx::query_scalar("SELECT current_database()::text")
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+fn write_live(dir: &std::path::Path, live: &str) {
+    crate::snapshot::live::write(
+        dir,
+        &crate::snapshot::live::Live {
+            live: live.to_owned(),
+            previous: None,
+            site: uuid::Uuid::nil(),
+            sequence: 1,
+            checksum: "0".repeat(64),
+            changed_at: chrono::Utc::now(),
+        },
+    )
+    .unwrap();
+}
+
+async fn where_to(app: &Router) -> String {
+    let res = send(app, get("/where")).await;
+    assert_eq!(res.status(), 301);
+    res.headers()["location"].to_str().unwrap().to_owned()
+}
+
+/// RT-PUB-1: the server serves the database live.json names, moves to a new one on reload, and
+/// closes the old one's connections once its requests are done.
+#[tokio::test]
+async fn it_follows_live_json_and_lets_go_of_the_old_database() {
+    let (a, _) = seeded().await;
+    let (b, _) = seeded().await;
+    for (db, to) in [(&a, "/in-a"), (&b, "/in-b")] {
+        sqlx::query(
+            "INSERT INTO redirect (id, site_id, from_path, to_path, status_code, created_by)
+             SELECT gen_random_uuid(), id, '/where', $1, 301, gen_random_uuid() FROM site",
+        )
+        .bind(to)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    let (an, bn) = (named(&a).await, named(&b).await);
+    let dir = std::env::temp_dir().join(format!("bl-live-{}", uuid::Uuid::now_v7().simple()));
+    write_live(&dir, &an);
+
+    // A DATABASE_URL that names another database than the live one is refused.
+    let wrong = format!("{}/{bn}", server_url());
+    assert!(
+        Serving::open(config(&wrong), limits::Limits::default(), dir.clone())
+            .await
+            .is_err()
+    );
+
+    let serving = Serving::open(
+        config(&server_url()),
+        limits::Limits::default(),
+        dir.clone(),
+    )
+    .await
+    .unwrap();
+    let app = serving.router();
+    assert_eq!(serving.database(), an);
+    assert_eq!(where_to(&app).await, "/in-a");
+    let old = serving.db();
+    // Nothing changed: nothing to do.
+    assert!(!serving.reload().await.unwrap());
+
+    write_live(&dir, &bn);
+    assert!(serving.reload().await.unwrap());
+    assert_eq!(serving.database(), bn);
+    assert_eq!(where_to(&app).await, "/in-b");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !old.is_closed() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the old pool stays open"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // live.json naming a database that is not there: the current one stays.
+    write_live(&dir, "bl_no_such_database");
+    assert!(serving.reload().await.is_err());
+    assert_eq!(where_to(&app).await, "/in-b");
+}
+
+/// RT-PUB-2: a file is served only while a media row refers to it.
+#[tokio::test]
+async fn media_is_served_only_while_the_live_database_uses_it() {
+    let (admin, url) = seeded().await;
+    let bytes = format!("public media {}", uuid::Uuid::now_v7()).into_bytes();
+    let sha = crate::snapshot::tables::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes));
+    let key = crate::media::keys::original(&sha, "pdf");
+    crate::media::store()
+        .put(&key, bytes.clone().into(), "application/pdf")
+        .await
+        .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    // In the store, but nothing refers to it.
+    assert_eq!(
+        send(&app, get(&format!("/media/{key}"))).await.status(),
+        404
+    );
+    let id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
+         SELECT $1, id, 'document', 'fees.pdf', 'application/pdf', 'pdf', $2, $3, $1 FROM site",
+    )
+    .bind(id)
+    .bind(bytes.len() as i64)
+    .bind(&sha)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let res = send(&app, get(&format!("/media/{key}"))).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.headers()["cache-control"], "public, max-age=3600");
+    sqlx::query("DELETE FROM media WHERE id = $1")
+        .bind(id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(&app, get(&format!("/media/{key}"))).await.status(),
+        404
+    );
+}
+
+/// The role file, as `psql -v` would fill it in.
+fn role_sql(db: &str, import_role: &str) -> String {
+    let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap());
+    let path = loop {
+        let cand = dir.join("deploy/public-readonly-role.sql");
+        if cand.is_file() {
+            break cand;
+        }
+        assert!(dir.pop(), "can't find deploy/public-readonly-role.sql");
+    };
+    std::fs::read_to_string(path)
+        .unwrap()
+        .replace(":password", "'role-test-only'")
+        .replace(":'import_role'", &format!("'{import_role}'"))
+        .replace(":\"DBNAME\"", &format!("\"{db}\""))
+}
+
+/// RT-PUB-3, RT-PUB-4: the role file makes a role that can only read, and the audit `check`
+/// runs finds anything more, from the catalogs.
+#[tokio::test]
+async fn the_role_can_only_read_and_the_audit_says_so() {
+    let (admin, _) = seeded().await;
+    let me: String = sqlx::query_scalar("SELECT current_user::text")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    // The test server's own role is a superuser that owns the database.
+    let problems = crate::snapshot::roles::audit(&admin, &me).await.unwrap();
+    assert!(
+        problems.iter().any(|p| p.contains("superuser")),
+        "{problems:?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("owns the database")),
+        "{problems:?}"
+    );
+
+    // Before the role file: lo_* and the rest are everyone's.
+    sqlx::raw_sql(&role_sql(&named(&admin).await, &me))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let problems = crate::snapshot::roles::audit(&admin, "baseline_public")
+        .await
+        .unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+
+    // Each way to write is found.
+    for (grant, undo, found) in [
+        (
+            "GRANT INSERT ON redirect TO baseline_public",
+            "REVOKE INSERT ON redirect FROM baseline_public",
+            "may write 1 table",
+        ),
+        (
+            "GRANT EXECUTE ON FUNCTION lo_create(oid) TO baseline_public",
+            "REVOKE EXECUTE ON FUNCTION lo_create(oid) FROM baseline_public",
+            "lo_create",
+        ),
+        (
+            "GRANT TEMPORARY ON DATABASE \"DB\" TO baseline_public",
+            "REVOKE TEMPORARY ON DATABASE \"DB\" FROM baseline_public",
+            "temporary tables",
+        ),
+    ] {
+        let db = named(&admin).await;
+        sqlx::raw_sql(&grant.replace("DB", &db))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let problems = crate::snapshot::roles::audit(&admin, "baseline_public")
+            .await
+            .unwrap();
+        assert!(
+            problems.iter().any(|p| p.contains(found)),
+            "{grant}: {problems:?}"
+        );
+        sqlx::raw_sql(&undo.replace("DB", &db))
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+}

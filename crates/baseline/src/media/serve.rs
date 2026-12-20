@@ -7,7 +7,7 @@
 use super::derive::mime_of;
 use super::{keys, sniff};
 use crate::manifest::{Kind, Route, Routes};
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -67,13 +67,57 @@ pub fn parse_range(h: &str, len: usize) -> Option<(usize, usize)> {
     (start <= end && start < len).then_some((start, end))
 }
 
-async fn file(Path(key): Path<String>, headers: HeaderMap) -> Response {
+/// The public edition serves a file only while the live database refers to it: a file of
+/// content taken off the site, or one a refused snapshot left in the store, answers 404
+/// (RT-PUB-2). It is kept an hour, not a year, so a takedown reaches caches soon.
+#[cfg(not(feature = "manage"))]
+const CACHE: &str = "public, max-age=3600";
+#[cfg(feature = "manage")]
+const CACHE: &str = IMMUTABLE;
+
+/// Whether a media row refers to `key`: its original, or one of its ready derivatives.
+pub async fn referenced(db: &sqlx::PgPool, key: &str) -> sqlx::Result<bool> {
+    let file = key.rsplit('/').next().unwrap_or("");
+    let (hash, ext) = file.split_once('.').unwrap_or((file, ""));
+    if key.starts_with("o/") {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media WHERE sha256 = $1 AND ext = $2)")
+            .bind(hash)
+            .bind(ext)
+            .fetch_one(db)
+            .await
+    } else {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM media
+                             WHERE derivatives @> jsonb_build_array(jsonb_build_object('key', $1::text)))",
+        )
+        .bind(key)
+        .fetch_one(db)
+        .await
+    }
+}
+
+async fn file(
+    State(state): State<crate::AppState>,
+    Path(key): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     if let Some(spec) = key.strip_prefix("placeholder/") {
         return placeholder(spec).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response());
     }
     if !keys::valid(&key) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    #[cfg(not(feature = "manage"))]
+    match referenced(&state.db, &key).await {
+        Ok(true) => {}
+        Ok(false) => return StatusCode::NOT_FOUND.into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, key, "media: lookup failed");
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    }
+    #[cfg(feature = "manage")]
+    let _ = &state;
     let ext = key.rsplit_once('.').map_or("", |(_, e)| e);
     let (mime, attachment) = match sniff::for_ext(ext) {
         Some(t) => (t.mime, matches!(t.ext, "docx" | "xlsx" | "pptx")),
@@ -90,7 +134,7 @@ async fn file(Path(key): Path<String>, headers: HeaderMap) -> Response {
     };
     let mut h = HeaderMap::new();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(CACHE));
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

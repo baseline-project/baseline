@@ -1,15 +1,20 @@
 -- The database role for baseline-public: it can read, and nothing else (docs/public-edition.md).
 --
--- Run as the database's owner (or a superuser), in the public box's database:
+-- Run as a SUPERUSER (it changes the role's limits and who may run some built-in functions),
+-- once in each database the public server reads: with snapshots, both the blue and the green one
+-- (docs/public-edition-snapshots.md).
 --
---   psql "$OWNER_URL" -v password="'…'" -f deploy/public-readonly-role.sql
+--   psql "$SUPERUSER_URL/<db>" -v password="'…'" -v import_role=baseline_import \
+--        -f deploy/public-readonly-role.sql
 --
--- then give baseline-public DATABASE_URL=postgres://baseline_public:…@host/db. Run it again
--- after loading a snapshot that added tables: the grant covers the tables that exist now, and the
--- default privileges cover tables the owner makes later.
+-- import_role is the snapshot import's writer role (BASELINE_IMPORT_DATABASE_URL); it keeps the
+-- functions taken from everyone else (schema updates take advisory locks). Give it the owner's
+-- name when there is no import.
 --
--- baseline-public also makes every connection read-only (default_transaction_read_only = on),
--- so a write is refused twice: by the connection, and by the missing grant.
+-- What the role gets on the tables is renewed by every full snapshot import, which grants
+-- SELECT on the database it loads before it goes live; this file need not be run again then.
+-- `baseline-public check` (and the import, before a database goes live) checks all of this
+-- against the catalogs and refuses on any difference.
 
 DO $$
 BEGIN
@@ -19,9 +24,15 @@ BEGIN
     END IF;
 END $$;
 
-ALTER ROLE baseline_public PASSWORD :password;
+ALTER ROLE baseline_public LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION
+    NOBYPASSRLS CONNECTION LIMIT 40 PASSWORD :password;
+-- Defaults for every session. A session can lower these, or raise the first four;
+-- temp_file_limit only a superuser can raise, which bounds what a large work_mem can spill.
 ALTER ROLE baseline_public SET default_transaction_read_only = on;
-ALTER ROLE baseline_public CONNECTION LIMIT 40;
+ALTER ROLE baseline_public SET statement_timeout = '15s';
+ALTER ROLE baseline_public SET idle_in_transaction_session_timeout = '30s';
+ALTER ROLE baseline_public SET work_mem = '8MB';
+ALTER ROLE baseline_public SET temp_file_limit = '256MB';
 
 -- Nothing by default: not even what PUBLIC is given.
 REVOKE ALL ON SCHEMA public FROM baseline_public;
@@ -30,9 +41,23 @@ REVOKE TEMPORARY ON DATABASE :"DBNAME" FROM PUBLIC;
 REVOKE ALL ON DATABASE :"DBNAME" FROM baseline_public;
 GRANT CONNECT ON DATABASE :"DBNAME" TO baseline_public;
 
--- Read every table, sequence value and function there is; write none.
+-- Built-in functions that write or hold state whatever the transaction mode: large objects,
+-- advisory locks, notifications, and sleeps. Taken from everyone in this database, given back to
+-- the import's role.
+SELECT set_config('baseline.import_role', :'import_role', false);
+DO $$
+DECLARE f regprocedure;
+BEGIN
+    FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
+               JOIN pg_namespace n ON n.oid = p.pronamespace AND n.nspname = 'pg_catalog'
+              WHERE p.proname ~ '^(lo_.*|lowrite|loread|pg_advisory.*|pg_try_advisory.*|pg_notify|pg_sleep.*)$'
+    LOOP
+        EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', f, current_setting('baseline.import_role'));
+    END LOOP;
+END $$;
+
+-- Read every table and sequence value there is now; write none.
 GRANT USAGE ON SCHEMA public TO baseline_public;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO baseline_public;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO baseline_public;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO baseline_public;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO baseline_public;
