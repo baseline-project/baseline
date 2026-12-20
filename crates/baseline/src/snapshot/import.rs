@@ -321,6 +321,19 @@ async fn grant(db: &PgPool, role: Option<&str>) -> Result<()> {
             "{database:?} is not a database name"
         )));
     }
+    // No role yet: the grants below would fail on it; refuse the same way as any other gap.
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+            .bind(role)
+            .fetch_one(db)
+            .await?;
+    if !exists {
+        return Err(refused(
+            role,
+            &database,
+            &[format!("there is no role {role}")],
+        ));
+    }
     sqlx::raw_sql(&format!(
         "REVOKE ALL ON DATABASE {database} FROM {role};
          REVOKE TEMPORARY, CREATE ON DATABASE {database} FROM PUBLIC;
@@ -338,13 +351,17 @@ async fn grant(db: &PgPool, role: Option<&str>) -> Result<()> {
     // What the role can do, from the catalogs: anything more than reading stops the flip.
     let problems = super::roles::audit(db, role).await?;
     if !problems.is_empty() {
-        return Err(Error::Config(format!(
-            "refused: the serving role {role} can do more than read {database} ({}). Run \
-             deploy/public-readonly-role.sql as a superuser in {database}, then import again",
-            problems.join("; ")
-        )));
+        return Err(refused(role, &database, &problems));
     }
     Ok(())
+}
+
+fn refused(role: &str, database: &str, problems: &[String]) -> Error {
+    Error::Config(format!(
+        "refused: the serving role {role} can do more than read {database} ({}). Run \
+         deploy/public-readonly-role.sql as a superuser in {database}, then import again",
+        problems.join("; ")
+    ))
 }
 
 /// Applies in one transaction and commits; returns the counts and the media files the
