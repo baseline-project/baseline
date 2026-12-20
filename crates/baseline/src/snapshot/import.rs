@@ -449,6 +449,8 @@ pub async fn apply(
         });
     }
     record(tx, m, &p).await?;
+    // The sitemap and feed at this snapshot: the public server only reads them.
+    crate::routes::feeds::keep(tx, site).await?;
     let pages = if opts.warm { warm(tx, site).await? } else { 0 };
     Ok((
         Imported {

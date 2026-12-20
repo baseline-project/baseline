@@ -309,6 +309,23 @@ async fn it_serves_reads_and_refuses_writes_without_cookies() {
         .await;
         assert_eq!(head.status(), res.status(), "HEAD {uri}");
     }
+    // The feeds: drawn (nothing kept them yet), not stored, and 304 on a match.
+    let res = send(&app, get("/sitemap.xml")).await;
+    let etag = res.headers()["etag"].clone();
+    let res = send(
+        &app,
+        Request::get("/sitemap.xml")
+            .header("if-none-match", etag)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status(), 304);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM feed_cache")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
     // The page was a cache miss: it drew on a read-only connection and nothing was stored.
     let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM rendered_page")
         .fetch_one(&admin)

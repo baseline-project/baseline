@@ -40,7 +40,8 @@
 //! 1000–1019 a site's own stylesheet and fonts (`theme::stylesheet`, Settings › Stylesheet), and
 //! the not-found page drawn in the site's frame (`content::render`).
 //! 1020–1039 signed one-way snapshots for the public edition (`snapshot`): the publish log on the
-//! management side, what a public database holds on the other.
+//! management side, what a public database holds on the other; the sitemap and feed as drawn
+//! (`routes::feeds`).
 //!
 //! **Editions.** The `manage` feature (on by default) is everything above: the `baseline`
 //! binary. Without it the library is the read-only public edition (`baseline-public`,

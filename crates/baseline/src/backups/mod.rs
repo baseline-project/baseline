@@ -78,6 +78,8 @@ const NOT_BACKED_UP: &[&str] = &[
     "publish_sequence",
     "snapshot_state",
     "snapshot_row",
+    // Drawn again whenever the publish sequence moves (`routes::feeds`).
+    "feed_cache",
 ];
 
 /// T10's "Run" choices.
