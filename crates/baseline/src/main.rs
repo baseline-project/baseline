@@ -43,6 +43,9 @@ commands:
             give a site the stylesheet in DIR (site.css, and woff2 fonts in fonts/), or the
             one built in, in place of the one it has, and change nothing else: no page is
             loaded or put back (docs/demo.md); needs DATABASE_URL
+  snapshot keygen|export|import|verify|rollback
+            signed one-way snapshots of the published content for the public edition
+            (`baseline snapshot help`, docs/public-edition-snapshots.md)
   demo routes
             print the demo's public pages as a route manifest, for the gates' --manifest
             option (tools/axe, tools/lhci, baseline-loadtest run) against a site that has
@@ -111,6 +114,10 @@ async fn main() -> anyhow::Result<()> {
         }
         Some("config") => config_cli().await,
         Some("demo") => demo_cli().await,
+        Some("snapshot") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            std::process::exit(baseline::snapshot::cli::run(&args, false).await?);
+        }
         Some("help" | "--help" | "-h") => {
             print!("{USAGE}");
             Ok(())

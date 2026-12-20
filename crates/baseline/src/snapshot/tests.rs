@@ -1,0 +1,1477 @@
+//! Snapshots against a real Postgres: what leaves the management side, the publish log, and the
+//! public side's refusals, deltas, rollback on failure, drift and blue/green.
+
+use super::format::{self, Manifest, Opened};
+use super::import::{self, Options};
+use super::live::{self, Target};
+use super::tables::{self, Side};
+use super::{Error, Kind};
+use crate::media::store::{LocalStore, Store};
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use baseline_ext::signing::SecretKey;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::path::{Path, PathBuf};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+fn key() -> SecretKey {
+    SecretKey::from_seed([7; 32])
+}
+
+fn other_key() -> SecretKey {
+    SecretKey::from_seed([8; 32])
+}
+
+// ---- The management side ----------------------------------------------------------------------
+
+struct Manage {
+    router: Router,
+    db: PgPool,
+    editor: Uuid,
+    site: Uuid,
+    store: LocalStore,
+    dir: PathBuf,
+    n: std::sync::atomic::AtomicUsize,
+}
+
+async fn manage() -> Manage {
+    let db = crate::db::test_database().await;
+    let site = crate::content::seed::ensure_site(&db).await.unwrap();
+    let dir = std::env::temp_dir().join(format!("bl-snapshot-{}", Uuid::now_v7().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let m = Manage {
+        router: crate::routes::router(crate::sites::tests::state(db.clone())),
+        db,
+        editor: Uuid::now_v7(),
+        site,
+        store: LocalStore::new(dir.join("manage-media")),
+        dir,
+        n: Default::default(),
+    };
+    m.publish(
+        "Port Alder harbour",
+        "/",
+        "<p>Welcome to the harbour town.</p>",
+    )
+    .await;
+    m
+}
+
+impl Manage {
+    async fn api(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method).uri(uri).header(
+            crate::content::actor::PRINCIPAL_HEADER,
+            self.editor.to_string(),
+        );
+        let body = match body {
+            Some(b) => {
+                req = req.header("content-type", "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        let res = self
+            .router
+            .clone()
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+        let (s, v) = self.api(method, uri, body).await;
+        assert!(s.is_success(), "{method} {uri}: {s} {v:#}");
+        v
+    }
+
+    async fn draft(&self, title: &str, path: &str, body: &str) -> String {
+        let v = self
+            .ok(
+                "POST",
+                "/api/v1/content",
+                Some(
+                    json!({"type": "page", "path": path, "values": {"title": title},
+                            "sections": [{"type": "text", "values": {"body": body}}]}),
+                ),
+            )
+            .await;
+        v["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn act(&self, id: &str, action: &str) {
+        self.ok(
+            "POST",
+            &format!("/api/v1/content/{id}/transitions"),
+            Some(json!({"action": action})),
+        )
+        .await;
+    }
+
+    async fn publish(&self, title: &str, path: &str, body: &str) -> String {
+        let id = self.draft(title, path, body).await;
+        self.act(&id, "publish").await;
+        id
+    }
+
+    /// A new draft revision of a live page.
+    async fn edit(&self, id: &str, title: &str, body: &str) {
+        self.ok(
+            "PUT",
+            &format!("/api/v1/content/{id}/draft"),
+            Some(
+                json!({"values": {"title": title}, "message": "SECRET-REVISION-MESSAGE",
+                        "sections": [{"type": "text", "values": {"body": body}}]}),
+            ),
+        )
+        .await;
+    }
+
+    async fn seq(&self) -> i64 {
+        sqlx::query_scalar("SELECT coalesce(max(seq), 0) FROM publish_sequence WHERE site_id = $1")
+            .bind(self.site)
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+
+    async fn log_since(&self, seq: i64) -> Vec<(String, String, String)> {
+        sqlx::query_as(
+            "SELECT kind, ref, action FROM publish_log WHERE site_id = $1 AND seq > $2 ORDER BY seq",
+        )
+        .bind(self.site)
+        .bind(seq)
+        .fetch_all(&self.db)
+        .await
+        .unwrap()
+    }
+
+    async fn export(&self, since: Option<i64>, key: &SecretKey) -> (PathBuf, Manifest) {
+        let n = self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let out = self.dir.join(format!("{n}.bls"));
+        let e = super::export::export(&self.db, self.site, since, &out, key, &self.store)
+            .await
+            .unwrap();
+        assert!(e.missing_files.is_empty(), "{:?}", e.missing_files);
+        (out, e.manifest)
+    }
+
+    async fn projection(&self) -> tables::Projection {
+        let mut tx = self.db.begin().await.unwrap();
+        let p = tables::project(&mut tx, self.site, Side::Manage)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        p
+    }
+
+    /// A picture in the library, its file in the store.
+    async fn picture(&self, bytes: &[u8]) -> Uuid {
+        let sha = tables::hex(&<sha2::Sha256 as sha2::Digest>::digest(bytes));
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, width, height,
+                                alt_text, uploaded_by)
+             VALUES ($1, $2, 'image', 'harbour.png', 'image/png', 'png', $3, $4, 10, 10,
+                     'The harbour at dawn', $5)",
+        )
+        .bind(id)
+        .bind(self.site)
+        .bind(bytes.len() as i64)
+        .bind(&sha)
+        .bind(self.editor)
+        .execute(&self.db)
+        .await
+        .unwrap();
+        self.store
+            .put(
+                &crate::media::keys::original(&sha, "png"),
+                bytes.to_vec().into(),
+                "image/png",
+            )
+            .await
+            .unwrap();
+        id
+    }
+}
+
+// ---- The public side --------------------------------------------------------------------------
+
+struct Public {
+    target: Target,
+    store: LocalStore,
+}
+
+async fn public() -> Public {
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set to run these tests");
+    let admin = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .unwrap();
+    // Named as `db::test_database` names its own, so its sweep drops them too.
+    let stamp = format!(
+        "bl_test_{}_{}",
+        chrono::Utc::now().timestamp(),
+        Uuid::now_v7().simple()
+    );
+    let names = [format!("{stamp}_a"), format!("{stamp}_b")];
+    for n in &names {
+        sqlx::query(&format!("CREATE DATABASE \"{n}\""))
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    admin.close().await;
+    let dir = std::env::temp_dir().join(format!("bl-public-{}", Uuid::now_v7().simple()));
+    Public {
+        target: Target {
+            url,
+            databases: names,
+            state_dir: dir.join("state"),
+            read_role: None,
+        },
+        store: LocalStore::new(dir.join("media")),
+    }
+}
+
+/// What a refused import must leave exactly as it was.
+#[derive(Debug, PartialEq)]
+struct Fingerprint {
+    live: Option<live::Live>,
+    held: Option<(Uuid, i64, String)>,
+    checksum: Option<String>,
+    rows: Option<i64>,
+}
+
+impl Public {
+    async fn import(&self, file: &Path) -> Result<import::Imported, Error> {
+        let opts = Options {
+            warm: true,
+            ..Default::default()
+        };
+        self.import_with(file, &key(), &opts).await
+    }
+
+    async fn import_with(
+        &self,
+        file: &Path,
+        key: &SecretKey,
+        opts: &Options,
+    ) -> Result<import::Imported, Error> {
+        import::import(file, &key.public(), &self.target, &self.store, opts).await
+    }
+
+    async fn db(&self) -> PgPool {
+        let l = live::read(&self.target.state_dir)
+            .unwrap()
+            .expect("a live database");
+        import::connect(&self.target.url_for(&l.live).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn projection(&self, site: Uuid) -> tables::Projection {
+        let db = self.db().await;
+        let mut tx = db.begin().await.unwrap();
+        let p = tables::project(&mut tx, site, Side::Public).await.unwrap();
+        tx.rollback().await.unwrap();
+        db.close().await;
+        p
+    }
+
+    async fn fingerprint(&self, site: Uuid) -> Fingerprint {
+        let live = live::read(&self.target.state_dir).unwrap();
+        if live.is_none() {
+            return Fingerprint {
+                live,
+                held: None,
+                checksum: None,
+                rows: None,
+            };
+        }
+        let db = self.db().await;
+        let held = import::state(&db)
+            .await
+            .unwrap()
+            .map(|h| (h.site, h.sequence, h.checksum));
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM content_item) + (SELECT count(*) FROM content_revision)
+                  + (SELECT count(*) FROM search_doc) + (SELECT count(*) FROM menu_link)
+                  + (SELECT count(*) FROM redirect) + (SELECT count(*) FROM snapshot_row)",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        db.close().await;
+        Fingerprint {
+            live,
+            held,
+            checksum: Some(self.projection(site).await.checksum()),
+            rows: Some(rows),
+        }
+    }
+
+    /// A visitor's request to the live database, through the whole router.
+    async fn page(&self, path: &str) -> (StatusCode, String) {
+        let db = self.db().await;
+        let router = crate::routes::router(crate::sites::tests::state(db.clone()));
+        let res = router
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        db.close().await;
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    async fn search(&self, site: Uuid, q: &str) -> Vec<String> {
+        let db = self.db().await;
+        let cq = crate::search::ContentQuery {
+            q,
+            published_only: true,
+            limit: 20,
+            offset: 0,
+        };
+        let hits = crate::sites::scope(site, crate::search::content(&db, &cq))
+            .await
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|h| h.path)
+            .collect();
+        db.close().await;
+        hits
+    }
+
+    async fn feeds(&self, site: Uuid) -> (String, String) {
+        let db = self.db().await;
+        let mut c = db.acquire().await.unwrap();
+        let out = (
+            super::feeds::sitemap(&mut c, site).await.unwrap(),
+            super::feeds::rss(&mut c, site).await.unwrap(),
+        );
+        drop(c);
+        db.close().await;
+        out
+    }
+}
+
+/// The public database holds exactly what the management site publishes, row by row.
+async fn assert_same(m: &Manage, p: &Public) {
+    let want = m.projection().await.hashes();
+    let got = p.projection(m.site).await.hashes();
+    let missing: Vec<_> = want.keys().filter(|k| !got.contains_key(*k)).collect();
+    let extra: Vec<_> = got.keys().filter(|k| !want.contains_key(*k)).collect();
+    let changed: Vec<_> = want
+        .iter()
+        .filter(|(k, h)| got.get(*k).is_some_and(|g| g != *h))
+        .map(|(k, _)| k)
+        .collect();
+    assert!(
+        missing.is_empty() && extra.is_empty() && changed.is_empty(),
+        "missing {missing:?}\nextra {extra:?}\nchanged {changed:?}"
+    );
+    assert_eq!(tables::checksum_of(&want), tables::checksum_of(&got));
+}
+
+// ---- What leaves the management side ----------------------------------------------------------
+
+#[tokio::test]
+async fn a_snapshot_holds_published_content_and_no_secrets() {
+    let m = manage().await;
+    let db = &m.db;
+    // Everything that must never leave: people, sign-in, tokens, drafts, the audit log,
+    // notifications, extension secrets, and the settings only the management side reads.
+    let session = crate::auth::dev::loadtest_cookie(db, "http://localhost")
+        .await
+        .unwrap();
+    let agent_token = crate::agents::dev::loadtest_token(db).await.unwrap();
+    let scim_token = crate::scim::dev::loadtest_token(db).await.unwrap();
+    let person = Uuid::now_v7();
+    sqlx::raw_sql(&format!(
+        "INSERT INTO principal (id, kind) VALUES ('{person}', 'person');
+         INSERT INTO person (id, name, email, status, password_hash, sso_subject, sso_groups,
+                             last_sign_in_method, emergency_access, install_admin)
+              VALUES ('{person}', 'Harriet Vane', 'harriet.vane@example.org', 'active',
+                      '$argon2id$v=19$m=19456,t=2,p=1$SECRETPWHASHSALT$SECRETPWHASHVALUE',
+                      'SSO-SECRET-SUBJECT', '{{SSO-SECRET-GROUP}}', 'password', true, true);
+         INSERT INTO totp (person_id, secret_enc) VALUES ('{person}', 'TOTP-SECRET-BYTES'::bytea);
+         INSERT INTO passkey (id, person_id, credential_id, name, passkey)
+              VALUES (gen_random_uuid(), '{person}', 'PASSKEY-CRED'::bytea, 'PASSKEY-SECRET-NAME',
+                      '{{\"k\": \"PASSKEY-SECRET-JSON\"}}');
+         INSERT INTO recovery_code (id, person_id, code_hash)
+              VALUES (gen_random_uuid(), '{person}', 'RECOVERY-SECRET'::bytea);
+         INSERT INTO notification (id, principal_id, kind, title, href, action, source_key, site_id)
+              VALUES (gen_random_uuid(), '{person}', 'mention', 'NOTIFY-SECRET-TITLE', '/admin',
+                      'view', 'x', '{site}');
+         INSERT INTO audit_event (id, actor_id, action, target_type, target_id, after, site_id)
+              VALUES (gen_random_uuid(), '{person}', 'AUDIT-SECRET-ACTION', 'item', 'x',
+                      '{{\"secret\": \"AUDIT-SECRET-AFTER\"}}', '{site}');
+         INSERT INTO extension (site_id, name, title, version, api, manifest, package, package_sha256,
+                                settings)
+              VALUES ('{site}', 'secretext', 'Secret extension', '1.0.0', '1', '{{}}', '\\x00', repeat('0', 64),
+                      '{{\"api_key\": \"EXT-SECRET-SETTING\"}}');
+         INSERT INTO extension_kv (site_id, extension, key, value)
+              VALUES ('{site}', 'secretext', 'token', 'EXT-SECRET-KV');
+         INSERT INTO site_setting (key, value, site_id)
+              VALUES ('mcp', '{{\"default_policy\": \"MCP-SECRET-SETTING\"}}', '{site}')
+         ON CONFLICT (site_id, key) WHERE site_id IS NOT NULL DO UPDATE SET value = excluded.value;",
+        site = m.site
+    ))
+    .execute(db)
+    .await
+    .unwrap();
+    // A draft that was never published, and a live page with a newer draft.
+    m.draft(
+        "Unpublished draft ZQXJ",
+        "/never",
+        "<p>NEVER-PUBLISHED-WORDS</p>",
+    )
+    .await;
+    let live = m
+        .publish("Ferry times", "/ferry", "<p>The ferry leaves at noon.</p>")
+        .await;
+    m.edit(&live, "Ferry DRAFT-TITLE-ZQXJ", "<p>NEWER-DRAFT-WORDS</p>")
+        .await;
+    // Harriet wrote the live page: her byline goes, nothing else of hers. A person who wrote
+    // only a draft is not named at all.
+    let draft_author = Uuid::now_v7();
+    sqlx::raw_sql(&format!(
+        "UPDATE content_item SET created_by = '{person}' WHERE id = '{live}';
+         INSERT INTO principal (id, kind) VALUES ('{draft_author}', 'person');
+         INSERT INTO person (id, name, email, status)
+              VALUES ('{draft_author}', 'Draft Only Author', 'draft.only@example.org', 'active');
+         UPDATE content_item SET created_by = '{draft_author}' WHERE path = '/never';"
+    ))
+    .execute(db)
+    .await
+    .unwrap();
+    // The index the management side keeps has the draft's words.
+    crate::sites::scope(m.site, crate::search::index::sync(db))
+        .await
+        .unwrap();
+    let hashes: Vec<String> = sqlx::query_scalar(
+        "SELECT encode(token_hash, 'hex') FROM auth_session
+         UNION ALL SELECT encode(token_hash, 'hex') FROM agent_token
+         UNION ALL SELECT encode(token_hash, 'hex') FROM scim_token
+         UNION ALL SELECT encode(key, 'hex') FROM form_secret",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert!(hashes.len() >= 3);
+    // Every value of every person row but Harriet's id and name, and every agent's name.
+    let person_values: Vec<String> = sqlx::query_scalar(
+        "SELECT v FROM person p, jsonb_each_text(to_jsonb(p) - 'id' - 'created_at' - 'updated_at') e(k, v)
+          WHERE v IS NOT NULL AND length(v) > 5 AND k NOT IN ('status', 'last_sign_in_method')
+            AND NOT (p.id = $1 AND k = 'name')
+         UNION SELECT name FROM agent",
+    )
+    .bind(person)
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert!(person_values.contains(&"harriet.vane@example.org".to_owned()));
+    assert!(person_values.contains(&"Draft Only Author".to_owned()));
+
+    let (file, manifest) = m.export(None, &key()).await;
+    let opened = Opened::open(&file).unwrap();
+    let mm = opened.verify(&key().public()).unwrap();
+    assert_eq!(mm, manifest);
+    opened.check_parts(&mm).unwrap();
+    let mut text = String::new();
+    let mut tables_seen = std::collections::BTreeSet::new();
+    for part in [format::SITE_PART, format::ITEMS_PART] {
+        for r in format::decode_rows(&opened.read(&mm, part).unwrap()).unwrap() {
+            tables_seen.insert(r.table);
+            text.push_str(&r.key);
+            text.push('\t');
+            text.push_str(&r.json);
+            text.push('\n');
+        }
+    }
+    let raw = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+    // The table list is the allowed one, and none of the forbidden are in it.
+    let allowed: std::collections::BTreeSet<&str> = tables::TABLES.iter().map(|t| t.name).collect();
+    assert!(tables_seen.is_subset(&allowed), "{tables_seen:?}");
+    for forbidden in [
+        "person",
+        "principal",
+        "auth_session",
+        "passkey",
+        "totp",
+        "recovery_code",
+        "agent",
+        "agent_token",
+        "oauth_grant",
+        "scim_token",
+        "form",
+        "form_secret",
+        "form_submission",
+        "invitation",
+        "access_reset",
+        "audit_event",
+        "agent_call",
+        "notification",
+        "extension",
+        "extension_kv",
+        "editor_working_copy",
+        "content_suggestion",
+        "backup",
+        "job",
+    ] {
+        assert!(
+            !allowed.contains(forbidden),
+            "{forbidden} is in the table list"
+        );
+        assert!(!tables_seen.contains(forbidden));
+    }
+    let mut secrets: Vec<String> = [
+        "SECRETPWHASHVALUE",
+        "harriet.vane@example.org",
+        "SSO-SECRET-SUBJECT",
+        "SSO-SECRET-GROUP",
+        "TOTP-SECRET-BYTES",
+        "PASSKEY-SECRET-NAME",
+        "PASSKEY-SECRET-JSON",
+        "RECOVERY-SECRET",
+        "NOTIFY-SECRET-TITLE",
+        "AUDIT-SECRET-ACTION",
+        "AUDIT-SECRET-AFTER",
+        "EXT-SECRET-SETTING",
+        "EXT-SECRET-KV",
+        "MCP-SECRET-SETTING",
+        "NEVER-PUBLISHED-WORDS",
+        "Unpublished draft ZQXJ",
+        "NEWER-DRAFT-WORDS",
+        "DRAFT-TITLE-ZQXJ",
+        "SECRET-REVISION-MESSAGE",
+        session.split_once('=').map_or(session.as_str(), |(_, v)| v),
+        &agent_token,
+        &scim_token,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    secrets.extend(hashes);
+    secrets.extend(person_values);
+    for s in &secrets {
+        assert!(!text.contains(s.as_str()), "{s} is in the snapshot's rows");
+        assert!(!raw.contains(s.as_str()), "{s} is in the snapshot's bytes");
+    }
+    // The byline: exactly id, name and site, for the one credited person.
+    let bylines: Vec<Value> = format::decode_rows(&opened.read(&mm, format::SITE_PART).unwrap())
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.table == "public_person")
+        .map(|r| serde_json::from_str(&r.json).unwrap())
+        .collect();
+    assert_eq!(
+        bylines,
+        [json!({"id": person, "name": "Harriet Vane", "site_id": m.site})]
+    );
+    // And what is published is there.
+    assert!(text.contains("The ferry leaves at noon."));
+    assert!(text.contains("\"Ferry times\""));
+    assert!(text.contains("Welcome to the harbour town."));
+}
+
+#[tokio::test]
+async fn keys_are_made_and_read_back() {
+    let dir = std::env::temp_dir().join(format!("bl-keys-{}", Uuid::now_v7().simple()));
+    let (secret, public, pk) = format::keygen(&dir).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&secret).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let sk = format::read_secret(&secret).unwrap();
+    assert_eq!(sk.public(), pk);
+    assert_eq!(format::read_public(public.to_str().unwrap()).unwrap(), pk);
+    assert_eq!(format::read_public(&pk.to_text()).unwrap(), pk);
+    assert!(format::keygen(&dir).is_err(), "never overwrites a key");
+}
+
+// ---- The publish log --------------------------------------------------------------------------
+
+#[tokio::test]
+async fn every_way_content_goes_public_or_comes_off_bumps_the_sequence() {
+    let m = manage().await;
+    let db = &m.db;
+
+    /// Runs one change and checks what it logged: `Some((kind, action))`, or nothing.
+    macro_rules! expect {
+        ($what:expr, $want:expr, $change:expr) => {{
+            let before = m.seq().await;
+            $change;
+            let log = m.log_since(before).await;
+            let want: Option<(&str, &str)> = $want;
+            match want {
+                Some((kind, action)) => {
+                    assert!(m.seq().await > before, "{}: no bump", $what);
+                    assert!(
+                        log.iter().any(|(k, _, a)| k == kind && a == action),
+                        "{}: {log:?}",
+                        $what
+                    );
+                }
+                None => assert_eq!(m.seq().await, before, "{}: {log:?}", $what),
+            }
+        }};
+    }
+
+    let id: String;
+    expect!("a new draft", None, {
+        id = m.draft("About", "/about", "<p>About us.</p>").await;
+    });
+    expect!(
+        "publish",
+        Some(("item", "publish")),
+        m.act(&id, "publish").await
+    );
+    expect!(
+        "a draft over a live page",
+        None,
+        m.edit(&id, "About the town", "<p>New words.</p>").await
+    );
+    expect!(
+        "publishing that draft",
+        Some(("item", "publish")),
+        m.act(&id, "publish").await
+    );
+    expect!(
+        "an address change",
+        Some(("item", "change")),
+        m.ok(
+            "PUT",
+            &format!("/api/v1/content/{id}/path"),
+            Some(json!({"path": "/about-us"}))
+        )
+        .await
+    );
+    expect!(
+        "the search title (page settings)",
+        Some(("item", "change")),
+        m.ok(
+            "PATCH",
+            &format!("/api/v1/content/{id}/settings"),
+            Some(json!({"search_title": "About Port Alder"}))
+        )
+        .await
+    );
+    expect!(
+        "unpublish",
+        Some(("item", "unpublish")),
+        m.act(&id, "unpublish").await
+    );
+    m.act(&id, "publish").await;
+    expect!(
+        "archive",
+        Some(("item", "unpublish")),
+        m.act(&id, "archive").await
+    );
+
+    // Scheduled publishing, by the scheduler.
+    let sched = m.draft("Later", "/later", "<p>Soon.</p>").await;
+    expect!(
+        "scheduling",
+        None,
+        m.ok(
+            "POST",
+            &format!("/api/v1/content/{sched}/transitions"),
+            Some(json!({"action": "schedule",
+                        "publish_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339()}))
+        )
+        .await
+    );
+    sqlx::query("UPDATE content_item SET publish_at = now() - interval '1 second' WHERE id = $1")
+        .bind(Uuid::parse_str(&sched).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+    expect!(
+        "the scheduler",
+        Some(("item", "publish")),
+        crate::content::items::run_due(db).await.unwrap()
+    );
+    // "Unpublish on", by its job.
+    sqlx::query("UPDATE content_item SET unpublish_at = now() - interval '1 second' WHERE id = $1")
+        .bind(Uuid::parse_str(&sched).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+    expect!(
+        "unpublish on",
+        Some(("item", "unpublish")),
+        assert!(
+            crate::content::page::unpublish_due(db, Uuid::parse_str(&sched).unwrap())
+                .await
+                .unwrap()
+        )
+    );
+
+    // A workflow move named by its state, not an action.
+    let wf = m.draft("Moved", "/moved", "<p>By state.</p>").await;
+    let published_state: Uuid = sqlx::query_scalar(
+        "SELECT s.id FROM workflow_state s JOIN content_type ct ON ct.workflow_id = s.workflow_id
+          WHERE ct.site_id = $1 AND ct.machine_name = 'page' AND s.shape = 'published'
+          ORDER BY s.position LIMIT 1",
+    )
+    .bind(m.site)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    expect!(
+        "a workflow move",
+        Some(("item", "publish")),
+        m.ok(
+            "POST",
+            &format!("/api/v1/content/{wf}/transitions"),
+            Some(json!({"to": published_state}))
+        )
+        .await
+    );
+
+    // The trash and deleting for good.
+    let gone = m.publish("Gone", "/gone", "<p>Bye.</p>").await;
+    expect!(
+        "the trash",
+        Some(("item", "unpublish")),
+        m.ok("POST", &format!("/api/v1/content/{gone}/trash"), None)
+            .await
+    );
+    expect!(
+        "deleting for good",
+        Some(("item", "delete")),
+        m.api("DELETE", &format!("/api/v1/content/{gone}"), None)
+            .await
+    );
+
+    // Translations.
+    expect!(
+        "a language",
+        Some(("site_language", "change")),
+        m.ok(
+            "POST",
+            "/api/v1/languages",
+            Some(json!({"code": "es", "live": true}))
+        )
+        .await
+    );
+    let t = m.publish("Harbour", "/harbour", "<p>Boats.</p>").await;
+    let base = format!("/api/v1/content/{t}/translations/es");
+    expect!(
+        "a translation draft",
+        None,
+        m.ok(
+            "PUT",
+            &base,
+            Some(json!({"values": {"title": "Puerto"}, "sections": {}}))
+        )
+        .await
+    );
+    expect!(
+        "publishing a translation",
+        Some(("translation", "publish")),
+        m.ok(
+            "POST",
+            &format!("{base}/transitions"),
+            Some(json!({"action": "publish"}))
+        )
+        .await
+    );
+    expect!(
+        "unpublishing a translation",
+        Some(("translation", "unpublish")),
+        m.ok(
+            "POST",
+            &format!("{base}/transitions"),
+            Some(json!({"action": "unpublish"}))
+        )
+        .await
+    );
+
+    // Menus, taxonomy, redirects.
+    let link = m.ok(
+        "POST",
+        "/api/v1/menus/main/links",
+        Some(json!({"label": "Harbour", "item_id": t})),
+    );
+    let link_id: String;
+    expect!("a menu link", Some(("menu_link", "change")), {
+        link_id = link.await["id"].as_str().unwrap().to_owned();
+    });
+    expect!(
+        "removing a menu link",
+        Some(("menu_link", "delete")),
+        m.api("DELETE", &format!("/api/v1/menu-links/{link_id}"), None)
+            .await
+    );
+    expect!(
+        "a vocabulary",
+        Some(("vocabulary", "change")),
+        m.ok(
+            "POST",
+            "/api/v1/vocabularies",
+            Some(json!({"label": "Topics"}))
+        )
+        .await
+    );
+    expect!(
+        "a term",
+        Some(("term", "change")),
+        m.ok(
+            "POST",
+            "/api/v1/vocabularies/topics/terms",
+            Some(json!({"name": "Boats"}))
+        )
+        .await
+    );
+    let r = m.ok(
+        "POST",
+        "/api/v1/redirects",
+        Some(json!({"from_path": "/old-harbour", "to_path": "/harbour"})),
+    );
+    let redirect: String;
+    expect!("a redirect", Some(("redirect", "change")), {
+        redirect = r.await["id"].as_str().unwrap().to_owned();
+    });
+    expect!(
+        "a redirect's hit",
+        None,
+        sqlx::query("UPDATE redirect SET hits = hits + 1, last_hit_at = now()")
+            .execute(db)
+            .await
+            .unwrap()
+    );
+    expect!(
+        "removing a redirect",
+        Some(("redirect", "delete")),
+        m.api("DELETE", &format!("/api/v1/redirects/{redirect}"), None)
+            .await
+    );
+
+    // Settings public pages read, and one they do not.
+    use crate::admin::settings::store;
+    expect!(
+        "site basics",
+        Some(("site_setting", "change")),
+        crate::sites::scope(m.site, async {
+            let mut b: store::Basics = store::get(db).await;
+            b.language = "en-GB".into();
+            store::put(db, &b, m.editor).await.unwrap()
+        })
+        .await
+    );
+    expect!(
+        "MCP settings",
+        None,
+        crate::sites::scope(m.site, async {
+            let mut s: store::Mcp = store::get(db).await;
+            s.rate_limit = 7;
+            store::put(db, &s, m.editor).await.unwrap()
+        })
+        .await
+    );
+
+    // Everything else a public page reads.
+    let pic = m.picture(b"not really a png").await;
+    for (what, kind, sql) in [
+        ("the site's name", "site", "UPDATE site SET name = 'Port Alder Town' WHERE id = $1"),
+        ("the alert bar", "site_alert",
+         "INSERT INTO site_alert (site_id, message, severity) VALUES ($1, 'Storm warning', 'urgent')"),
+        ("the stylesheet", "site_stylesheet",
+         "INSERT INTO site_stylesheet (site_id, hash, css) VALUES ($1, repeat('a', 32), 'body{}')"),
+        ("the page frame", "page_frame", "UPDATE page_frame SET label = 'Main frame' WHERE site_id = $1"),
+        ("a frame block", "frame_block",
+         "UPDATE frame_block SET weight = 3 WHERE frame_id IN (SELECT id FROM page_frame WHERE site_id = $1)"),
+        ("a listing", "listing",
+         "INSERT INTO listing (id, site_id, machine_name, label) VALUES (gen_random_uuid(), $1, 'news', 'News')"),
+        ("a content type", "content_type",
+         "UPDATE content_type SET label = 'Basic page' WHERE site_id = $1 AND machine_name = 'page'"),
+        ("a section type", "section_type",
+         "UPDATE section_type SET label = label || '.' WHERE machine_name = 'text' AND $1::uuid IS NOT NULL"),
+        ("an image size", "media_image_size",
+         "INSERT INTO media_image_size (name, width) SELECT 'wide', 2400 WHERE $1::uuid IS NOT NULL"),
+        ("a synonym", "search_synonym",
+         "INSERT INTO search_synonym (id, term, also, site_id) VALUES (gen_random_uuid(), 'port', 'harbour', $1)"),
+        ("a pinned result", "search_pin",
+         "INSERT INTO search_pin (id, term, item_id)
+          SELECT gen_random_uuid(), 'boats', id FROM content_item WHERE site_id = $1 AND path = '/harbour'"),
+        ("a domain", "site_domain",
+         "INSERT INTO site_domain (host, site_id) VALUES ('www.portalder.gov', $1)"),
+    ] {
+        expect!(
+            what,
+            Some((kind, "change")),
+            sqlx::query(sql).bind(m.site).execute(db).await.unwrap()
+        );
+    }
+    expect!(
+        "a picture's alt text",
+        Some(("media", "change")),
+        sqlx::query("UPDATE media SET alt_text = 'Boats in the harbour' WHERE id = $1")
+            .bind(pic)
+            .execute(db)
+            .await
+            .unwrap()
+    );
+    expect!(
+        "a picture's usage count",
+        None,
+        sqlx::query("UPDATE media SET usage_count = usage_count + 1 WHERE id = $1")
+            .bind(pic)
+            .execute(db)
+            .await
+            .unwrap()
+    );
+    // An export takes a number of its own.
+    expect!(
+        "an export",
+        Some(("snapshot", "snapshot")),
+        m.export(None, &key()).await
+    );
+}
+
+// ---- Full snapshots: refused, with the live data untouched --------------------------------------
+
+#[tokio::test]
+async fn full_snapshots_are_refused_when_forged_tampered_or_old() {
+    let m = manage().await;
+    m.publish("Ferry times", "/ferry", "<p>The ferry leaves at noon.</p>")
+        .await;
+    let p = public().await;
+    let (f1, m1) = m.export(None, &key()).await;
+    m.publish("Tides", "/tides", "<p>High water at six.</p>")
+        .await;
+    let (f2, m2) = m.export(None, &key()).await;
+    assert!(m2.sequence > m1.sequence);
+    let i = p.import(&f2).await.unwrap();
+    assert_eq!((i.kind, i.sequence), (Kind::Full, m2.sequence));
+    assert_same(&m, &p).await;
+    let before = p.fingerprint(m.site).await;
+    assert!(before.live.is_some());
+
+    // A bad signature: one character of it changed.
+    let bad_sig = m.dir.join("bad-sig.bls");
+    let mut bytes = std::fs::read(&f2).unwrap();
+    let sig_at = {
+        let first = bytes.iter().position(|b| *b == b'\n').unwrap() + 1;
+        let second = first + bytes[first..].iter().position(|b| *b == b'\n').unwrap() + 1;
+        let len: usize = std::str::from_utf8(&bytes[first..second - 1])
+            .unwrap()
+            .parse()
+            .unwrap();
+        second + len + 1 + 3
+    };
+    bytes[sig_at] = if bytes[sig_at] == b'A' { b'B' } else { b'A' };
+    std::fs::write(&bad_sig, &bytes).unwrap();
+    // The manifest changed under its signature (a newer sequence claimed).
+    let forged = m.dir.join("forged.bls");
+    let text = std::fs::read(&f2).unwrap();
+    let needle = format!("\"sequence\":{}", m2.sequence);
+    let at = text
+        .windows(needle.len())
+        .position(|w| w == needle.as_bytes())
+        .unwrap();
+    let mut forged_bytes = text.clone();
+    let last = at + needle.len() - 1;
+    forged_bytes[last] = if forged_bytes[last] == b'9' {
+        b'8'
+    } else {
+        b'9'
+    };
+    std::fs::write(&forged, &forged_bytes).unwrap();
+    // A tampered part: the last byte of the body.
+    let tampered = m.dir.join("tampered.bls");
+    let mut t = std::fs::read(&f2).unwrap();
+    let n = t.len() - 1;
+    t[n] ^= 0x01;
+    std::fs::write(&tampered, &t).unwrap();
+    // Signed by a key this box does not trust.
+    let (wrong, _) = m.export(None, &other_key()).await;
+
+    for (what, file, k) in [
+        ("bad signature", &bad_sig, key()),
+        ("forged manifest", &forged, key()),
+        ("wrong key", &wrong, key()),
+        ("tampered part", &tampered, key()),
+        ("replayed", &f2, key()),
+        ("older", &f1, key()),
+    ] {
+        let e = p
+            .import_with(file, &k, &Options::default())
+            .await
+            .expect_err(what);
+        match what {
+            "bad signature" | "forged manifest" | "wrong key" => {
+                assert!(matches!(e, Error::Signature(_)), "{what}: {e}")
+            }
+            "tampered part" => assert!(matches!(e, Error::Tampered(_)), "{what}: {e}"),
+            _ => assert!(matches!(e, Error::Replay { .. }), "{what}: {e}"),
+        }
+        assert_eq!(
+            p.fingerprint(m.site).await,
+            before,
+            "{what} changed the live site"
+        );
+    }
+    // The wrong key names both keys.
+    let e = p.import(&wrong).await.unwrap_err().to_string();
+    assert!(
+        e.contains(&key().public().id()) && e.contains(&other_key().public().id()),
+        "{e}"
+    );
+}
+
+// ---- Deltas ---------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn deltas_are_refused_out_of_order_on_an_empty_site_replayed_or_tampered() {
+    let m = manage().await;
+    let p = public().await;
+    let (full, _) = m.export(None, &key()).await;
+    let base = m.seq().await;
+    m.publish("Tides", "/tides", "<p>High water at six.</p>")
+        .await;
+    let (d1, md1) = m.export(Some(base), &key()).await;
+    m.publish("Ferry", "/ferry", "<p>Noon.</p>").await;
+    let (d2, md2) = m.export(Some(md1.sequence), &key()).await;
+    assert_eq!(md1.kind, Kind::Delta);
+    assert_eq!(md2.base, Some(md1.sequence));
+
+    // On a site with nothing yet.
+    let e = p.import(&d1).await.unwrap_err();
+    assert!(matches!(e, Error::NeedsFull(_)), "{e}");
+    assert!(e.to_string().contains("needs a full snapshot"));
+    assert!(live::read(&p.target.state_dir).unwrap().is_none());
+
+    p.import(&full).await.unwrap();
+    let before = p.fingerprint(m.site).await;
+    // The second before the first.
+    let e = p.import(&d2).await.unwrap_err();
+    assert!(matches!(e, Error::NeedsFull(_)), "{e}");
+    assert_eq!(p.fingerprint(m.site).await, before);
+    // Tampered.
+    let tampered = m.dir.join("d1-tampered.bls");
+    let mut t = std::fs::read(&d1).unwrap();
+    let n = t.len() - 2;
+    t[n] ^= 0x40;
+    std::fs::write(&tampered, &t).unwrap();
+    let e = p.import(&tampered).await.unwrap_err();
+    assert!(matches!(e, Error::Tampered(_)), "{e}");
+    assert_eq!(p.fingerprint(m.site).await, before);
+
+    // In order, they go in.
+    p.import(&d1).await.unwrap();
+    let after_d1 = p.fingerprint(m.site).await;
+    // Replayed.
+    let e = p.import(&d1).await.unwrap_err();
+    assert!(matches!(e, Error::Replay { .. }), "{e}");
+    assert_eq!(p.fingerprint(m.site).await, after_d1);
+    let i = p.import(&d2).await.unwrap();
+    assert_eq!((i.kind, i.sequence), (Kind::Delta, md2.sequence));
+    assert_same(&m, &p).await;
+    // A delta is applied in place: the same database stays live.
+    assert_eq!(
+        live::read(&p.target.state_dir).unwrap().unwrap().live,
+        before.live.unwrap().live
+    );
+}
+
+#[tokio::test]
+async fn a_listing_shows_its_authors_by_name_on_the_public_side() {
+    let m = manage().await;
+    let p = public().await;
+    let harriet = Uuid::now_v7();
+    sqlx::raw_sql(&format!(
+        "INSERT INTO principal (id, kind) VALUES ('{harriet}', 'person');
+         INSERT INTO person (id, name, email, status)
+              VALUES ('{harriet}', 'Harriet Vane', 'harriet.vane@example.org', 'active');
+         INSERT INTO listing (id, site_id, machine_name, label, content_type, fields)
+              VALUES (gen_random_uuid(), '{}', 'latest', 'Latest', 'page', '[\"title\", \"author\"]');",
+        m.site
+    ))
+    .execute(&m.db)
+    .await
+    .unwrap();
+    let story = m.publish("Ferry times", "/ferry", "<p>Noon.</p>").await;
+    sqlx::query("UPDATE content_item SET created_by = $1 WHERE id = $2")
+        .bind(harriet)
+        .bind(Uuid::parse_str(&story).unwrap())
+        .execute(&m.db)
+        .await
+        .unwrap();
+    let news = m.draft("News", "/news", "<p>The latest.</p>").await;
+    m.ok(
+        "PUT",
+        &format!("/api/v1/content/{news}/draft"),
+        Some(json!({"values": {"title": "News"},
+                    "sections": [{"type": "listing", "values": {"listing": "latest"}}]})),
+    )
+    .await;
+    m.act(&news, "publish").await;
+    p.import(&m.export(None, &key()).await.0).await.unwrap();
+    assert_same(&m, &p).await;
+    let (s, body) = p.page("/news").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Harriet Vane"), "{body}");
+    assert!(!body.contains("harriet.vane@example.org"));
+    // The public database holds her name and nothing else about her.
+    let db = p.db().await;
+    let people: i64 = sqlx::query_scalar("SELECT count(*) FROM person")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(people, 0);
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM public_person")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(names, ["Harriet Vane"]);
+    db.close().await;
+}
+
+#[tokio::test]
+async fn a_removal_leaves_pages_search_and_the_feeds() {
+    let m = manage().await;
+    let p = public().await;
+    let keep = m
+        .publish("Ferry times", "/ferry", "<p>Boats leave at noon.</p>")
+        .await;
+    let drop_ = m
+        .publish(
+            "Quillwort meadow walk",
+            "/meadow",
+            "<p>Zygomorphic flowers.</p>",
+        )
+        .await;
+    let trash = m
+        .publish("Tidepool guide", "/tidepools", "<p>Anemones.</p>")
+        .await;
+    let delete = m
+        .publish("Lighthouse tours", "/lighthouse", "<p>Lamp room.</p>")
+        .await;
+    p.import(&m.export(None, &key()).await.0).await.unwrap();
+    let base = m.seq().await;
+    for path in ["/meadow", "/tidepools", "/lighthouse", "/ferry"] {
+        assert_eq!(p.page(path).await.0, StatusCode::OK, "{path}");
+    }
+    assert_eq!(p.search(m.site, "quillwort").await, ["/meadow"]);
+    let (map, rss) = p.feeds(m.site).await;
+    assert!(map.contains("https://portalder.gov/meadow</loc>") && rss.contains("Quillwort"));
+
+    m.act(&drop_, "unpublish").await;
+    m.ok("POST", &format!("/api/v1/content/{trash}/trash"), None)
+        .await;
+    m.ok("POST", &format!("/api/v1/content/{delete}/trash"), None)
+        .await;
+    let (s, _) = m
+        .api("DELETE", &format!("/api/v1/content/{delete}"), None)
+        .await;
+    assert!(s.is_success());
+    let (d, md) = m.export(Some(base), &key()).await;
+    let opened = Opened::open(&d).unwrap();
+    let removals = format::decode_ids(&opened.read(&md, format::REMOVALS_PART).unwrap()).unwrap();
+    assert_eq!(removals.len(), 3);
+    let i = p.import(&d).await.unwrap();
+    assert_eq!(i.removed, 3);
+    assert_same(&m, &p).await;
+
+    for path in ["/meadow", "/tidepools", "/lighthouse"] {
+        let (s, body) = p.page(path).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{path}: {body}");
+    }
+    assert_eq!(p.page("/ferry").await.0, StatusCode::OK);
+    for q in ["quillwort", "anemones", "lighthouse"] {
+        assert!(p.search(m.site, q).await.is_empty(), "{q}");
+    }
+    assert_eq!(p.search(m.site, "ferry").await, ["/ferry"]);
+    let (map, rss) = p.feeds(m.site).await;
+    for gone in ["/meadow", "/tidepools", "/lighthouse"] {
+        assert!(
+            !map.contains(gone) && !rss.contains(gone),
+            "{gone}\n{map}\n{rss}"
+        );
+    }
+    assert!(map.contains("https://portalder.gov/ferry</loc>"));
+    assert!(rss.contains("Ferry times"));
+    let _ = keep;
+}
+
+#[tokio::test]
+async fn a_failure_halfway_through_a_delta_changes_nothing() {
+    let m = manage().await;
+    let p = public().await;
+    let a = m.publish("Ferry times", "/ferry", "<p>Noon.</p>").await;
+    p.import(&m.export(None, &key()).await.0).await.unwrap();
+    let base = m.seq().await;
+    m.edit(&a, "Ferry times (winter)", "<p>One o'clock.</p>")
+        .await;
+    m.act(&a, "publish").await;
+    m.publish("Tides", "/tides", "<p>Six.</p>").await;
+    m.ok(
+        "POST",
+        "/api/v1/redirects",
+        Some(json!({"from_path": "/boats", "to_path": "/ferry"})),
+    )
+    .await;
+    let (d, _) = m.export(Some(base), &key()).await;
+    let before = p.fingerprint(m.site).await;
+    for at in ["items", "checksum"] {
+        let e = p
+            .import_with(
+                &d,
+                &key(),
+                &Options {
+                    warm: true,
+                    fail_at: Some(at),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(e, Error::Injected(_) | Error::Checksum { .. }),
+            "{at}: {e}"
+        );
+        assert_eq!(p.fingerprint(m.site).await, before, "{at}");
+    }
+    assert_eq!(p.page("/tides").await.0, StatusCode::NOT_FOUND);
+    // The same delta, whole, goes in.
+    p.import(&d).await.unwrap();
+    assert_same(&m, &p).await;
+    assert_eq!(p.page("/tides").await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn drift_is_found_and_a_delta_onto_drift_is_refused() {
+    let m = manage().await;
+    let p = public().await;
+    let a = m.publish("Ferry times", "/ferry", "<p>Noon.</p>").await;
+    p.import(&m.export(None, &key()).await.0).await.unwrap();
+    let db = p.db().await;
+    let d = import::verify(&db).await.unwrap();
+    assert!(d.is_clean(), "{d:?}");
+
+    // Someone writes to the public database behind the import's back.
+    sqlx::query("UPDATE content_item SET search_title = 'Hacked' WHERE id = $1")
+        .bind(Uuid::parse_str(&a).unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM menu WHERE machine_name = 'footer'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let d = import::verify(&db).await.unwrap();
+    assert!(!d.is_clean());
+    assert_ne!(d.actual, d.expected);
+    assert!(d.changed.contains(&format!("content_item {a}")), "{d:?}");
+    assert!(d.missing.iter().any(|r| r.starts_with("menu ")), "{d:?}");
+
+    // A delta that does not touch the drifted rows is refused: its checksum is the whole site's.
+    let base = m.seq().await;
+    m.publish("Tides", "/tides", "<p>Six.</p>").await;
+    let (delta, _) = m.export(Some(base), &key()).await;
+    let before = p.fingerprint(m.site).await;
+    let e = p.import(&delta).await.unwrap_err();
+    assert!(matches!(e, Error::Checksum { .. }), "{e}");
+    assert_eq!(p.fingerprint(m.site).await, before);
+    db.close().await;
+
+    // A full snapshot repairs it.
+    p.import(&m.export(None, &key()).await.0).await.unwrap();
+    let db = p.db().await;
+    assert!(import::verify(&db).await.unwrap().is_clean());
+    db.close().await;
+    assert_same(&m, &p).await;
+}
+
+#[tokio::test]
+async fn full_delta_delta_full_ends_where_the_management_site_is() {
+    let m = manage().await;
+    let p = public().await;
+    let db = &m.db;
+    // A site with a bit of everything.
+    let pic = m.picture(b"\x89PNG harbour picture bytes").await;
+    let a = m
+        .publish("About Port Alder", "/about", "<p>A harbour town.</p>")
+        .await;
+    let b = m.publish("Ferry times", "/ferry", "<p>Noon.</p>").await;
+    let c = m.publish("Tides", "/tides", "<p>Six.</p>").await;
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/content/{a}/settings"),
+        Some(json!({"share_image": pic})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        "/api/v1/menus/main/links",
+        Some(json!({"label": "About", "item_id": a})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        "/api/v1/menus/main/links",
+        Some(json!({"label": "Tides", "item_id": c})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        "/api/v1/vocabularies",
+        Some(json!({"label": "Topics"})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        "/api/v1/vocabularies/topics/terms",
+        Some(json!({"name": "Boats"})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        "/api/v1/redirects",
+        Some(json!({"from_path": "/boats", "to_path": "/ferry"})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        "/api/v1/languages",
+        Some(json!({"code": "es", "live": true})),
+    )
+    .await;
+    let tr = format!("/api/v1/content/{a}/translations/es");
+    m.ok(
+        "PUT",
+        &tr,
+        Some(json!({"values": {"title": "Sobre Port Alder"}, "sections": {}})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        &format!("{tr}/transitions"),
+        Some(json!({"action": "publish"})),
+    )
+    .await;
+    // A draft that stays a draft, and a live page's newer draft.
+    m.draft("Not yet", "/not-yet", "<p>Draft.</p>").await;
+    m.edit(&b, "Ferry times DRAFT", "<p>Draft words.</p>").await;
+
+    let (full, mf) = m.export(None, &key()).await;
+    let i = p.import(&full).await.unwrap();
+    assert_eq!(i.kind, Kind::Full);
+    assert!(i.pages >= 4, "pages drawn: {}", i.pages);
+    assert_same(&m, &p).await;
+    let first_db = live::read(&p.target.state_dir).unwrap().unwrap().live;
+    let pic_key: String = {
+        let (sha, ext): (String, String) =
+            sqlx::query_as("SELECT sha256, ext FROM media WHERE id = $1")
+                .bind(pic)
+                .fetch_one(db)
+                .await
+                .unwrap();
+        crate::media::keys::original(&sha, &ext)
+    };
+    assert!(p.store.exists(&pic_key).await.unwrap());
+    assert_eq!(p.page("/about").await.0, StatusCode::OK);
+    assert!(p.page("/es/about").await.1.contains("Sobre Port Alder"));
+    assert_eq!(p.page("/not-yet").await.0, StatusCode::NOT_FOUND);
+    assert!(!p.page("/ferry").await.1.contains("DRAFT"));
+
+    // Delta 1: edits, removals, new pages, menus, terms, settings.
+    m.act(&b, "publish").await; // the draft goes live
+    m.act(&c, "unpublish").await;
+    let d = m.publish("Docks", "/docks", "<p>Pier two.</p>").await;
+    m.ok(
+        "POST",
+        "/api/v1/menus/main/links",
+        Some(json!({"label": "Docks", "item_id": d})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        "/api/v1/vocabularies/topics/terms",
+        Some(json!({"name": "Weather"})),
+    )
+    .await;
+    crate::sites::scope(m.site, async {
+        use crate::admin::settings::store;
+        let mut s: store::Cache = store::get(db).await;
+        s.ttl_secs = 60;
+        store::put(db, &s, m.editor).await.unwrap();
+    })
+    .await;
+    let (d1, md1) = m.export(Some(mf.sequence), &key()).await;
+    p.import(&d1).await.unwrap();
+    assert_same(&m, &p).await;
+    assert!(p.page("/ferry").await.1.contains("DRAFT"));
+    assert_eq!(p.page("/tides").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(p.page("/docks").await.0, StatusCode::OK);
+
+    // Delta 2: an address change, a translation off, the picture no longer used.
+    m.ok(
+        "PUT",
+        &format!("/api/v1/content/{d}/path"),
+        Some(json!({"path": "/harbour/docks"})),
+    )
+    .await;
+    m.ok(
+        "POST",
+        &format!("{tr}/transitions"),
+        Some(json!({"action": "unpublish"})),
+    )
+    .await;
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/content/{a}/settings"),
+        Some(json!({"share_image": null})),
+    )
+    .await;
+    let (d2, md2) = m.export(Some(md1.sequence), &key()).await;
+    p.import(&d2).await.unwrap();
+    assert_same(&m, &p).await;
+    assert_eq!(p.page("/harbour/docks").await.0, StatusCode::OK);
+    assert_ne!(p.page("/docks").await.0, StatusCode::OK);
+    // The picture is gone from the public store; the management side still has it.
+    assert!(!p.store.exists(&pic_key).await.unwrap());
+    assert!(m.store.exists(&pic_key).await.unwrap());
+
+    // A full one again: into the other database, which goes live.
+    m.publish("Weather", "/weather", "<p>Fog.</p>").await;
+    let (full2, mf2) = m.export(None, &key()).await;
+    assert!(mf2.sequence > md2.sequence);
+    p.import(&full2).await.unwrap();
+    assert_same(&m, &p).await;
+    let l = live::read(&p.target.state_dir).unwrap().unwrap();
+    assert_ne!(l.live, first_db);
+    assert_eq!(l.previous.as_deref(), Some(first_db.as_str()));
+    assert_eq!(l.sequence, mf2.sequence);
+    let db2 = p.db().await;
+    assert!(import::verify(&db2).await.unwrap().is_clean());
+    db2.close().await;
+
+    // Rollback: the previous database, as delta 2 left it.
+    let back = import::rollback(&p.target).await.unwrap();
+    assert_eq!(back.live, first_db);
+    assert_eq!(back.sequence, md2.sequence);
+    assert_eq!(p.page("/weather").await.0, StatusCode::NOT_FOUND);
+    // The serving process follows live.json.
+    let url = live::serving_url("postgres://reader@db/whatever", &p.target.state_dir).unwrap();
+    assert_eq!(url, format!("postgres://reader@db/{first_db}"));
+}

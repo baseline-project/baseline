@@ -1,0 +1,217 @@
+# Public edition: signed snapshots
+
+The public edition (`baseline-public`) is a read-only copy of a site on a box the management
+side never connects to. Content reaches it one way only: the management side writes a
+**snapshot**, one signed file, and an operator carries it across (a USB stick, a data diode, a
+push into an inbox folder: moving the file is not Baseline's job). The public box checks the
+file and applies it. It never connects back.
+
+A snapshot is **full** (everything the public site shows) or a **delta** (what changed since a
+sequence number). Send deltas as often as you publish, and a full snapshot once a week.
+
+## What a snapshot holds, and what it never holds
+
+It holds what visitors can see, and nothing else:
+
+- each live page's **published** revision (never a draft, never an older revision), its
+  translations' published revisions, the fields public pages read, and the search index built
+  from those revisions;
+- menus (only links visitors see), taxonomy, listings, the page frame, redirects, the alert bar,
+  the site's stylesheet and fonts, languages, content and section types, search synonyms and
+  pins;
+- the site settings public pages read (`basics`, `text_formats`, `search`, `cache`,
+  `extensions`, `translation`);
+- media rows and files that published content refers to.
+
+Of people it holds only a byline: for each person or agent credited on live content, their id
+and display name (`public_person`), so listings that show an author name them. It never holds
+email addresses, roles, password hashes, TOTP secrets, passkeys, recovery codes, sessions, agent,
+SCIM or form tokens, drafts or unpublished revisions, revision messages, the audit log,
+notifications, forms and their submissions, jobs, backups, or extensions and their settings and
+secrets. Who wrote or last changed something is blanked (only a page's creator id stays, for
+listings filtered by author); hit counters and usage counts are zeroed. A test builds a snapshot
+from a site that has all of the above and checks the table list and the decompressed bytes for
+every one of those values (`snapshot::tests::a_snapshot_holds_published_content_and_no_secrets`).
+
+## The file
+
+```text
+BASELINE-SNAPSHOT 1
+<manifest length>
+<manifest: JSON>
+<signature: Ed25519 over the manifest, base64>
+<parts, each the size the manifest gives>
+```
+
+The manifest carries the format version, the schema version (the last migration), the site id,
+the kind (`full` or `delta`), the sequence and, for a delta, its base sequence, the content
+checksum, and every part's size and SHA-256. The signature covers the manifest, so it covers
+every byte. Parts: `site.tsv.gz` (the site's own tables, always whole), `items.tsv.gz` (pages,
+whole: all of them in a full snapshot, the changed ones in a delta), `removals.txt.gz` (pages a
+delta takes off the site) and `files/<key>` (media files).
+
+The **content checksum** is a SHA-256 over every public row of the site (table, key and the
+row's hash, sorted) as it is once the snapshot is applied: the published item ids and their
+revisions' hashes, and everything else the public pages read.
+
+## Keys
+
+Make one key pair, on the management side:
+
+```sh
+baseline snapshot keygen /etc/baseline/snapshot
+# wrote /etc/baseline/snapshot/snapshot.key (secret …) and /etc/baseline/snapshot/snapshot.pub
+```
+
+- `snapshot.key` is the secret. It stays on the management side (mode 0600); point
+  `BASELINE_SNAPSHOT_KEY` at it.
+- `snapshot.pub` is pinned on the public box: `BASELINE_SNAPSHOT_PUBLIC_KEY` is its text (44
+  characters) or its path. The public box refuses anything signed by another key, and says
+  which key signed it and which it trusts.
+
+To change keys, make a new pair, pin the new public key, and send a full snapshot signed with
+the new secret.
+
+## Management side
+
+Every publish, unpublish (by hand, archive, the trash, "Unpublish on"), delete, scheduled
+publish, workflow move, translation publish or unpublish, and every change to what public pages
+read (menus, taxonomy, redirects, settings, the alert bar, the stylesheet, the page frame,
+listings, types, languages, media) bumps the site's **publish sequence** and is logged in
+`publish_log`. Triggers keep it (migration 1020), so no way of changing content is missed. A
+draft save is not logged; nor are a redirect's hit counter or a file's usage count.
+
+```sh
+# A full snapshot (the default output name has the time and kind in it)
+DATABASE_URL=… BASELINE_SNAPSHOT_KEY=/etc/baseline/snapshot/snapshot.key \
+  baseline snapshot export --out /media/usb/full.bls
+
+# A delta from the sequence the public box is at (`snapshot verify` prints it there)
+baseline snapshot export --since 1482 --out /media/usb/delta-1482.bls
+```
+
+`--site HOST` picks the site when the install has several. Each export takes a sequence number
+of its own, so every snapshot is newer than the last one made, even if nothing changed. A change
+to which content types Settings › Search indexes makes the next delta carry every page.
+
+## Public side
+
+The public box has one Postgres server with two databases for the site, the serving process,
+and the import command. Roles:
+
+- **The serving process** connects with a role that has **SELECT only**, and with
+  `default_transaction_read_only = on`. It never gets the import role's credentials.
+- **The import** runs as an operator command with its own writer role, in
+  `BASELINE_IMPORT_DATABASE_URL`. That role owns both databases (it empties and migrates the
+  standby one) and grants SELECT on every table to the serving role
+  (`BASELINE_PUBLIC_READ_ROLE`) before a database goes live.
+
+One-time setup, as a Postgres superuser:
+
+```sql
+CREATE ROLE baseline_import LOGIN PASSWORD '…';
+CREATE ROLE baseline_reader LOGIN PASSWORD '…';
+ALTER ROLE baseline_reader SET default_transaction_read_only = on;
+CREATE DATABASE baseline_public_blue OWNER baseline_import;
+CREATE DATABASE baseline_public_green OWNER baseline_import;
+```
+
+Settings for the import command:
+
+| Variable | Meaning |
+|---|---|
+| `BASELINE_IMPORT_DATABASE_URL` | The writer role's connection. Its database name is replaced with the live or standby one. |
+| `BASELINE_SNAPSHOT_PUBLIC_KEY` | The pinned public key, or the path of `snapshot.pub`. |
+| `BASELINE_PUBLIC_DATABASES` | The two database names (default `baseline_public_blue,baseline_public_green`). |
+| `BASELINE_PUBLIC_STATE_DIR` | Where `live.json` is kept (default `/var/lib/baseline-public`). |
+| `BASELINE_PUBLIC_READ_ROLE` | The serving role, granted SELECT on each database before it goes live. |
+| `BASELINE_MEDIA_DIR` or the S3 settings | The public box's media store, as for the server. |
+
+### Importing
+
+```sh
+baseline-public snapshot import /media/usb/delta-1482.bls
+```
+
+(The management binary has the same commands: `baseline snapshot import|verify|rollback`.)
+
+In order, the import:
+
+1. checks the signature against the pinned key, then the format and the schema version (both
+   sides must run the same release);
+2. checks every part's size and SHA-256 before anything is written;
+3. refuses any sequence at or below the one the live database holds (an old or replayed
+   snapshot), and a delta whose base is not exactly that sequence: "needs a full snapshot";
+4. writes the media files into the store (by content hash, so nothing is overwritten);
+5. **a delta** is applied to the live database in **one transaction**: the changed pages and
+   their revisions, translations and search entries, the removals, the site's own tables
+   (menus, redirects, settings, …), the stored pages and the 404 page (dropped and drawn again),
+   the sitemap and RSS sources (the live pages themselves), and the new sequence and checksum.
+   Before it commits, it recomputes the content checksum from the database; on a mismatch
+   everything is rolled back and nothing changes;
+6. **a full snapshot** goes into the standby database (blue/green): it is emptied, brought to
+   this release's schema, loaded in one transaction (checked the same way), then smoke-checked:
+   the home page draws, the sitemap lists every page, and a search finds a page. Only then does
+   `live.json` change, in one rename, to name it. The database it replaced is kept.
+
+A refused import changes nothing: not the live database, not `live.json`.
+
+### Which database is live
+
+`$BASELINE_PUBLIC_STATE_DIR/live.json` names the live database and the previous one:
+
+```json
+{ "live": "baseline_public_green", "previous": "baseline_public_blue",
+  "site": "…", "sequence": 1490, "checksum": "…", "changed_at": "…" }
+```
+
+The serving process reads it when it starts and again on **SIGHUP**, and connects to the
+database it names with its own SELECT-only role (`snapshot::live::serving_url`). After a full
+import, send the server SIGHUP. A delta needs nothing: it changes the live database in place.
+
+### Rollback
+
+```sh
+baseline-public snapshot rollback   # the previous database is live again; send SIGHUP
+```
+
+Running it again swaps back. After a rollback the live database is at an older sequence, so the
+next delta from the management side will not fit: send a full snapshot.
+
+### Drift
+
+```sh
+baseline-public snapshot verify
+```
+
+recomputes the content checksum of the live database and compares every row with what the last
+import recorded. It prints the sequence (the number to give `--since` on the management side),
+and on drift lists every row that is missing, changed, or not in the snapshot, and exits 1. A
+delta applied onto a drifted database is refused too, because its checksum is the whole site's.
+A full snapshot repairs drift.
+
+## The air-gapped routine
+
+Weekly (the default; more often is fine):
+
+1. Management: `baseline snapshot export --out full-$(date +%F).bls`.
+2. Carry the file across.
+3. Public: `baseline-public snapshot import full-….bls`, then SIGHUP the server.
+4. Public: `baseline-public snapshot verify`, and note the sequence it prints.
+
+Between full snapshots, as often as you publish:
+
+1. Management: `baseline snapshot export --since <the public side's sequence>`.
+2. Carry it across; `baseline-public snapshot import delta-….bls`.
+
+If an import says **needs a full snapshot** (a delta was lost or skipped, a rollback was made,
+the public database drifted, or a media file is missing), send a full snapshot. A restore of a
+management backup also needs one: the restored content is not in the publish log, and the next
+delta's checksum will not match.
+
+## Limits
+
+- One public database pair serves one site.
+- The public box shows only what the last snapshot held: scheduled publishing, "Unpublish on"
+  and previews happen on the management side, and reach the public box with the next snapshot.
+- Extensions, and what their sections drew, are not sent.

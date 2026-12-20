@@ -39,6 +39,8 @@
 //! 0940–0959 extensions (`extensions` and the `baseline-ext` crate, E01–E04).
 //! 1000–1019 a site's own stylesheet and fonts (`theme::stylesheet`, Settings › Stylesheet), and
 //! the not-found page drawn in the site's frame (`content::render`).
+//! 1020–1039 signed one-way snapshots for the public edition (`snapshot`): the publish log on the
+//! management side, what a public database holds on the other.
 //!
 //! `demo` loads the Cabot Cove demo site (`baseline demo load`, docs/demo.md); it has no
 //! migrations and no routes.
@@ -68,6 +70,7 @@ pub mod routes;
 pub mod scim;
 pub mod search;
 pub mod sites;
+pub mod snapshot;
 pub mod taxonomy;
 pub mod theme;
 pub mod timing;

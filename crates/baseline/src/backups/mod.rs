@@ -72,6 +72,12 @@ const NOT_BACKED_UP: &[&str] = &[
     "audit_event",
     "agent_call",
     "extension_update",
+    // The publish log and what a public database holds (`snapshot`): this install's history of
+    // publishing, not the site's. After a restore the next snapshot's checksum shows the change.
+    "publish_log",
+    "publish_sequence",
+    "snapshot_state",
+    "snapshot_row",
 ];
 
 /// T10's "Run" choices.

@@ -388,7 +388,9 @@ impl Context {
         .await?;
         let people: Vec<(Uuid, String)> = timing::db(
             sqlx::query_as(
+                // public_person: the public edition's bylines (`snapshot`), empty here.
                 "SELECT id, name FROM person WHERE name <> '' UNION ALL SELECT id, name FROM agent
+                 UNION ALL SELECT id, name FROM public_person
                  ORDER BY 2 LIMIT 500",
             )
             .fetch_all(conn),
@@ -1078,7 +1080,8 @@ async fn rows_to_results(
         timing::db(
             sqlx::query_as::<_, (Uuid, String)>(
                 "SELECT id, name FROM person WHERE id = ANY ($1) AND name <> ''
-                 UNION ALL SELECT id, name FROM agent WHERE id = ANY ($1)",
+                 UNION ALL SELECT id, name FROM agent WHERE id = ANY ($1)
+                 UNION ALL SELECT id, name FROM public_person WHERE id = ANY ($1)",
             )
             .bind(&authors)
             .fetch_all(&mut *conn),
