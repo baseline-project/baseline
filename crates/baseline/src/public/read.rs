@@ -1,0 +1,355 @@
+//! What the content API and MCP read: published pages only, in the words and fields a visitor
+//! sees on them. No drafts, revisions, authors or item ids; media ids are on the pages already
+//! (`data-media-id`), so they are shown. All in the request's site (`crate::sites`), in the
+//! site's default language.
+use super::limits::MAX_LIMIT;
+use crate::content::error::Result;
+use crate::timing;
+use serde::Serialize;
+use serde_json::{Map, Value};
+use sqlx::{PgConnection, PgPool};
+use std::collections::BTreeSet;
+use uuid::Uuid;
+
+#[derive(sqlx::FromRow)]
+struct SummaryRow {
+    path: String,
+    title: String,
+    type_name: String,
+    fields: Value,
+    published_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// One page in a list.
+#[derive(Debug, Serialize)]
+pub struct PageSummary {
+    pub path: String,
+    pub title: String,
+    /// The content type's machine name (`page`, `news`).
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// The summary as plain words.
+    pub summary: String,
+    pub published_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// A page as a visitor reads it.
+#[derive(Debug, Serialize)]
+pub struct Page {
+    pub path: String,
+    pub title: String,
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// The summary as plain words.
+    pub summary: String,
+    pub published_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The page's main content as drawn (`<main>`'s inside), without forms.
+    pub html: String,
+    /// The same as plain text.
+    pub text: String,
+}
+
+/// One section of a page, as drawn.
+#[derive(Debug, Serialize)]
+pub struct SectionView {
+    #[serde(rename = "type")]
+    pub section_type: String,
+    pub heading: String,
+    pub html: String,
+}
+
+/// A file shown on a published page.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct MediaView {
+    pub id: Uuid,
+    pub kind: String,
+    pub mime: String,
+    #[sqlx(skip)]
+    pub url: String,
+    #[serde(skip)]
+    pub sha256: String,
+    #[serde(skip)]
+    pub ext: String,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub alt_text: String,
+    pub caption: String,
+    pub credit: String,
+}
+
+/// A search result.
+#[derive(Debug, Serialize)]
+pub struct Hit {
+    pub path: String,
+    pub title: String,
+    pub summary: String,
+}
+
+/// A page of results.
+#[derive(Debug, Serialize)]
+pub struct List<T> {
+    pub items: Vec<T>,
+    /// Pass as `cursor` for the next page; absent on the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+pub fn clamp_limit(limit: Option<i64>) -> i64 {
+    limit.unwrap_or(20).clamp(1, MAX_LIMIT)
+}
+
+/// Plain words of formatted text.
+fn plain(html: &str) -> String {
+    crate::content::html::check(html)
+        .map(|c| c.text)
+        .unwrap_or_default()
+}
+
+const LIVE: &str = "i.site_id = COALESCE($1::uuid, site_only())
+                AND i.published_revision_id IS NOT NULL AND i.trashed_at IS NULL";
+
+/// Published pages, by address, after `cursor` (an address).
+pub async fn pages(
+    db: &PgPool,
+    cursor: Option<&str>,
+    limit: Option<i64>,
+) -> Result<List<PageSummary>> {
+    let limit = clamp_limit(limit);
+    let rows: Vec<SummaryRow> = timing::db(
+        sqlx::query_as(&format!(
+            "SELECT i.path, r.title, i.type AS type_name, r.field_values AS fields, i.published_at
+               FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
+              WHERE {LIVE} AND ($2::text IS NULL OR i.path > $2)
+              ORDER BY i.path LIMIT $3"
+        ))
+        .bind(crate::sites::current())
+        .bind(cursor)
+        .bind(limit + 1)
+        .fetch_all(db),
+    )
+    .await?;
+    let more = rows.len() as i64 > limit;
+    let items: Vec<PageSummary> = rows
+        .into_iter()
+        .take(limit as usize)
+        .map(|r| PageSummary {
+            summary: plain(
+                r.fields
+                    .get("summary")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            ),
+            path: r.path,
+            title: r.title,
+            type_name: r.type_name,
+            published_at: r.published_at,
+        })
+        .collect();
+    let next = more.then(|| items.last().map(|p| p.path.clone())).flatten();
+    Ok(List { items, next })
+}
+
+#[derive(sqlx::FromRow)]
+struct Live {
+    id: Uuid,
+    site_id: Uuid,
+    path: String,
+    title: String,
+    type_name: String,
+    fields: Value,
+    sections: Value,
+    published_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+async fn live(conn: &mut PgConnection, path: &str) -> Result<Option<Live>> {
+    Ok(timing::db(
+        sqlx::query_as(&format!(
+            "SELECT i.id, i.site_id, i.path, r.title, i.type AS type_name,
+                    r.field_values AS fields, r.sections, i.published_at
+               FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
+              WHERE {LIVE} AND i.path = $2"
+        ))
+        .bind(crate::sites::current())
+        .bind(path)
+        .fetch_optional(&mut *conn),
+    )
+    .await?)
+}
+
+/// The inside of the page's `<main …>`, without forms.
+fn main_of(html: &str) -> &str {
+    let Some(open) = html.find("<main") else {
+        return "";
+    };
+    let Some(start) = html[open..].find('>').map(|i| open + i + 1) else {
+        return "";
+    };
+    let end = html[start..]
+        .rfind("</main>")
+        .map_or(html.len(), |i| start + i);
+    html[start..end].trim()
+}
+
+/// The page at `path`, as drawn for visitors (the stored copy, or drawn now).
+pub async fn page(db: &PgPool, path: &str) -> Result<Option<Page>> {
+    let mut conn = db.acquire().await?;
+    let Some(p) = live(&mut conn, path).await? else {
+        return Ok(None);
+    };
+    let stored: Option<String> = timing::db(
+        sqlx::query_scalar("SELECT html FROM rendered_page WHERE site_id = $1 AND path = $2")
+            .bind(p.site_id)
+            .bind(&p.path)
+            .fetch_optional(&mut *conn),
+    )
+    .await?;
+    let html = match stored {
+        Some(h) => h,
+        None => crate::extensions::on_request_path(crate::content::render::draw_for_visitor(
+            &mut conn, p.id, None,
+        ))
+        .await?
+        .page()
+        .map(|r| r.html)
+        .unwrap_or_default(),
+    };
+    let body = crate::content::render::without_forms(main_of(&html).to_owned());
+    Ok(Some(Page {
+        text: plain(&body),
+        html: body,
+        summary: plain(
+            p.fields
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        ),
+        path: p.path,
+        title: p.title,
+        type_name: p.type_name,
+        published_at: p.published_at,
+    }))
+}
+
+/// The sections of the page at `path`, each as drawn.
+pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>>> {
+    let mut conn = db.acquire().await?;
+    let Some(p) = live(&mut conn, path).await? else {
+        return Ok(None);
+    };
+    let list: Vec<crate::content::validate::Section> = serde_json::from_value(p.sections)?;
+    let types = crate::content::types::section_types(&mut conn).await?;
+    let mut out = Vec::new();
+    let mut deps = BTreeSet::new();
+    for s in &list {
+        if s.section_type == "form" || s.section_type == "page_head" {
+            continue;
+        }
+        let Some(st) = types.get(&s.section_type) else {
+            continue;
+        };
+        let html = crate::extensions::on_request_path(crate::theme::CURRENT_ITEM.scope(
+            p.id,
+            crate::content::render::render_section(&mut conn, p.site_id, s, &st.fields, &mut deps),
+        ))
+        .await?;
+        let heading = s
+            .values
+            .get("heading")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        out.push(SectionView {
+            section_type: s.section_type.clone(),
+            heading,
+            html: crate::content::render::without_forms(html),
+        });
+    }
+    Ok(Some(out))
+}
+
+/// Files shown on published pages, by id, after `cursor` (an id).
+pub async fn media(
+    db: &PgPool,
+    cursor: Option<Uuid>,
+    limit: Option<i64>,
+) -> Result<List<MediaView>> {
+    let limit = clamp_limit(limit);
+    let mut rows: Vec<MediaView> = timing::db(
+        sqlx::query_as(
+            "SELECT m.id, m.kind, m.mime, m.sha256, m.ext, m.width, m.height, m.alt_text,
+                    m.caption, m.credit
+               FROM media m
+              WHERE m.site_id = COALESCE($1::uuid, site_only())
+                AND ($2::uuid IS NULL OR m.id > $2)
+                AND EXISTS (
+                    SELECT 1 FROM content_item i
+                      JOIN content_revision r ON r.id = i.published_revision_id
+                     WHERE i.site_id = m.site_id AND i.trashed_at IS NULL
+                       AND (i.share_image = m.id
+                            OR strpos(r.field_values::text || r.sections::text, m.id::text) > 0))
+              ORDER BY m.id LIMIT $3",
+        )
+        .bind(crate::sites::current())
+        .bind(cursor)
+        .bind(limit + 1)
+        .fetch_all(db),
+    )
+    .await?;
+    let more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    for m in &mut rows {
+        m.url = crate::media::keys::url(&crate::media::keys::original(&m.sha256, &m.ext));
+    }
+    let next = more
+        .then(|| rows.last().map(|m| m.id.to_string()))
+        .flatten();
+    Ok(List { items: rows, next })
+}
+
+/// The site search over published pages: one page of 20, at most 50 pages.
+pub async fn search(db: &PgPool, q: &str, page: i64) -> anyhow::Result<(Vec<Hit>, i64)> {
+    let q = crate::search::clean(q);
+    if q.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let page = page.clamp(1, 50);
+    let (hits, total) = crate::search::content(
+        db,
+        &crate::search::ContentQuery {
+            q: &q,
+            published_only: true,
+            limit: 20,
+            offset: (page - 1) * 20,
+        },
+    )
+    .await?;
+    Ok((
+        hits.into_iter()
+            .map(|h| Hit {
+                path: h.path,
+                title: h.title,
+                summary: h.summary.as_deref().map(plain).unwrap_or_default(),
+            })
+            .collect(),
+        total,
+    ))
+}
+
+/// `Map` helper for MCP arguments.
+pub fn arg<'a>(args: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    args.get(name).and_then(Value::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn main_is_the_inside_of_main() {
+        assert_eq!(
+            super::main_of(
+                "<body><header>x</header><main id=\"main\" tabindex=\"-1\">\n<h1>Hi</h1>\n</main><footer/></body>"
+            ),
+            "<h1>Hi</h1>"
+        );
+        assert_eq!(super::main_of("<p>no main</p>"), "");
+    }
+}

@@ -139,6 +139,7 @@ pub async fn invalidate(
 
 /// After an item changes in a way visitors can see (publish, unpublish, archive, trash, new
 /// address): drop its page and every page that shows it, then render it again if it is live.
+#[cfg(feature = "manage")]
 pub async fn item_changed(
     conn: &mut PgConnection,
     site_id: Uuid,
@@ -201,7 +202,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    fn page(self) -> Option<Rendered> {
+    pub(crate) fn page(self) -> Option<Rendered> {
         match self {
             Outcome::Page(p) => Some(p),
             _ => None,
@@ -224,6 +225,17 @@ pub async fn render_translated(
     lang: &str,
 ) -> Result<Outcome> {
     render_item_inner(conn, item_id, true, Some(lang)).await
+}
+
+/// The page a visitor's request missed in the store: drawn and kept, as [`render_item`] and
+/// [`render_translated`] do; in the public edition drawn only, since its connections are
+/// read-only (`snapshot` import fills the store there).
+pub(crate) async fn draw_for_visitor(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    lang: Option<&str>,
+) -> Result<Outcome> {
+    render_item_inner(conn, item_id, cfg!(feature = "manage"), lang).await
 }
 
 /// A later page of a page's listings (`?page=2`): drawn on request, never stored, so the store
@@ -280,13 +292,17 @@ async fn render_item_body(
     )
     .await?;
     let Some(row) = row else {
-        timing::db(
-            sqlx::query("DELETE FROM rendered_page WHERE item_id = $1")
-                .bind(item_id)
-                .execute(&mut *conn),
-        )
-        .await?;
-        crate::admin::content::forget_checks(conn, item_id).await?;
+        // The public edition stores nothing (its database is read-only).
+        #[cfg(feature = "manage")]
+        {
+            timing::db(
+                sqlx::query("DELETE FROM rendered_page WHERE item_id = $1")
+                    .bind(item_id)
+                    .execute(&mut *conn),
+            )
+            .await?;
+            crate::admin::content::forget_checks(conn, item_id).await?;
+        }
         return Ok(Outcome::Gone);
     };
     let ct = types::content_type(conn, &row.type_name)
@@ -535,6 +551,7 @@ async fn render_item_body(
             ));
         }
 
+        #[cfg(feature = "manage")]
         let body = crate::forms::public::fill_page(&body, &public_path);
         let summary_text = super::html::check(summary)
             .map(|c| c.text)
@@ -573,6 +590,7 @@ async fn render_item_body(
         .await?;
         let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
         let deps: Vec<String> = deps.into_iter().collect();
+        #[cfg(feature = "manage")]
         if store && crate::extensions::missed() {
             // A visitor's request found an extension section not yet drawn: show the page
             // without it, keep nothing, and have the job draw it properly.
@@ -620,6 +638,7 @@ async fn render_item_body(
             .execute(&mut *conn),
         )
         .await?;
+        #[cfg(feature = "manage")]
         if asked.is_default {
             // The accessibility report (R04) keeps one result per page: its original.
             crate::admin::content::record_checks(
@@ -867,10 +886,15 @@ pub async fn render_section(
                 crate::listings::section_class(Some(type_name))
             )
         }
-        // Forms is turned off in Extend › Extensions: its sections draw nothing.
-        "form" if !crate::extensions::builtin::on(crate::extensions::builtin::FORMS) => {
+        // Forms is turned off in Extend › Extensions: its sections draw nothing. The public
+        // edition takes no submissions, so there they never draw.
+        "form"
+            if cfg!(not(feature = "manage"))
+                || !crate::extensions::builtin::on(crate::extensions::builtin::FORMS) =>
+        {
             String::new()
         }
+        #[cfg(feature = "manage")]
         "form" => {
             let hid = format!("s-{}", &s.id.simple().to_string()[20..]);
             crate::forms::public::section(conn, site_id, str_of(v, "form"), head, &hid, deps)
@@ -1064,6 +1088,8 @@ async fn render_one(
 // Serving
 
 fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
+    #[cfg(not(feature = "manage"))]
+    let html = without_forms(html);
     let mut res = if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -1085,16 +1111,34 @@ fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
     // Settings › Speed and cache, once saved; until then, revalidate every time.
     h.insert(
         header::CACHE_CONTROL,
-        crate::admin::settings::runtime::page_cache_control().unwrap_or(HeaderValue::from_static(
+        crate::settings::runtime::page_cache_control().unwrap_or(HeaderValue::from_static(
             "public, max-age=0, must-revalidate",
         )),
     );
     res
 }
 
+/// The public edition takes no submissions: a stored page's forms (`<!--form:…-->` to
+/// `<!--/form:…-->`, as `forms::public` marks them) are left out.
+#[cfg(not(feature = "manage"))]
+pub(crate) fn without_forms(mut html: String) -> String {
+    while let Some(a) = html.find("<!--form:") {
+        let Some(id_end) = html[a + 9..].find("-->") else {
+            break;
+        };
+        let id = html[a + 9..a + 9 + id_end].to_owned();
+        let close = format!("<!--/form:{id}-->");
+        let Some(b) = html[a..].find(&close) else {
+            break;
+        };
+        html.replace_range(a..a + b + close.len(), "");
+    }
+    html
+}
+
 /// The plain not-found page: for when the site's own cannot be drawn (no site yet, database
 /// trouble), and the words of an error page.
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     html_404(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Page not found</title></head>\
          <body><main><h1>Page not found</h1><p>There is no page at this address. <a href=\"/\">Go to the home page</a>.</p></main></body></html>"
@@ -1141,19 +1185,26 @@ async fn not_found_html(state: &AppState, site: Uuid, lang: Option<&str>) -> Res
     }
     let mut tx = state.db.begin().await?;
     let (html, deps) = draw_not_found(&mut tx, site, lang).await?;
-    timing::db(
-        sqlx::query(
-            "INSERT INTO not_found_page (site_id, lang, html, dependencies) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (site_id, lang) DO UPDATE SET
-                html = excluded.html, dependencies = excluded.dependencies, rendered_at = now()",
+    // Keep it. The public edition draws it each time and keeps nothing (its database is
+    // read-only): this is not compiled there.
+    #[cfg(not(feature = "manage"))]
+    let _ = deps;
+    #[cfg(feature = "manage")]
+    {
+        timing::db(
+            sqlx::query(
+                "INSERT INTO not_found_page (site_id, lang, html, dependencies) VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (site_id, lang) DO UPDATE SET
+                    html = excluded.html, dependencies = excluded.dependencies, rendered_at = now()",
+            )
+            .bind(site)
+            .bind(key)
+            .bind(&html)
+            .bind(&deps)
+            .execute(&mut *tx),
         )
-        .bind(site)
-        .bind(key)
-        .bind(&html)
-        .bind(&deps)
-        .execute(&mut *tx),
-    )
-    .await?;
+        .await?;
+    }
     tx.commit().await?;
     Ok(html)
 }
@@ -1229,6 +1280,15 @@ async fn draw_not_found(
     Ok((html, deps.into_iter().collect()))
 }
 
+/// A redirect's target and status for `$1` (site) and `$2` (the old address), counting the hit.
+#[cfg(feature = "manage")]
+const REDIRECT_SQL: &str = "UPDATE redirect SET hits = hits + 1, last_hit_at = now()
+                  WHERE site_id = $1 AND from_path = $2 RETURNING to_path, status_code";
+/// The public edition looks redirects up without counting (its database is read-only).
+#[cfg(not(feature = "manage"))]
+const REDIRECT_SQL: &str =
+    "SELECT to_path, status_code FROM redirect WHERE site_id = $1 AND from_path = $2";
+
 fn redirect(to: &str, code: i16) -> Response {
     let status = if code == 302 {
         StatusCode::FOUND
@@ -1252,6 +1312,7 @@ pub async fn serve(
     if method != Method::GET && method != Method::HEAD {
         return not_found();
     }
+    #[cfg(feature = "manage")]
     if let Some(r) = crate::forms::public::sent(&state, &uri).await {
         return r;
     }
@@ -1363,7 +1424,7 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
     )
     .await?;
     if let Some(id) = item
-        && let Some(page) = render_item(&mut tx, id).await?
+        && let Some(page) = draw_for_visitor(&mut tx, id, None).await?.page()
     {
         tx.commit().await?;
         return Ok(page_response(page.html, &page.etag, headers));
@@ -1372,13 +1433,10 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
         && let Ok(from) = path::normalise_legacy(req_path)
     {
         let hit: Option<(String, i16)> = timing::db(
-            sqlx::query_as(
-                "UPDATE redirect SET hits = hits + 1, last_hit_at = now()
-                  WHERE site_id = $1 AND from_path = $2 RETURNING to_path, status_code",
-            )
-            .bind(site_id)
-            .bind(from)
-            .fetch_optional(&mut *tx),
+            sqlx::query_as(REDIRECT_SQL)
+                .bind(site_id)
+                .bind(from)
+                .fetch_optional(&mut *tx),
         )
         .await?;
         if let Some((to, code)) = hit {
@@ -1420,7 +1478,7 @@ async fn serve_translated(
     )
     .await?;
     if let Some(id) = item {
-        let out = render_translated(&mut tx, id, code).await?;
+        let out = draw_for_visitor(&mut tx, id, Some(code)).await?;
         tx.commit().await?;
         return Ok(match out {
             Outcome::Page(p) => page_response(p.html, &p.etag, headers),
@@ -1433,13 +1491,10 @@ async fn serve_translated(
         && let Ok(from) = path::normalise_legacy(rest)
     {
         let hit: Option<(String, i16)> = timing::db(
-            sqlx::query_as(
-                "UPDATE redirect SET hits = hits + 1, last_hit_at = now()
-                  WHERE site_id = $1 AND from_path = $2 RETURNING to_path, status_code",
-            )
-            .bind(site_id)
-            .bind(from)
-            .fetch_optional(&mut *tx),
+            sqlx::query_as(REDIRECT_SQL)
+                .bind(site_id)
+                .bind(from)
+                .fetch_optional(&mut *tx),
         )
         .await?;
         if let Some((to, status)) = hit {
@@ -1464,6 +1519,17 @@ async fn serve_translated(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(feature = "manage"))]
+    #[test]
+    fn the_public_edition_leaves_forms_out() {
+        let page = "<main><p>Before</p><!--form:abc--><section class=\"form\"><form method=\"post\" action=\"/forms/abc\"></form></section><!--/form:abc--><p>After</p></main>";
+        assert_eq!(
+            without_forms(page.to_owned()),
+            "<main><p>Before</p><p>After</p></main>"
+        );
+        assert_eq!(without_forms("<!--form:x-->".into()), "<!--form:x-->");
+    }
 
     #[test]
     fn a_link_to_the_page_itself_is_recognised() {

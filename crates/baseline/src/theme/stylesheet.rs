@@ -31,7 +31,7 @@
 //! (`admin::settings::stylesheet`). See docs/theme.md.
 
 pub mod css;
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 pub(crate) mod tests;
 
 use crate::AppState;
@@ -39,7 +39,9 @@ use crate::content::error::{FieldError, Problem, Result};
 use crate::content::render::{self, Purge};
 use crate::content::{Actor, audit};
 use crate::manifest::{Auth, Kind, Method, Route, Routes};
+#[cfg(feature = "manage")]
 use crate::mcp::registry::{Effect, Op, array, obj, string};
+#[cfg(feature = "manage")]
 use crate::taxonomy::api::write;
 use crate::timing;
 use axum::Json;
@@ -58,7 +60,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use uuid::Uuid;
 
-pub use crate::auth::permissions::SETTINGS_CHANGE as PERMISSION;
+pub use crate::permissions::SETTINGS_CHANGE as PERMISSION;
 
 /// The dependency key every stored page carries: the bundle may change any of them.
 pub const KEY: &str = "stylesheet";
@@ -305,6 +307,7 @@ async fn kept(
     )))
 }
 
+#[cfg(feature = "manage")]
 /// Sets the site's bundle, or changes it: what `input` leaves out stays as it is. Refuses, and
 /// says why, anything over the limits, a font that is not woff2, and a stylesheet that would
 /// fetch something outside the bundle ([`css`]). Every stored page is dropped; each is drawn
@@ -526,6 +529,7 @@ pub async fn set(
     Ok((after, purge))
 }
 
+#[cfg(feature = "manage")]
 /// Removes the site's bundle: pages go back to plain HTML, and its addresses stop answering.
 pub async fn remove(conn: &mut PgConnection, site: Uuid, actor: &Actor) -> Result<Purge> {
     actor.require(PERMISSION)?;
@@ -551,6 +555,7 @@ pub async fn remove(conn: &mut PgConnection, site: Uuid, actor: &Actor) -> Resul
     changed(conn, site).await
 }
 
+#[cfg(feature = "manage")]
 /// Every page of the site looks different now: drop the stored ones, and have the published
 /// ones scanned again.
 async fn changed(conn: &mut PgConnection, site: Uuid) -> Result<Purge> {
@@ -564,6 +569,7 @@ async fn changed(conn: &mut PgConnection, site: Uuid) -> Result<Purge> {
 /// No bundle has this name: the route check's sample.
 const NO_BUNDLE: &str = "00000000000000000000000000000000";
 
+#[cfg(feature = "manage")]
 pub fn routes(r: Routes) -> Routes {
     const API: Route = Route {
         path: API_PATH,
@@ -571,6 +577,28 @@ pub fn routes(r: Routes) -> Routes {
         kind: Kind::Json,
         ..Route::GET
     };
+    file_routes(r)
+        .add(API, axum::routing::get(api_get))
+        .add(
+            Route {
+                auth: Auth::Admin,
+                expect_status: 422,
+                ..write(Method::Put, API_PATH, "{}")
+            },
+            put(api_set).layer(DefaultBodyLimit::max(BODY_MAX)),
+        )
+        .add(
+            Route {
+                auth: Auth::Admin,
+                expect_status: 204,
+                ..write(Method::Delete, API_PATH, "")
+            },
+            delete(api_remove),
+        )
+}
+
+/// The bundle's files, which every public page links (the public edition mounts only these).
+pub fn file_routes(r: Routes) -> Routes {
     r.add(
         Route {
             path: "/site-theme/{hash}/{*file}",
@@ -585,23 +613,6 @@ pub fn routes(r: Routes) -> Routes {
             CompressionLayer::new()
                 .compress_when(DefaultPredicate::new().and(NotForContentType::new("font/"))),
         ),
-    )
-    .add(API, axum::routing::get(api_get))
-    .add(
-        Route {
-            auth: Auth::Admin,
-            expect_status: 422,
-            ..write(Method::Put, API_PATH, "{}")
-        },
-        put(api_set).layer(DefaultBodyLimit::max(BODY_MAX)),
-    )
-    .add(
-        Route {
-            auth: Auth::Admin,
-            expect_status: 204,
-            ..write(Method::Delete, API_PATH, "")
-        },
-        delete(api_remove),
     )
 }
 
@@ -673,6 +684,7 @@ fn bundle_json(b: &Option<Bundle>, css: Option<String>) -> serde_json::Value {
     json!({ "stylesheet": v })
 }
 
+#[cfg(feature = "manage")]
 async fn api_get(State(s): State<AppState>, a: Actor) -> std::result::Result<Response, Problem> {
     a.require(PERMISSION)?;
     let mut c = s.db.acquire().await?;
@@ -764,6 +776,7 @@ fn input_of(body: &[u8]) -> Result<Input> {
     Ok(Input { css, fonts })
 }
 
+#[cfg(feature = "manage")]
 async fn api_set(
     State(s): State<AppState>,
     a: Actor,
@@ -794,6 +807,7 @@ async fn api_set(
     Ok(Json(bundle_json(&Some(bundle), None)).into_response())
 }
 
+#[cfg(feature = "manage")]
 async fn api_remove(State(s): State<AppState>, a: Actor) -> std::result::Result<Response, Problem> {
     let mut tx = s.db.begin().await?;
     let site = super::site_id(&mut tx).await?;
@@ -803,6 +817,7 @@ async fn api_remove(State(s): State<AppState>, a: Actor) -> std::result::Result<
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[cfg(feature = "manage")]
 pub const OPS: &[Op] = &[
     Op {
         name: "stylesheet.get",

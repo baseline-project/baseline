@@ -320,7 +320,7 @@ fn no_access(permission: &str) -> Response {
         media::MEDIA_UPLOAD => "upload files",
         media::MEDIA_EDIT => "change media",
         media::MEDIA_DELETE => "delete media",
-        crate::auth::permissions::SETTINGS_CHANGE => "change who can add to collections",
+        crate::permissions::SETTINGS_CHANGE => "change who can add to collections",
         _ => "see media",
     };
     gate::problem(

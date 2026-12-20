@@ -326,7 +326,7 @@ pub async fn scan_all(db: &PgPool, setup: &Setup, limit: i64) -> anyhow::Result<
             "Accessibility scan",
             &format!(
                 "The accessibility checker scanned {}; {} have problems.",
-                crate::admin::content::fmt::count(scanned as i64, "page", "pages"),
+                crate::fmt::count(scanned as i64, "page", "pages"),
                 failing
             ),
         )
@@ -442,7 +442,7 @@ pub async fn record(
             .bind(help)
             .bind(format!(
                 "{help}. Found by the accessibility checker on {}.",
-                crate::admin::content::fmt::count(n, "element", "elements")
+                crate::fmt::count(n, "element", "elements")
             ))
             .execute(&mut *tx)
             .await?;

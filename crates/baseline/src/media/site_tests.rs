@@ -247,7 +247,7 @@ async fn who_may_add_reads_roles_on_this_site() {
         id: crate::auth::people::ADMIN_ROLE_ID,
         name: String::new(),
     }];
-    let owner = Actor::new(Uuid::now_v7(), vec![crate::auth::permissions::ALL.into()]);
+    let owner = Actor::new(Uuid::now_v7(), vec![crate::permissions::ALL.into()]);
     let on = |site| {
         let (db, owner, grant) = (t.db.clone(), owner.clone(), grant.clone());
         scope(site, async move {

@@ -27,9 +27,9 @@
 //!   `[[tool]]`s, so the tool's permission, the audit log and the agent rules apply.
 use super::{DbHost, tools};
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
 use crate::auth::{ApiError, CurrentPrincipal};
+use crate::fmt;
 use crate::manifest::{Auth, Body, Route, Routes};
 use askama::Template;
 use axum::{

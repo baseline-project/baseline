@@ -42,7 +42,7 @@ pub async fn gate(State(app): State<AppState>, mut req: Request, next: Next) -> 
             Some(t) => match tokens::resolve(&app.db, t).await {
                 Ok((p, a)) => {
                     // Settings › MCP and API: agents on or off, requests a minute.
-                    if let Err(why) = crate::admin::settings::runtime::agent_request(a.id) {
+                    if let Err(why) = crate::settings::runtime::agent_request(a.id) {
                         return error(StatusCode::TOO_MANY_REQUESTS, "agents_limited", why);
                     }
                     req.extensions_mut().insert(p);

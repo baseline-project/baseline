@@ -1,0 +1,580 @@
+//! The public edition's proofs that run in-process (`cargo test -p baseline
+//! --no-default-features`). The binary-level ones are scripts/public-edition-binary.sh (no
+//! admin or write code in the binary) and crates/baseline-public/tests/live.rs (the running
+//! binary against a seeded database).
+use super::*;
+use crate::manifest::{Auth, Method};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt;
+
+/// Paths the public edition must never answer: the admin, sign-in, provisioning, agents and
+/// every other way in or way to change something in the manage build.
+const FORBIDDEN: &[&str] = &[
+    "/admin",
+    "/api",
+    "/mcp",
+    "/scim",
+    "/sign-in",
+    "/sign-out",
+    "/invite",
+    "/reset",
+    "/install",
+    "/x/",
+    "/oauth",
+    "/.well-known",
+    "/sso",
+    "/beacon",
+    "/forms",
+    "/static/admin",
+    "/_kit",
+    "/offline",
+];
+
+/// The one route that may take a body: MCP's JSON-RPC.
+const THE_ONE_POST: (Method, &str) = (Method::Post, "/mcp");
+
+/// Read tools only, by name. A tool not listed here fails [`mcp_lists_only_read_tools`].
+const READ_TOOLS: &[&str] = &["search", "get_page", "list_sections", "list_media"];
+
+fn under(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path.starts_with(&format!("{}/", prefix.trim_end_matches('/')))
+        || (prefix.ends_with('/') && path.starts_with(prefix))
+}
+
+/// The route-table proof: GET and HEAD only (one POST, MCP's), nothing under a manage path
+/// but the public API and MCP, and nothing that needs anyone signed in.
+#[test]
+fn the_route_table_is_read_only_and_public() {
+    let routes = manifest();
+    assert!(!routes.is_empty());
+    let mut posts = Vec::new();
+    for r in &routes {
+        match r.method {
+            Method::Get => {}
+            Method::Post if (r.method, r.path) == THE_ONE_POST => posts.push(r.path),
+            m => panic!(
+                "{m:?} {}: the public edition answers GET and HEAD only",
+                r.path
+            ),
+        }
+        assert_eq!(r.auth, Auth::Public, "{} needs {:?}", r.path, r.auth);
+        let allowed = (r.method, r.path) == THE_ONE_POST || under(r.path, api::PREFIX);
+        if !allowed {
+            for p in FORBIDDEN {
+                assert!(
+                    !under(r.path, p),
+                    "{:?} {} is under {p}, which the public edition must not answer",
+                    r.method,
+                    r.path
+                );
+            }
+        }
+    }
+    assert_eq!(posts, ["/mcp"], "exactly one POST: MCP's");
+    // What it must answer.
+    for want in [
+        "/",
+        "/{*path}",
+        "/search",
+        "/healthz",
+        "/media/{*key}",
+        "/site-theme/{hash}/{*file}",
+        "/sitemap.xml",
+        "/rss.xml",
+    ] {
+        assert!(routes.iter().any(|r| r.path == want), "{want} is missing");
+    }
+}
+
+/// The route-table check itself catches what it should.
+#[test]
+fn the_route_table_check_catches_manage_paths() {
+    assert!(under("/admin/content", "/admin"));
+    assert!(under("/admin", "/admin"));
+    assert!(!under("/administrators-guide", "/admin"));
+    assert!(under("/x/hello/page", "/x/"));
+    assert!(under("/api/v1/content", "/api"));
+    assert!(under("/api/public/v1/pages", api::PREFIX));
+    assert!(!under("/api/v1/content", api::PREFIX));
+}
+
+#[test]
+fn mcp_lists_only_read_tools() {
+    let list = mcp::tool_list();
+    let tools = list["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), READ_TOOLS.len());
+    for t in tools {
+        let name = t["name"].as_str().unwrap();
+        assert!(READ_TOOLS.contains(&name), "{name} is not a read tool");
+        assert_eq!(t["annotations"]["readOnlyHint"], true, "{name}");
+        assert_eq!(t["annotations"]["destructiveHint"], false, "{name}");
+        assert_eq!(t["inputSchema"]["type"], "object", "{name}");
+    }
+}
+
+#[test]
+fn the_schema_version_is_the_newest_migration() {
+    let newest = sqlx::migrate!("./migrations")
+        .iter()
+        .map(|m| m.version)
+        .max()
+        .unwrap();
+    assert_eq!(SCHEMA_VERSION, newest);
+}
+
+// ---- Against a database --------------------------------------------------------------------
+
+fn config(url: &str) -> Config {
+    Config {
+        bind: "127.0.0.1:0".into(),
+        database_url: url.into(),
+        origin: "http://localhost".into(),
+        allow_unsigned_extensions: false,
+    }
+}
+
+/// A fresh migrated database with one site and some published pages, the admin pool on it,
+/// and its URL.
+async fn seeded() -> (PgPool, String) {
+    let db = crate::db::test_database().await;
+    let name: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let base = std::env::var("DATABASE_URL").unwrap();
+    let url = match base.rsplit_once('/') {
+        Some((head, _)) => format!("{head}/{name}"),
+        None => unreachable!(),
+    };
+    crate::content::seed::seed_items(&db, 240, &[uuid::Uuid::nil()], "pub")
+        .await
+        .unwrap();
+    (db, url)
+}
+
+async fn public_app(url: &str, limits: limits::Limits) -> Router {
+    let db = connect(url).await.unwrap();
+    crate::settings::runtime::refresh(&db).await;
+    router(
+        AppState {
+            db,
+            config: Arc::new(config(url)),
+        },
+        limits,
+    )
+}
+
+async fn send(app: &Router, req: Request<Body>) -> axum::response::Response {
+    app.clone().oneshot(req).await.unwrap()
+}
+
+fn get(uri: &str) -> Request<Body> {
+    Request::get(uri).body(Body::empty()).unwrap()
+}
+
+fn mcp_post(body: &str) -> Request<Body> {
+    Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(Body::from(body.to_owned()))
+        .unwrap()
+}
+
+async fn json_of(res: axum::response::Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn its_connections_refuse_writes_even_for_a_role_that_could() {
+    let (_admin, url) = seeded().await;
+    // DATABASE_URL's role may write; the pool's connections may not.
+    let db = connect(&url).await.unwrap();
+    let ro: String = sqlx::query_scalar("SHOW default_transaction_read_only")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(ro, "on");
+    let err = sqlx::query(
+        "INSERT INTO site (id, name, origin) VALUES (gen_random_uuid(), 'x', 'https://x.example')",
+    )
+    .execute(&db)
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("read-only"), "{err}");
+    let err = sqlx::query("UPDATE redirect SET hits = hits + 1")
+        .execute(&db)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("read-only"), "{err}");
+    let err = sqlx::query("CREATE TEMPORARY TABLE t (x int)")
+        .execute(&db)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("read-only"), "{err}");
+}
+
+#[tokio::test]
+async fn it_starts_only_on_its_own_schema_version() {
+    let (admin, url) = seeded().await;
+    let db = connect(&url).await.unwrap();
+    check_schema(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES ($1, 'from a later release', true, '\\x00', 0)",
+    )
+    .bind(SCHEMA_VERSION + 1)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let err = check_schema(&db).await.unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<SchemaError>(),
+        Some(&SchemaError::Mismatch {
+            database: SCHEMA_VERSION + 1,
+            build: SCHEMA_VERSION
+        })
+    );
+    // And it said so without writing anything.
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
+        .bind(SCHEMA_VERSION + 1)
+        .execute(&admin)
+        .await
+        .unwrap();
+}
+
+/// Pages, search, the API and MCP all answer on a read-only connection, set no cookie and
+/// carry the security headers; writes answer 404 or 405.
+#[tokio::test]
+async fn it_serves_reads_and_refuses_writes_without_cookies() {
+    let (admin, url) = seeded().await;
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO redirect (id, site_id, from_path, to_path, status_code, created_by)
+         SELECT gen_random_uuid(), id, '/old-address', $1, 301, gen_random_uuid() FROM site",
+    )
+    .bind(&path)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    // A redirect, on a read-only connection: followed, not counted.
+    let res = send(&app, get("/old-address")).await;
+    assert_eq!(res.status(), 301);
+    assert_eq!(res.headers()["location"], path.as_str());
+    let hits: i64 =
+        sqlx::query_scalar("SELECT hits FROM redirect WHERE from_path = '/old-address'")
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(hits, 0);
+    for uri in [
+        "/sitemap.xml".to_owned(),
+        "/rss.xml".to_owned(),
+        path.clone(),
+        "/no-such-page".to_owned(),
+        "/search?q=seeded".to_owned(),
+        "/healthz".to_owned(),
+        "/api/public/v1/pages".to_owned(),
+        format!("/api/public/v1/page?path={path}"),
+        format!("/api/public/v1/sections?path={path}"),
+        "/api/public/v1/media".to_owned(),
+        "/api/public/v1/search?q=seeded".to_owned(),
+    ] {
+        let res = send(&app, get(&uri)).await;
+        assert!(
+            res.status() == StatusCode::OK || (uri == "/no-such-page" && res.status() == 404),
+            "{uri}: {}",
+            res.status()
+        );
+        assert!(!res.headers().contains_key("set-cookie"), "{uri}");
+        assert!(
+            res.headers().contains_key("content-security-policy"),
+            "{uri}"
+        );
+        assert_eq!(res.headers()["x-content-type-options"], "nosniff", "{uri}");
+        let head = send(
+            &app,
+            Request::head(uri.as_str()).body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(head.status(), res.status(), "HEAD {uri}");
+    }
+    // The feeds: drawn (nothing kept them yet), not stored, and 304 on a match.
+    let res = send(&app, get("/sitemap.xml")).await;
+    let etag = res.headers()["etag"].clone();
+    let res = send(
+        &app,
+        Request::get("/sitemap.xml")
+            .header("if-none-match", etag)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status(), 304);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM feed_cache")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
+    // The page was a cache miss: it drew on a read-only connection and nothing was stored.
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM rendered_page")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+    for method in ["POST", "PUT", "PATCH", "DELETE"] {
+        for uri in [
+            path.as_str(),
+            "/",
+            "/search",
+            "/api/public/v1/pages",
+            "/admin",
+        ] {
+            let res = send(
+                &app,
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert!(
+                matches!(res.status().as_u16(), 404 | 405),
+                "{method} {uri}: {}",
+                res.status()
+            );
+        }
+    }
+    // A manage path answers as an unknown page does.
+    assert_eq!(send(&app, get("/admin")).await.status(), 404);
+    assert_eq!(send(&app, get("/sign-in")).await.status(), 404);
+    assert_eq!(send(&app, get("/api/v1/content")).await.status(), 404);
+}
+
+#[tokio::test]
+async fn the_api_returns_what_readers_see_and_no_more() {
+    let (admin, url) = seeded().await;
+    let (path, id): (String, uuid::Uuid) = sqlx::query_as(
+        "SELECT path, id FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let draft: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let page = json_of(send(&app, get(&format!("/api/public/v1/page?path={path}"))).await).await;
+    assert_eq!(page["path"], path.as_str());
+    assert!(page["title"].as_str().unwrap().starts_with("Seeded item"));
+    for hidden in [
+        "id",
+        "status",
+        "created_by",
+        "updated_by",
+        "revision",
+        "author",
+        "email",
+    ] {
+        assert!(page.get(hidden).is_none(), "{hidden} in {page}");
+    }
+    assert!(
+        !page.to_string().contains(&id.to_string()),
+        "the item id leaked"
+    );
+    let res = send(&app, get(&format!("/api/public/v1/page?path={draft}"))).await;
+    assert_eq!(res.status(), 404, "a draft is not there");
+    // Result size: at most 50 a page, whatever is asked; then a cursor.
+    let list = json_of(send(&app, get("/api/public/v1/pages?limit=500")).await).await;
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 50, "240 seeded, 60 published: one page of 50");
+    assert!(list["next"].is_string());
+    let list = json_of(send(&app, get("/api/public/v1/pages?limit=7")).await).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 7);
+    let next = list["next"].as_str().unwrap();
+    let more = json_of(
+        send(
+            &app,
+            get(&format!(
+                "/api/public/v1/pages?limit=7&cursor={}",
+                crate::content::html::enc(next)
+            )),
+        )
+        .await,
+    )
+    .await;
+    assert!(more["items"][0]["path"].as_str().unwrap() > next);
+    assert_eq!(read::clamp_limit(Some(500)), limits::MAX_LIMIT);
+    assert_eq!(read::clamp_limit(Some(0)), 1);
+}
+
+#[tokio::test]
+async fn mcp_is_stateless_and_reads() {
+    let (admin, url) = seeded().await;
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let res = send(
+        &app,
+        mcp_post(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#),
+    )
+    .await;
+    assert_eq!(res.status(), 200);
+    assert!(!res.headers().contains_key("mcp-session-id"));
+    assert!(!res.headers().contains_key("set-cookie"));
+    let init = json_of(res).await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(
+        init["result"]["capabilities"]["tools"]["listChanged"],
+        false
+    );
+    // A notification: 202, nothing said.
+    let res = send(
+        &app,
+        mcp_post(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    // The tools, as listed over the wire: read tools only.
+    let list = json_of(send(&app, mcp_post(mcp::SAMPLE)).await).await;
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, READ_TOOLS);
+    let call = |name: &str, args: serde_json::Value| {
+        mcp_post(
+            &serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args}})
+                .to_string(),
+        )
+    };
+    let got = json_of(send(&app, call("get_page", serde_json::json!({"path": path}))).await).await;
+    assert_eq!(got["result"]["isError"], false, "{got}");
+    assert_eq!(got["result"]["structuredContent"]["path"], path.as_str());
+    let got =
+        json_of(send(&app, call("search", serde_json::json!({"query": "seeded"}))).await).await;
+    assert_eq!(got["result"]["isError"], false, "{got}");
+    let got = json_of(send(&app, call("list_media", serde_json::json!({}))).await).await;
+    assert_eq!(got["result"]["isError"], false, "{got}");
+    let got = json_of(
+        send(
+            &app,
+            call("list_sections", serde_json::json!({"path": path})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(got["result"]["isError"], false, "{got}");
+    // A write tool from the manage build is not there.
+    for name in [
+        "content.create",
+        "content.save",
+        "content.transition",
+        "media.delete",
+    ] {
+        let got = json_of(send(&app, call(name, serde_json::json!({}))).await).await;
+        assert_eq!(got["error"]["code"], -32602, "{name}: {got}");
+    }
+    // Nor are other methods.
+    let got = json_of(
+        send(
+            &app,
+            mcp_post(r#"{"jsonrpc":"2.0","id":3,"method":"prompts/list"}"#),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(got["error"]["code"], -32601);
+    // GET /mcp offers no stream.
+    assert_ne!(send(&app, get("/mcp")).await.status(), 200);
+}
+
+#[tokio::test]
+async fn limits_hold() {
+    let (_admin, url) = seeded().await;
+    // Rates: 2 a minute each, so the third is refused.
+    let app = public_app(&url, limits::Limits::new(2, 2, 2, true)).await;
+    let from = |mut req: Request<Body>, ip: &str| {
+        req.headers_mut()
+            .insert("x-forwarded-for", ip.parse().unwrap());
+        req
+    };
+    for (what, make) in [
+        (
+            "search",
+            &(|| get("/search?q=seeded")) as &dyn Fn() -> Request<Body>,
+        ),
+        ("api", &|| get("/api/public/v1/pages")),
+        ("api search", &|| get("/api/public/v1/search?q=x")),
+        ("mcp", &|| mcp_post(mcp::SAMPLE)),
+    ] {
+        let ip = format!("203.0.113.{}", what.len());
+        assert_eq!(send(&app, from(make(), &ip)).await.status(), 200, "{what}");
+        assert_eq!(send(&app, from(make(), &ip)).await.status(), 200, "{what}");
+        let res = send(&app, from(make(), &ip)).await;
+        assert_eq!(res.status(), 429, "{what}");
+        assert!(res.headers().contains_key("retry-after"), "{what}");
+        // Another address is not held back.
+        assert_eq!(
+            send(&app, from(make(), "198.51.100.77")).await.status(),
+            200,
+            "{what}"
+        );
+    }
+    let app = public_app(&url, limits::Limits::default()).await;
+    // Query length.
+    let long = "a".repeat(limits::MAX_QUERY + 1);
+    assert_eq!(
+        send(&app, get(&format!("/search?q={long}"))).await.status(),
+        400
+    );
+    assert_eq!(
+        send(&app, get(&format!("/api/public/v1/search?q={long}")))
+            .await
+            .status(),
+        400
+    );
+    let got = json_of(
+        send(
+            &app,
+            mcp_post(
+                &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query": long}}})
+                    .to_string(),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(got["result"]["isError"], true, "{got}");
+    // MCP body size.
+    let big = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{"pad":"{}"}}}}"#,
+        "x".repeat(limits::MCP_BODY_MAX)
+    );
+    assert_eq!(send(&app, mcp_post(&big)).await.status(), 413);
+    // Result size: MCP's media list asks for 1,000 and gets at most 50 (and the schema says so).
+    assert_eq!(
+        mcp::tool_list()["tools"][3]["inputSchema"]["properties"]["limit"]["maximum"],
+        limits::MAX_LIMIT
+    );
+}

@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// See agent requests (P10) and agent activity (R07), and decide on requests.
-pub const PERM_REVIEW: &str = crate::auth::permissions::AGENTS_REVIEW;
+pub const PERM_REVIEW: &str = crate::permissions::AGENTS_REVIEW;
 
 /// How much an agent may do alone (P08 step 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

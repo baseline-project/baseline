@@ -242,7 +242,7 @@ pub const EXTEND: &str = permissions::SETTINGS_CHANGE;
 /// Each is the check that page's handler makes, by the same constant; `tests/admin_menu.rs`
 /// opens every page with each permission alone, so a handler and its entry here can't drift.
 pub fn page_permissions(section: Section, page: &str) -> &'static [&'static str] {
-    use crate::auth::permissions as p;
+    use crate::permissions as p;
     match (section, page) {
         (Section::Content, "Import") => &[p::SETTINGS_CHANGE],
         (Section::Content, _) => &[p::CONTENT_VIEW],

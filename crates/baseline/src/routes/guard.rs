@@ -14,6 +14,7 @@
 //! **Response headers.** Every response gets the headers in [`Headers`], unless the handler
 //! set its own (media files send a stricter Content-Security-Policy). Nothing here touches
 //! the database.
+#[cfg(feature = "manage")]
 use crate::AppState;
 use axum::{
     extract::{Request, State},
@@ -31,12 +32,16 @@ use std::time::Duration;
 /// Templates with a `<script>` written into the page. Each one's hash goes in the
 /// Content-Security-Policy, so they run and nothing else written into a page does.
 /// A test fails when a template gains an inline script that is not listed here.
+#[cfg(feature = "manage")]
 const INLINE_SCRIPT_TEMPLATES: &[&str] = &[
     include_str!("../../templates/forms/form.html"),
     include_str!("../../templates/admin/forms/answers.html"),
     include_str!("../../templates/admin/editor/preview.html"),
     include_str!("../../../baseline-ui/templates/kit/head.html"),
 ];
+/// The public edition's pages have no inline script (no forms, no admin, no timing beacon).
+#[cfg(not(feature = "manage"))]
+const INLINE_SCRIPT_TEMPLATES: &[&str] = &[];
 
 /// The body of every plain `<script>` (no `src`, no `type`) in `html`.
 fn inline_scripts(html: &str) -> Vec<&str> {
@@ -79,19 +84,29 @@ fn content_security_policy() -> String {
     let mut hashes: Vec<String> = INLINE_SCRIPT_TEMPLATES
         .iter()
         .flat_map(|t| inline_scripts(t))
-        .chain(inline_scripts(crate::checks::traffic::BEACON_JS))
+        .chain(BEACON.iter().flat_map(|b| inline_scripts(b)))
         .map(csp_hash)
         .collect();
     hashes.sort();
     hashes.dedup();
+    let script_src = if hashes.is_empty() {
+        "'self'".to_owned()
+    } else {
+        format!("'self' {}", hashes.join(" "))
+    };
     format!(
-        "default-src 'self'; script-src 'self' {}; style-src 'self' 'unsafe-inline'; \
+        "default-src 'self'; script-src {script_src}; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; \
          connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; \
-         object-src 'none'",
-        hashes.join(" ")
+         object-src 'none'"
     )
 }
+
+/// The timing beacon added to public pages (`checks::traffic`). Not in the public edition.
+#[cfg(feature = "manage")]
+const BEACON: &[&str] = &[crate::checks::traffic::BEACON_JS];
+#[cfg(not(feature = "manage"))]
+const BEACON: &[&str] = &[];
 
 /// The headers on every response.
 pub struct Headers(Vec<(HeaderName, HeaderValue)>);
@@ -184,6 +199,7 @@ pub fn cross_site(headers: &HeaderMap, ours: &str) -> Option<&'static str> {
     (!same_host).then_some("origin")
 }
 
+#[cfg(feature = "manage")]
 fn refused(path: &str) -> Response {
     const MESSAGE: &str = "Baseline only accepts changes sent from its own pages. Go back, reload the page and try again.";
     let api = ["/api/", "/mcp", "/scim/", "/oauth/"]
@@ -236,6 +252,7 @@ fn plain(status: StatusCode, text: &'static str) -> Response {
 }
 
 /// The middleware. See the module docs.
+#[cfg(feature = "manage")]
 pub async fn guard(State(app): State<AppState>, req: Request, next: Next) -> Response {
     let cfg = &app.auth.config;
     let changes = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
@@ -251,29 +268,47 @@ pub async fn guard(State(app): State<AppState>, req: Request, next: Next) -> Res
         );
         refused(req.uri().path())
     } else {
-        let limit = time_limit(req.headers());
-        let path = req.uri().path().to_owned();
-        // A panic in a handler is a 500 like any other, not a dropped connection.
-        match tokio::time::timeout(limit, AssertUnwindSafe(next.run(req)).catch_unwind()).await {
-            Ok(Ok(res)) => res,
-            Ok(Err(_)) => {
-                tracing::error!(path, "a request handler panicked");
-                plain(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Something went wrong on our side. Try again.",
-                )
-            }
-            Err(_) => {
-                tracing::warn!(path, secs = limit.as_secs(), "request timed out");
-                plain(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "That took too long. Try again.",
-                )
-            }
-        }
+        limited(req, next).await
     };
     app.auth.headers.apply(&mut res);
     res
+}
+
+/// The public edition's middleware: the time limit, panics as 500s and the headers. There is
+/// no session to carry from another site, so no cross-site check.
+#[cfg(not(feature = "manage"))]
+pub async fn public_guard(
+    State(headers): State<std::sync::Arc<Headers>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let mut res = limited(req, next).await;
+    headers.apply(&mut res);
+    res
+}
+
+/// Runs the request within its time limit, a panic in a handler answering 500 like any other
+/// error rather than dropping the connection.
+async fn limited(req: Request, next: Next) -> Response {
+    let limit = time_limit(req.headers());
+    let path = req.uri().path().to_owned();
+    match tokio::time::timeout(limit, AssertUnwindSafe(next.run(req)).catch_unwind()).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(_)) => {
+            tracing::error!(path, "a request handler panicked");
+            plain(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Something went wrong on our side. Try again.",
+            )
+        }
+        Err(_) => {
+            tracing::warn!(path, secs = limit.as_secs(), "request timed out");
+            plain(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "That took too long. Try again.",
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -355,6 +390,19 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "manage"))]
+    #[test]
+    fn the_public_policy_allows_no_inline_script() {
+        let csp = content_security_policy();
+        assert!(csp.contains("script-src 'self';"), "{csp}");
+        assert!(!csp.contains("'sha256-"), "{csp}");
+        assert!(
+            !csp.contains("unsafe-inline';") || csp.contains("style-src 'self' 'unsafe-inline'")
+        );
+        assert!(csp.contains("frame-ancestors 'self'"));
+    }
+
+    #[cfg(feature = "manage")]
     #[test]
     fn policy_allows_our_inline_scripts_and_no_others() {
         let csp = content_security_policy();
@@ -374,6 +422,7 @@ mod tests {
 
     /// An inline script in a template must be constant (its hash is in the policy) and its
     /// template listed in `INLINE_SCRIPT_TEMPLATES`; otherwise the browser refuses to run it.
+    #[cfg(feature = "manage")]
     #[test]
     fn every_inline_script_is_in_the_policy() {
         let csp = content_security_policy();

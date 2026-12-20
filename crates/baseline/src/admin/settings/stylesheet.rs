@@ -6,9 +6,9 @@
 //! (`?remove=ask`).
 use super::pages::{Frame, check_origin, done_of, frame, param};
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
 use crate::content::{Actor, Problem};
+use crate::fmt;
 use crate::media::human_size;
 use crate::theme::stylesheet::{self as svc, Bundle, FontInput, Input};
 use askama::Template;

@@ -9,9 +9,9 @@
 //! | `POST /api/v1/search/pins` | `search.pins.add`: a page comes first for a term |
 use super::shell;
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
 use crate::auth::{ApiError, CurrentPrincipal, permissions};
+use crate::fmt;
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
 use crate::mcp::registry::{Effect, Op, integer, obj, string};
 use crate::search::terms::{self, PERIODS, Term};

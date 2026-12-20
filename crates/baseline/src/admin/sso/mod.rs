@@ -291,7 +291,7 @@ async fn scim_section(
     new_token: String,
     confirm: &'static str,
 ) -> Result<Option<ScimSection>, Response> {
-    use crate::admin::content::fmt::{ago, when};
+    use crate::fmt::{ago, when};
     if crate::sites::id(&state.db).await.is_err() {
         return Ok(None);
     }
@@ -999,7 +999,7 @@ async fn save_passwords(
     SignedIn(me): SignedIn,
     Form(f): Form<PasswordsForm>,
 ) -> Response {
-    use crate::admin::settings::store::{self, SignIn};
+    use crate::settings::store::{self, SignIn};
     if let Err(r) = gate::same_origin(&headers, &state) {
         return r;
     }

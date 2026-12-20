@@ -390,12 +390,12 @@ pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
         &if problems > 0 {
             format!(
                 "Link checker found {}.",
-                crate::admin::content::fmt::count(problems as i64, "broken link", "broken links")
+                crate::fmt::count(problems as i64, "broken link", "broken links")
             )
         } else {
             format!(
                 "Link checker checked {} and found none broken.",
-                crate::admin::content::fmt::count(urls.len() as i64, "link", "links")
+                crate::fmt::count(urls.len() as i64, "link", "links")
             )
         },
     )
@@ -415,16 +415,12 @@ pub async fn check_all(db: &PgPool) -> anyhow::Result<(usize, usize)> {
         };
         notifications::notify_permission(
             db,
-            crate::auth::permissions::CONTENT_EDIT,
+            crate::permissions::CONTENT_EDIT,
             &notifications::New {
                 kind: "check",
                 title: format!(
                     "Check failed: Link checker found {}",
-                    crate::admin::content::fmt::count(
-                        problems as i64,
-                        "broken link",
-                        "broken links"
-                    )
+                    crate::fmt::count(problems as i64, "broken link", "broken links")
                 ),
                 body,
                 href: "/admin/reports/broken-links".into(),

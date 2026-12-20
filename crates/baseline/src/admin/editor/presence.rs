@@ -6,8 +6,8 @@
 use super::JsonResult;
 use crate::AppState;
 use crate::admin::content::Editor;
-use crate::auth::permissions as perm;
 use crate::content::{Actor, Problem};
+use crate::permissions as perm;
 use crate::timing;
 use axum::{Json, response::IntoResponse};
 use serde::{Deserialize, Serialize};

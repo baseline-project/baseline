@@ -41,9 +41,9 @@ pub mod api;
 #[cfg(test)]
 pub(crate) mod site_tests;
 
-use crate::admin::settings::store::{self, Setting};
 use crate::configsync::tar;
 use crate::jobs::{self, Handlers, Job};
+use crate::settings::store::{self, Setting};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,8 @@ const NOT_BACKED_UP: &[&str] = &[
     "publish_sequence",
     "snapshot_state",
     "snapshot_row",
+    // Drawn again whenever the publish sequence moves (`routes::feeds`).
+    "feed_cache",
 ];
 
 /// T10's "Run" choices.

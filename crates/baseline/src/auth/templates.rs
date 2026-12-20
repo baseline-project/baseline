@@ -16,11 +16,11 @@
 //! | `POST /api/v1/email-templates/{name}/preview` | `email_templates.preview` |
 
 use crate::AppState;
-use crate::auth::permissions::SETTINGS_CHANGE as PERMISSION;
 use crate::content::error::{FieldError, Problem, Result};
 use crate::content::{Actor, audit};
 use crate::manifest::{Method, Route, Routes};
 use crate::mcp::registry::{Effect, Op, obj, string};
+use crate::permissions::SETTINGS_CHANGE as PERMISSION;
 use crate::taxonomy::api::{API, write};
 use crate::timing;
 use axum::Json;

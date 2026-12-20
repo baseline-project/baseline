@@ -2,6 +2,8 @@
 //! uses them: HTML form posts through the real router, against a throwaway
 //! database per test (`baseline::db::test_database`). The browser version (WebAuthn, the
 //! mock provider, axe) is `tests/browser/auth_e2e.mjs`.
+// The manage build only: the public edition has none of this (docs/public-edition.md).
+#![cfg(feature = "manage")]
 use axum::{
     Router,
     body::Body,

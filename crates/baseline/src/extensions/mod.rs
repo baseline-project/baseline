@@ -51,6 +51,11 @@ mod phase4_tests;
 #[cfg(test)]
 mod phase5_tests;
 pub mod registry;
+mod request;
+pub use request::{
+    ALLOWED_SQL, NOT_HELD_TYPE, SECTION_TYPES_SQL, id_prefix, missed, on_request_path, request_path,
+};
+use request::{fragment, mark_missed};
 pub mod settings;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -82,32 +87,11 @@ use uuid::Uuid;
 /// not yet drawn. Payload: `{"pages": [[item_id, lang], …]}` (`lang` empty for the default).
 pub const RENDER_JOB: &str = "extensions.render";
 
-/// For a content type `c`: not one of a removed extension's, held for 30 days (hidden from
-/// Structure, listings and the New content picker).
-pub const NOT_HELD_TYPE: &str = "NOT EXISTS (SELECT 1 FROM extension x WHERE x.site_id = c.site_id
-    AND x.name = c.extension AND x.removed_at IS NOT NULL)";
-
 /// Deletes for good what was removed more than [`HOLD_DAYS`] ago ([`sweep`]); hourly.
 pub const SWEEP_JOB: &str = "extensions.sweep";
 
 /// Consecutive crashes that turn an extension off.
 const TRAPS_OFF: i32 = 3;
-
-/// The extension section types on this site, while on, in the shape of `section_type` rows
-/// (`machine_name, label, description, icon, fields, allowed_everywhere, allowed_on`). `$1` is
-/// `sites::current()`.
-pub const SECTION_TYPES_SQL: &str = "
-    SELECT es.machine_name, es.label, es.description, es.icon, es.fields,
-           true AS allowed_everywhere, ARRAY[]::text[] AS allowed_on
-      FROM extension_section es
-      JOIN extension e ON e.site_id = es.site_id AND e.name = es.extension
-     WHERE e.enabled AND es.site_id = COALESCE($1::uuid, site_only())";
-
-/// For a content type's allowed sections: its site's extension section types, while on
-/// (correlated on `c.site_id`).
-pub const ALLOWED_SQL: &str = "ARRAY(SELECT es.machine_name FROM extension_section es
-            JOIN extension e ON e.site_id = es.site_id AND e.name = es.extension
-           WHERE e.enabled AND es.site_id = c.site_id ORDER BY es.machine_name)";
 
 // ---- What E01, E02 and the API show ------------------------------------------------------------
 
@@ -591,7 +575,7 @@ pub async fn list(db: &PgPool, site: Uuid) -> sqlx::Result<Vec<View>> {
             .fetch_all(db),
     )
     .await?;
-    let off: builtin::Off = crate::admin::settings::store::get(db).await;
+    let off: builtin::Off = crate::settings::store::get(db).await;
     let mut out = Vec::with_capacity(rows.len() + builtin::BUILTINS.len());
     // Every content type label once, for all of them.
     let known: Vec<(String, String)> = if rows.is_empty() {
@@ -614,7 +598,7 @@ pub async fn list(db: &PgPool, site: Uuid) -> sqlx::Result<Vec<View>> {
 /// One extension on `site`, or one of Baseline's own.
 pub async fn get(db: &PgPool, site: Uuid, name: &str) -> sqlx::Result<Option<View>> {
     if let Some(b) = builtin::find(name) {
-        let off: builtin::Off = crate::admin::settings::store::get(db).await;
+        let off: builtin::Off = crate::settings::store::get(db).await;
         return Ok(Some(builtin_view(b, &off)));
     }
     let row: Option<Row> = timing::db(
@@ -672,7 +656,7 @@ async fn pages_using(db: &PgPool, site: Uuid, types: &[String]) -> sqlx::Result<
 /// What stops when `v` is turned off, in words for the confirm dialog (E01): empty when
 /// nothing in use stops, so the switch acts at once.
 pub async fn stops(db: &PgPool, site: Uuid, v: &View) -> sqlx::Result<Vec<String>> {
-    let pages = |n: i64| crate::admin::content::fmt::count(n, "page", "pages");
+    let pages = |n: i64| crate::fmt::count(n, "page", "pages");
     let mut out = Vec::new();
     let sections: Vec<&Adds> = v.adds.iter().filter(|a| a.kind == "section").collect();
     let mut used = Vec::new();
@@ -721,7 +705,7 @@ pub async fn stops(db: &PgPool, site: Uuid, v: &View) -> sqlx::Result<Vec<String
             if n > 0 {
                 out.push(format!(
                     "Redirects: {} {} sending visitors on to the new page.",
-                    crate::admin::content::fmt::count(n, "old address", "old addresses"),
+                    crate::fmt::count(n, "old address", "old addresses"),
                     if n == 1 { "stops" } else { "stop" }
                 ));
             }
@@ -1331,14 +1315,14 @@ async fn manifest_of(
 pub async fn set_enabled(db: &PgPool, actor: Uuid, name: &str, on: bool) -> Result<View, ApiError> {
     let site = crate::sites::id(db).await?;
     if let Some(b) = builtin::find(name) {
-        let mut off: builtin::Off = crate::admin::settings::store::get(db).await;
+        let mut off: builtin::Off = crate::settings::store::get(db).await;
         off.off.retain(|n| n != name);
         if !on {
             off.off.push(name.to_owned());
         }
         off.off.sort();
         let mut tx = db.begin().await?;
-        crate::admin::settings::store::put(&mut *tx, &off, actor).await?;
+        crate::settings::store::put(&mut *tx, &off, actor).await?;
         let keys: Vec<String> = b.keys.iter().map(|k| (*k).to_owned()).collect();
         let purge = rerender(&mut tx, site, &keys).await?;
         crate::auth::audit::record(
@@ -1355,7 +1339,7 @@ pub async fn set_enabled(db: &PgPool, actor: Uuid, name: &str, on: bool) -> Resu
         )
         .await?;
         tx.commit().await?;
-        crate::admin::settings::runtime::apply_builtins(&off);
+        crate::settings::runtime::apply_builtins(&off);
         purge.send();
         return get(db, site, name)
             .await?
@@ -1714,44 +1698,7 @@ pub async fn queue_page(
     .map(|_| ())
 }
 
-// ---- The request path ----------------------------------------------------------------------
-
-tokio::task_local! {
-    /// Set while a visitor's request is being answered: extension code must not run. True once
-    /// a section had no stored fragment.
-    static REQUEST_PATH: Arc<AtomicBool>;
-}
-
-/// Runs `f` as a visitor's request: extension sections come only from stored fragments.
-pub async fn on_request_path<F: std::future::Future>(f: F) -> F::Output {
-    REQUEST_PATH
-        .scope(Arc::new(AtomicBool::new(false)), f)
-        .await
-}
-
-/// Whether this is a visitor's request.
-pub fn request_path() -> bool {
-    REQUEST_PATH.try_with(|_| ()).is_ok()
-}
-
-/// Whether a section on the page being drawn for a visitor had no stored fragment, so the page
-/// must not be stored.
-pub fn missed() -> bool {
-    REQUEST_PATH
-        .try_with(|m| m.load(Ordering::Relaxed))
-        .unwrap_or(false)
-}
-
-fn mark_missed() {
-    let _ = REQUEST_PATH.try_with(|m| m.store(true, Ordering::Relaxed));
-}
-
 // ---- Drawing a section ---------------------------------------------------------------------
-
-/// `s-1a2b3c4d5e6f`: the id prefix the core sections use, for this section.
-pub fn id_prefix(id: Uuid) -> String {
-    format!("s-{}", &id.simple().to_string()[20..])
-}
 
 #[derive(sqlx::FromRow)]
 struct LiveRow {
@@ -1892,7 +1839,9 @@ pub async fn render_section(
         .unwrap_or_else(crate::content::languages::default_cached);
     let values = serde_json::to_string(&s.values)?;
     let hash = baseline_ext::sha256_hex(format!("{local}\n{lang}\n{values}").as_bytes());
-    if let Some(html) = fragment(conn, site_id, s.id, &live, &hash, deps).await? {
+    if let Some(html) =
+        fragment(conn, site_id, s.id, &live.name, &live.version, &hash, deps).await?
+    {
         return Ok(html);
     }
     if request_path() {
@@ -1931,35 +1880,6 @@ pub async fn render_section(
             Ok(String::new())
         }
     }
-}
-
-/// A fragment drawn before for `key` (a section, or an item's field) at this version and hash.
-async fn fragment(
-    conn: &mut PgConnection,
-    site: Uuid,
-    key: Uuid,
-    live: &Live,
-    hash: &str,
-    deps: &mut BTreeSet<String>,
-) -> CResult<Option<String>> {
-    let hit: Option<(String, Vec<String>)> = timing::db(
-        sqlx::query_as(
-            "SELECT html, dependencies FROM extension_fragment
-              WHERE site_id = $1 AND section_id = $2 AND extension = $3 AND version = $4
-                AND values_hash = $5",
-        )
-        .bind(site)
-        .bind(key)
-        .bind(&live.name)
-        .bind(&live.version)
-        .bind(hash)
-        .fetch_optional(&mut *conn),
-    )
-    .await?;
-    Ok(hit.map(|(html, fdeps)| {
-        deps.extend(fdeps);
-        html
-    }))
 }
 
 /// Keeps what was drawn, with what it read, and clears the crash count.
@@ -2040,7 +1960,7 @@ pub async fn display_group(
     let hash = baseline_ext::sha256_hex(
         format!("field:{}:{local}\n{lang}\n{json}", group.field).as_bytes(),
     );
-    if let Some(html) = fragment(conn, site, item, &live, &hash, deps).await? {
+    if let Some(html) = fragment(conn, site, item, &live.name, &live.version, &hash, deps).await? {
         return Ok(html);
     }
     if request_path() {

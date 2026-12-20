@@ -18,16 +18,18 @@
 //! finds "transfer station"); pinned results come first. Only a few hundred candidates are
 //! ranked, so a common word costs the same as a rare one.
 pub mod index;
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod site_tests;
 pub mod terms;
-#[cfg(test)]
+#[cfg(all(test, feature = "manage"))]
 mod terms_site_tests;
 
+#[cfg(feature = "manage")]
 use crate::auth::{CurrentPrincipal, permissions};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+#[cfg(feature = "manage")]
 pub use index::{SYNC_JOB, handlers, rebuild, sync};
 
 /// What a hit is, for its icon and group.
@@ -503,6 +505,7 @@ fn matches(hay: &str, q: &str) -> bool {
     })
 }
 
+#[cfg(feature = "manage")]
 /// Settings pages and other places matching `q`.
 pub fn places(q: &str, me: &CurrentPrincipal) -> Vec<Hit> {
     PLACES
@@ -531,6 +534,7 @@ pub fn places(q: &str, me: &CurrentPrincipal) -> Vec<Hit> {
         .collect()
 }
 
+#[cfg(feature = "manage")]
 /// Content, people, settings and actions for the ⌘K box. Each group's few best.
 pub async fn everything(db: &PgPool, q: &str, me: &CurrentPrincipal) -> sqlx::Result<Results> {
     let q = clean(q);
@@ -596,11 +600,7 @@ pub async fn everything(db: &PgPool, q: &str, me: &CurrentPrincipal) -> sqlx::Re
             .into_iter()
             .map(|h| Hit {
                 kind: Kind::Content,
-                meta: format!(
-                    "{}, {}",
-                    h.type_label,
-                    crate::admin::content::fmt::status_label(&h.status)
-                ),
+                meta: format!("{}, {}", h.type_label, crate::fmt::status_label(&h.status)),
                 href: format!("/admin/content/{}", h.id),
                 title: if h.title.trim().is_empty() {
                     "Untitled".into()

@@ -19,7 +19,7 @@ pub struct Clock {
 
 /// SQL for this site's zone name, for `AT TIME ZONE`: a quoted literal (IANA names only).
 pub fn zone_sql() -> String {
-    let z = crate::admin::content::fmt::site_zone_name();
+    let z = crate::fmt::site_zone_name();
     if !z.is_empty()
         && z.len() <= 64
         && z.chars()

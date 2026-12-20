@@ -23,8 +23,9 @@
 use super::error::Problem;
 use super::workflow::Action;
 use crate::AppState;
+#[cfg(feature = "manage")]
 use crate::auth::CurrentPrincipal;
-use crate::auth::permissions as perm;
+use crate::permissions as perm;
 use axum::{
     extract::{FromRef, FromRequestParts, OptionalFromRequestParts},
     http::StatusCode,
@@ -43,6 +44,7 @@ pub struct Actor {
 pub const PRINCIPAL_HEADER: &str = "x-baseline-principal";
 pub const PERMISSIONS_HEADER: &str = "x-baseline-permissions";
 
+#[cfg(feature = "manage")]
 fn unauthenticated() -> Problem {
     Problem::new(StatusCode::UNAUTHORIZED, "unauthenticated", "Sign in first")
 }
@@ -69,6 +71,7 @@ impl Actor {
         self.permissions.is_none()
     }
 
+    #[cfg(feature = "manage")]
     pub fn from_principal(p: &CurrentPrincipal) -> Self {
         Actor::new(p.id, p.permissions.clone())
     }
@@ -158,6 +161,7 @@ pub fn dev_actor(_headers: &axum::http::HeaderMap) -> Option<Actor> {
     None
 }
 
+#[cfg(feature = "manage")]
 impl<S> FromRequestParts<S> for Actor
 where
     AppState: FromRef<S>,

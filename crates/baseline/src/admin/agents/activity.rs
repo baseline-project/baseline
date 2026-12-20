@@ -6,8 +6,8 @@ use crate::AppState;
 use crate::admin::gate::{self, SignedIn};
 use crate::admin::people::fmt::Clock;
 use crate::agents::api;
-use crate::auth::permissions;
 use crate::manifest::{Auth, Route, Routes};
+use crate::permissions;
 use askama::Template;
 use axum::{
     extract::{Query, State},

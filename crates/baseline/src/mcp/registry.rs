@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn ops_are_well_formed() {
-        let catalogue: Vec<&str> = crate::auth::permissions::CATALOGUE
+        let catalogue: Vec<&str> = crate::permissions::CATALOGUE
             .iter()
             .map(|(_, k, _)| *k)
             .collect();

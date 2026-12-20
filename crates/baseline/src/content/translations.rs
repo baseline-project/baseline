@@ -525,7 +525,7 @@ pub async fn get(
     item_id: Uuid,
     lang: &str,
 ) -> Result<TranslationView> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
     view(conn, item_id, lang).await
 }
 
@@ -552,7 +552,7 @@ pub async fn get_full(
     item_id: Uuid,
     lang: &str,
 ) -> Result<(TranslationView, Loaded)> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
     view_full(conn, item_id, lang).await
 }
 
@@ -678,7 +678,7 @@ pub struct Summary {
 
 /// The item's translations, one per language (`content.view`).
 pub async fn list(conn: &mut PgConnection, actor: &Actor, item_id: Uuid) -> Result<Vec<Summary>> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
     let item = item_row(conn, item_id).await?;
     let langs = languages::load(conn, item.site_id).await?;
     let rows: Vec<(String, String, bool, i32)> = crate::timing::db(
@@ -811,7 +811,7 @@ async fn save_with(
     input: SaveInput,
     extra: SaveExtra,
 ) -> Result<TranslationView> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let mut tx = db.begin().await?;
     let item = items::lock(&mut tx, item_id).await?;
     if item.trashed_at.is_some() {
@@ -1079,6 +1079,7 @@ fn stale() -> Problem {
 // ---------------------------------------------------------------------------------------------
 // Workflow
 
+#[cfg(feature = "manage")]
 /// Moves a translation through its item's workflow. Called by `items::transition` (the one
 /// gate) when the transition names a language, with the item locked and the move's
 /// permission not yet checked.
@@ -1155,6 +1156,7 @@ pub(crate) async fn apply_transition(
     }
 }
 
+#[cfg(feature = "manage")]
 /// A translation's move, through `items::transition`; answers with the translation.
 pub async fn transition(
     db: &PgPool,
@@ -1190,7 +1192,7 @@ pub async fn suggest(
     lang: &str,
     input: SuggestInput,
 ) -> Result<TSuggestion> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let mut tx = db.begin().await?;
     let item = item_row(&mut tx, item_id).await?;
     if item.trashed_at.is_some() {
@@ -1288,7 +1290,7 @@ async fn suggestion(conn: &mut PgConnection, id: Uuid) -> Result<TSuggestion> {
 
 /// Accepts a suggestion: a new translation revision with it, crediting the suggester.
 pub async fn accept(db: &PgPool, actor: &Actor, id: Uuid) -> Result<TranslationView> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let s = {
         let mut c = db.acquire().await?;
         suggestion(&mut c, id).await?
@@ -1374,7 +1376,7 @@ pub async fn accept(db: &PgPool, actor: &Actor, id: Uuid) -> Result<TranslationV
 
 /// Turns a suggestion down.
 pub async fn dismiss(db: &PgPool, actor: &Actor, id: Uuid, reason: &str) -> Result<TSuggestion> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let mut c = db.acquire().await?;
     let s = suggestion(&mut c, id).await?;
     if s.status != "pending" {
@@ -1414,7 +1416,7 @@ pub async fn dismiss(db: &PgPool, actor: &Actor, id: Uuid, reason: &str) -> Resu
 
 /// "Suggest a translation": asks agents for one. They find it with [`requests`].
 pub async fn request(db: &PgPool, actor: &Actor, item_id: Uuid, lang: &str) -> Result<()> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let mut c = db.acquire().await?;
     let item = item_row(&mut c, item_id).await?;
     let o = original(&mut c, item).await?;
@@ -1460,7 +1462,7 @@ pub struct RequestRow {
 
 /// Open requests for a translation, oldest first (`content.view`).
 pub async fn requests(conn: &mut PgConnection, actor: &Actor) -> Result<Vec<RequestRow>> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
     let site = items::current_site(conn).await?;
     Ok(crate::timing::db(
         sqlx::query_as::<_, RequestRow>(

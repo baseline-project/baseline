@@ -37,7 +37,7 @@ pub struct ListQuery {
 }
 
 pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<Redirect>> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
 
     let mut conn = db.acquire().await?;
     let site_id = current_site(&mut conn).await?;
@@ -149,7 +149,7 @@ async fn check_target(
 }
 
 pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Redirect> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
     let (from, to) = check_input(&input)?;
     let mut tx = db.begin().await?;
@@ -213,7 +213,7 @@ pub async fn get(conn: &mut sqlx::PgConnection, id: Uuid) -> Result<Redirect> {
 
 /// Changes a redirect's addresses or kind, with the same checks as [`create`].
 pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: CreateInput) -> Result<Redirect> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
     let (from, to) = check_input(&input)?;
     let mut tx = db.begin().await?;
@@ -262,7 +262,7 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: CreateInput) ->
 }
 
 pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid) -> Result<()> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -302,7 +302,7 @@ pub struct Conflict {
 }
 
 pub async fn conflicts(db: &PgPool, actor: &Actor) -> Result<Vec<Conflict>> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
 
     let mut conn = db.acquire().await?;
     let site_id = current_site(&mut conn).await?;

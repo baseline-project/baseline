@@ -83,7 +83,7 @@ const fn write(method: Method, path: &'static str, data: &'static str) -> Route 
 }
 
 /// Content types and section types are the Structure screens' to change.
-const STRUCTURE_CHANGE: &str = crate::auth::permissions::STRUCTURE_CHANGE;
+const STRUCTURE_CHANGE: &str = crate::permissions::STRUCTURE_CHANGE;
 
 pub fn routes(r: Routes) -> Routes {
     let item = &[ITEM][..];

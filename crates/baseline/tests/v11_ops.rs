@@ -1,6 +1,8 @@
 //! v1.1 operations through the real router, each test on its own throwaway database
 //! (`baseline::db::test_database`): search terms (R06), configuration sync (T09), backups and
 //! environments (T10). Restores run only on these test databases.
+// The manage build only: the public edition has none of this (docs/public-edition.md).
+#![cfg(feature = "manage")]
 use axum::{
     Router,
     body::Body,

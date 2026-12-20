@@ -4,11 +4,11 @@
 //! as the API's does.
 use super::pages::{Frame, check_origin, done_of, frame, param, saved};
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
 use crate::auth::CurrentPrincipal;
 use crate::content::languages::{self, AddInput, Missing, SettingsInput, UpdateInput};
 use crate::content::{Actor, Problem, translations, types};
+use crate::fmt;
 use askama::Template;
 use axum::{
     extract::{Path, RawQuery, State},

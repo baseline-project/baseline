@@ -3,9 +3,9 @@
 //! tools are held to the same rules. Errors are [`Problem`]s (problem+json in the API).
 
 use super::{COLUMNS, Kind, Media, derive, keys, sniff};
-use crate::auth::permissions as perm;
 use crate::content::error::FieldError;
 use crate::content::{Actor, Problem, audit};
+use crate::permissions as perm;
 use crate::timing;
 use axum::body::Bytes;
 use axum::http::StatusCode;
@@ -544,6 +544,7 @@ pub struct UploadInput {
     pub batch: Option<Uuid>,
 }
 
+#[cfg(feature = "manage")]
 /// `media.upload`: store a file and add it to the library. Images get their derivatives from
 /// the background queue. Alt text is checked if given; an image without any shows as "Missing
 /// alt text" until it gets one.
@@ -763,6 +764,7 @@ pub struct UpdateInput {
     pub filename: Option<String>,
 }
 
+#[cfg(feature = "manage")]
 /// `media.update`: alt text, caption, credit, focal point, crops, file name. Alt text is
 /// required for an image unless it is decorative, and must pass the accessibility checker's
 /// image rules (no filler words or file names).
@@ -919,6 +921,7 @@ pub struct ReplaceInput {
     pub alt_text: String,
 }
 
+#[cfg(feature = "manage")]
 /// `media.replace`: swap the file and keep every use (same id, so every page that shows it
 /// shows the new file). The new file must be the same kind. Its own crops are cleared; the
 /// focal point is kept.
@@ -999,6 +1002,7 @@ pub async fn replace(db: &PgPool, actor: &Actor, id: Uuid, input: ReplaceInput) 
     Ok(after)
 }
 
+#[cfg(feature = "manage")]
 /// `media.delete`: delete a file. A file in use needs `confirm` (409 `in_use` otherwise); its
 /// uses are left pointing at nothing. The stored bytes go too unless another file shares them.
 pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid, confirm: bool) -> Result<()> {
@@ -1065,6 +1069,7 @@ pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid, confirm: bool) -> Resu
     Ok(())
 }
 
+#[cfg(feature = "manage")]
 /// `media.derive`: make the image's sizes and crops again (after the sizes change, say).
 pub async fn rederive(db: &PgPool, actor: &Actor, id: Uuid) -> Result<()> {
     actor.require(perm::MEDIA_EDIT)?;

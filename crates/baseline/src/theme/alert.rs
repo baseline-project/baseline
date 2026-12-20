@@ -19,13 +19,16 @@
 //! | `DELETE /api/v1/alert` | `alert.clear`: take it down |
 
 use crate::AppState;
-use crate::auth::permissions::CONTENT_PUBLISH as PERMISSION;
 use crate::content::error::{FieldError, Problem, Result};
 use crate::content::render::{self, Purge};
 use crate::content::{Actor, audit};
+#[cfg(feature = "manage")]
 use crate::jobs::{self, Job};
 use crate::manifest::{Method, Route, Routes};
+#[cfg(feature = "manage")]
 use crate::mcp::registry::{Effect, Op, obj, one_of, string};
+use crate::permissions::CONTENT_PUBLISH as PERMISSION;
+#[cfg(feature = "manage")]
 use crate::taxonomy::api::{API, write};
 use crate::timing;
 use axum::Json;
@@ -272,6 +275,7 @@ fn to_json(a: &Option<Alert>) -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
+#[cfg(feature = "manage")]
 /// Queues [`EDGE_JOB`] for each future start or end, so pages change on time.
 async fn queue_edges(conn: &mut PgConnection, a: &AlertInput) -> Result<()> {
     let now = Utc::now();
@@ -291,6 +295,7 @@ async fn queue_edges(conn: &mut PgConnection, a: &AlertInput) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "manage")]
 /// Sets (or replaces) the bar. Every stored page is dropped; they are drawn again with it.
 pub async fn set(
     conn: &mut PgConnection,
@@ -344,6 +349,7 @@ pub async fn set(
     Ok((after, purge))
 }
 
+#[cfg(feature = "manage")]
 /// Takes the bar down. Every stored page is dropped.
 pub async fn clear(conn: &mut PgConnection, site: Uuid, actor: &Actor) -> Result<Purge> {
     actor.require(PERMISSION)?;
@@ -379,6 +385,7 @@ pub async fn edge(db: &sqlx::PgPool) -> anyhow::Result<usize> {
     Ok(n)
 }
 
+#[cfg(feature = "manage")]
 pub fn handlers(h: jobs::Handlers) -> jobs::Handlers {
     h.on(EDGE_JOB, |db, _| {
         Box::pin(async move {
@@ -391,6 +398,7 @@ pub fn handlers(h: jobs::Handlers) -> jobs::Handlers {
 // ---------------------------------------------------------------------------------------------
 // JSON API
 
+#[cfg(feature = "manage")]
 pub fn routes(r: Routes) -> Routes {
     r.add(
         Route {
@@ -415,6 +423,7 @@ pub fn routes(r: Routes) -> Routes {
     )
 }
 
+#[cfg(feature = "manage")]
 async fn api_get(State(s): State<AppState>, a: Actor) -> std::result::Result<Response, Problem> {
     a.require(PERMISSION)?;
     let mut c = s.db.acquire().await?;
@@ -424,6 +433,7 @@ async fn api_get(State(s): State<AppState>, a: Actor) -> std::result::Result<Res
     Ok(Json(json!({"alert": alert, "showing": showing})).into_response())
 }
 
+#[cfg(feature = "manage")]
 async fn api_set(
     State(s): State<AppState>,
     a: Actor,
@@ -438,6 +448,7 @@ async fn api_set(
     Ok(Json(json!({"alert": alert, "showing": showing})).into_response())
 }
 
+#[cfg(feature = "manage")]
 async fn api_clear(State(s): State<AppState>, a: Actor) -> std::result::Result<Response, Problem> {
     let mut tx = s.db.begin().await?;
     let site = super::site_id(&mut tx).await?;
@@ -447,6 +458,7 @@ async fn api_clear(State(s): State<AppState>, a: Actor) -> std::result::Result<R
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[cfg(feature = "manage")]
 pub const OPS: &[Op] = &[
     Op {
         name: "alert.get",

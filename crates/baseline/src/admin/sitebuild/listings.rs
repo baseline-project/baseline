@@ -472,7 +472,7 @@ async fn render(
     .await?;
     let today_note = format!(
         "Today is the site's date ({}). The listing updates at midnight.",
-        crate::admin::content::fmt::zone_place(&zone)
+        crate::fmt::zone_place(&zone)
     );
     let rules = d
         .rules

@@ -40,35 +40,82 @@
 //! 1000–1019 a site's own stylesheet and fonts (`theme::stylesheet`, Settings › Stylesheet), and
 //! the not-found page drawn in the site's frame (`content::render`).
 //! 1020–1039 signed one-way snapshots for the public edition (`snapshot`): the publish log on the
-//! management side, what a public database holds on the other.
+//! management side, what a public database holds on the other; the sitemap and feed as drawn
+//! (`routes::feeds`).
+//!
+//! **Editions.** The `manage` feature (on by default) is everything above: the `baseline`
+//! binary. Without it the library is the read-only public edition (`baseline-public`,
+//! docs/public-edition.md): the modules that sign people in, change things or run work in the
+//! background are not compiled at all, and the code they share with the public pages is kept
+//! (`public`). With `manage` off, write-side service code the public router never reaches is
+//! still compiled (and left out of the binary by the linker), so dead code is allowed there.
 //!
 //! `demo` loads the Cabot Cove demo site (`baseline demo load`, docs/demo.md); it has no
 //! migrations and no routes.
 
+#![cfg_attr(not(feature = "manage"), allow(dead_code, unused_imports))]
+
+#[cfg(feature = "manage")]
 pub mod admin;
+#[cfg(feature = "manage")]
 pub mod agents;
+#[cfg(feature = "manage")]
 pub mod auth;
+#[cfg(feature = "manage")]
 pub mod backups;
+#[cfg(feature = "manage")]
 pub mod checks;
 pub mod config;
+#[cfg(feature = "manage")]
 pub mod configsync;
 pub mod content;
 pub mod db;
+#[cfg(feature = "manage")]
 pub mod demo;
+#[cfg(feature = "manage")]
 pub mod extensions;
+/// The public edition's read-only stand-in: stored fragments, no runtime.
+#[cfg(not(feature = "manage"))]
+#[path = "extensions/public.rs"]
+pub mod extensions;
+pub mod fmt;
+#[cfg(feature = "manage")]
 pub mod forms;
+#[cfg(feature = "manage")]
 pub mod import;
+#[cfg(feature = "manage")]
 pub mod jobs;
 pub mod listings;
 pub mod manifest;
+#[cfg(feature = "manage")]
 pub mod mcp;
 pub mod media;
 pub mod menus;
+#[cfg(feature = "manage")]
 pub mod net;
+#[cfg(feature = "manage")]
 pub mod notifications;
+pub mod permissions;
+#[cfg(not(feature = "manage"))]
+pub mod public;
+/// In the manage build, `baseline-public` is a stub that refuses to run: the public edition
+/// must be built on its own (`cargo build -p baseline-public`), or the `manage` feature (turned
+/// on by other packages in a workspace build) would be compiled into it.
+#[cfg(feature = "manage")]
+pub mod public {
+    pub async fn main() -> anyhow::Result<()> {
+        eprintln!(
+            "this baseline-public was built with the manage feature (a workspace build) and will \
+             not run: build it on its own with `cargo build -p baseline-public`"
+        );
+        std::process::exit(2);
+    }
+}
 pub mod routes;
+#[cfg(feature = "manage")]
 pub mod scim;
 pub mod search;
+pub mod settings;
 pub mod sites;
 pub mod snapshot;
 pub mod taxonomy;
@@ -83,9 +130,11 @@ use axum::Router;
 pub struct AppState {
     pub db: sqlx::PgPool,
     pub config: std::sync::Arc<Config>,
+    #[cfg(feature = "manage")]
     pub auth: auth::AuthState,
 }
 
+#[cfg(feature = "manage")]
 pub async fn app(config: Config) -> anyhow::Result<Router> {
     let db = db::connect(&config.database_url).await?;
     db::migrate(&db).await?;

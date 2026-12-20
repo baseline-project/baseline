@@ -603,6 +603,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "baseline-public"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "baseline",
+ "reqwest",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "baseline-ui"
 version = "0.1.0"
 dependencies = [

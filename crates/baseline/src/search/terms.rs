@@ -317,7 +317,10 @@ const PER_PAGE: i64 = 20;
 pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response {
     // Each site searches only its own pages; a host no site claims has no search.
     if crate::sites::scoped() && crate::sites::current().is_none() {
+        #[cfg(feature = "manage")]
         return crate::admin::gate::not_found();
+        #[cfg(not(feature = "manage"))]
+        return crate::public::not_found();
     }
     match render(&s, &f).await {
         Ok(html) => {
@@ -328,7 +331,14 @@ pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response
         }
         Err(e) => {
             tracing::warn!(error = %e, "site search failed");
-            crate::admin::gate::internal(e)
+            #[cfg(feature = "manage")]
+            {
+                crate::admin::gate::internal(e)
+            }
+            #[cfg(not(feature = "manage"))]
+            {
+                crate::public::internal(e)
+            }
         }
     }
 }
@@ -351,6 +361,8 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         .await?
     };
     let site_id = crate::sites::id(&s.db).await;
+    // The public edition counts nothing (its database is read-only).
+    #[cfg(feature = "manage")]
     if let (false, 1, Ok(site)) = (q.is_empty(), page, &site_id) {
         record(&s.db, *site, &q, total);
     }
@@ -390,7 +402,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
             }
             body.push_str("</ol>\n");
         }
-        body.push_str(&pager(&crate::admin::gate::enc(&q), page, total));
+        body.push_str(&pager(&crate::content::html::enc(&q), page, total));
     }
     let mut c = s.db.acquire().await?;
     let site: Option<(Uuid, String, String)> = match site_id {

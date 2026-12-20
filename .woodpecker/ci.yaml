@@ -41,6 +41,11 @@ steps:
       - cargo fmt --all --check
       - cargo clippy --workspace --all-targets --locked -- -D warnings
       - cargo test --workspace --locked --jobs 2
+      # The public edition: the library without `manage` (a build of its own: in a workspace
+      # build other packages turn `manage` back on). Its tests include the route-table and
+      # MCP tool proofs (docs/public-edition.md).
+      - cargo clippy -p baseline -p baseline-public --no-default-features --all-targets --locked -- -D warnings
+      - cargo test -p baseline --no-default-features --locked --jobs 2
       # This step's peak memory and peak swap, in bytes (cgroup v2), for sizing the runner.
       - cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak || true
 
@@ -54,6 +59,12 @@ steps:
       - cargo build --release --locked -p baseline -p baseline-loadtest
       - ./target/release/baseline version
       - ./target/release/baseline routes > target/routes.json
+      # The public edition, on its own so `manage` stays off; then the proof that none of the
+      # management side is in its binary.
+      - cargo build --release --locked -p baseline-public
+      - ./target/release/baseline-public version
+      - ./target/release/baseline-public routes > target/public-routes.json
+      - sh scripts/public-edition-binary.sh target/release/baseline-public target/release/baseline
       - cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak || true
     when:
       - event: [pull_request, manual]
@@ -82,6 +93,22 @@ steps:
       BASELINE_FORM_LIMIT: "0"
     commands:
       - ./target/release/baseline serve
+    when:
+      - event: [pull_request, manual]
+
+  # The public edition against the same database, for the public gates below. Its connections
+  # are read-only whatever the role; the live proof makes the SELECT-only role itself.
+  - name: serve-public
+    image: rust:1.99-bookworm
+    detach: true
+    failure: ignore
+    environment:
+      DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
+      BASELINE_BIND: 0.0.0.0:8091
+      BASELINE_ORIGIN: http://serve-public:8091
+      RUST_LOG: warn
+    commands:
+      - ./target/release/baseline-public serve
     when:
       - event: [pull_request, manual]
 
@@ -151,6 +178,63 @@ steps:
             - "crates/**/templates/**"
             - "crates/baseline-ui/**"
             - "crates/baseline/src/routes/**"
+            - "tools/lhci/**"
+            - "tools/lib/**"
+            - "tools/package.json"
+      - event: manual
+        branch: main
+
+  # Gate: the running public edition changes nothing. Every write method on every route of the
+  # manage build answers 404 or 405, no response sets a cookie, the SELECT-only role
+  # (deploy/public-readonly-role.sql) cannot write, and a cache miss and a redirect are served
+  # without a trace. Last: it adds a redirect and the role to the shared database.
+  - name: public-live
+    image: rust:1.99-bookworm
+    environment:
+      DATABASE_URL: postgres://baseline:baseline@postgres:5432/baseline
+      CARGO_BUILD_JOBS: "4"
+    commands:
+      - BASELINE_ROUTES_JSON="$${PWD}/target/routes.json" cargo test --release --locked -p baseline-public --test live -- --ignored
+    when:
+      - event: [pull_request, manual]
+
+  # Gates on the public edition's pages: axe and Lighthouse, as for the manage build, on the
+  # few pages it draws (its manifest's HTML routes). Same scoping.
+  - name: public-axe
+    image: mcr.microsoft.com/playwright:v1.61.1-noble
+    commands:
+      - test -d tools/node_modules/playwright || npm ci --prefix tools --no-audit --no-fund
+      - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then ONLY=--only-changed; else ONLY=; fi
+      - node tools/axe/axe.mjs --base-url http://serve-public:8091 --manifest target/public-routes.json $${ONLY} --json target/public-axe.json
+    when:
+      - event: pull_request
+        path:
+          include:
+            - "crates/**/templates/**"
+            - "crates/baseline/src/public/**"
+            - "crates/baseline/src/routes/**"
+            - "crates/baseline/src/content/render.rs"
+            - "tools/axe/**"
+            - "tools/lib/**"
+            - "tools/package.json"
+      - event: manual
+        branch: main
+
+  - name: public-lighthouse
+    image: mcr.microsoft.com/playwright:v1.61.1-noble
+    commands:
+      - test -d tools/node_modules/playwright || npm ci --prefix tools --no-audit --no-fund
+      - export CHROME_PATH="$$(node -e "console.log(require('./tools/node_modules/playwright').chromium.executablePath())")"
+      - if [ "$${CI_PIPELINE_EVENT}" = pull_request ]; then ONLY=--only-changed; else ONLY=; fi
+      - node tools/lhci/lhci.mjs --base-url http://serve-public:8091 --manifest target/public-routes.json $${ONLY}
+    when:
+      - event: pull_request
+        path:
+          include:
+            - "crates/**/templates/**"
+            - "crates/baseline/src/public/**"
+            - "crates/baseline/src/routes/**"
+            - "crates/baseline/src/content/render.rs"
             - "tools/lhci/**"
             - "tools/lib/**"
             - "tools/package.json"

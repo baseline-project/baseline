@@ -1103,13 +1103,12 @@ async fn draw(
         status_note,
         can_save: item.trashed_at.is_none()
             && status.after_save().is_some()
-            && me.can(crate::auth::permissions::CONTENT_EDIT),
-        can_submit: allowed.contains(&Action::Submit)
-            && me.can(crate::auth::permissions::CONTENT_EDIT),
+            && me.can(crate::permissions::CONTENT_EDIT),
+        can_submit: allowed.contains(&Action::Submit) && me.can(crate::permissions::CONTENT_EDIT),
         can_publish: allowed.contains(&Action::Publish)
-            && me.can(crate::auth::permissions::CONTENT_PUBLISH),
+            && me.can(crate::permissions::CONTENT_PUBLISH),
         can_unarchive: allowed.contains(&Action::Unarchive)
-            && me.can(crate::auth::permissions::CONTENT_EDIT),
+            && me.can(crate::permissions::CONTENT_EDIT),
         trashed: item.trashed_at.is_some(),
         problems,
         title_rows,
@@ -1192,7 +1191,7 @@ pub async fn page(
     Path(id): Path<Uuid>,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let l = load(&s, &me, id).await?;
     let q = q.as_deref().unwrap_or("");
     // Back from the media picker (M06): the chosen file fills the field, unsaved.
@@ -1275,7 +1274,7 @@ pub async fn save(
     Path(id): Path<Uuid>,
     body: String,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     let posted = Posted::parse(&body);
     let op = posted.str("op").to_string();
     let l = load(&s, &me, id).await?;
@@ -1540,7 +1539,7 @@ pub async fn section_page(
     Path((id, sid)): Path<(Uuid, Uuid)>,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let l = load(&s, &me, id).await?;
     let q = q.as_deref().unwrap_or("");
     let p = section_draw(&s, &l, sid, None, notice_from(q), picked(q)).await?;
@@ -1553,7 +1552,7 @@ pub async fn section_save(
     Path((id, sid)): Path<(Uuid, Uuid)>,
     body: String,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     let posted = Posted::parse(&body);
     let l = load(&s, &me, id).await?;
     let mut d = Draft::from_saved(&l.item)?;

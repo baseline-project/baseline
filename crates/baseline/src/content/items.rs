@@ -185,7 +185,7 @@ pub struct ItemView {
 
 /// One item, for a caller: needs `content.view`.
 pub async fn get(conn: &mut PgConnection, actor: &Actor, id: Uuid) -> Result<ItemView> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
     view(conn, id).await
 }
 
@@ -196,7 +196,7 @@ pub async fn revision(
     item_id: Uuid,
     number: i32,
 ) -> Result<Revision> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
     revision_by_number(conn, item_id, number).await
 }
 
@@ -331,8 +331,9 @@ pub struct CreateInput {
     pub message: String,
 }
 
+#[cfg(feature = "manage")]
 pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<ItemView> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -420,6 +421,7 @@ pub struct NewRevision {
     pub restored_from: Option<Uuid>,
 }
 
+#[cfg(feature = "manage")]
 /// Validates and stores a new revision on a locked item, and moves the item's pointers.
 /// Visitors keep seeing the published revision.
 async fn save_revision(
@@ -492,13 +494,14 @@ pub struct SaveInput {
     pub base_revision_id: Option<Uuid>,
 }
 
+#[cfg(feature = "manage")]
 pub async fn save_draft(
     db: &PgPool,
     actor: &Actor,
     id: Uuid,
     input: SaveInput,
 ) -> Result<ItemView> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -530,9 +533,10 @@ pub async fn save_draft(
     Ok(v)
 }
 
+#[cfg(feature = "manage")]
 /// Restores an old revision by saving a copy of it as the newest revision.
 pub async fn restore(db: &PgPool, actor: &Actor, id: Uuid, number: i32) -> Result<ItemView> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -566,6 +570,7 @@ pub async fn restore(db: &PgPool, actor: &Actor, id: Uuid, number: i32) -> Resul
     Ok(v)
 }
 
+#[cfg(feature = "manage")]
 /// Saves an accepted suggestion's change (see `suggestions`).
 pub(super) async fn save_from_suggestion(
     conn: &mut PgConnection,
@@ -597,7 +602,7 @@ pub struct RevisionSummary {
 }
 
 pub async fn revisions(db: &PgPool, actor: &Actor, id: Uuid) -> Result<Vec<RevisionSummary>> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
 
     let mut conn = db.acquire().await?;
     view(&mut conn, id).await?; // 404 for a missing item
@@ -611,7 +616,7 @@ pub async fn revisions(db: &PgPool, actor: &Actor, id: Uuid) -> Result<Vec<Revis
 }
 
 pub async fn compare(db: &PgPool, actor: &Actor, id: Uuid, from: i32, to: i32) -> Result<Value> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
 
     let mut conn = db.acquire().await?;
     let item = view(&mut conn, id).await?;
@@ -659,6 +664,7 @@ impl TransitionInput {
     }
 }
 
+#[cfg(feature = "manage")]
 /// Moves an item through its type's workflow, by action or to a named state. The one gate for
 /// every status change people and agents make (the editor, C09, bulk actions, the API, MCP and
 /// approved agent requests): the workflow must have the move, and the actor must hold its
@@ -696,6 +702,7 @@ pub async fn transition(
     Ok((v, purge))
 }
 
+#[cfg(feature = "manage")]
 /// Makes a move the caller has checked (or the scheduler's publish).
 async fn apply_transition(
     conn: &mut PgConnection,
@@ -877,6 +884,7 @@ async fn check_complete(conn: &mut PgConnection, item: &ItemRow) -> Result<()> {
     .map(|_| ())
 }
 
+#[cfg(feature = "manage")]
 /// Publishes scheduled items whose time has come, and empties the trash of items older than
 /// [`TRASH_DAYS`]. Returns (published, deleted).
 pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
@@ -917,6 +925,7 @@ pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
     Ok((published, deleted))
 }
 
+#[cfg(feature = "manage")]
 /// Publishes one scheduled item, locked in `tx`.
 async fn publish_due(tx: &mut PgConnection, id: Uuid) -> Result<Purge> {
     {
@@ -950,6 +959,7 @@ async fn publish_due(tx: &mut PgConnection, id: Uuid) -> Result<Purge> {
     }
 }
 
+#[cfg(feature = "manage")]
 /// Starts the background job that runs [`run_due`] every 30 seconds.
 pub fn spawn_scheduler(db: PgPool) {
     tokio::spawn(async move {
@@ -963,6 +973,7 @@ pub fn spawn_scheduler(db: PgPool) {
     });
 }
 
+#[cfg(feature = "manage")]
 /// Changes an item's address. If visitors could reach the old address, it becomes a
 /// permanent redirect to the new one, and older redirects to it are pointed straight at the
 /// new address so there are no chains.
@@ -972,7 +983,7 @@ pub async fn set_path(
     id: Uuid,
     new_path: &str,
 ) -> Result<(ItemView, Purge)> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let new_path = path::normalise(new_path).map_err(|m| path_error(&m))?;
@@ -1043,8 +1054,9 @@ pub async fn set_path(
     Ok((v, purge))
 }
 
+#[cfg(feature = "manage")]
 pub async fn trash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Purge)> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -1078,8 +1090,9 @@ pub async fn trash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Pu
     Ok((v, purge))
 }
 
+#[cfg(feature = "manage")]
 pub async fn untrash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Purge)> {
-    actor.require(crate::auth::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::CONTENT_EDIT)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -1110,7 +1123,7 @@ pub async fn untrash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, 
 
 /// Deletes a trashed item and all its revisions. The audit trail keeps its record.
 pub async fn delete_for_good(db: &PgPool, actor: &Actor, id: Uuid) -> Result<Purge> {
-    actor.require(crate::auth::permissions::CONTENT_DELETE)?;
+    actor.require(crate::permissions::CONTENT_DELETE)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;
@@ -1215,7 +1228,7 @@ fn decode_cursor(c: &str) -> Result<(DateTime<Utc>, Uuid)> {
 /// keyset pagination. Each filter combination is served by one of the partial indexes on
 /// `content_item`.
 pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<ListRow>> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
 
     let mut conn = db.acquire().await?;
     let site_id = current_site(&mut conn).await?;
@@ -1291,7 +1304,7 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<List
 
 /// Counts per status for the list filters, from the maintained counters.
 pub async fn counts(db: &PgPool, actor: &Actor) -> Result<Value> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
 
     let mut conn = db.acquire().await?;
     let site_id = current_site(&mut conn).await?;
@@ -1322,7 +1335,7 @@ pub struct TrashRow {
 }
 
 pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
-    actor.require(crate::auth::permissions::CONTENT_VIEW)?;
+    actor.require(crate::permissions::CONTENT_VIEW)?;
 
     let mut conn = db.acquire().await?;
     let site_id = current_site(&mut conn).await?;

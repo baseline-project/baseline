@@ -8,9 +8,9 @@ use crate::AppState;
 use crate::admin::gate::{self, SignedIn};
 use crate::admin::people::fmt::{self, Clock};
 use crate::agents::approvals;
-use crate::auth::permissions;
 use crate::manifest::{Auth, Body, Kind, Route, Routes};
 use crate::mcp::dispatch::Dispatch;
+use crate::permissions;
 use askama::Template;
 use axum::{
     Extension, Form,

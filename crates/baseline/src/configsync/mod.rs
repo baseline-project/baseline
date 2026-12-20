@@ -235,7 +235,7 @@ pub async fn snapshot(conn: &mut PgConnection, site: Uuid) -> sqlx::Result<Snaps
         out.insert(path, normalise(v));
     }
     // Text formats read as the defaults until saved, so they are always configuration.
-    let formats: crate::admin::settings::store::Formats = out
+    let formats: crate::settings::store::Formats = out
         .get("text_formats/basic_html")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
@@ -692,7 +692,7 @@ pub async fn apply(
 
 /// After an import: settings kept in memory, every stored page, the search index.
 pub async fn after_change(db: &PgPool) {
-    crate::admin::settings::runtime::refresh(db).await;
+    crate::settings::runtime::refresh(db).await;
     let _ = sqlx::query("DELETE FROM not_found_page").execute(db).await;
     if let Ok(rows) =
         sqlx::query_as::<_, (Uuid, String)>("DELETE FROM rendered_page RETURNING site_id, path")
@@ -763,7 +763,7 @@ async fn put(
                 .await?;
         }
         "settings" => {
-            if crate::admin::settings::store::INSTALL_KEYS.contains(&key) || key == "text_formats" {
+            if crate::settings::store::INSTALL_KEYS.contains(&key) || key == "text_formats" {
                 return Err(refused(format!(
                     "{path} is shared by every site on this install, so it is not in a site's files."
                 )));
@@ -787,7 +787,7 @@ async fn put(
             put_setting(tx, site, key, Value::Object(value), by).await?;
         }
         "text_formats" => {
-            let f: crate::admin::settings::store::Formats =
+            let f: crate::settings::store::Formats =
                 serde_json::from_value(v.clone()).map_err(|e| refused(format!("{path}: {e}")))?;
             put_setting(tx, site, "text_formats", serde_json::to_value(f)?, by).await?;
         }

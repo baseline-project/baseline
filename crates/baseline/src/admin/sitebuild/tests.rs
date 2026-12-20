@@ -1730,10 +1730,9 @@ async fn page_settings_unpublish_on_and_share() {
     a.publish("page", "Plain", "/plain", json!({}), json!([]))
         .await;
     assert!(!a.page("/plain").await.body.contains("og:image\""));
-    let mut b: crate::admin::settings::store::Basics =
-        crate::admin::settings::store::get(&a.db).await;
+    let mut b: crate::settings::store::Basics = crate::settings::store::get(&a.db).await;
     b.share_image = Some(img);
-    crate::admin::settings::store::put(&a.db, &b, a.editor)
+    crate::settings::store::put(&a.db, &b, a.editor)
         .await
         .unwrap();
     let mut c = a.db.acquire().await.unwrap();

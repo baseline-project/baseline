@@ -17,7 +17,7 @@ use crate::content::validate::Checked;
 use crate::jobs::{self, Handlers, Job};
 use crate::timing;
 use baseline_ext::{Limits, Runtime};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -28,41 +28,7 @@ fn owner(type_name: &str) -> Option<(&str, &str)> {
     type_name.split_once('.')
 }
 
-/// The parts of each field type in `fields`, grouped: (group, its value as an object).
-pub fn groups(
-    fields: &[crate::content::schema::FieldDef],
-    values: &Map<String, Value>,
-) -> Vec<(
-    crate::content::schema::FieldGroup,
-    Map<String, Value>,
-    String,
-)> {
-    let mut out: Vec<(
-        crate::content::schema::FieldGroup,
-        Map<String, Value>,
-        String,
-    )> = Vec::new();
-    for f in fields {
-        let Some(g) = &f.group else { continue };
-        let part = f
-            .name
-            .strip_prefix(&format!("{}__", g.field))
-            .unwrap_or(&f.name)
-            .to_owned();
-        let v = values.get(&f.name).cloned().unwrap_or(Value::Null);
-        match out.iter_mut().find(|(og, _, _)| og.field == g.field) {
-            Some((_, m, _)) => {
-                m.insert(part, v);
-            }
-            None => {
-                let mut m = Map::new();
-                m.insert(part, v);
-                out.push((g.clone(), m, f.name.clone()));
-            }
-        }
-    }
-    out
-}
+pub use super::request::groups;
 
 /// Runs the extension's checks on a save of one of its content types.
 pub async fn check_save(

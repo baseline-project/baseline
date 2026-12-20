@@ -248,7 +248,7 @@ async fn roles_are_held_per_site() {
 
 #[tokio::test]
 async fn settings_are_per_site() {
-    use crate::admin::settings::store::{self, Mcp, SignIn};
+    use crate::settings::store::{self, Mcp, SignIn};
     let t = two().await;
     scope(t.a, async {
         let off = Mcp {

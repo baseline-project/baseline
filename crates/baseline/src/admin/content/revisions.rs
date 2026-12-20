@@ -158,7 +158,7 @@ pub async fn page(
     Path(id): Path<Uuid>,
     RawQuery(q): RawQuery,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_VIEW)?;
+    me.need(crate::permissions::CONTENT_VIEW)?;
     let q = pairs(q.as_deref().unwrap_or(""));
     let num = |k: &str| {
         q.iter()
@@ -304,7 +304,7 @@ pub async fn restore(
     me: Editor,
     Path((id, n)): Path<(Uuid, i32)>,
 ) -> AdminResult<Response> {
-    me.need(crate::auth::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::CONTENT_EDIT)?;
     super::on_this_site(&s.db, id).await?;
     items::restore(&s.db, &me.actor, id, n).await?;
     Ok(see_other(&format!("/admin/content/{id}?done=restore")))

@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-pub use crate::auth::permissions::{FORMS_CHANGE, FORMS_SUBMISSIONS_VIEW};
+pub use crate::permissions::{FORMS_CHANGE, FORMS_SUBMISSIONS_VIEW};
 pub use public::routes;
 
 /// The largest file a question can accept, in MB.
@@ -408,7 +408,7 @@ pub fn view(r: &Row) -> Value {
 
 /// The longest a form may keep answers: Settings › Privacy and retention (T11).
 pub async fn site_keep_days(db: &sqlx::PgPool) -> i64 {
-    crate::admin::settings::store::get::<crate::admin::settings::store::Privacy>(db)
+    crate::settings::store::get::<crate::settings::store::Privacy>(db)
         .await
         .submissions_days
         .max(1)

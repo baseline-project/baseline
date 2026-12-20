@@ -12,8 +12,8 @@
 //!   check, the accessibility scan).
 //!
 //! `source_key` is unique per person, so a sweep that runs twice writes nothing twice.
-use crate::auth::permissions;
 use crate::jobs::Handlers;
+use crate::permissions;
 use serde_json::Value;
 use sqlx::{PgExecutor, PgPool};
 use std::collections::HashMap;

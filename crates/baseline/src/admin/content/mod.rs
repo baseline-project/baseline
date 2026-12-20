@@ -23,7 +23,8 @@
 
 pub(crate) mod checks;
 mod edit;
-pub(crate) mod fmt;
+/// In `crate::fmt`, so code the public edition keeps can use it.
+pub(crate) use crate::fmt;
 mod form;
 mod list;
 mod new;
@@ -251,7 +252,7 @@ struct NoPermission {
 }
 
 fn no_permission(user: &str, permission: &str) -> Response {
-    use crate::auth::permissions as perm;
+    use crate::permissions as perm;
     let what = match permission {
         perm::CONTENT_VIEW => "see content",
         perm::CONTENT_EDIT => "change content",

@@ -2,8 +2,8 @@
 //! types, one field at a time, field impact and order, one redirect, and workflows. All need
 //! `structure.change`, as the handlers check.
 use super::registry::{Effect, Op, array, boolean, obj, object, one_of, string, uuid};
-use crate::auth::permissions::STRUCTURE_CHANGE as STRUCTURE;
 use crate::manifest::Method;
+use crate::permissions::STRUCTURE_CHANGE as STRUCTURE;
 use serde_json::{Value, json};
 
 fn field_def() -> Value {

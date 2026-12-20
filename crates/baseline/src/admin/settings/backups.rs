@@ -3,13 +3,13 @@
 //! See `crate::backups`.
 use super::pages::{Frame, check_origin, done_of, frame, param};
 use crate::AppState;
-use crate::admin::content::fmt;
 use crate::admin::gate::{self, SignedIn};
-use crate::admin::settings::store;
 use crate::backups::{
     self, Schedule,
     api::{keep_choices, schedule_choices},
 };
+use crate::fmt;
+use crate::settings::store;
 use askama::Template;
 use axum::{
     Form,

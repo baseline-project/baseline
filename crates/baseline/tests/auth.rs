@@ -1,5 +1,7 @@
 //! Sign-in end to end, through the real router, against a throwaway database
 //! per test (`baseline::db::test_database`) and a mock OpenID Connect provider.
+// The manage build only: the public edition has none of this (docs/public-edition.md).
+#![cfg(feature = "manage")]
 use axum::{
     Router,
     body::Body,

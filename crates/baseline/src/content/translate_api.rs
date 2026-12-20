@@ -203,7 +203,7 @@ pub fn routes(r: Routes) -> Routes {
 }
 
 async fn list_languages(State(s): State<AppState>, a: Actor) -> ApiResult {
-    a.require(crate::auth::permissions::CONTENT_VIEW)?;
+    a.require(crate::permissions::CONTENT_VIEW)?;
     let mut c = s.db.acquire().await?;
     let site = items::current_site(&mut c).await?;
     let langs = languages::load(&mut c, site).await?;
@@ -361,9 +361,7 @@ async fn dismiss(
 // ---------------------------------------------------------------------------------------------
 // Operations
 
-use crate::auth::permissions::{
-    CONTENT_EDIT as EDIT, CONTENT_VIEW as VIEW, SETTINGS_CHANGE as SETTINGS,
-};
+use crate::permissions::{CONTENT_EDIT as EDIT, CONTENT_VIEW as VIEW, SETTINGS_CHANGE as SETTINGS};
 
 fn item_id() -> serde_json::Value {
     uuid("The content item's id")
@@ -497,7 +495,7 @@ pub const OPS: &[Op] = &[
         title: "Move a translation through the workflow",
         description: "Moves a translation through its item's workflow, as content.transition does for the original: an action (submit, return, publish, unpublish, archive, unarchive) or `to`, a state id from the translation's moves. Translations cannot be scheduled.",
         path: "/api/v1/content/{id}/translations/{lang}/transitions",
-        permission: Some(crate::auth::permissions::CONTENT_PUBLISH),
+        permission: Some(crate::permissions::CONTENT_PUBLISH),
         classify: Some(crate::mcp::ops_content::classify_transition),
         input: || {
             obj(

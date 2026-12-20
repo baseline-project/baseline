@@ -21,12 +21,14 @@ pub mod diff;
 pub mod manifest;
 pub mod package;
 pub mod registry;
+#[cfg(feature = "runtime")]
 pub mod runtime;
 pub mod sanitize;
 pub mod signing;
 
 pub use manifest::{Access, Manifest, ManifestError, PageDef, PermissionDef, SectionDef};
 pub use package::{Package, PackageError};
+#[cfg(feature = "runtime")]
 pub use runtime::{
     ContentRead, ExtError, Grants, HttpRequest, HttpResponse, Item, Limits, Loaded, NoContent,
     PageInput, RenderInput, Runtime,

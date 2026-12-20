@@ -506,7 +506,7 @@ async fn blocked(
                 .map_or(s.as_str(), |x| x.label.as_str());
             why.push(format!(
                 "This update removes the {label} section, which {} still {}. Take it off {} first.",
-                crate::admin::content::fmt::count(pages, "page", "pages"),
+                crate::fmt::count(pages, "page", "pages"),
                 if pages == 1 { "uses" } else { "use" },
                 if pages == 1 {
                     "that page"
@@ -533,7 +533,7 @@ async fn blocked(
                 .iter()
                 .find(|x| &x.name == t)
                 .map_or(t.as_str(), |x| x.label.as_str());
-            let n = crate::admin::content::fmt::num(items);
+            let n = crate::fmt::num(items);
             let what = if items == 1 {
                 label.to_owned()
             } else {

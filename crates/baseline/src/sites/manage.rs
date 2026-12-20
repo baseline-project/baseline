@@ -412,7 +412,7 @@ pub async fn run_removal(db: &PgPool, site: Uuid, by: Uuid) -> anyhow::Result<()
             sqlx::query(sql).bind(site).execute(&mut *tx).await?;
         }
         tx.commit().await?;
-        crate::admin::settings::runtime::refresh(db).await;
+        crate::settings::runtime::refresh(db).await;
         anyhow::Ok(())
     })
     .await

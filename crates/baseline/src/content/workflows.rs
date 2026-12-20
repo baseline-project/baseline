@@ -24,7 +24,7 @@ use super::actor::{Actor, action_permission};
 use super::audit;
 use super::error::{FieldError, Problem, Result};
 use super::workflow::{self, Action, Status};
-use crate::auth::permissions as perm;
+use crate::permissions as perm;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;

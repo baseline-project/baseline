@@ -28,8 +28,10 @@
 //! (a top-level link's children) is shown on the pages under it.
 
 pub mod alert;
+#[cfg(feature = "manage")]
 pub mod api;
 pub mod frame;
+#[cfg(feature = "manage")]
 pub mod ops;
 pub mod stylesheet;
 pub mod words;
@@ -204,6 +206,7 @@ pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "manage")]
 /// The site-building JSON APIs (taxonomies, menus, listings, page frames).
 pub fn site_building_routes(r: Routes) -> Routes {
     let r = crate::taxonomy::api::routes(r);
@@ -442,7 +445,7 @@ async fn share_image(
         Some(id) => Some(id),
         None => {
             deps.insert(SITE_SHARE_KEY.to_owned());
-            crate::admin::settings::store::get::<crate::admin::settings::store::Basics>(&mut *conn)
+            crate::settings::store::get::<crate::settings::store::Basics>(&mut *conn)
                 .await
                 .share_image
         }
@@ -688,6 +691,7 @@ pub async fn item_changed(conn: &mut PgConnection, site: Uuid, item: Uuid) -> Re
     crate::menus::item_changed(conn, site, item).await
 }
 
+#[cfg(feature = "manage")]
 /// After a file changes (new alt text, a new file, its derivatives made, deleted): rebuild the
 /// pages that show it and tell the edge.
 pub async fn media_changed(db: &sqlx::PgPool, id: Uuid) -> Result<()> {

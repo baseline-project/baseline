@@ -1,7 +1,7 @@
 //! Page frame operations (`super::api`), for agents. All need `structure.change`.
-use crate::auth::permissions::STRUCTURE_CHANGE as STRUCTURE;
 use crate::manifest::Method;
 use crate::mcp::registry::{Effect, Op, obj, object, string};
+use crate::permissions::STRUCTURE_CHANGE as STRUCTURE;
 use serde_json::json;
 
 pub const OPS: &[Op] = &[

@@ -23,7 +23,9 @@
 //! no page (S12's preview, agents), it runs as on an example page: the given `item`, else the
 //! newest live page with a term ([`example_page`]).
 
+#[cfg(feature = "manage")]
 pub mod api;
+#[cfg(feature = "manage")]
 pub mod ops;
 
 use crate::content::error::{FieldError, Problem, Result};
@@ -40,7 +42,7 @@ use sqlx::{PgConnection, Postgres, QueryBuilder};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
-pub use crate::auth::permissions::STRUCTURE_CHANGE as PERMISSION;
+pub use crate::permissions::STRUCTURE_CHANGE as PERMISSION;
 
 /// What visitors may see, or (for previews and agents) drafts too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1338,6 +1340,7 @@ pub fn keys(l: &Listing, deps: &mut BTreeSet<String>) {
     }
 }
 
+#[cfg(feature = "manage")]
 /// Rebuilds the pages showing a listing that compares a date with today. Runs at the site's
 /// midnight ([`crate::checks::TASKS`]).
 pub fn handlers(h: crate::jobs::Handlers) -> crate::jobs::Handlers {
