@@ -55,6 +55,27 @@ tokio::task_local! {
 
 /// The site this request (or [`scope`]) is for. `None` outside any scope, or in a request whose
 /// host no site claims.
+/// The address the public edition serves at (`BASELINE_ORIGIN`), set once at its start.
+static PUBLIC_ORIGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Makes every absolute address the pages, sitemap and feed draw start with `origin` instead of
+/// the stored site's (the management side's address, in a public copy). Once per process;
+/// `false` when already set. The manage build never calls it.
+pub fn set_public_origin(origin: &str) -> bool {
+    PUBLIC_ORIGIN
+        .set(origin.trim_end_matches('/').to_owned())
+        .is_ok()
+}
+
+/// The origin to draw addresses with: `stored` (the site's), unless [`set_public_origin`] said
+/// otherwise.
+pub fn shown_origin(stored: String) -> String {
+    match PUBLIC_ORIGIN.get() {
+        Some(o) => o.clone(),
+        None => stored,
+    }
+}
+
 pub fn current() -> Option<Uuid> {
     HERE.try_with(|h| h.site).ok().flatten()
 }

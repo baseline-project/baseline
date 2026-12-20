@@ -44,6 +44,7 @@ steps:
       # The public edition: the library without `manage` (a build of its own: in a workspace
       # build other packages turn `manage` back on). Its tests include the route-table and
       # MCP tool proofs (docs/public-edition.md).
+      - sh scripts/public-edition-deps.sh
       - cargo clippy -p baseline -p baseline-public --no-default-features --all-targets --locked -- -D warnings
       - cargo test -p baseline --no-default-features --locked --jobs 2
       # This step's peak memory and peak swap, in bytes (cgroup v2), for sizing the runner.

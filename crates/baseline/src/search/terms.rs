@@ -406,14 +406,13 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     }
     let mut c = s.db.acquire().await?;
     let site: Option<(Uuid, String, String)> = match site_id {
-        Ok(id) => {
-            timing::db(
-                sqlx::query_as("SELECT id, name, origin FROM site WHERE id = $1")
-                    .bind(id)
-                    .fetch_optional(&mut *c),
-            )
-            .await?
-        }
+        Ok(id) => timing::db(
+            sqlx::query_as("SELECT id, name, origin FROM site WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *c),
+        )
+        .await?
+        .map(|(id, name, origin)| (id, name, crate::sites::shown_origin(origin))),
         Err(_) => None,
     };
     let Some(site) = site else {
