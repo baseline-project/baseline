@@ -172,20 +172,26 @@ pub async fn audit(
             if functions.len() > 6 { ", …" } else { "" }
         ));
     }
-    let others = match served {
-        Some(served) => other_databases(db, role, served).await?,
-        None => Vec::new(),
-    };
-    if !others.is_empty() {
-        let shown: Vec<&str> = others.iter().take(5).map(String::as_str).collect();
-        out.push(format!(
-            "{role} may connect to {} other database(s): {}{}",
-            others.len(),
-            shown.join(", "),
-            if others.len() > 5 { ", …" } else { "" }
-        ));
+    if let Some(served) = served {
+        out.extend(reach(db, role, served).await?);
     }
     Ok(out)
+}
+
+/// The finding when `role` may connect to any database but this one and `served`: what
+/// `baseline-public check` refuses on, and the import and the server's start warn about.
+pub async fn reach(db: &PgPool, role: &str, served: &[String]) -> sqlx::Result<Option<String>> {
+    let others = other_databases(db, role, served).await?;
+    if others.is_empty() {
+        return Ok(None);
+    }
+    let shown: Vec<&str> = others.iter().take(5).map(String::as_str).collect();
+    Ok(Some(format!(
+        "{role} may connect to {} other database(s): {}{}",
+        others.len(),
+        shown.join(", "),
+        if others.len() > 5 { ", …" } else { "" }
+    )))
 }
 
 /// Tests: the role file changes every database's grants and the role, which concurrent runs

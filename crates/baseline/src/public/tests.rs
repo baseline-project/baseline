@@ -920,10 +920,11 @@ async fn mcp_takes_json_to_this_site_only() {
         403
     );
     assert_eq!(send(&app, with("origin", ORIGIN)).await.status(), 200);
-    // The default ports may be spelled out (RT-PUB-17); another port, or more than a host, not.
+    // The origin's default port may be spelled out (RT-PUB-17); another port, or more than a
+    // host, not.
     for (host, status) in [
         ("www.public.example:443", 200),
-        ("WWW.public.example:80", 200),
+        ("WWW.public.example:80", 421),
         ("www.public.example:8443", 421),
         ("evil@www.public.example", 421),
         ("www.public.example/x", 421),

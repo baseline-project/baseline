@@ -46,6 +46,8 @@ pub struct Imported {
     pub removed: usize,
     pub files: usize,
     pub pages: usize,
+    /// Not refused, but to be fixed: the serving role can reach databases besides the two.
+    pub warnings: Vec<String>,
 }
 
 /// Imports the snapshot at `path` into `target`. One import or rollback at a time.
@@ -59,7 +61,34 @@ pub async fn import(
     let lock = Lock::take(target).await?;
     let res = import_locked(path, key, target, store, opts).await;
     lock.release().await;
-    res
+    let mut imported = res?;
+    imported.warnings = reach_warnings(target, &imported.database).await;
+    for w in &imported.warnings {
+        tracing::warn!("snapshot import: {w}");
+    }
+    Ok(imported)
+}
+
+/// The serving role's reach beyond blue and green, the finding `baseline-public check` refuses
+/// on: only a warning here, since refusing would hold back every takedown (RT-PUB-14).
+async fn reach_warnings(target: &Target, database: &str) -> Vec<String> {
+    let Some(role) = target.read_role.as_deref() else {
+        return Vec::new();
+    };
+    let Ok(url) = target.url_for(database) else {
+        return Vec::new();
+    };
+    let Ok(db) = connect(&url).await else {
+        return Vec::new();
+    };
+    let found = super::roles::reach(&db, role, &target.databases).await;
+    db.close().await;
+    match found {
+        Ok(f) => f.into_iter().collect(),
+        Err(e) => vec![format!(
+            "could not check which databases {role} may connect to: {e}"
+        )],
+    }
 }
 
 async fn import_locked(
@@ -206,6 +235,17 @@ async fn apply_to(
                 // Never empty a database something still reads (RT-PUB-1, RT-PUB-15): after the
                 // last flip the server moves off it on SIGHUP.
                 standby_unused(&db, &standby, target.read_role.as_deref()).await?;
+                // Once emptied, the standby is no longer anything to roll back to (RT-PUB-18):
+                // if this import stops halfway, `snapshot rollback` has nothing to go to.
+                if let Some(c) = current.as_ref().filter(|c| c.previous.is_some()) {
+                    live::write(
+                        &target.state_dir,
+                        &Live {
+                            previous: None,
+                            ..c.clone()
+                        },
+                    )?;
+                }
                 old_files = media_keys_in(&db).await.unwrap_or_default();
                 reset(&db).await?;
                 let (applied, _) = load(&db, &m, rows, removals, store, opts).await?;
@@ -680,6 +720,7 @@ pub async fn apply(
             removed,
             files: 0,
             pages,
+            warnings: Vec::new(),
         },
         gone_files,
     ))
@@ -1046,14 +1087,81 @@ pub async fn rollback(target: &Target) -> Result<Live> {
 }
 
 async fn rollback_locked(target: &Target) -> Result<Live> {
-    let mut l = live::rollback(&target.state_dir)?;
-    let db = connect(&target.url_for(&l.live)?).await?;
-    let held = state(&db).await;
+    let l = live::read(&target.state_dir)?
+        .ok_or_else(|| Error::Config("there is no live database yet".into()))?;
+    let Some(prev) = l.previous.clone() else {
+        return Err(Error::Config(
+            "there is no previous database to go back to".into(),
+        ));
+    };
+    // Only to a database that can serve (RT-PUB-18): it holds a whole snapshot of this site, at
+    // this build's schema, and the serving role may connect to it and only read it.
+    let db = connect(&target.url_for(&prev)?).await?;
+    let ok = servable(&db, &prev, l.site, target.read_role.as_deref()).await;
     db.close().await;
-    if let Ok(Some(h)) = held {
-        l.sequence = h.sequence;
-        l.checksum = h.checksum;
-        live::write(&target.state_dir, &l)?;
-    }
+    let held = ok.map_err(|why| {
+        Error::Config(format!(
+            "refused: {prev} cannot be served ({why}); nothing was changed. Import a full \
+             snapshot instead"
+        ))
+    })?;
+    let mut l = live::rollback(&target.state_dir)?;
+    l.sequence = held.sequence;
+    l.checksum = held.checksum;
+    live::write(&target.state_dir, &l)?;
     Ok(l)
+}
+
+/// What `database` holds, if the public server could serve it; else why not.
+async fn servable(
+    db: &PgPool,
+    database: &str,
+    site: Uuid,
+    read_role: Option<&str>,
+) -> std::result::Result<Held, String> {
+    let held = match state(db).await {
+        Ok(Some(h)) if h.site == site => h,
+        Ok(Some(h)) => return Err(format!("it holds site {}, not {site}", h.site)),
+        Ok(None) => return Err("it holds no complete snapshot".into()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let schema: std::result::Result<(Option<bool>, Option<i64>), sqlx::Error> =
+        sqlx::query_as("SELECT bool_and(success), max(version) FROM _sqlx_migrations")
+            .fetch_one(db)
+            .await;
+    match schema {
+        Ok((Some(true), Some(v))) if v == super::schema_version() => {}
+        Ok((_, v)) => {
+            return Err(format!(
+                "its schema is {}, this build's is {}",
+                v.map_or_else(|| "none".into(), |v| v.to_string()),
+                super::schema_version()
+            ));
+        }
+        Err(e) => return Err(format!("its schema: {e}")),
+    }
+    if let Some(role) = read_role {
+        let can: bool = sqlx::query_scalar(
+            "SELECT coalesce((SELECT has_database_privilege($1, $2, 'CONNECT')
+                                FROM pg_roles WHERE rolname = $1), false)",
+        )
+        .bind(role)
+        .bind(database)
+        .fetch_one(db)
+        .await
+        .map_err(|e| e.to_string())?;
+        if !can {
+            return Err(format!("{role} may not connect to it"));
+        }
+        let problems = super::roles::audit(db, role, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !problems.is_empty() {
+            return Err(format!(
+                "{role} can do more than read it: {}",
+                problems.join("; ")
+            ));
+        }
+    }
+    Ok(held)
 }

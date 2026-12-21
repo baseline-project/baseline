@@ -552,6 +552,7 @@ async fn serve() -> anyhow::Result<()> {
     #[cfg(unix)]
     let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     let serving = Serving::open(config, limits::Limits::from_env(), state_dir()).await?;
+    warn_on_reach(&serving.db(), &state_dir()).await;
     spawn_refresh(serving.clone());
     #[cfg(unix)]
     {
@@ -584,6 +585,37 @@ async fn serve() -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown())
     .await?;
     Ok(())
+}
+
+/// At start: a warning, not a refusal, when the role can connect to a database it does not serve
+/// (the finding `check` refuses on, RT-PUB-14).
+async fn warn_on_reach(db: &PgPool, state_dir: &std::path::Path) {
+    let role: String = match sqlx::query_scalar("SELECT session_user::text")
+        .fetch_one(db)
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(error = %e, "public: could not read the session's role");
+            return;
+        }
+    };
+    let found = match crate::snapshot::live::served(state_dir) {
+        Ok(served) => crate::snapshot::roles::reach(db, &role, &served)
+            .await
+            .map_err(anyhow::Error::from),
+        Err(e) => Err(e.into()),
+    };
+    match found {
+        Ok(Some(w)) => tracing::warn!(
+            "public: {w}; run deploy/public-readonly-role.sql again or revoke CONNECT on them \
+             (`baseline-public check` fails until then)"
+        ),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "public: could not check which databases the role may reach")
+        }
+    }
 }
 
 /// Ctrl-C or SIGTERM.

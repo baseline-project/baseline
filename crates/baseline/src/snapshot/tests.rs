@@ -1758,6 +1758,124 @@ async fn a_full_import_as_the_import_role_leaves_a_database_still_read() {
     admin.close().await;
 }
 
+/// RT-PUB-18: a rollback goes only to a database that can serve, and a full import that stops
+/// halfway leaves nothing to roll back to. Also: the import warns, without refusing, when the
+/// serving role can reach a database besides the two.
+#[tokio::test]
+async fn a_rollback_goes_only_to_a_database_that_can_serve() {
+    let m = manage().await;
+    let mut p = public().await;
+    p.target.read_role = Some("baseline_public".into());
+    let admin = import::connect(&p.target.url).await.unwrap();
+    let me: String = sqlx::query_scalar("SELECT current_user::text")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    for name in &p.target.databases {
+        let db = import::connect(&p.target.url_for(name).unwrap())
+            .await
+            .unwrap();
+        super::roles::run_role_script(&db, name, &me).await;
+        db.close().await;
+    }
+    // A database the role was given by name besides the two: a warning, not a refusal.
+    let extra = format!("{}_extra", p.target.databases[0]);
+    sqlx::query(&format!("CREATE DATABASE \"{extra}\""))
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query(&format!(
+        "GRANT CONNECT ON DATABASE \"{extra}\" TO baseline_public"
+    ))
+    .execute(&admin)
+    .await
+    .unwrap();
+
+    m.publish("About", "/about", "<p>Hello.</p>").await;
+    let first = p.import(&m.export(None, &key()).await.0).await.unwrap();
+    assert!(
+        first.warnings.iter().any(|w| w.contains("may connect to")),
+        "{:?}",
+        first.warnings
+    );
+    m.publish("Tides", "/tides", "<p>Six.</p>").await;
+    let second = p.import(&m.export(None, &key()).await.0).await.unwrap();
+    let previous = first.database.clone();
+    let state = || live::read(&p.target.state_dir).unwrap().unwrap();
+    assert_eq!(state().previous.as_deref(), Some(previous.as_str()));
+
+    // A sound previous database: the rollback goes, and back again.
+    assert_eq!(import::rollback(&p.target).await.unwrap().live, previous);
+    assert_eq!(
+        import::rollback(&p.target).await.unwrap().live,
+        second.database
+    );
+
+    let prev_db = import::connect(&p.target.url_for(&previous).unwrap())
+        .await
+        .unwrap();
+    let refused = |why: &'static str| {
+        let p = &p;
+        async move {
+            let before = live::read(&p.target.state_dir).unwrap();
+            let e = import::rollback(&p.target).await.unwrap_err().to_string();
+            assert!(e.contains("cannot be served") && e.contains(why), "{e}");
+            assert_eq!(live::read(&p.target.state_dir).unwrap(), before);
+        }
+    };
+    // The serving role may not connect to it.
+    sqlx::raw_sql(&format!(
+        "REVOKE CONNECT ON DATABASE \"{previous}\" FROM baseline_public"
+    ))
+    .execute(&prev_db)
+    .await
+    .unwrap();
+    refused("may not connect").await;
+    sqlx::raw_sql(&format!(
+        "GRANT CONNECT ON DATABASE \"{previous}\" TO baseline_public"
+    ))
+    .execute(&prev_db)
+    .await
+    .unwrap();
+    // Half loaded: the schema, but no snapshot in it.
+    sqlx::query("DELETE FROM snapshot_state")
+        .execute(&prev_db)
+        .await
+        .unwrap();
+    refused("no complete snapshot").await;
+    // Emptied.
+    sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        .execute(&prev_db)
+        .await
+        .unwrap();
+    refused("no complete snapshot").await;
+    prev_db.close().await;
+
+    // A full import that stops after emptying the standby: no previous database any more, so
+    // nothing to roll back to; the live one is untouched. A full import recovers.
+    m.publish("Ferry", "/ferry", "<p>Noon.</p>").await;
+    let (f3, _) = m.export(None, &key()).await;
+    let opts = Options {
+        fail_at: Some("items"),
+        ..Default::default()
+    };
+    p.import_with(&f3, &key(), &opts).await.unwrap_err();
+    let l = state();
+    assert_eq!(l.live, second.database);
+    assert_eq!(l.previous, None);
+    let e = import::rollback(&p.target).await.unwrap_err().to_string();
+    assert!(e.contains("no previous database"), "{e}");
+    assert_eq!(state(), l);
+    let third = p.import(&f3).await.unwrap();
+    assert_eq!(third.database, previous);
+    assert_same(&m, &p).await;
+
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{extra}\" WITH (FORCE)"))
+        .execute(&admin)
+        .await;
+    admin.close().await;
+}
+
 #[tokio::test]
 async fn an_export_to_a_missing_folder_names_it() {
     let m = manage().await;
