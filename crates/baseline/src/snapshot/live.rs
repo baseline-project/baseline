@@ -54,22 +54,7 @@ impl Target {
                     .into(),
             )
         })?;
-        let databases = match var("BASELINE_PUBLIC_DATABASES") {
-            Some(v) => {
-                let names: Vec<String> = v.split(',').map(|s| s.trim().to_owned()).collect();
-                match <[String; 2]>::try_from(names) {
-                    Ok(n) if n[0] != n[1] && n.iter().all(|s| valid_name(s)) => n,
-                    _ => {
-                        return Err(Error::Config(
-                            "BASELINE_PUBLIC_DATABASES is two different database names, \
-                             comma-separated"
-                                .into(),
-                        ));
-                    }
-                }
-            }
-            None => DEFAULT_DATABASES.map(str::to_owned),
-        };
+        let databases = databases_from_env()?;
         let read_role = var("BASELINE_PUBLIC_READ_ROLE");
         if read_role.as_deref().is_some_and(|r| !valid_name(r)) {
             return Err(Error::Config(
@@ -97,6 +82,38 @@ impl Target {
     pub fn url_for(&self, database: &str) -> Result<String> {
         database_url(&self.url, database)
     }
+}
+
+/// The two public databases: `BASELINE_PUBLIC_DATABASES`, or the defaults.
+pub fn databases_from_env() -> Result<[String; 2]> {
+    let Some(v) = std::env::var("BASELINE_PUBLIC_DATABASES")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    else {
+        return Ok(DEFAULT_DATABASES.map(str::to_owned));
+    };
+    let names: Vec<String> = v.split(',').map(|s| s.trim().to_owned()).collect();
+    match <[String; 2]>::try_from(names) {
+        Ok(n) if n[0] != n[1] && n.iter().all(|s| valid_name(s)) => Ok(n),
+        _ => Err(Error::Config(
+            "BASELINE_PUBLIC_DATABASES is two different database names, comma-separated".into(),
+        )),
+    }
+}
+
+/// The databases the serving role may connect to: the pair, and whatever `live.json` names.
+/// Empty when there is no `live.json` (a box set up by hand serves one database).
+pub fn served(state_dir: &Path) -> Result<Vec<String>> {
+    let Some(l) = read(state_dir)? else {
+        return Ok(Vec::new());
+    };
+    let mut out: Vec<String> = databases_from_env()?.into();
+    for d in std::iter::once(l.live).chain(l.previous) {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    Ok(out)
 }
 
 /// Database and role names this module puts into SQL.

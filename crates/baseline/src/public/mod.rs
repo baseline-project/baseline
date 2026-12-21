@@ -471,7 +471,9 @@ pub async fn main() -> anyhow::Result<()> {
             let role: String = sqlx::query_scalar("SELECT session_user::text")
                 .fetch_one(&db)
                 .await?;
-            let problems = crate::snapshot::roles::audit(&db, &role).await?;
+            // With snapshots, blue and green; else only this database.
+            let served = crate::snapshot::live::served(&state_dir())?;
+            let problems = crate::snapshot::roles::audit(&db, &role, Some(&served)).await?;
             if !problems.is_empty() {
                 for p in &problems {
                     eprintln!("not read-only: {p}");

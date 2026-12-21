@@ -1,11 +1,12 @@
 -- The database role for baseline-public: it can read, and nothing else (docs/public-edition.md).
 --
--- Run as a SUPERUSER (it changes the role's limits and who may run some built-in functions),
--- once in each database the public server reads: with snapshots, both the blue and the green one
--- (docs/public-edition-snapshots.md).
+-- Run as a SUPERUSER (CREATEROLE is not enough: it changes the role's limits, who may connect to
+-- the server's other databases and who may run some built-in functions), once in each database
+-- the public server reads. With snapshots that is both the blue and the green one
+-- (docs/public-edition-snapshots.md); a box set up by hand has one.
 --
---   psql "$SUPERUSER_URL/<db>" -v password="'…'" -v import_role=baseline_import \
---        -f deploy/public-readonly-role.sql
+--   psql -v ON_ERROR_STOP=1 "$SUPERUSER_URL/<db>" -v password="'…'" \
+--        -v import_role=baseline_import -f deploy/public-readonly-role.sql
 --
 -- import_role is the snapshot import's writer role (BASELINE_IMPORT_DATABASE_URL); it keeps the
 -- functions taken from everyone else (schema updates take advisory locks). Give it the owner's
@@ -37,9 +38,36 @@ ALTER ROLE baseline_public SET temp_file_limit = '256MB';
 -- Nothing by default: not even what PUBLIC is given.
 REVOKE ALL ON SCHEMA public FROM baseline_public;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-REVOKE TEMPORARY ON DATABASE :"DBNAME" FROM PUBLIC;
+REVOKE CONNECT, TEMPORARY ON DATABASE :"DBNAME" FROM PUBLIC;
 REVOKE ALL ON DATABASE :"DBNAME" FROM baseline_public;
 GRANT CONNECT ON DATABASE :"DBNAME" TO baseline_public;
+
+-- No other database: CONNECT is taken from PUBLIC on every other database the role could reach
+-- only through PUBLIC (postgres, template1, …). A database granted to baseline_public by name
+-- (the other of blue and green, once this file has run there) keeps its grant. Roles that need
+-- one of the others get CONNECT on it by name; owners and superusers keep theirs. A database
+-- created after this ran lets PUBLIC connect again: run this file again then (`baseline-public
+-- check` fails, naming it, until you do).
+DO $$
+DECLARE d name;
+BEGIN
+    FOR d IN SELECT datname FROM pg_database
+              WHERE datallowconn AND datname <> current_database()
+                AND has_database_privilege('baseline_public', oid, 'CONNECT')
+                AND NOT EXISTS (SELECT 1 FROM aclexplode(datacl) a
+                                 WHERE a.grantee = 'baseline_public'::regrole
+                                   AND a.privilege_type = 'CONNECT')
+    LOOP
+        BEGIN
+            EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', d);
+        EXCEPTION WHEN OTHERS THEN
+            -- Dropped meanwhile: nothing to take away. Anything else stops the script.
+            IF EXISTS (SELECT 1 FROM pg_database WHERE datname = d) THEN
+                RAISE;
+            END IF;
+        END;
+    END LOOP;
+END $$;
 
 -- Built-in functions that write or hold state whatever the transaction mode: large objects,
 -- advisory locks, notifications, and sleeps. Taken from everyone in this database, given back to

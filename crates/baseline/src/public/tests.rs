@@ -723,25 +723,6 @@ async fn media_is_served_only_while_the_live_database_uses_it() {
     );
 }
 
-/// The role file, as `psql -v` would fill it in.
-fn role_sql(db: &str, import_role: &str) -> String {
-    let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap());
-    let path = loop {
-        let cand = dir.join("deploy/public-readonly-role.sql");
-        if cand.is_file() {
-            break cand;
-        }
-        assert!(dir.pop(), "can't find deploy/public-readonly-role.sql");
-    };
-    std::fs::read_to_string(path)
-        .unwrap()
-        .replace(":password", "'role-test-only'")
-        .replace(":'import_role'", &format!("'{import_role}'"))
-        .replace(":\"DBNAME\"", &format!("\"{db}\""))
-}
-
 /// RT-PUB-3, RT-PUB-4: the role file makes a role that can only read, and the audit `check`
 /// runs finds anything more, from the catalogs.
 #[tokio::test]
@@ -752,7 +733,9 @@ async fn the_role_can_only_read_and_the_audit_says_so() {
         .await
         .unwrap();
     // The test server's own role is a superuser that owns the database.
-    let problems = crate::snapshot::roles::audit(&admin, &me).await.unwrap();
+    let problems = crate::snapshot::roles::audit(&admin, &me, None)
+        .await
+        .unwrap();
     assert!(
         problems.iter().any(|p| p.contains("superuser")),
         "{problems:?}"
@@ -763,11 +746,8 @@ async fn the_role_can_only_read_and_the_audit_says_so() {
     );
 
     // Before the role file: lo_* and the rest are everyone's.
-    sqlx::raw_sql(&role_sql(&named(&admin).await, &me))
-        .execute(&admin)
-        .await
-        .unwrap();
-    let problems = crate::snapshot::roles::audit(&admin, "baseline_public")
+    crate::snapshot::roles::run_role_script(&admin, &named(&admin).await, &me).await;
+    let problems = crate::snapshot::roles::audit(&admin, "baseline_public", None)
         .await
         .unwrap();
     assert!(problems.is_empty(), "{problems:?}");
@@ -795,7 +775,7 @@ async fn the_role_can_only_read_and_the_audit_says_so() {
             .execute(&admin)
             .await
             .unwrap();
-        let problems = crate::snapshot::roles::audit(&admin, "baseline_public")
+        let problems = crate::snapshot::roles::audit(&admin, "baseline_public", None)
             .await
             .unwrap();
         assert!(
@@ -806,6 +786,89 @@ async fn the_role_can_only_read_and_the_audit_says_so() {
             .execute(&admin)
             .await
             .unwrap();
+    }
+}
+
+/// RT-PUB-14: the role file leaves the role no database but those it was given by name, and the
+/// audit `check` runs names any other it can reach. (The test server is shared, so other tests'
+/// databases come and go: this looks only at its own and the server's own.)
+#[tokio::test]
+async fn the_role_connects_only_to_the_served_databases() {
+    use crate::snapshot::roles::{ROLE_SCRIPT, audit, other_databases, run_role_script_held};
+    let (admin, _) = seeded().await;
+    let _held = ROLE_SCRIPT.lock().await;
+    let me: String = sqlx::query_scalar("SELECT current_user::text")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    let here = named(&admin).await;
+    let stamp = format!(
+        "bl_test_{}_{}",
+        chrono::Utc::now().timestamp(),
+        uuid::Uuid::now_v7().simple()
+    );
+    let (other, served) = (format!("{stamp}_other"), format!("{stamp}_served"));
+    for d in [&other, &served] {
+        sqlx::query(&format!("CREATE DATABASE \"{d}\""))
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    run_role_script_held(&admin, &here, &me).await;
+    // Made after the role file ran: everyone may connect, so the role may.
+    let late = format!("{stamp}_late");
+    sqlx::query(&format!("CREATE DATABASE \"{late}\""))
+        .execute(&admin)
+        .await
+        .unwrap();
+    // The other of blue and green is given by name (the role file, run there, does this).
+    sqlx::query(&format!(
+        "GRANT CONNECT ON DATABASE \"{served}\" TO baseline_public"
+    ))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let reach = other_databases(&admin, "baseline_public", &[])
+        .await
+        .unwrap();
+    for gone in ["postgres", "template1", other.as_str()] {
+        assert!(!reach.iter().any(|d| d == gone), "{gone}: {reach:?}");
+    }
+    assert!(reach.contains(&late), "{reach:?}");
+    assert!(reach.contains(&served), "{reach:?}");
+    let reach = other_databases(&admin, "baseline_public", std::slice::from_ref(&served))
+        .await
+        .unwrap();
+    assert!(!reach.contains(&served), "{reach:?}");
+    let problems = audit(&admin, "baseline_public", Some(&[])).await.unwrap();
+    assert!(
+        problems.iter().any(|p| p.contains("may connect to")),
+        "{problems:?}"
+    );
+
+    // Run again: the late one is taken away, the one given by name kept.
+    run_role_script_held(&admin, &here, &me).await;
+    let reach = other_databases(&admin, "baseline_public", &[])
+        .await
+        .unwrap();
+    assert!(!reach.contains(&late), "{reach:?}");
+    assert!(reach.contains(&served), "{reach:?}");
+    // The role really cannot get in.
+    let mut url = url::Url::parse(&std::env::var("DATABASE_URL").unwrap()).unwrap();
+    url.set_username("baseline_public").unwrap();
+    url.set_password(Some("role-test-only")).unwrap();
+    for (db, ok) in [(&late, false), (&served, true)] {
+        url.set_path(&format!("/{db}"));
+        let got = sqlx::PgPool::connect(url.as_str()).await;
+        assert_eq!(got.is_ok(), ok, "{db}: {:?}", got.err());
+        if let Ok(p) = got {
+            p.close().await;
+        }
+    }
+    for d in [&other, &served, &late] {
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{d}\" WITH (FORCE)"))
+            .execute(&admin)
+            .await;
     }
 }
 
@@ -857,6 +920,21 @@ async fn mcp_takes_json_to_this_site_only() {
         403
     );
     assert_eq!(send(&app, with("origin", ORIGIN)).await.status(), 200);
+    // The default ports may be spelled out (RT-PUB-17); another port, or more than a host, not.
+    for (host, status) in [
+        ("www.public.example:443", 200),
+        ("WWW.public.example:80", 200),
+        ("www.public.example:8443", 421),
+        ("evil@www.public.example", 421),
+        ("www.public.example/x", 421),
+        ("www.public.example.evil", 421),
+    ] {
+        assert_eq!(
+            send(&app, with("host", host)).await.status(),
+            status,
+            "{host}"
+        );
+    }
     let mut no_host = mcp_post(mcp::SAMPLE);
     no_host.headers_mut().remove("host");
     assert_eq!(send(&app, no_host).await.status(), 421);

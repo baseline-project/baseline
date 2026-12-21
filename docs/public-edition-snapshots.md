@@ -117,15 +117,18 @@ psql "$SUPERUSER_URL/postgres" -c "CREATE ROLE baseline_import LOGIN PASSWORD '�
   -c "CREATE DATABASE baseline_public_blue OWNER baseline_import" \
   -c "CREATE DATABASE baseline_public_green OWNER baseline_import"
 for db in baseline_public_blue baseline_public_green; do
-  psql "$SUPERUSER_URL/$db" -v password="'…'" -v import_role=baseline_import \
-    -f deploy/public-readonly-role.sql
+  psql -v ON_ERROR_STOP=1 "$SUPERUSER_URL/$db" -v password="'…'" \
+    -v import_role=baseline_import -f deploy/public-readonly-role.sql
 done
 ```
 
-`deploy/public-readonly-role.sql` makes `baseline_public` and its limits, and takes the
+`deploy/public-readonly-role.sql` makes `baseline_public` and its limits, takes the
 large-object, advisory-lock, notify and sleep functions away from everyone in that database but
-the import role. Run it once in each of the two databases; full imports keep its grants, so it
-need not be run again when a snapshot adds tables.
+the import role, and takes CONNECT away from PUBLIC on every other database on the server, so
+the role reaches only blue and green. Run it in both blue and green; full imports keep its
+grants, so it need not be run again when a snapshot adds tables. A database created on that
+server later gives PUBLIC CONNECT again: run the script again then, or `baseline-public check`
+fails and names the database.
 
 Settings for the import command:
 
@@ -164,10 +167,14 @@ In order, the import:
 6. **a full snapshot** goes into the standby database (blue/green): it is emptied, brought to
    this release's schema, loaded in one transaction (checked the same way), then smoke-checked:
    the home page draws, the sitemap lists every page, and a search finds a page. Only then does
-   `live.json` change, in one rename, to name it. The database it replaced is kept. A full
-   import refuses to empty a database anything still reads (a server not yet moved off it:
-   send it SIGHUP and import again). Files only the snapshot it replaced used are removed from
-   the store.
+   `live.json` change, in one rename, to name it. The database it replaced is kept. Before it
+   empties the standby, a full import takes the serving role's CONNECT on it away (given back
+   when the database is loaded), then refuses if any session other than its own is still
+   connected to it (a server not yet moved off it: send it SIGHUP and import again). Files only
+   the snapshot it replaced used are removed from the store.
+
+Only one import or rollback runs at a time (an advisory lock in the first of the two
+databases); a second is refused while one runs.
 
 A refused import changes nothing: not the live database, not `live.json`.
 
@@ -195,8 +202,9 @@ place.
 
 `baseline-public check` uses the same `DATABASE_URL` and state folder, and checks the role
 against the catalogs: not a superuser, owns nothing, may not write a table or sequence, make
-temporary tables, or run the large-object and advisory-lock functions, and carries the limits
-above. It fails on any of them.
+temporary tables, or run the large-object and advisory-lock functions, may connect to no
+database but blue and green (`BASELINE_PUBLIC_DATABASES`, and those `live.json` names), and
+carries the limits above. It fails on any of them.
 
 ### Media
 
