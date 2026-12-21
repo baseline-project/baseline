@@ -192,13 +192,13 @@ pub fn refused(headers: &HeaderMap, origin: &str) -> Option<(StatusCode, &'stati
     None
 }
 
-/// `host[:port]`, lowercased, with no port when it is a default one (80 or 443): a proxy may spell
-/// it out or leave it off (RT-PUB-17).
+/// `host[:port]`, lowercased, with no port when it is the scheme's default (the Host header is
+/// read with the origin's scheme): a proxy may spell it out or leave it off (RT-PUB-17).
 fn authority_of(u: &url::Url) -> Option<String> {
     let host = u.host_str()?.to_ascii_lowercase();
-    Some(match u.port_or_known_default() {
-        Some(80 | 443) | None => host,
+    Some(match u.port() {
         Some(p) => format!("{host}:{p}"),
+        None => host,
     })
 }
 

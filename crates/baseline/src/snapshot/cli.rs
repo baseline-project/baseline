@@ -140,6 +140,9 @@ pub async fn run(args: &[String], public: bool) -> anyhow::Result<i32> {
             .await
             {
                 Ok(i) => {
+                    for w in &i.warnings {
+                        eprintln!("warning: {w}");
+                    }
                     println!(
                         "imported a {} snapshot: sequence {}, {} pages ({} taken off), {} files, {} pages drawn; content checksum {}",
                         i.kind.as_str(),

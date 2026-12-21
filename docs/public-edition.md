@@ -92,7 +92,8 @@ It makes `baseline_public` with these rights:
 Keep the public box's Postgres for blue and green. **A database created on the same server
 after the script ran lets PUBLIC, and so this role, connect to it again.** `baseline-public
 check` fails, naming it, until you run the script again (in blue or green) or revoke it by hand:
-`REVOKE CONNECT ON DATABASE <name> FROM PUBLIC`.
+`REVOKE CONNECT ON DATABASE <name> FROM PUBLIC`. The server logs a warning at start, and the
+snapshot import at each import, while that is so.
 
 Only the snapshot import writes, with its own writer role (`BASELINE_IMPORT_DATABASE_URL`),
 which the server never sees.

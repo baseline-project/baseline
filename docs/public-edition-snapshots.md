@@ -204,7 +204,8 @@ place.
 against the catalogs: not a superuser, owns nothing, may not write a table or sequence, make
 temporary tables, or run the large-object and advisory-lock functions, may connect to no
 database but blue and green (`BASELINE_PUBLIC_DATABASES`, and those `live.json` names), and
-carries the limits above. It fails on any of them.
+carries the limits above. It fails on any of them. The import and the server's start log a
+warning (and go on) when the role can connect to a database besides blue and green.
 
 ### Media
 
@@ -225,6 +226,19 @@ baseline-public snapshot rollback   # the previous database is live again; send 
 
 Running it again swaps back. After a rollback the live database is at an older sequence, so the
 next delta from the management side will not fit: send a full snapshot.
+
+A rollback goes only to a database that can serve: it must hold a whole snapshot of this site,
+be at this release's schema, and let the serving role connect and only read. Otherwise it is
+refused and nothing changes.
+
+### An interrupted full import
+
+A full import empties the standby before it loads it, and first takes it out of `live.json` as
+the previous database. If the import stops partway (a crash, a lost connection, a refused smoke
+check), the live database and the site are untouched, but there is no previous database any
+more and `snapshot rollback` says so. To recover, import a full snapshot again: the same file
+is fine if it is newer than the live sequence, or a fresh one from the management side. Never
+try to roll back onto a database an import was loading.
 
 ### Drift
 
