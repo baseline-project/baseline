@@ -157,7 +157,17 @@ pub struct Writer {
 impl Writer {
     pub fn create(out: &Path) -> Result<Writer, Error> {
         let body_path = out.with_extension(format!("parts-{}", Uuid::now_v7().simple()));
-        let body = File::create(&body_path)?;
+        let body = File::create(&body_path).map_err(|e| {
+            let dir = out.parent().filter(|d| !d.as_os_str().is_empty());
+            Error::Config(format!(
+                "cannot write the snapshot to {}: {e}{}",
+                out.display(),
+                match dir {
+                    Some(d) if !d.is_dir() => format!(" (there is no folder {})", d.display()),
+                    _ => String::new(),
+                }
+            ))
+        })?;
         Ok(Writer {
             out: out.to_owned(),
             body_path,

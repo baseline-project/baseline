@@ -40,6 +40,12 @@ fn role_url(owner: &str) -> String {
     format!("{scheme}://{ROLE}:{PASSWORD}@{}", &rest[at..])
 }
 
+fn owner_name(url: &str) -> String {
+    let rest = url.split_once("://").expect("DATABASE_URL is a URL").1;
+    let user = rest.rsplit_once('@').map_or("postgres", |(u, _)| u);
+    user.split(':').next().unwrap().to_owned()
+}
+
 fn db_name(url: &str) -> String {
     url.rsplit('/')
         .next()
@@ -68,6 +74,7 @@ async fn make_role(owner: &str) {
     let sql = std::fs::read_to_string(path)
         .unwrap()
         .replace(":password", &format!("'{PASSWORD}'"))
+        .replace(":'import_role'", &format!("'{}'", owner_name(owner)))
         .replace(":\"DBNAME\"", &format!("\"{}\"", db_name(owner)));
     sqlx::raw_sql(&sql)
         .execute(&db)
@@ -301,4 +308,193 @@ async fn the_running_public_edition_changes_nothing() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["search", "get_page", "list_sections", "list_media"]);
+}
+
+/// RT-PUB-1, live: a full snapshot import, then SIGHUP, and the running server answers from the
+/// new database: a page taken off the site answers 404, the process lives on, and the next
+/// full import can replace the database the server let go of.
+///
+/// ```text
+/// DATABASE_URL=postgres://owner@…/any cargo test -p baseline-public --test live -- --ignored
+/// ```
+#[tokio::test]
+#[ignore = "needs DATABASE_URL (a role that may create databases and roles); see the module docs"]
+async fn a_full_import_and_sighup_take_a_removed_page_down() {
+    use baseline::snapshot::{export, format, import, live};
+    let owner = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let server = owner.rsplit_once('/').unwrap().0.to_owned();
+    let stamp = format!(
+        "bl_test_{}_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+        std::process::id()
+    );
+    let dir = std::env::temp_dir().join(&stamp);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // The management side: a migrated database with published pages, one of them the home page.
+    let manage = baseline::db::test_database().await;
+    baseline::content::seed::seed_items(&manage, 40, &[sqlx::types::Uuid::nil()], "hup")
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE content_item SET path = '/' WHERE id = (SELECT id FROM content_item
+          WHERE published_revision_id IS NOT NULL ORDER BY id LIMIT 1)",
+    )
+    .execute(&manage)
+    .await
+    .unwrap();
+    let (gone_id, gone_path): (String, String) = sqlx::query_as(
+        "SELECT id::text, path FROM content_item WHERE published_revision_id IS NOT NULL
+            AND path <> '/' ORDER BY id LIMIT 1",
+    )
+    .fetch_one(&manage)
+    .await
+    .unwrap();
+    let site: sqlx::types::Uuid = sqlx::query_scalar("SELECT id FROM site LIMIT 1")
+        .fetch_one(&manage)
+        .await
+        .unwrap();
+    let (secret, _, public) = format::keygen(&dir.join("keys")).unwrap();
+    let key = format::read_secret(&secret).unwrap();
+    let manage_store = baseline::media::store::LocalStore::new(dir.join("manage-media"));
+    let public_store = baseline::media::store::LocalStore::new(dir.join("public-media"));
+    let snapshot = |n: u32| dir.join(format!("{n}.bls"));
+
+    // The public side: two databases, the role file run as the owner in each.
+    let admin = sqlx::PgPool::connect(&owner).await.unwrap();
+    let names = [format!("{stamp}_a"), format!("{stamp}_b")];
+    for n in &names {
+        sqlx::query(&format!("CREATE DATABASE \"{n}\""))
+            .execute(&admin)
+            .await
+            .unwrap();
+        make_role(&format!("{server}/{n}")).await;
+    }
+    let target = live::Target {
+        url: owner.clone(),
+        databases: names.clone(),
+        state_dir: dir.join("state"),
+        read_role: Some(ROLE.into()),
+    };
+    let opts = import::Options {
+        warm: true,
+        ..Default::default()
+    };
+    export::export(&manage, site, None, &snapshot(1), &key, &manage_store)
+        .await
+        .unwrap();
+    let first = import::import(&snapshot(1), &public, &target, &public_store, &opts)
+        .await
+        .unwrap();
+
+    // The server, with no database in its URL: it follows live.json.
+    let port = free_port();
+    let role_server = role_url(&server);
+    let child = Command::new(bin())
+        .arg("serve")
+        .env("DATABASE_URL", &role_server)
+        .env("BASELINE_PUBLIC_STATE_DIR", &target.state_dir)
+        .env("BASELINE_MEDIA_DIR", dir.join("public-media"))
+        .env("BASELINE_BIND", format!("127.0.0.1:{port}"))
+        .env("BASELINE_ORIGIN", format!("http://127.0.0.1:{port}"))
+        .env("BASELINE_PUBLIC_RATE_SEARCH", "0")
+        .env("BASELINE_PUBLIC_RATE_API", "0")
+        .env("BASELINE_PUBLIC_RATE_MCP", "0")
+        .env("RUST_LOG", "warn")
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start baseline-public");
+    let pid = child.id();
+    let mut server_proc = Server(child);
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let base = format!("http://127.0.0.1:{port}");
+    let status = |path: String| {
+        let client = client.clone();
+        let url = format!("{base}{path}");
+        async move { client.get(url).send().await.map(|r| r.status().as_u16()) }
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while status("/healthz.json".into()).await.ok() != Some(200) {
+        assert!(Instant::now() < deadline, "baseline-public did not start");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(status(gone_path.clone()).await.unwrap(), 200);
+
+    // The page comes off the site; a full snapshot goes to the other database.
+    sqlx::query(
+        "UPDATE content_item SET published_revision_id = NULL, status = 'draft' WHERE id = $1::uuid",
+    )
+    .bind(&gone_id)
+    .execute(&manage)
+    .await
+    .unwrap();
+    export::export(&manage, site, None, &snapshot(2), &key, &manage_store)
+        .await
+        .unwrap();
+    let second = import::import(&snapshot(2), &public, &target, &public_store, &opts)
+        .await
+        .unwrap();
+    assert_ne!(second.database, first.database);
+    // Not moved yet: still the old database.
+    assert_eq!(status(gone_path.clone()).await.unwrap(), 200);
+
+    let hup = Command::new("kill")
+        .args(["-HUP", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(hup.success());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while status(gone_path.clone()).await.ok() != Some(404) {
+        assert!(
+            server_proc.0.try_wait().unwrap().is_none(),
+            "SIGHUP ended the server"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the server did not move to the new database"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        server_proc.0.try_wait().unwrap().is_none(),
+        "the server is running"
+    );
+    assert_eq!(status("/".into()).await.unwrap(), 200);
+
+    // The old database is let go of, so the next full import may replace it, while the server
+    // keeps answering.
+    export::export(&manage, site, None, &snapshot(3), &key, &manage_store)
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(70);
+    let third = loop {
+        match import::import(&snapshot(3), &public, &target, &public_store, &opts).await {
+            Ok(i) => break i,
+            Err(e) if e.to_string().contains("still in use") && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(500)).await
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    assert_eq!(third.database, first.database);
+    assert_eq!(status(gone_path.clone()).await.unwrap(), 404);
+    assert_eq!(status("/".into()).await.unwrap(), 200);
+    // And its own check passes on the live database, on its role.
+    let check = Command::new(bin())
+        .arg("check")
+        .env("DATABASE_URL", &role_server)
+        .env("BASELINE_PUBLIC_STATE_DIR", &target.state_dir)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "baseline-public check: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
 }

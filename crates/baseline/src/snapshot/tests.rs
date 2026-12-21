@@ -1475,3 +1475,145 @@ async fn full_delta_delta_full_ends_where_the_management_site_is() {
     let url = live::serving_url("postgres://reader@db/whatever", &p.target.state_dir).unwrap();
     assert_eq!(url, format!("postgres://reader@db/{first_db}"));
 }
+
+// ---- Red-team fixes: the standby in use, media files, the serving role -------------------------
+
+fn role_sql(db: &str, import_role: &str) -> String {
+    let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap());
+    let path = loop {
+        let cand = dir.join("deploy/public-readonly-role.sql");
+        if cand.is_file() {
+            break cand;
+        }
+        assert!(dir.pop(), "can't find deploy/public-readonly-role.sql");
+    };
+    std::fs::read_to_string(path)
+        .unwrap()
+        .replace(":password", "'role-test-only'")
+        .replace(":'import_role'", &format!("'{import_role}'"))
+        .replace(":\"DBNAME\"", &format!("\"{db}\""))
+}
+
+/// RT-PUB-1, RT-PUB-2, RT-PUB-3, RT-PUB-13: a full import never empties a database still being
+/// read; files only a replaced snapshot used leave the store; a refused import takes its files
+/// back out; and the serving role must pass the audit before a database goes live.
+#[tokio::test]
+async fn full_imports_respect_readers_files_and_the_serving_role() {
+    let m = manage().await;
+    let mut p = public().await;
+    p.target.read_role = Some("baseline_public".into());
+    let pic = m.picture(b"\x89PNG first picture").await;
+    let a = m.publish("About", "/about", "<p>Hello.</p>").await;
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/content/{a}/settings"),
+        Some(json!({"share_image": pic})),
+    )
+    .await;
+    let pic_key: String = {
+        let (sha, ext): (String, String) =
+            sqlx::query_as("SELECT sha256, ext FROM media WHERE id = $1")
+                .bind(pic)
+                .fetch_one(&m.db)
+                .await
+                .unwrap();
+        crate::media::keys::original(&sha, &ext)
+    };
+    let (f1, m1) = m.export(None, &key()).await;
+    // The name it was uploaded under stays behind (RT-PUB-12).
+    let site_part = Opened::open(&f1)
+        .unwrap()
+        .read(&m1, format::SITE_PART)
+        .unwrap();
+    let rows = format::decode_rows(&site_part).unwrap();
+    let media_row = rows.iter().find(|r| r.table == "media").unwrap();
+    assert!(
+        !media_row.json.contains("harbour.png"),
+        "{}",
+        media_row.json
+    );
+    assert!(media_row.json.contains(&format!("\"{pic}.png\"")));
+
+    // The role file has not been run: the import refuses to make the database live.
+    let e = p.import(&f1).await.unwrap_err();
+    assert!(e.to_string().contains("can do more than read"), "{e}");
+    assert!(live::read(&p.target.state_dir).unwrap().is_none());
+    // And the files it put in the store are taken out again.
+    assert!(!p.store.exists(&pic_key).await.unwrap());
+
+    let admin = import::connect(&p.target.url).await.unwrap();
+    let me: String = sqlx::query_scalar("SELECT current_user::text")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    for name in &p.target.databases {
+        let db = import::connect(&p.target.url_for(name).unwrap())
+            .await
+            .unwrap();
+        sqlx::raw_sql(&role_sql(name, &me))
+            .execute(&db)
+            .await
+            .unwrap();
+        db.close().await;
+    }
+    let first = p.import(&f1).await.unwrap().database;
+    assert!(p.store.exists(&pic_key).await.unwrap());
+
+    // The picture is no longer used.
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/content/{a}/settings"),
+        Some(json!({"share_image": null})),
+    )
+    .await;
+    let (f2, _) = m.export(None, &key()).await;
+    // A reader still on the standby (a server not yet moved): refused, nothing changed.
+    let standby = p
+        .target
+        .databases
+        .iter()
+        .find(|d| **d != first)
+        .unwrap()
+        .clone();
+    let reader = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            <sqlx::postgres::PgConnectOptions as std::str::FromStr>::from_str(
+                &p.target.url_for(&standby).unwrap(),
+            )
+            .unwrap()
+            .application_name("baseline-public"),
+        )
+        .await
+        .unwrap();
+    sqlx::query("SELECT 1").execute(&reader).await.unwrap();
+    let before = p.fingerprint(m.site).await;
+    let e = p.import(&f2).await.unwrap_err();
+    assert!(e.to_string().contains("still in use"), "{e}");
+    assert_eq!(p.fingerprint(m.site).await, before);
+    reader.close().await;
+
+    p.import(&f2).await.unwrap();
+    // The previous database still uses the picture: kept for a rollback.
+    assert!(p.store.exists(&pic_key).await.unwrap());
+    m.publish("Tides", "/tides", "<p>Six.</p>").await;
+    let (f3, _) = m.export(None, &key()).await;
+    p.import(&f3).await.unwrap();
+    // Neither the live nor the previous database uses it now.
+    assert!(!p.store.exists(&pic_key).await.unwrap());
+    assert_same(&m, &p).await;
+}
+
+#[tokio::test]
+async fn an_export_to_a_missing_folder_names_it() {
+    let m = manage().await;
+    let out = m.dir.join("no-such-folder").join("x.bls");
+    let e = super::export::export(&m.db, m.site, None, &out, &key(), &m.store)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("no-such-folder"), "{e}");
+}

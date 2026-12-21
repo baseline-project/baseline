@@ -250,6 +250,8 @@ pub static TABLES: &[Table] = &[
         export: "SELECT t.id::text, NULL::uuid,
                         (to_jsonb(t) || jsonb_build_object(
                             'usage_count', 0, 'upload_batch', NULL, 'derive_error', '',
+                            -- Not the name it was uploaded under (RT-PUB-12): its id.
+                            'filename', t.id::text || '.' || t.ext,
                             'uploaded_by', '00000000-0000-0000-0000-000000000000'))::text
                    FROM media t WHERE t.site_id = $1 ORDER BY 1",
         stored: None,

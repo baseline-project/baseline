@@ -108,27 +108,63 @@ pub async fn import(
     let site_rows = format::decode_rows(&opened.read(&m, format::SITE_PART)?)?;
     let item_rows = format::decode_rows(&opened.read(&m, format::ITEMS_PART)?)?;
     let removals = format::decode_ids(&opened.read(&m, format::REMOVALS_PART)?)?;
-    let mut files = 0;
     for p in &m.parts {
-        if let Some(key) = p.name.strip_prefix(format::FILES) {
-            if !crate::media::keys::valid(key) {
-                return Err(Error::Invalid(format!("bad media key {key:?}")));
-            }
-            if !store.exists(key).await? {
-                let bytes = opened.read(&m, &p.name)?;
-                store
-                    .put(key, bytes.into(), "application/octet-stream")
-                    .await?;
-            }
-            files += 1;
+        if let Some(key) = p.name.strip_prefix(format::FILES)
+            && !crate::media::keys::valid(key)
+        {
+            return Err(Error::Invalid(format!("bad media key {key:?}")));
         }
     }
-    let rows: Vec<Row> = site_rows.into_iter().chain(item_rows).collect();
+    // Files go into the store first (the database rows point at them). Those this import added
+    // are taken out again if it is refused (RT-PUB-13); the public server serves only files the
+    // live database refers to in any case (RT-PUB-2).
+    let mut files = 0;
+    let mut added = Vec::new();
+    let res = async {
+        for p in &m.parts {
+            if let Some(key) = p.name.strip_prefix(format::FILES) {
+                if !store.exists(key).await? {
+                    let bytes = opened.read(&m, &p.name)?;
+                    store
+                        .put(key, bytes.into(), "application/octet-stream")
+                        .await?;
+                    added.push(key.to_owned());
+                }
+                files += 1;
+            }
+        }
+        let rows: Vec<Row> = site_rows.into_iter().chain(item_rows).collect();
+        apply_to(target, store, opts, &m, current, rows, &removals, files).await
+    }
+    .await;
+    if res.is_err() && !added.is_empty() {
+        let l = live::read(&target.state_dir).ok().flatten();
+        let dbs: Vec<String> = l
+            .iter()
+            .flat_map(|l| std::iter::once(l.live.clone()).chain(l.previous.clone()))
+            .collect();
+        prune_unused(target, &dbs, store, added).await;
+    }
+    res
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn apply_to(
+    target: &Target,
+    store: &dyn Store,
+    opts: &Options,
+    m: &Manifest,
+    current: Option<Live>,
+    rows: Vec<Row>,
+    removals: &[Uuid],
+    files: usize,
+) -> Result<Imported> {
+    let m = m.clone();
     match m.kind {
         Kind::Delta => {
             let l = current.expect("checked above");
             let db = connect(&target.url_for(&l.live)?).await?;
-            let res = load(&db, &m, rows, &removals, store, opts).await;
+            let res = load(&db, &m, rows, removals, store, opts).await;
             db.close().await;
             let (applied, gone) = res?;
             let mut l = l;
@@ -136,7 +172,10 @@ pub async fn import(
             l.checksum = m.checksum.clone();
             l.changed_at = chrono::Utc::now();
             live::write(&target.state_dir, &l)?;
-            prune_files(target, &l, store, gone).await;
+            let dbs: Vec<String> = std::iter::once(l.live.clone())
+                .chain(l.previous.clone())
+                .collect();
+            prune_unused(target, &dbs, store, gone).await;
             Ok(Imported {
                 kind: m.kind,
                 sequence: m.sequence,
@@ -149,9 +188,30 @@ pub async fn import(
         Kind::Full => {
             let standby = target.standby(current.as_ref()).to_owned();
             let db = connect(&target.url_for(&standby)?).await?;
+            let mut old_files = Vec::new();
             let res = async {
+                // Never empty a database something still reads (RT-PUB-1): after the last flip
+                // the server moves off it on SIGHUP.
+                let readers: Vec<String> = sqlx::query_scalar(
+                    "SELECT DISTINCT coalesce(nullif(application_name, ''), usename::text, '?')
+                       FROM pg_stat_activity
+                      WHERE datname = $1 AND pid <> pg_backend_pid()
+                        AND backend_type = 'client backend'
+                        AND application_name IS DISTINCT FROM $2",
+                )
+                .bind(&standby)
+                .bind(APPLICATION)
+                .fetch_all(&db)
+                .await?;
+                if !readers.is_empty() {
+                    return Err(Error::Config(format!(
+                        "refused: {standby}, the database this full snapshot would replace, is still in use ({}). Send the public server SIGHUP so it moves to the live database, wait for it to let go, and import again",
+                        readers.join(", ")
+                    )));
+                }
+                old_files = media_keys_in(&db).await.unwrap_or_default();
                 reset(&db).await?;
-                let (applied, _) = load(&db, &m, rows, &removals, store, opts).await?;
+                let (applied, _) = load(&db, &m, rows, removals, store, opts).await?;
                 smoke(&db, m.site).await?;
                 grant(&db, target.read_role.as_deref()).await?;
                 Ok::<_, Error>(applied)
@@ -159,17 +219,20 @@ pub async fn import(
             .await;
             db.close().await;
             let applied = res?;
-            live::write(
-                &target.state_dir,
-                &Live {
-                    live: standby.clone(),
-                    previous: current.map(|c| c.live),
-                    site: m.site,
-                    sequence: m.sequence,
-                    checksum: m.checksum.clone(),
-                    changed_at: chrono::Utc::now(),
-                },
-            )?;
+            let l = Live {
+                live: standby.clone(),
+                previous: current.map(|c| c.live),
+                site: m.site,
+                sequence: m.sequence,
+                checksum: m.checksum.clone(),
+                changed_at: chrono::Utc::now(),
+            };
+            live::write(&target.state_dir, &l)?;
+            // Files only the replaced snapshot used (RT-PUB-2).
+            let dbs: Vec<String> = std::iter::once(l.live.clone())
+                .chain(l.previous.clone())
+                .collect();
+            prune_unused(target, &dbs, store, old_files).await;
             Ok(Imported {
                 kind: m.kind,
                 sequence: m.sequence,
@@ -182,9 +245,13 @@ pub async fn import(
     }
 }
 
+/// The import's connections name themselves, so a full import can tell them from a reader.
+const APPLICATION: &str = "baseline-snapshot-import";
+
 pub(crate) async fn connect(url: &str) -> Result<PgPool> {
     let opts = PgConnectOptions::from_str(url)
-        .map_err(|e| Error::Config(format!("the database address: {e}")))?;
+        .map_err(|e| Error::Config(format!("the database address: {e}")))?
+        .application_name(APPLICATION);
     Ok(PgPoolOptions::new()
         .max_connections(4)
         .connect_with(opts)
@@ -246,14 +313,55 @@ async fn grant(db: &PgPool, role: Option<&str>) -> Result<()> {
     if !live::valid_name(role) {
         return Err(Error::Config(format!("{role:?} is not a role name")));
     }
+    let database: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(db)
+        .await?;
+    if !live::valid_name(&database) {
+        return Err(Error::Config(format!(
+            "{database:?} is not a database name"
+        )));
+    }
+    // No role yet: the grants below would fail on it; refuse the same way as any other gap.
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+            .bind(role)
+            .fetch_one(db)
+            .await?;
+    if !exists {
+        return Err(refused(
+            role,
+            &database,
+            &[format!("there is no role {role}")],
+        ));
+    }
     sqlx::raw_sql(&format!(
-        "GRANT USAGE ON SCHEMA public TO {role};
+        "REVOKE ALL ON DATABASE {database} FROM {role};
+         REVOKE TEMPORARY, CREATE ON DATABASE {database} FROM PUBLIC;
+         GRANT CONNECT ON DATABASE {database} TO {role};
+         REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+         REVOKE ALL ON SCHEMA public FROM {role};
+         GRANT USAGE ON SCHEMA public TO {role};
+         REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {role};
+         REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {role};
          GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role};
-         REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM {role};"
+         GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO {role};"
     ))
     .execute(db)
     .await?;
+    // What the role can do, from the catalogs: anything more than reading stops the flip.
+    let problems = super::roles::audit(db, role).await?;
+    if !problems.is_empty() {
+        return Err(refused(role, &database, &problems));
+    }
     Ok(())
+}
+
+fn refused(role: &str, database: &str, problems: &[String]) -> Error {
+    Error::Config(format!(
+        "refused: the serving role {role} can do more than read {database} ({}). Run \
+         deploy/public-readonly-role.sql as a superuser in {database}, then import again",
+        problems.join("; ")
+    ))
 }
 
 /// Applies in one transaction and commits; returns the counts and the media files the
@@ -629,32 +737,46 @@ async fn prune(
     Ok(())
 }
 
-/// Media files the delta took out of the live database, removed from the store unless the live
-/// or the previous database still uses them.
-async fn prune_files(target: &Target, l: &Live, store: &dyn Store, gone: Vec<String>) {
-    if gone.is_empty() {
+/// The media keys a database's rows refer to; `None` when it cannot be read.
+async fn media_keys_in(db: &PgPool) -> Option<Vec<String>> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('public.media') IS NOT NULL")
+        .fetch_one(db)
+        .await
+        .ok()?;
+    if !exists {
+        return Some(Vec::new());
+    }
+    let rows: Vec<String> = sqlx::query_scalar("SELECT to_jsonb(t)::text FROM media t")
+        .fetch_all(db)
+        .await
+        .ok()?;
+    Some(
+        rows.iter()
+            .flat_map(|r| super::export::media_keys(r))
+            .collect(),
+    )
+}
+
+/// Removes `candidates` from the store unless one of `dbs` (the live and the previous
+/// database) still refers to them. Any database it cannot read keeps them all.
+async fn prune_unused(target: &Target, dbs: &[String], store: &dyn Store, candidates: Vec<String>) {
+    if candidates.is_empty() {
         return;
     }
     let mut used: HashSet<String> = HashSet::new();
-    for name in std::iter::once(&l.live).chain(l.previous.as_ref()) {
+    for name in dbs {
         let Ok(url) = target.url_for(name) else {
             return;
         };
         let Ok(db) = connect(&url).await else {
-            // A database we cannot read might use them: keep them.
             return;
         };
-        let rows: Result<Vec<String>, _> =
-            sqlx::query_scalar("SELECT to_jsonb(t)::text FROM media t")
-                .fetch_all(&db)
-                .await;
+        let keys = media_keys_in(&db).await;
         db.close().await;
-        let Ok(rows) = rows else { return };
-        for r in rows {
-            used.extend(super::export::media_keys(&r));
-        }
+        let Some(keys) = keys else { return };
+        used.extend(keys);
     }
-    for k in gone {
+    for k in candidates {
         if !used.contains(&k)
             && let Err(e) = store.delete(&k).await
         {

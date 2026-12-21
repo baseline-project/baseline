@@ -99,22 +99,33 @@ to which content types Settings › Search indexes makes the next delta carry ev
 The public box has one Postgres server with two databases for the site, the serving process,
 and the import command. Roles:
 
-- **The serving process** connects with a role that has **SELECT only**, and with
-  `default_transaction_read_only = on`. It never gets the import role's credentials.
+- **The serving process** connects as `baseline_public`, a role that can only read: SELECT on
+  the tables, no temporary tables, no large objects or advisory locks, read-only transactions
+  by default, a statement timeout, a temporary-file limit only a superuser can raise, and a
+  connection limit. It never gets the import role's credentials.
 - **The import** runs as an operator command with its own writer role, in
   `BASELINE_IMPORT_DATABASE_URL`. That role owns both databases (it empties and migrates the
-  standby one) and grants SELECT on every table to the serving role
-  (`BASELINE_PUBLIC_READ_ROLE`) before a database goes live.
+  standby one), grants the serving role (`BASELINE_PUBLIC_READ_ROLE`) SELECT on every table,
+  and then checks the serving role against the catalogs: if it can do anything more than read,
+  the database does not go live.
 
-One-time setup, as a Postgres superuser:
+One-time setup, as a Postgres **superuser** (owning a database is not enough to make roles or
+to take built-in functions away):
 
-```sql
-CREATE ROLE baseline_import LOGIN PASSWORD '…';
-CREATE ROLE baseline_reader LOGIN PASSWORD '…';
-ALTER ROLE baseline_reader SET default_transaction_read_only = on;
-CREATE DATABASE baseline_public_blue OWNER baseline_import;
-CREATE DATABASE baseline_public_green OWNER baseline_import;
+```sh
+psql "$SUPERUSER_URL/postgres" -c "CREATE ROLE baseline_import LOGIN PASSWORD '…'" \
+  -c "CREATE DATABASE baseline_public_blue OWNER baseline_import" \
+  -c "CREATE DATABASE baseline_public_green OWNER baseline_import"
+for db in baseline_public_blue baseline_public_green; do
+  psql "$SUPERUSER_URL/$db" -v password="'…'" -v import_role=baseline_import \
+    -f deploy/public-readonly-role.sql
+done
 ```
+
+`deploy/public-readonly-role.sql` makes `baseline_public` and its limits, and takes the
+large-object, advisory-lock, notify and sleep functions away from everyone in that database but
+the import role. Run it once in each of the two databases; full imports keep its grants, so it
+need not be run again when a snapshot adds tables.
 
 Settings for the import command:
 
@@ -124,7 +135,7 @@ Settings for the import command:
 | `BASELINE_SNAPSHOT_PUBLIC_KEY` | The pinned public key, or the path of `snapshot.pub`. |
 | `BASELINE_PUBLIC_DATABASES` | The two database names (default `baseline_public_blue,baseline_public_green`). |
 | `BASELINE_PUBLIC_STATE_DIR` | Where `live.json` is kept (default `/var/lib/baseline-public`). |
-| `BASELINE_PUBLIC_READ_ROLE` | The serving role, granted SELECT on each database before it goes live. |
+| `BASELINE_PUBLIC_READ_ROLE` | The serving role (`baseline_public`), granted SELECT on each database and checked before it goes live. |
 | `BASELINE_MEDIA_DIR` or the S3 settings | The public box's media store, as for the server. |
 
 ### Importing
@@ -142,7 +153,8 @@ In order, the import:
 2. checks every part's size and SHA-256 before anything is written;
 3. refuses any sequence at or below the one the live database holds (an old or replayed
    snapshot), and a delta whose base is not exactly that sequence: "needs a full snapshot";
-4. writes the media files into the store (by content hash, so nothing is overwritten);
+4. writes the media files into the store (by content hash, so nothing is overwritten); if the
+   import is then refused, the files it added are taken out again;
 5. **a delta** is applied to the live database in **one transaction**: the changed pages and
    their revisions, translations and search entries, the removals, the site's own tables
    (menus, redirects, settings, …), the stored pages and the 404 page (dropped and drawn again),
@@ -152,7 +164,10 @@ In order, the import:
 6. **a full snapshot** goes into the standby database (blue/green): it is emptied, brought to
    this release's schema, loaded in one transaction (checked the same way), then smoke-checked:
    the home page draws, the sitemap lists every page, and a search finds a page. Only then does
-   `live.json` change, in one rename, to name it. The database it replaced is kept.
+   `live.json` change, in one rename, to name it. The database it replaced is kept. A full
+   import refuses to empty a database anything still reads (a server not yet moved off it:
+   send it SIGHUP and import again). Files only the snapshot it replaced used are removed from
+   the store.
 
 A refused import changes nothing: not the live database, not `live.json`.
 
@@ -165,9 +180,34 @@ A refused import changes nothing: not the live database, not `live.json`.
   "site": "…", "sequence": 1490, "checksum": "…", "changed_at": "…" }
 ```
 
-The serving process reads it when it starts and again on **SIGHUP**, and connects to the
-database it names with its own SELECT-only role (`snapshot::live::serving_url`). After a full
-import, send the server SIGHUP. A delta needs nothing: it changes the live database in place.
+The server reads it (from its own `BASELINE_PUBLIC_STATE_DIR`, the same folder) when it starts
+and again on **SIGHUP**. Give the server a `DATABASE_URL`
+with **no database name** in it (`postgres://baseline_public:…@db:5432`): it connects to the
+database `live.json` names. A `DATABASE_URL` that names another database than the live one is
+refused at start. On SIGHUP it connects to the database `live.json` names now, checks its schema,
+and answers new requests from it; requests already running finish on the old one, whose
+connections are then closed. If the new database cannot be used, it keeps serving the old one
+and logs why.
+
+After a full import or a rollback, send the server SIGHUP (`kill -HUP <pid>`, or
+`docker kill --signal HUP <container>`). A delta needs nothing: it changes the live database in
+place.
+
+`baseline-public check` uses the same `DATABASE_URL` and state folder, and checks the role
+against the catalogs: not a superuser, owns nothing, may not write a table or sequence, make
+temporary tables, or run the large-object and advisory-lock functions, and carries the limits
+above. It fails on any of them.
+
+### Media
+
+The server serves a file under `/media/` only while the live database refers to it. A file of a
+page taken off the site answers 404 at once, even while the store keeps it for the previous
+database (a rollback). Files are cached for an hour, not a year, so a takedown reaches caches
+soon. With `BASELINE_MEDIA_PUBLIC_URL` (a CDN or bucket in front) the server is not asked, and
+the store's own access rules apply.
+
+Point `BASELINE_MEDIA_*` at the store the import writes, never at a copy of the management
+side's files. Snapshots carry no upload file names: a file is named by its id.
 
 ### Rollback
 
@@ -194,7 +234,7 @@ A full snapshot repairs drift.
 
 Weekly (the default; more often is fine):
 
-1. Management: `baseline snapshot export --out full-$(date +%F).bls`.
+1. Management: `baseline snapshot export --out full-$(date +%F).bls` (the folder must exist).
 2. Carry the file across.
 3. Public: `baseline-public snapshot import full-….bls`, then SIGHUP the server.
 4. Public: `baseline-public snapshot verify`, and note the sequence it prints.

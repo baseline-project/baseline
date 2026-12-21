@@ -23,6 +23,7 @@ pub mod feeds;
 pub mod format;
 pub mod import;
 pub mod live;
+pub mod roles;
 pub mod tables;
 // They drive the manage build's router and seed through its modules.
 #[cfg(all(test, feature = "manage"))]
