@@ -126,7 +126,9 @@ done
 large-object, advisory-lock, notify and sleep functions away from everyone in that database but
 the import role, and takes CONNECT away from PUBLIC on every other database on the server, so
 the role reaches only blue and green. Run it in both blue and green; full imports keep its
-grants, so it need not be run again when a snapshot adds tables.
+grants, so it need not be run again when a snapshot adds tables. A database created on that
+server later gives PUBLIC CONNECT again: run the script again then, or `baseline-public check`
+fails and names the database.
 
 Settings for the import command:
 

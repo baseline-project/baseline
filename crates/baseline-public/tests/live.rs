@@ -82,6 +82,50 @@ async fn make_role(owner: &str) {
         .expect("deploy/public-readonly-role.sql");
 }
 
+/// The two tests below share one Postgres server, and each makes it look like the box the docs
+/// describe: one at a time.
+static SERVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A public box's Postgres serves only its own databases (docs/public-edition.md). This server
+/// also holds the test run's other databases, made after the role file ran, which PUBLIC may
+/// connect to again, and other runs' grants: take CONNECT on every one but `served` from the
+/// role and from PUBLIC, as an operator does after adding a database (`check` refuses until
+/// then).
+async fn dedicate(owner: &str, served: &[String]) {
+    let db = sqlx::PgPool::connect(owner)
+        .await
+        .expect("connect as owner");
+    let others: Vec<String> = sqlx::query_scalar(
+        "SELECT datname::text FROM pg_database
+          WHERE datallowconn AND NOT (datname = ANY ($2))
+            AND has_database_privilege($1, oid, 'CONNECT')",
+    )
+    .bind(ROLE)
+    .bind(served)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    for d in others {
+        let revoked = sqlx::raw_sql(&format!(
+            "REVOKE CONNECT ON DATABASE \"{d}\" FROM PUBLIC, {ROLE}"
+        ))
+        .execute(&db)
+        .await;
+        if let Err(e) = revoked {
+            // Dropped meanwhile is fine.
+            let gone: bool = sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)",
+            )
+            .bind(&d)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            assert!(gone, "revoke CONNECT on {d}: {e}");
+        }
+    }
+    db.close().await;
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -137,7 +181,9 @@ async fn the_running_public_edition_changes_nothing() {
     let routes: Vec<Value> =
         serde_json::from_str(&std::fs::read_to_string(routes_path).unwrap()).unwrap();
     assert!(routes.len() > 100, "the manage build's manifest");
+    let _server = SERVER.lock().await;
     make_role(&owner).await;
+    dedicate(&owner, &[db_name(&owner)]).await;
     let url = role_url(&owner);
 
     // Its own check: the schema version, and that its pool refuses writes.
@@ -333,6 +379,7 @@ async fn a_full_import_and_sighup_take_a_removed_page_down() {
     );
     let dir = std::env::temp_dir().join(&stamp);
     std::fs::create_dir_all(&dir).unwrap();
+    let _server = SERVER.lock().await;
 
     // The management side: a migrated database with published pages, one of them the home page.
     let manage = baseline::db::test_database().await;
@@ -485,7 +532,9 @@ async fn a_full_import_and_sighup_take_a_removed_page_down() {
     assert_eq!(third.database, first.database);
     assert_eq!(status(gone_path.clone()).await.unwrap(), 404);
     assert_eq!(status("/".into()).await.unwrap(), 200);
-    // And its own check passes on the live database, on its role.
+    // And its own check passes on the live database, on its role, once the server holds only
+    // blue and green for it.
+    dedicate(&owner, &names).await;
     let check = Command::new(bin())
         .arg("check")
         .env("DATABASE_URL", &role_server)

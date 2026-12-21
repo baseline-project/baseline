@@ -87,8 +87,12 @@ It makes `baseline_public` with these rights:
 - it defaults to read-only transactions;
 - it can connect only to the databases it was given by name. The script takes CONNECT away from
   PUBLIC on every other database on the server (`postgres`, `template1`, …); give it back by
-  name to any other role that needs one. `baseline-public check` names any other database the
-  role can still reach.
+  name to any other role that needs one.
+
+Keep the public box's Postgres for blue and green. **A database created on the same server
+after the script ran lets PUBLIC, and so this role, connect to it again.** `baseline-public
+check` fails, naming it, until you run the script again (in blue or green) or revoke it by hand:
+`REVOKE CONNECT ON DATABASE <name> FROM PUBLIC`.
 
 Only the snapshot import writes, with its own writer role (`BASELINE_IMPORT_DATABASE_URL`),
 which the server never sees.

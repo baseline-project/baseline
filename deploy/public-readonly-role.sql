@@ -45,7 +45,9 @@ GRANT CONNECT ON DATABASE :"DBNAME" TO baseline_public;
 -- No other database: CONNECT is taken from PUBLIC on every other database the role could reach
 -- only through PUBLIC (postgres, template1, …). A database granted to baseline_public by name
 -- (the other of blue and green, once this file has run there) keeps its grant. Roles that need
--- one of the others get CONNECT on it by name; owners and superusers keep theirs.
+-- one of the others get CONNECT on it by name; owners and superusers keep theirs. A database
+-- created after this ran lets PUBLIC connect again: run this file again then (`baseline-public
+-- check` fails, naming it, until you do).
 DO $$
 DECLARE d name;
 BEGIN
