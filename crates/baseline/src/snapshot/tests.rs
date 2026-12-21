@@ -1478,24 +1478,6 @@ async fn full_delta_delta_full_ends_where_the_management_site_is() {
 
 // ---- Red-team fixes: the standby in use, media files, the serving role -------------------------
 
-fn role_sql(db: &str, import_role: &str) -> String {
-    let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap());
-    let path = loop {
-        let cand = dir.join("deploy/public-readonly-role.sql");
-        if cand.is_file() {
-            break cand;
-        }
-        assert!(dir.pop(), "can't find deploy/public-readonly-role.sql");
-    };
-    std::fs::read_to_string(path)
-        .unwrap()
-        .replace(":password", "'role-test-only'")
-        .replace(":'import_role'", &format!("'{import_role}'"))
-        .replace(":\"DBNAME\"", &format!("\"{db}\""))
-}
-
 /// RT-PUB-1, RT-PUB-2, RT-PUB-3, RT-PUB-13: a full import never empties a database still being
 /// read; files only a replaced snapshot used leave the store; a refused import takes its files
 /// back out; and the serving role must pass the audit before a database goes live.
@@ -1553,10 +1535,7 @@ async fn full_imports_respect_readers_files_and_the_serving_role() {
         let db = import::connect(&p.target.url_for(name).unwrap())
             .await
             .unwrap();
-        sqlx::raw_sql(&role_sql(name, &me))
-            .execute(&db)
-            .await
-            .unwrap();
+        super::roles::run_role_script(&db, name, &me).await;
         db.close().await;
     }
     let first = p.import(&f1).await.unwrap().database;
@@ -1605,6 +1584,178 @@ async fn full_imports_respect_readers_files_and_the_serving_role() {
     // Neither the live nor the previous database uses it now.
     assert!(!p.store.exists(&pic_key).await.unwrap());
     assert_same(&m, &p).await;
+}
+
+/// RT-PUB-16: a page's title, which search results show, is in the checksum.
+#[tokio::test]
+async fn a_title_edited_on_the_public_side_is_drift() {
+    let m = manage().await;
+    let p = public().await;
+    let a = m.publish("Ferry times", "/ferry", "<p>Noon.</p>").await;
+    p.import(&m.export(None, &key()).await.0).await.unwrap();
+    let db = p.db().await;
+    assert!(import::verify(&db).await.unwrap().is_clean());
+    sqlx::query("UPDATE content_item SET title = 'Something else' WHERE id = $1")
+        .bind(Uuid::parse_str(&a).unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    let d = import::verify(&db).await.unwrap();
+    assert!(!d.is_clean(), "{d:?}");
+    assert!(d.changed.contains(&format!("content_item {a}")), "{d:?}");
+    db.close().await;
+}
+
+/// `url` as `user`.
+fn as_user(url: &str, user: &str, password: &str) -> String {
+    let mut u = url::Url::parse(url).unwrap();
+    u.set_username(user).unwrap();
+    u.set_password(Some(password)).unwrap();
+    u.to_string()
+}
+
+/// RT-PUB-15: set up as the docs say (an import role that owns blue and green and is not a
+/// superuser, the serving role from the role file), a full import refuses to empty the database
+/// a server not yet moved still reads, and lets it go on reading.
+#[tokio::test]
+async fn a_full_import_as_the_import_role_leaves_a_database_still_read() {
+    let m = manage().await;
+    let mut p = public().await;
+    let admin_url = p.target.url.clone();
+    let admin = import::connect(&admin_url).await.unwrap();
+    let role = format!("bl_import_{}", Uuid::now_v7().simple());
+    sqlx::raw_sql(&format!(
+        "CREATE ROLE {role} LOGIN NOSUPERUSER PASSWORD 'import-test-only'"
+    ))
+    .execute(&admin)
+    .await
+    .unwrap();
+    for name in &p.target.databases {
+        sqlx::raw_sql(&format!("ALTER DATABASE \"{name}\" OWNER TO {role}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let db = import::connect(&p.target.url_for(name).unwrap())
+            .await
+            .unwrap();
+        super::roles::run_role_script(&db, name, &role).await;
+        db.close().await;
+    }
+    p.target.url = as_user(&admin_url, &role, "import-test-only");
+    p.target.read_role = Some("baseline_public".into());
+    let reader_url = |db: &str| {
+        let url = live::database_url(&admin_url, db).unwrap();
+        <sqlx::postgres::PgConnectOptions as std::str::FromStr>::from_str(&as_user(
+            &url,
+            "baseline_public",
+            "role-test-only",
+        ))
+        .unwrap()
+        .application_name("baseline-public")
+    };
+
+    m.publish("About", "/about", "<p>Hello.</p>").await;
+    let first = p
+        .import(&m.export(None, &key()).await.0)
+        .await
+        .unwrap()
+        .database;
+    // The server reads the first database, and is not moved off it.
+    let reader = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(reader_url(&first))
+        .await
+        .unwrap();
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM content_item")
+            .fetch_one(&reader)
+            .await
+            .unwrap()
+    };
+    let pages = count().await;
+    // The import role cannot see what kind of session the reader's is: the guard must not need to.
+    let im = import::connect(&p.target.url_for(&first).unwrap())
+        .await
+        .unwrap();
+    let kinds: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT backend_type FROM pg_stat_activity WHERE usename = 'baseline_public'",
+    )
+    .fetch_all(&im)
+    .await
+    .unwrap();
+    im.close().await;
+    assert!(
+        !kinds.is_empty() && kinds.iter().all(Option::is_none),
+        "{kinds:?}"
+    );
+
+    // The next full import goes into the other database: nothing reads that.
+    m.publish("Tides", "/tides", "<p>Six.</p>").await;
+    let second = p
+        .import(&m.export(None, &key()).await.0)
+        .await
+        .unwrap()
+        .database;
+    assert_ne!(second, first);
+
+    // The one after would replace the first, which the server still reads: refused.
+    m.publish("Ferry", "/ferry", "<p>Noon.</p>").await;
+    let (f3, _) = m.export(None, &key()).await;
+    let before = p.fingerprint(m.site).await;
+    let e = p.import(&f3).await.unwrap_err();
+    assert!(e.to_string().contains("still in use"), "{e}");
+    assert_eq!(p.fingerprint(m.site).await, before);
+    assert_eq!(count().await, pages);
+    // And the server may still open connections to it.
+    let again = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(reader_url(&first))
+        .await
+        .unwrap();
+    again.close().await;
+
+    // Moved off it (SIGHUP): the import goes ahead, and the server may connect to it again.
+    reader.close().await;
+    assert_eq!(p.import(&f3).await.unwrap().database, first);
+    let after = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(reader_url(&first))
+        .await
+        .unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM content_item")
+        .fetch_one(&after)
+        .await
+        .unwrap();
+    assert_eq!(n, pages + 2);
+    after.close().await;
+
+    // Two at once: the second is refused while the first holds the lock.
+    let lock = import::connect(&p.target.url_for(&p.target.databases[0]).unwrap())
+        .await
+        .unwrap();
+    let mut held = lock.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(import::LOCK_KEY)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let e = p.import(&f3).await.unwrap_err();
+    assert!(e.to_string().contains("another snapshot import"), "{e}");
+    drop(held);
+    lock.close().await;
+
+    // The role owns the databases: they go first.
+    for name in &p.target.databases {
+        sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    sqlx::raw_sql(&format!("DROP ROLE IF EXISTS {role}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
 }
 
 #[tokio::test]

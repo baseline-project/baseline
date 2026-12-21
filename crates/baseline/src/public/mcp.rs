@@ -163,17 +163,21 @@ pub fn refused(headers: &HeaderMap, origin: &str) -> Option<(StatusCode, &'stati
         ));
     }
     let ours = url::Url::parse(origin).ok();
-    let authority = ours.as_ref().and_then(|u| {
-        let host = u.host_str()?.to_ascii_lowercase();
-        Some(match u.port() {
-            Some(p) => format!("{host}:{p}"),
-            None => host,
-        })
-    });
+    let authority = ours.as_ref().and_then(authority_of);
     let host = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
-        .map(|h| h.trim().to_ascii_lowercase());
+        .and_then(|h| {
+            let scheme = ours.as_ref().map_or("http", |u| u.scheme());
+            let u = url::Url::parse(&format!("{scheme}://{}/", h.trim())).ok()?;
+            // A host and port only: nothing else may ride along in the header.
+            let bare = u.username().is_empty()
+                && u.password().is_none()
+                && u.path() == "/"
+                && u.query().is_none()
+                && u.fragment().is_none();
+            if bare { authority_of(&u) } else { None }
+        });
     if authority.is_none() || host != authority {
         return Some((StatusCode::MISDIRECTED_REQUEST, "Not this site's address."));
     }
@@ -186,6 +190,16 @@ pub fn refused(headers: &HeaderMap, origin: &str) -> Option<(StatusCode, &'stati
         }
     }
     None
+}
+
+/// `host[:port]`, lowercased, with no port when it is a default one (80 or 443): a proxy may spell
+/// it out or leave it off (RT-PUB-17).
+fn authority_of(u: &url::Url) -> Option<String> {
+    let host = u.host_str()?.to_ascii_lowercase();
+    Some(match u.port_or_known_default() {
+        Some(80 | 443) | None => host,
+        Some(p) => format!("{host}:{p}"),
+    })
 }
 
 async fn endpoint(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {

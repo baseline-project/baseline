@@ -48,8 +48,21 @@ pub struct Imported {
     pub pages: usize,
 }
 
-/// Imports the snapshot at `path` into `target`.
+/// Imports the snapshot at `path` into `target`. One import or rollback at a time.
 pub async fn import(
+    path: &Path,
+    key: &PublicKey,
+    target: &Target,
+    store: &dyn Store,
+    opts: &Options,
+) -> Result<Imported> {
+    let lock = Lock::take(target).await?;
+    let res = import_locked(path, key, target, store, opts).await;
+    lock.release().await;
+    res
+}
+
+async fn import_locked(
     path: &Path,
     key: &PublicKey,
     target: &Target,
@@ -190,25 +203,9 @@ async fn apply_to(
             let db = connect(&target.url_for(&standby)?).await?;
             let mut old_files = Vec::new();
             let res = async {
-                // Never empty a database something still reads (RT-PUB-1): after the last flip
-                // the server moves off it on SIGHUP.
-                let readers: Vec<String> = sqlx::query_scalar(
-                    "SELECT DISTINCT coalesce(nullif(application_name, ''), usename::text, '?')
-                       FROM pg_stat_activity
-                      WHERE datname = $1 AND pid <> pg_backend_pid()
-                        AND backend_type = 'client backend'
-                        AND application_name IS DISTINCT FROM $2",
-                )
-                .bind(&standby)
-                .bind(APPLICATION)
-                .fetch_all(&db)
-                .await?;
-                if !readers.is_empty() {
-                    return Err(Error::Config(format!(
-                        "refused: {standby}, the database this full snapshot would replace, is still in use ({}). Send the public server SIGHUP so it moves to the live database, wait for it to let go, and import again",
-                        readers.join(", ")
-                    )));
-                }
+                // Never empty a database something still reads (RT-PUB-1, RT-PUB-15): after the
+                // last flip the server moves off it on SIGHUP.
+                standby_unused(&db, &standby, target.read_role.as_deref()).await?;
                 old_files = media_keys_in(&db).await.unwrap_or_default();
                 reset(&db).await?;
                 let (applied, _) = load(&db, &m, rows, removals, store, opts).await?;
@@ -247,6 +244,116 @@ async fn apply_to(
 
 /// The import's connections name themselves, so a full import can tell them from a reader.
 const APPLICATION: &str = "baseline-snapshot-import";
+
+/// The advisory lock imports and rollbacks take (in the first public database), so that two
+/// never run at once: each reads `live.json`, picks the standby and writes `live.json` again.
+pub(crate) const LOCK_KEY: i64 = 0x6261_7365_6c69_6e65;
+
+/// The lock, held on a connection of its own for as long as the import or rollback runs.
+struct Lock(sqlx::PgConnection);
+
+impl Lock {
+    async fn take(target: &Target) -> Result<Lock> {
+        let opts = PgConnectOptions::from_str(&target.url_for(&target.databases[0])?)
+            .map_err(|e| Error::Config(format!("the database address: {e}")))?
+            .application_name(APPLICATION);
+        let mut conn = sqlx::ConnectOptions::connect(&opts).await?;
+        let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(LOCK_KEY)
+            .fetch_one(&mut conn)
+            .await?;
+        if !got {
+            let _ = sqlx::Connection::close(conn).await;
+            return Err(Error::Config(
+                "refused: another snapshot import or rollback is running; try again when it is done"
+                    .into(),
+            ));
+        }
+        Ok(Lock(conn))
+    }
+
+    /// Closing the connection lets the lock go too, so a failed unlock is no matter.
+    async fn release(mut self) {
+        let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(LOCK_KEY)
+            .execute(&mut self.0)
+            .await;
+        let _ = sqlx::Connection::close(self.0).await;
+    }
+}
+
+/// Refuses unless nothing but this import is connected to `standby`, the database a full
+/// snapshot is about to empty. First the serving role's CONNECT on it is taken away, so no new
+/// reader can arrive between the check and the reset (the grant comes back when the database is
+/// loaded, or at once if it is refused). Then every session on it counts, whoever it belongs to:
+/// a role without pg_read_all_stats sees other roles' sessions with most columns empty, but
+/// always their database and user (RT-PUB-15).
+async fn standby_unused(db: &PgPool, standby: &str, read_role: Option<&str>) -> Result<()> {
+    if !live::valid_name(standby) {
+        return Err(Error::Config(format!("{standby:?} is not a database name")));
+    }
+    if let Some(role) = read_role {
+        if !live::valid_name(role) {
+            return Err(Error::Config(format!("{role:?} is not a role name")));
+        }
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+                .bind(role)
+                .fetch_one(db)
+                .await?;
+        if !exists {
+            return Err(refused(
+                role,
+                standby,
+                &[format!("there is no role {role}")],
+            ));
+        }
+        sqlx::raw_sql(&format!(
+            "REVOKE CONNECT ON DATABASE {standby} FROM PUBLIC, {role}"
+        ))
+        .execute(db)
+        .await?;
+        let can: bool = sqlx::query_scalar("SELECT has_database_privilege($1, $2, 'CONNECT')")
+            .bind(role)
+            .bind(standby)
+            .fetch_one(db)
+            .await?;
+        if can {
+            return Err(Error::Config(format!(
+                "refused: {role} can still connect to {standby}, the database this full \
+                 snapshot would replace, so it cannot be kept off it while it is loaded. The \
+                 import's role must own {standby}, and {role} must not be a superuser"
+            )));
+        }
+        // A connection that passed its CONNECT check just before the revoke shows up in
+        // pg_stat_activity a moment later.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let readers: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT coalesce(nullif(application_name, ''), usename::text, '?')
+           FROM pg_stat_activity
+          WHERE datname = $1 AND pid <> pg_backend_pid() AND usesysid IS NOT NULL
+            AND NOT (usename = current_user AND application_name IS NOT DISTINCT FROM $2)",
+    )
+    .bind(standby)
+    .bind(APPLICATION)
+    .fetch_all(db)
+    .await?;
+    if readers.is_empty() {
+        return Ok(());
+    }
+    if let Some(role) = read_role {
+        sqlx::raw_sql(&format!("GRANT CONNECT ON DATABASE {standby} TO {role}"))
+            .execute(db)
+            .await?;
+    }
+    Err(Error::Config(format!(
+        "refused: {standby}, the database this full snapshot would replace, is still in use ({}). \
+         Send the public server SIGHUP so it moves to the live database, wait for it to let go, \
+         and import again",
+        readers.join(", ")
+    )))
+}
 
 pub(crate) async fn connect(url: &str) -> Result<PgPool> {
     let opts = PgConnectOptions::from_str(url)
@@ -336,7 +443,7 @@ async fn grant(db: &PgPool, role: Option<&str>) -> Result<()> {
     }
     sqlx::raw_sql(&format!(
         "REVOKE ALL ON DATABASE {database} FROM {role};
-         REVOKE TEMPORARY, CREATE ON DATABASE {database} FROM PUBLIC;
+         REVOKE CONNECT, TEMPORARY, CREATE ON DATABASE {database} FROM PUBLIC;
          GRANT CONNECT ON DATABASE {database} TO {role};
          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
          REVOKE ALL ON SCHEMA public FROM {role};
@@ -349,7 +456,10 @@ async fn grant(db: &PgPool, role: Option<&str>) -> Result<()> {
     .execute(db)
     .await?;
     // What the role can do, from the catalogs: anything more than reading stops the flip.
-    let problems = super::roles::audit(db, role).await?;
+    // Only this database: the role's reach to the server's other databases is the same whichever
+    // snapshot is live, and `baseline-public check` refuses on it. Refusing here would hold back
+    // every takedown until it is fixed.
+    let problems = super::roles::audit(db, role, None).await?;
     if !problems.is_empty() {
         return Err(refused(role, &database, &problems));
     }
@@ -929,6 +1039,13 @@ pub async fn verify(db: &PgPool) -> Result<Drift> {
 
 /// `snapshot rollback`: the previous database is live again.
 pub async fn rollback(target: &Target) -> Result<Live> {
+    let lock = Lock::take(target).await?;
+    let res = rollback_locked(target).await;
+    lock.release().await;
+    res
+}
+
+async fn rollback_locked(target: &Target) -> Result<Live> {
     let mut l = live::rollback(&target.state_dir)?;
     let db = connect(&target.url_for(&l.live)?).await?;
     let held = state(&db).await;

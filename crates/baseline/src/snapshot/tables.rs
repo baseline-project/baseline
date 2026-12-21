@@ -41,6 +41,29 @@ pub enum Prune {
     Item,
 }
 
+/// The `content_item` row as it goes public, with its title from `$title`: the published
+/// revision's on the management side, the row's own on the public side.
+macro_rules! content_item {
+    ($title:literal) => {
+        concat!(
+            "SELECT i.id::text, i.id, (to_jsonb(i) || jsonb_build_object(
+                'status', 'published', 'title', ",
+            $title,
+            ",
+                'latest_revision_id', i.published_revision_id,
+                'scheduled_revision_id', NULL, 'publish_at', NULL, 'scheduled_by', NULL,
+                'revision_count', 1, 'updated_by', i.created_by,
+                'updated_at', coalesce(i.published_at, i.created_at),
+                'trashed_at', NULL, 'trashed_by', NULL, 'unpublish_at', NULL,
+                'unpublish_by', NULL, 'state_id', NULL, 'held_by_extension', NULL))::text
+               FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
+              WHERE i.site_id = $1 AND ",
+            live!("i"),
+            " ORDER BY 1"
+        )
+    };
+}
+
 pub struct Table {
     pub name: &'static str,
     pub phase: Phase,
@@ -265,21 +288,9 @@ pub static TABLES: &[Table] = &[
         scope: "t.site_id = $1",
         conflict: "(id)",
         update: true,
-        export: concat!(
-            "SELECT i.id::text, i.id, (to_jsonb(i) || jsonb_build_object(
-                'status', 'published', 'title', r.title,
-                'latest_revision_id', i.published_revision_id,
-                'scheduled_revision_id', NULL, 'publish_at', NULL, 'scheduled_by', NULL,
-                'revision_count', 1, 'updated_by', i.created_by,
-                'updated_at', coalesce(i.published_at, i.created_at),
-                'trashed_at', NULL, 'trashed_by', NULL, 'unpublish_at', NULL,
-                'unpublish_by', NULL, 'state_id', NULL, 'held_by_extension', NULL))::text
-               FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
-              WHERE i.site_id = $1 AND ",
-            live!("i"),
-            " ORDER BY 1"
-        ),
-        stored: None,
+        export: content_item!("r.title"),
+        // The title as stored, which search results show (RT-PUB-16): an edit to it is drift.
+        stored: Some(content_item!("i.title")),
     },
     Table {
         name: "content_revision",

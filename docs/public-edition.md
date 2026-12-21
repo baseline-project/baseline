@@ -61,25 +61,34 @@ snapshots, one way (docs/public-edition-snapshots.md).
 
 ## The database role
 
-The server reads with one role that can only SELECT. With the snapshot import's two databases
-(blue/green, docs/public-edition-snapshots.md), the import grants it each database before that
-database goes live: name it in `BASELINE_PUBLIC_READ_ROLE`. The snapshot doc calls it
-`baseline_reader`; this doc's script calls it `baseline_public`. They are the same role, so use
-one name for both.
+The server reads with one role, `baseline_public`, that can only SELECT. With the snapshot
+import's two databases (blue/green, docs/public-edition-snapshots.md), name it in
+`BASELINE_PUBLIC_READ_ROLE`: the import grants it each database before that database goes live.
 
-`deploy/public-readonly-role.sql` makes that role, and grants it one database, for a box set
-up by hand without the import's blue/green. Run it as a superuser or a role with CREATEROLE
-(owning the database is not enough to make a role), in that database:
+`deploy/public-readonly-role.sql` makes that role. Run it as a **superuser** (CREATEROLE is not
+enough: it takes built-in functions and other databases away from the role), once in **each**
+database the server reads. With snapshots that is both blue and green; a box set up by hand
+without the import has one:
 
 ```sh
-psql "$ADMIN_URL" -v password="'a long random password'" -f deploy/public-readonly-role.sql
+for db in baseline_public_blue baseline_public_green; do
+  psql -v ON_ERROR_STOP=1 "$SUPERUSER_URL/$db" -v password="'a long random password'" \
+    -v import_role=baseline_import -f deploy/public-readonly-role.sql
+done
 ```
+
+`import_role` is the import's writer role; on a box without the import, give the database
+owner's name.
 
 It makes `baseline_public` with these rights:
 
 - it can log in and read every table;
 - it can't write anything, create anything or make a temporary table;
-- it defaults to read-only transactions.
+- it defaults to read-only transactions;
+- it can connect only to the databases it was given by name. The script takes CONNECT away from
+  PUBLIC on every other database on the server (`postgres`, `template1`, …); give it back by
+  name to any other role that needs one. `baseline-public check` names any other database the
+  role can still reach.
 
 Only the snapshot import writes, with its own writer role (`BASELINE_IMPORT_DATABASE_URL`),
 which the server never sees.
