@@ -205,5 +205,6 @@ BASELINE_BIND=0.0.0.0:8090 BASELINE_ORIGIN=https://www.example.gov \
   - No response sets a cookie.
   - The role cannot write.
   - A cache miss and a redirect are served and leave no trace.
+  - Every route of its own and every MCP tool answers, each within a second.
 
 CI runs all of these, plus axe and Lighthouse against the public build's pages (`.woodpecker/ci.yaml`).
