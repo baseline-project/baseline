@@ -178,7 +178,7 @@ async fn a_pdf_in_a_file_field_is_a_link_with_its_name_type_and_size() {
 
     let html = a.visit(&path).await;
     let link = format!(
-        "<a class=\"file\" href=\"{url}\" data-media-id=\"{id}\">Select Board agenda, March 4 (PDF, 240 KB)</a>"
+        "<a class=\"file\" href=\"{url}\" data-media-id=\"{id}\">Select Board agenda, March 4 (PDF, 240\u{a0}KB)</a>"
     );
     assert!(
         details(&html).contains(&format!("<dt>Agenda</dt><dd>{link}</dd>\n")),
@@ -302,8 +302,8 @@ async fn several_files_in_one_field_are_a_list_of_links() {
         )
     };
     let (agenda_link, budget_link) = (
-        link(&agenda, "Agenda (PDF, 2 KB)"),
-        link(&budget, "FY27 budget &amp; warrant (PDF, 2.4 MB)"),
+        link(&agenda, "Agenda (PDF, 2\u{a0}KB)"),
+        link(&budget, "FY27 budget &amp; warrant (PDF, 2.4\u{a0}MB)"),
     );
 
     // Two files, and one that is not in the library: a list of the two.
@@ -398,8 +398,8 @@ async fn a_section_type_made_on_the_site_draws_its_files() {
         )
     };
     let (form_link, sheet_link) = (
-        link(&form, "Dog licence form (PDF, 96 KB)"),
-        link(&sheet, "Fee schedule (PDF, 12 KB)"),
+        link(&form, "Dog licence form (PDF, 96\u{a0}KB)"),
+        link(&sheet, "Fee schedule (PDF, 12\u{a0}KB)"),
     );
     assert!(
         html.contains(&format!(
@@ -416,7 +416,11 @@ async fn a_page_follows_its_file_when_it_is_renamed_replaced_or_deleted() {
     let file = a.upload("agenda.pdf", &pdf("draft", 30_000), "").await;
     let id = file["id"].as_str().unwrap();
     let (_, path) = a.meeting("Select Board", json!({"agenda": id})).await;
-    assert!(a.visit(&path).await.contains(">Agenda (PDF, 30 KB)</a>"));
+    assert!(
+        a.visit(&path)
+            .await
+            .contains(">Agenda (PDF, 30\u{a0}KB)</a>")
+    );
     assert!(a.stored(&path).await.is_some());
 
     // A new name: the stored page is dropped, and drawn again with it.
@@ -430,7 +434,7 @@ async fn a_page_follows_its_file_when_it_is_renamed_replaced_or_deleted() {
     assert!(
         a.visit(&path)
             .await
-            .contains(">Select Board agenda (PDF, 30 KB)</a>")
+            .contains(">Select Board agenda (PDF, 30\u{a0}KB)</a>")
     );
 
     // A new file under the same id: its address and its size.
@@ -447,7 +451,7 @@ async fn a_page_follows_its_file_when_it_is_renamed_replaced_or_deleted() {
     let html = a.visit(&path).await;
     assert!(
         html.contains(&format!(
-            "<a class=\"file\" href=\"{}\" data-media-id=\"{id}\">Select Board agenda (final) (PDF, 52 KB)</a>",
+            "<a class=\"file\" href=\"{}\" data-media-id=\"{id}\">Select Board agenda (final) (PDF, 52\u{a0}KB)</a>",
             new["url"].as_str().unwrap()
         )),
         "{}",
@@ -508,7 +512,7 @@ async fn a_file_in_an_image_section_is_a_link_in_the_figure() {
         .await;
     let html = a.visit(&path).await;
     let link = format!(
-        "<a class=\"file\" href=\"{url}\" data-media-id=\"{id}\">Harbor map (PDF, 880 KB)</a>"
+        "<a class=\"file\" href=\"{url}\" data-media-id=\"{id}\">Harbor map (PDF, 880\u{a0}KB)</a>"
     );
     assert!(
         html.contains(&format!(
@@ -591,30 +595,32 @@ fn every_kind_of_file_says_what_it_is() {
     assert_eq!(
         file_link(&m("fee-schedule.pdf", "document", "pdf", 312_000)),
         format!(
-            "<a class=\"file\" href=\"/media/o/ab/{}.pdf\" data-media-id=\"{}\">Fee schedule (PDF, 312 KB)</a>",
+            "<a class=\"file\" href=\"/media/o/ab/{}.pdf\" data-media-id=\"{}\">Fee schedule (PDF, 312\u{a0}KB)</a>",
             "ab".repeat(32),
             Uuid::nil()
         )
     );
     assert_eq!(
         words(&m("permit_application.docx", "document", "docx", 48_200)),
-        "Permit application (Word, 48 KB)"
+        "Permit application (Word, 48\u{a0}KB)"
     );
     assert_eq!(
         words(&m("FY27 budget.xlsx", "document", "xlsx", 1_260_000)),
-        "FY27 budget (Excel, 1.3 MB)"
+        "FY27 budget (Excel, 1.3\u{a0}MB)"
     );
     assert_eq!(
         words(&m("hearing.mp3", "audio", "mp3", 22_000_000)),
-        "Hearing (MP3, 22 MB)"
+        "Hearing (MP3, 22\u{a0}MB)"
     );
     assert_eq!(
         words(&m("notice.pdf", "document", "pdf", 640)),
-        "Notice (PDF, 640 bytes)"
+        "Notice (PDF, 640\u{a0}bytes)"
     );
+    // The number and its unit never part: the space between them does not break.
+    assert!(!words(&m("notice.pdf", "document", "pdf", 240_000)).contains("240 KB"));
     // A name is the editor's words: nothing in it is markup.
     assert_eq!(
         words(&m("<b>Fees</b> & \"fines\".pdf", "document", "pdf", 2_000)),
-        "&lt;b&gt;Fees&lt;/b&gt; &amp; &quot;fines&quot; (PDF, 2 KB)"
+        "&lt;b&gt;Fees&lt;/b&gt; &amp; &quot;fines&quot; (PDF, 2\u{a0}KB)"
     );
 }

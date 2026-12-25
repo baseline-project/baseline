@@ -155,9 +155,10 @@ pub fn picture(m: &Media, p: &Pic) -> String {
 ///
 /// The link's words are the file's name as the library has it ([`Media::title`]), then what
 /// kind of file it is and how big, in plain words and inside the link, so it says what it opens
-/// wherever it is read out, a list of the page's links included (WCAG 2.4.4). It opens where
-/// the visitor is, and the browser decides whether to show the file or save it: no `target`,
-/// no `download`.
+/// wherever it is read out, a list of the page's links included (WCAG 2.4.4). The size keeps
+/// its number and its unit together with a no-break space, so a narrow column never ends a
+/// line on `1.3` and starts the next with `MB`. It opens where the visitor is, and the browser
+/// decides whether to show the file or save it: no `target`, no `download`.
 pub fn file_link(m: &Media) -> String {
     format!(
         "<a class=\"file\" href=\"{}\" data-media-id=\"{}\">{} ({}, {})</a>",
@@ -165,7 +166,7 @@ pub fn file_link(m: &Media) -> String {
         m.id,
         escape(&m.title()),
         m.type_label(),
-        super::human_size(m.size)
+        super::human_size(m.size).replace(' ', "\u{a0}")
     )
 }
 

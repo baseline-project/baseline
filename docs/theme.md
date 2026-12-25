@@ -207,15 +207,15 @@ made on the site, and in `figure.image`, before its `<figcaption>`, for an Image
 a file that is not a picture.
 
 ```html
-<dt>Agenda</dt><dd><a class="file" href="/media/o/3f/3f9c….pdf" data-media-id="0193a…">Select Board agenda, March 4 (PDF, 240 KB)</a></dd>
+<dt>Agenda</dt><dd><a class="file" href="/media/o/3f/3f9c….pdf" data-media-id="0193a…">Select Board agenda, March 4 (PDF, 240 KB)</a></dd>
 ```
 
 Several files in one field are a list. One file is the link alone, with no list around it.
 
 ```html
 <dt>Documents</dt><dd><ul class="files">
-<li><a class="file" href="/media/o/3f/3f9c….pdf" data-media-id="0193a…">Select Board agenda, March 4 (PDF, 240 KB)</a></li>
-<li><a class="file" href="/media/o/a1/a1b2….xlsx" data-media-id="0193b…">FY27 budget (Excel, 1.3 MB)</a></li>
+<li><a class="file" href="/media/o/3f/3f9c….pdf" data-media-id="0193a…">Select Board agenda, March 4 (PDF, 240 KB)</a></li>
+<li><a class="file" href="/media/o/a1/a1b2….xlsx" data-media-id="0193b…">FY27 budget (Excel, 1.3 MB)</a></li>
 </ul></dd>
 ```
 
@@ -224,6 +224,9 @@ Several files in one field are a list. One file is the link alone, with no list 
   without its ending, with `-` and `_` read as spaces and a capital first letter:
   `fee-schedule.pdf` is "Fee schedule". Name a file as you want the link to read. The type is
   PDF, Word, Excel, PowerPoint, MP4, QuickTime, WebM, MP3, M4A, Ogg, WAV or FLAC.
+- **The size does not break.** Between its number and its unit is a no-break space (U+00A0),
+  so a narrow column never ends a line on "1.3" and starts the next with "MB". The examples
+  above have it too.
 - **It opens where the visitor is**: no new tab, and the browser shows a PDF or saves the file
   as it sees fit. Word, Excel and PowerPoint files are always saved.
 - **`data-media-id`** is the file's id in Media, as on `figure.image`.

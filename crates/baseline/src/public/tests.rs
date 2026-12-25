@@ -803,7 +803,7 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
     };
     let html = page().await;
     let link = format!(
-        "<a class=\"file\" href=\"/media/{key}\" data-media-id=\"{agenda}\">Select Board agenda, March 4 (PDF, 240 KB)</a>"
+        "<a class=\"file\" href=\"/media/{key}\" data-media-id=\"{agenda}\">Select Board agenda, March 4 (PDF, 240\u{a0}KB)</a>"
     );
     assert!(
         html.contains(&format!("<dt>Agenda</dt><dd>{link}</dd>\n")),
@@ -811,7 +811,7 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
     );
     assert!(
         html.contains(&format!(
-            "<dt>Documents</dt><dd><ul class=\"files\">\n<li>{link}</li>\n<li><a class=\"file\" href=\"/media/o/cd/{}.pdf\" data-media-id=\"{minutes}\">Minutes february (PDF, 96 KB)</a></li>\n</ul></dd>\n",
+            "<dt>Documents</dt><dd><ul class=\"files\">\n<li>{link}</li>\n<li><a class=\"file\" href=\"/media/o/cd/{}.pdf\" data-media-id=\"{minutes}\">Minutes february (PDF, 96\u{a0}KB)</a></li>\n</ul></dd>\n",
             "cd".repeat(32)
         )),
         "{html}"

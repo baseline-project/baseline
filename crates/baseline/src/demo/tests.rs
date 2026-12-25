@@ -430,10 +430,8 @@ async fn the_meeting_links_to_its_agenda_as_a_file() {
     let (s, html, _) = send(&t.router, "GET", "/meetings/select-board", None, "").await;
     assert_eq!(s, StatusCode::OK);
     let url = media::keys::url(&media::keys::original(&sha, "pdf"));
-    let words = format!(
-        ">Select Board meeting agenda (PDF, {})</a>",
-        media::human_size(size)
-    );
+    assert_eq!(media::human_size(size), "57 KB");
+    let words = ">Select Board meeting agenda (PDF, 57\u{a0}KB)</a>";
     let link = html
         .split("<dt>Agenda</dt><dd>")
         .nth(1)
@@ -442,7 +440,7 @@ async fn the_meeting_links_to_its_agenda_as_a_file() {
     assert!(
         link.starts_with(&format!(
             "<a class=\"file\" href=\"{url}\" data-media-id=\""
-        )) && link.ends_with(&words),
+        )) && link.ends_with(words),
         "{link}"
     );
     // The file itself, as the link's words say.

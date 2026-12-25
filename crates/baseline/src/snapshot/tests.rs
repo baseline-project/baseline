@@ -1714,7 +1714,7 @@ async fn a_file_in_a_field_crosses_with_its_name_and_draws_the_same_link() {
     p.import(&f1).await.unwrap();
     assert_same(&m, &p).await;
     let link = format!(
-        "<a class=\"file\" href=\"/media/{agenda_key}\" data-media-id=\"{agenda}\">Select Board agenda, March 4 (PDF, 240 KB)</a>"
+        "<a class=\"file\" href=\"/media/{agenda_key}\" data-media-id=\"{agenda}\">Select Board agenda, March 4 (PDF, 240\u{a0}KB)</a>"
     );
     let (s, ours) = m.page("/meetings/select-board").await;
     assert_eq!(s, StatusCode::OK);
@@ -1747,7 +1747,7 @@ async fn a_file_in_a_field_crosses_with_its_name_and_draws_the_same_link() {
     assert_same(&m, &p).await;
     let (_, theirs) = p.page("/meetings/select-board").await;
     assert!(
-        theirs.contains(">Agenda for March 4 (PDF, 240 KB)</a>"),
+        theirs.contains(">Agenda for March 4 (PDF, 240\u{a0}KB)</a>"),
         "{theirs}"
     );
 
