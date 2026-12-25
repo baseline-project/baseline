@@ -42,6 +42,8 @@
 //! 1020–1039 signed one-way snapshots for the public edition (`snapshot`): the publish log on the
 //! management side, what a public database holds on the other; the sitemap and feed as drawn
 //! (`routes::feeds`).
+//! 1060–1079 search (`search`): the index visitors' search reads, built from published
+//! revisions only.
 //!
 //! **Editions.** The `manage` feature (on by default) is everything above: the `baseline`
 //! binary. Without it the library is the read-only public edition (`baseline-public`,

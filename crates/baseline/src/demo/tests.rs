@@ -110,6 +110,7 @@ async fn counts(db: &PgPool) -> BTreeMap<&'static str, i64> {
         "rendered_page",
         "a11y_page_check",
         "search_doc",
+        "search_published",
         "audit_event",
         "job",
         "person",
@@ -199,6 +200,8 @@ async fn loads_once_and_then_changes_nothing() {
     assert_eq!(after["rendered_page"], 36);
     assert_eq!(after["a11y_page_check"], 36);
     assert_eq!(after["search_doc"], 36);
+    // Every page is live, so visitors' search has each one too.
+    assert_eq!(after["search_published"], 36);
     assert_eq!(after["media"], 4);
     // No one is made: the administrator is the installer's.
     assert_eq!(after["person"], people_before);
