@@ -708,12 +708,12 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
     assert_eq!(dialog.status, StatusCode::OK);
     assert!(
         dialog.body.contains(
-            "1 of these is live or scheduled and will stay where it is: moving it needs someone who can publish."
+            "Permit fees is live and stays where it is: moving it needs someone who can publish."
         ),
         "{}",
         dialog.body
     );
-    assert!(dialog.body.contains("/services/hours"));
+    assert!(dialog.body.contains("/services/hours") && dialog.body.contains("Move them under"));
     assert!(!dialog.body.contains("/services/permit-fees"));
     let publisher = a
         .get(
@@ -721,7 +721,7 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
             &format!("/admin/content?confirm=move&ids={live}&ids={draft}&parent=%2Fservices"),
         )
         .await;
-    assert!(!publisher.body.contains("will stay where"));
+    assert!(!publisher.body.contains("where it is:"));
     assert!(publisher.body.contains("/services/permit-fees"));
     // Only live pages chosen: nothing to confirm.
     let only = a
@@ -732,7 +732,7 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
         .await;
     assert!(
         only.body
-            .contains("This page is live or scheduled and will stay where it is"),
+            .contains("Permit fees is live and stays where it is"),
         "{}",
         only.body
     );
@@ -770,17 +770,45 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
         )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
-    assert_eq!(r.location, "/admin/content?done=move&ok=1&failed=0&live=1");
+    assert_eq!(
+        r.location,
+        format!("/admin/content?done=move&ok=1&failed=0&live=1&stayed={live}")
+    );
     let list = a.get(EDITOR, &r.location).await;
     assert!(
         list.body.contains(
-            "Moved 1 item. 1 item is live or scheduled and stayed where it is: moving it needs someone who can publish."
+            "Moved 1 item. Permit fees stayed where it is: moving it needs someone who can publish."
         ),
         "{}",
         list.body
     );
     assert_eq!(a.stored(&live).await.0, "/news/permit-fees");
     assert_eq!(a.stored(&draft).await.0, "/board/hours");
+
+    // Several that stay are named, each with how it is live.
+    let due = a.draft("Budget hearing", "/news/budget").await;
+    let at = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{due}/transitions"),
+        Some(json!({"action": "schedule", "publish_at": at})),
+    )
+    .await;
+    let dialog = a
+        .get(
+            EDITOR,
+            &format!(
+                "/admin/content?confirm=move&ids={live}&ids={due}&ids={draft}&parent=%2Fservices"
+            ),
+        )
+        .await;
+    for has in [
+        "These 2 stay where they are, because moving them needs someone who can publish:",
+        "<li>Budget hearing (scheduled)</li>",
+        "<li>Permit fees (live)</li>",
+    ] {
+        assert!(dialog.body.contains(has), "{has}: {}", dialog.body);
+    }
 
     // Someone who may publish moves both, and the old address sends visitors on.
     let r = a

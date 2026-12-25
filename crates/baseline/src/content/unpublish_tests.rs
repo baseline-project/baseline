@@ -389,10 +389,12 @@ async fn page_settings_offer_unpublish_under_a_draft() {
     let id = live_with_draft(&a).await;
     let uri = format!("/admin/content/{id}/settings");
     const HELP: &str =
-        "Visitors see revision 1. Unpublish takes it off the site and leaves revision 2 as it is.";
+        "Visitors see the published version. Taking it off the site keeps your draft.";
+    const KEEP: &str = "Published, newer draft: keep as it is</option>";
     let page = a.get(PUBLISHER, &uri).await;
     for has in [
-        "<option value=\"unpublish\">Draft: unpublish</option>",
+        "<option value=\"unpublish\">Take it off the site</option>",
+        KEEP,
         HELP,
         "aria-describedby=\"st-status-help\"",
     ] {
@@ -404,6 +406,7 @@ async fn page_settings_offer_unpublish_under_a_draft() {
         assert!(!page.body.contains(not), "{not}: {}", page.body);
     }
     assert!(page.body.contains("value=\"submit\""), "{}", page.body);
+    assert!(page.body.contains(KEEP), "{}", page.body);
 
     // "Unpublish on" is sent back as it was shown; the page coming down clears it for good.
     a.ok(
@@ -447,10 +450,28 @@ async fn page_settings_offer_unpublish_under_a_draft() {
     assert_eq!(v["published_revision"], Value::Null);
     assert_eq!(v["unpublish_at"], Value::Null, "{v}");
     assert_eq!(a.visit("/ferry").await.status, StatusCode::NOT_FOUND);
-    assert!(
-        !a.get(PUBLISHER, &uri)
-            .await
-            .body
-            .contains("unpublish</option>")
-    );
+    let page = a.get(PUBLISHER, &uri).await;
+    assert!(!page.body.contains("value=\"unpublish\"") && !page.body.contains("Published, "));
+
+    // The same for a draft in review and for a scheduled update, with the day it goes out.
+    act(&a, &id, json!({"action": "publish"})).await;
+    save(&a, &id, "Harbor boats, again").await;
+    act(&a, &id, json!({"action": "submit"})).await;
+    let page = a.get(PUBLISHER, &uri).await;
+    for has in ["Published, draft in review: keep as it is</option>", HELP] {
+        assert!(page.body.contains(has), "{has}: {}", page.body);
+    }
+    act(
+        &a,
+        &id,
+        json!({"action": "schedule", "publish_at": "2099-01-12T15:00:00Z"}),
+    )
+    .await;
+    let page = a.get(PUBLISHER, &uri).await;
+    for has in [
+        "Published, update scheduled Jan 12, 2099: keep as it is</option>",
+        "Visitors see the published version. Taking it off the site keeps the scheduled update.",
+    ] {
+        assert!(page.body.contains(has), "{has}: {}", page.body);
+    }
 }

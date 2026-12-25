@@ -73,7 +73,7 @@ async fn trashing_and_restoring_a_live_page_need_content_publish() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(a.visit("/winter").await.status, StatusCode::NOT_FOUND);
     let list = a.ok("GET", "/api/v1/trash", None).await;
-    assert_eq!(list["items"][0]["live"], true, "{list}");
+    assert_eq!(list["items"][0]["live"], "live", "{list}");
     let r = a.api(EDITOR, "POST", &untrash, None).await;
     refused(
         &r,
@@ -182,49 +182,74 @@ async fn deleting_from_the_list_leaves_live_pages_and_says_so() {
     let draft = a.draft("Hours", "/hours").await;
     let before = a.visit("/permit-fees").await.body;
 
-    // The dialog lists and counts what goes, and says what stays, before anything is deleted.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{live}/draft"),
+        Some(json!({"values": {"title": "Permit fees <2027>"}, "sections": []})),
+    )
+    .await;
+
+    // The dialog lists what goes and what stays, each by name, before anything is deleted.
     let ask = |ids: &[&String]| {
         format!(
             "/admin/content?confirm=trash{}",
             ids.iter().map(|i| format!("&ids={i}")).collect::<String>()
         )
     };
+    let holds = |body: &str, all: &[&str]| {
+        for has in all {
+            assert!(body.contains(has), "{has}: {body}");
+        }
+        assert!(!body.contains("live or scheduled"), "{body}");
+    };
     let d = a.get(EDITOR, &ask(&[&live, &due, &draft])).await;
     assert_eq!(d.status, StatusCode::OK);
-    for has in [
-        "Delete 1 item?",
-        "This item leaves portalder.gov now:",
-        "<li>Hours</li>",
-        "2 others you chose are live or scheduled and will stay where they are: deleting them needs someone who can publish.",
-    ] {
-        assert!(d.body.contains(has), "{has}: {}", d.body);
-    }
-    assert!(
-        !d.body.contains("<li>Permit fees</li>") && !d.body.contains("<li>Budget hearing</li>")
+    holds(
+        &d.body,
+        &[
+            "Delete 1 item?",
+            "This item leaves portalder.gov now:",
+            "<li>Hours</li>",
+            "These 2 stay, because deleting them needs someone who can publish:",
+            "<li>Permit fees &#60;2027&#62; (live, with a newer draft)</li>",
+            "<li>Budget hearing (scheduled)</li>",
+        ],
     );
-    let d = a.get(EDITOR, &ask(&[&live, &draft])).await;
-    assert!(
-        d.body.contains(
-            "1 other you chose is live or scheduled and will stay where it is: deleting it needs someone who can publish."
-        ),
-        "{}",
-        d.body
+    let d = a.get(EDITOR, &ask(&[&due, &draft])).await;
+    holds(
+        &d.body,
+        &[
+            "This one stays, because deleting it needs someone who can publish:",
+            "<li>Budget hearing (scheduled)</li>",
+        ],
     );
-    // Only live pages chosen: nothing to confirm.
-    let d = a.get(EDITOR, &ask(&[&live])).await;
-    assert!(
-        d.body.contains(
-            "This page is live or scheduled and will stay where it is: deleting it needs someone who can publish."
-        ),
-        "{}",
-        d.body
-    );
+    // Nothing chosen can go: it says why, and its one button closes it.
     let button = "<span class=\"btn-label\">Delete 1 item</span>";
-    assert!(!d.body.contains(button), "{}", d.body);
+    const OK: &str = "autofocus><span class=\"btn-label\">OK</span>";
+    let d = a.get(EDITOR, &ask(&[&due])).await;
+    holds(
+        &d.body,
+        &[
+            "Budget hearing can&#39;t be deleted by you",
+            "It&#39;s scheduled. Deleting it needs someone who can publish.",
+            OK,
+        ],
+    );
+    assert!(!d.body.contains("Delete 1 item") && !d.body.contains(">Cancel<"));
+    let d = a.get(EDITOR, &ask(&[&live, &due])).await;
+    holds(
+        &d.body,
+        &[
+            "These 2 items can&#39;t be deleted by you",
+            "Deleting them needs someone who can publish:",
+            "(live, with a newer draft)</li>",
+            "<li>Budget hearing (scheduled)</li>",
+            OK,
+        ],
+    );
     // Someone who may publish is asked about all three, as before.
     let d = a.get(PUBLISHER, &ask(&[&live, &due, &draft])).await;
-    assert!(d.body.contains("Delete 3 items?") && !d.body.contains("will stay where"));
-    assert!(d.body.contains("<li>Permit fees</li>"), "{}", d.body);
+    assert!(d.body.contains("Delete 3 items?") && !d.body.contains("needs someone who can"));
     // So is an editor who chose only their own drafts.
     let d = a.get(EDITOR, &ask(&[&draft])).await;
     assert!(d.body.contains(button), "{}", d.body);
@@ -232,18 +257,53 @@ async fn deleting_from_the_list_leaves_live_pages_and_says_so() {
     let form = format!("op=trash&ids={live}&ids={due}&ids={draft}&back=");
     let r = a.form(EDITOR, "/admin/content/bulk", &form).await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
-    assert_eq!(r.location, "/admin/content?done=trash&ok=1&failed=0&live=2");
+    assert_eq!(
+        r.location,
+        format!("/admin/content?done=trash&ok=1&failed=0&live=2&stayed={live}&stayed={due}")
+    );
     let list = a.get(EDITOR, &r.location).await;
-    assert!(
-        list.body.contains(
-            "Moved 1 item to the trash. 2 items are live or scheduled and stayed where they are: deleting them needs someone who can publish."
-        ),
-        "{}",
-        list.body
+    holds(
+        &list.body,
+        &[
+            "Moved 1 item to the trash. Budget hearing and Permit fees &lt;2027&gt; stayed: deleting them needs someone who can publish.",
+        ],
     );
     assert!(!trashed(&a, &live).await && !trashed(&a, &due).await);
     assert!(trashed(&a, &draft).await);
     assert_eq!(a.visit("/permit-fees").await.body, before);
+
+    // Nothing went: only what stayed. More than three are counted, not named.
+    let r = a
+        .form(
+            EDITOR,
+            "/admin/content/bulk",
+            &format!("op=trash&ids={due}&back="),
+        )
+        .await;
+    let list = a.get(EDITOR, &r.location).await;
+    holds(
+        &list.body,
+        &["Budget hearing stayed: deleting it needs someone who can publish."],
+    );
+    assert!(!list.body.contains("Moved 0"), "{}", list.body);
+    let mut ids = vec![live.clone(), due.clone()];
+    for n in 1..=2 {
+        ids.push(
+            a.published(&format!("Notice {n}"), &format!("/notice-{n}"))
+                .await,
+        );
+    }
+    let form = format!(
+        "op=trash&back={}",
+        ids.iter().map(|i| format!("&ids={i}")).collect::<String>()
+    );
+    let r = a.form(EDITOR, "/admin/content/bulk", &form).await;
+    assert_eq!(r.location, "/admin/content?done=trash&ok=0&failed=0&live=4");
+    let list = a.get(EDITOR, &r.location).await;
+    holds(
+        &list.body,
+        &["4 items stayed: deleting them needs someone who can publish."],
+    );
 
     let form = format!("op=trash&ids={live}&ids={due}&back=");
     let r = a.form(PUBLISHER, "/admin/content/bulk", &form).await;
@@ -261,12 +321,18 @@ async fn the_trash_screen_offers_restore_to_those_who_may() {
             .await;
     }
     let restore = |id: &str| format!("/admin/content/trash/{id}/restore");
-    const WHY: &str = "It was live or scheduled: only people who can publish can restore it.";
+    let due = a.draft("Budget hearing", "/budget").await;
+    schedule(&a, &due).await;
+    a.ok("POST", &format!("/api/v1/content/{due}/trash"), None)
+        .await;
+    const WHY: &str = "It was live: only people who can publish can restore it.";
+    const WHY_DUE: &str = "It was scheduled: only people who can publish can restore it.";
 
     let page = a.get(EDITOR, "/admin/content/trash").await;
     assert!(page.body.contains(&restore(&draft)), "{}", page.body);
     assert!(!page.body.contains(&restore(&live)), "{}", page.body);
     assert_eq!(page.body.matches(WHY).count(), 1, "{}", page.body);
+    assert_eq!(page.body.matches(WHY_DUE).count(), 1, "{}", page.body);
     let page = a.get(PUBLISHER, "/admin/content/trash").await;
     assert!(page.body.contains(&restore(&live)) && page.body.contains(&restore(&draft)));
     assert!(!page.body.contains(WHY));

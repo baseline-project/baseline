@@ -1644,9 +1644,9 @@ pub struct TrashRow {
     pub trashed_at: DateTime<Utc>,
     /// When it will be deleted for good.
     pub purge_at: DateTime<Utc>,
-    /// It was live or scheduled ([`ItemRow::live`]): restoring it puts it back, so that needs
-    /// `content.publish`.
-    pub live: bool,
+    /// `live` or `scheduled` when it was ([`ItemRow::live`]): restoring it puts it back, so
+    /// that needs `content.publish`. `null` when it was neither.
+    pub live: Option<String>,
 }
 
 pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
@@ -1658,7 +1658,8 @@ pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
         sqlx::query_as::<_, TrashRow>(
             r#"SELECT id, type AS type_name, title, trashed_by, trashed_at AS trashed_at,
                   trashed_at + make_interval(days => $2::int) AS purge_at,
-                  (published_revision_id IS NOT NULL OR scheduled_revision_id IS NOT NULL) AS live
+                  CASE WHEN published_revision_id IS NOT NULL THEN 'live'
+                       WHEN scheduled_revision_id IS NOT NULL THEN 'scheduled' END AS live
              FROM content_item WHERE site_id = $1 AND trashed_at IS NOT NULL
                   AND held_by_extension IS NULL
             ORDER BY trashed_at DESC, id DESC LIMIT 500"#,

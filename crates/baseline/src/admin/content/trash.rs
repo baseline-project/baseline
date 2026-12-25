@@ -21,9 +21,9 @@ pub struct TrashRow {
     pub deleted: String,
     pub left: String,
     pub left_lower: String,
-    /// It was live and this person may not publish: restoring it is not theirs
-    /// (`content::items::untrash`), and the row says so.
-    pub locked: bool,
+    /// "live" or "scheduled" when it was and this person may not publish: restoring it is not
+    /// theirs (`content::items::untrash`), and the row says so. Empty otherwise.
+    pub locked: String,
     pub actions: Vec<ActionItem>,
 }
 
@@ -90,9 +90,14 @@ pub async fn page(
             } else {
                 format!("Deleted for good in {}", fmt::count(days, "day", "days"))
             };
-            let locked = r.live && !me.can(crate::permissions::CONTENT_PUBLISH);
+            let was = r.live.as_deref().unwrap_or("");
+            let locked = !was.is_empty() && !me.can(crate::permissions::CONTENT_PUBLISH);
             TrashRow {
-                locked: locked && me.can(crate::permissions::CONTENT_EDIT),
+                locked: if locked && me.can(crate::permissions::CONTENT_EDIT) {
+                    was.to_owned()
+                } else {
+                    String::new()
+                },
                 title: title_of(&r.title),
                 kind: labels
                     .get(r.type_name.as_str())

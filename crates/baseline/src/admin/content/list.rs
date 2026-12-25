@@ -29,6 +29,8 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 const PAGE_SIZE: i64 = 25;
+/// A notice names this many of the pages that stayed, and counts more.
+const NAMED: usize = 3;
 
 /// The list's own query: filters, position, and an open confirm.
 #[derive(Default, Clone)]
@@ -58,6 +60,8 @@ struct Params {
     /// Move and delete: pages that stayed because they are live or scheduled and this person
     /// may not publish (counted apart from `failed`, with their own words).
     live: u32,
+    /// Those pages, when there are at most [`NAMED`]: the notice names them.
+    stayed: Vec<Uuid>,
     /// The saved view opened (C02); it is current while the filters are still its own.
     view: Option<Uuid>,
     /// `confirm_view=delete`: the X04 to delete the current view.
@@ -94,6 +98,7 @@ impl Params {
                 "ok" => p.ok = v.parse().unwrap_or(0),
                 "failed" => p.failed = v.parse().unwrap_or(0),
                 "live" => p.live = v.parse().unwrap_or(0),
+                "stayed" if p.stayed.len() < NAMED => p.stayed.extend(Uuid::parse_str(&v).ok()),
                 "view" => p.view = Uuid::parse_str(&v).ok(),
                 "confirm_view" if v == "delete" => p.confirm_view = true,
                 "vdone" if ["saved", "changed", "deleted"].contains(&v.as_str()) => p.vdone = v,
@@ -280,10 +285,12 @@ pub struct Confirm {
     pub after: String,
     pub button: String,
     pub danger: bool,
-    /// Delete: "1 other you chose is live or scheduled and will stay where it is: …": pages
-    /// this person may not delete (`content.publish`). They are left out of `titles`. Empty
-    /// when none, and for the other ops (Move says it in `mv`).
-    pub stay: String,
+    /// Delete: the pages this person may not delete (`content.publish`), each with how it is
+    /// live ("Winter parking 2027 (live, with a newer draft)"), under why they stay. They are
+    /// left out of `titles`. Empty when none, and for the other ops (Move says it in `mv`).
+    /// With nothing to delete `button` is empty, and the dialog's one button is OK.
+    pub stay_lead: String,
+    pub stay: Vec<String>,
     pub ids: Vec<String>,
     pub back: String,
     pub cancel: String,
@@ -313,9 +320,15 @@ pub struct MoveView {
     /// (title, new address, old address), first five.
     pub moves: Vec<(String, String, String)>,
     pub more: i64,
-    /// "2 of these are live or scheduled and will stay where they are: …": pages this person
-    /// may not move (`content.publish`). They are left out of `moves`. Empty when none.
+    /// Why the pages this person may not move (`content.publish`) stay: a sentence with its
+    /// title for one, or the words above `stays` for several. They are left out of `moves`.
+    /// Empty when none.
     pub stay: String,
+    /// Several that stay, each with how it is live, first five.
+    pub stays: Vec<String>,
+    pub stays_more: i64,
+    /// "it", or "them" for several pages.
+    pub it: &'static str,
 }
 
 pub struct Notice {
@@ -736,7 +749,7 @@ async fn render(
             trash_view(s, site, p, c).await?;
         }
     }
-    let notice = notice(p);
+    let notice = notice(p, &stayed(s, p).await?);
 
     // C02: the views' chips, the filters in use, and the save or change panel.
     let view_chips: Vec<ViewChip> = saved
@@ -1169,24 +1182,73 @@ fn leaving(n: i64, site: &Site) -> String {
     format!("{} {verb} {} now:", these(n), site.host)
 }
 
-/// "2 of these are live or scheduled and will stay where they are: moving them needs someone
-/// who can publish.", for the confirm of an op (`doing`: "moving", "deleting") on `of` items.
-fn staying(stay: i64, of: usize, doing: &str) -> String {
-    match (stay, of) {
-        (0, _) => String::new(),
-        (1, 1) => format!(
-            "This page is live or scheduled and will stay where it is: \
-             {doing} it needs someone who can publish."
-        ),
-        (1, _) => format!(
-            "1 of these is live or scheduled and will stay where it is: \
-             {doing} it needs someone who can publish."
-        ),
-        (n, _) => format!(
-            "{n} of these are live or scheduled and will stay where they are: \
-             {doing} them needs someone who can publish."
-        ),
+/// An item in a Move or Delete dialog, with how it is live (`content::items::ItemRow::live`;
+/// `fmt::live_words`, empty when it is not).
+struct Chosen {
+    title: String,
+    path: String,
+    live: &'static str,
+}
+
+impl Chosen {
+    /// "Budget hearing 2027 (scheduled)"
+    fn named(&self) -> String {
+        format!("{} ({})", self.title, self.live)
     }
+}
+
+async fn chosen(s: &AppState, ids: &[Uuid], order: &str) -> AdminResult<Vec<Chosen>> {
+    let rows: Vec<(String, String, String, bool, bool)> = crate::timing::db(
+        sqlx::query_as(&format!(
+            "SELECT title, path, status, published_revision_id IS NOT NULL,
+                    scheduled_revision_id IS NOT NULL
+               FROM content_item
+              WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only()) ORDER BY {order}"
+        ))
+        .bind(ids)
+        .bind(crate::sites::current())
+        .fetch_all(&s.db),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(title, path, status, live, scheduled)| Chosen {
+            title: untitled(title),
+            path,
+            live: fmt::live_words(&status, live, scheduled),
+        })
+        .collect())
+}
+
+fn untitled(title: String) -> String {
+    if title.trim().is_empty() {
+        "Untitled".into()
+    } else {
+        title
+    }
+}
+
+/// "it" or "them", for `n` of something.
+fn it(n: usize) -> &'static str {
+    if n == 1 { "it" } else { "them" }
+}
+
+/// "A", "A and B", "A, B and C".
+fn and(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// The titles of the pages that stayed, for the notice; empty when there were too many to name.
+async fn stayed(s: &AppState, p: &Params) -> AdminResult<Vec<String>> {
+    if p.stayed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let found = chosen(s, &p.stayed, "title, id").await?;
+    Ok(found.into_iter().map(|c| c.title).collect())
 }
 
 fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
@@ -1262,7 +1324,8 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
         after,
         button,
         danger,
-        stay: String::new(),
+        stay_lead: String::new(),
+        stay: Vec::new(),
         ids: p.ids.iter().map(Uuid::to_string).collect(),
         back: p.here(),
         cancel: href(&cancel),
@@ -1271,51 +1334,44 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
 }
 
 /// The Delete dialog for someone who may not publish: the live and scheduled pages stay
-/// (`content::items::trash`), so it lists and counts the rest and says how many stay.
+/// (`content::items::trash`), so it lists and counts the rest, and names the ones that stay.
 async fn trash_view(s: &AppState, site: &Site, p: &Params, c: &mut Confirm) -> AdminResult<()> {
-    // `live`: as `content::items::ItemRow::live`.
-    let items: Vec<(String, bool)> = crate::timing::db(
-        sqlx::query_as(
-            "SELECT title, (published_revision_id IS NOT NULL OR scheduled_revision_id IS NOT NULL)
-               FROM content_item
-              WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only())
-              ORDER BY updated_at DESC, id DESC",
-        )
-        .bind(&p.ids)
-        .bind(crate::sites::current())
-        .fetch_all(&s.db),
-    )
-    .await?;
-    let stay = items.iter().filter(|(_, live)| *live).count() as i64;
-    if stay == 0 {
+    const WHO: &str = "needs someone who can publish";
+    let (stay, go): (Vec<Chosen>, Vec<Chosen>) = chosen(s, &p.ids, "updated_at DESC, id DESC")
+        .await?
+        .into_iter()
+        .partition(|x| !x.live.is_empty());
+    let n = stay.len();
+    if n == 0 {
         return Ok(());
     }
-    c.stay = staying(stay, items.len(), "deleting");
-    c.titles = items
-        .into_iter()
-        .filter(|(_, live)| !live)
-        .map(|(title, _)| {
-            if title.trim().is_empty() {
-                "Untitled".into()
-            } else {
-                title
-            }
-        })
-        .collect();
-    let go = c.titles.len() as i64;
-    if go > 0 {
-        // Under the titles that go, so "these" would be the wrong ones.
-        c.stay = format!(
-            "{} live or scheduled and will stay where {}: deleting {} needs someone who can publish.",
-            fmt::count(stay, "other you chose is", "others you chose are"),
-            if stay == 1 { "it is" } else { "they are" },
-            if stay == 1 { "it" } else { "them" }
-        );
-        let count = fmt::count(go, "item", "items");
+    c.titles = go.into_iter().map(|x| x.title).collect();
+    let them = it(n);
+    if c.titles.is_empty() {
+        // Nothing to confirm: it says why, and closes.
+        c.button.clear();
+        c.after.clear();
+        if let [one] = stay.as_slice() {
+            c.title = format!("{} can't be deleted by you", one.title);
+            c.lead = format!("It's {}. Deleting it {WHO}.", one.live);
+            return Ok(());
+        }
+        c.title = format!("These {n} items can't be deleted by you");
+        c.lead.clear();
+        c.stay_lead = format!("Deleting them {WHO}:");
+    } else {
+        let going = c.titles.len() as i64;
+        let count = fmt::count(going, "item", "items");
         c.title = format!("Delete {count}?");
-        c.lead = leaving(go, site);
+        c.lead = leaving(going, site);
         c.button = format!("Delete {count}");
+        c.stay_lead = if n == 1 {
+            format!("This one stays, because deleting {them} {WHO}:")
+        } else {
+            format!("These {n} stay, because deleting {them} {WHO}:")
+        };
     }
+    c.stay = stay.iter().map(Chosen::named).collect();
     Ok(())
 }
 
@@ -1327,21 +1383,9 @@ async fn move_view(
     c: &mut Confirm,
     can_publish: bool,
 ) -> AdminResult<()> {
-    // `live`: as `content::items::ItemRow::live`, the pages only a publisher may move.
-    let items: Vec<(Uuid, String, String, bool)> = crate::timing::db(
-        sqlx::query_as(
-            "SELECT id, title, path,
-                    (published_revision_id IS NOT NULL OR scheduled_revision_id IS NOT NULL)
-               FROM content_item
-              WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only()) ORDER BY title",
-        )
-        .bind(&p.ids)
-        .bind(crate::sites::current())
-        .fetch_all(&s.db),
-    )
-    .await?;
-    if let [(_, title, ..)] = items.as_slice() {
-        c.title = format!("Move \u{201c}{title}\u{201d}?");
+    let items = chosen(s, &p.ids, "title").await?;
+    if let [one] = items.as_slice() {
+        c.title = format!("Move \u{201c}{}\u{201d}?", one.title);
         c.button = "Move page".into();
     } else {
         c.title = format!("Move {} pages?", items.len());
@@ -1373,6 +1417,9 @@ async fn move_view(
         moves: Vec::new(),
         more: 0,
         stay: String::new(),
+        stays: Vec::new(),
+        stays_more: 0,
+        it: it(items.len()),
     };
     if !p.parent.is_empty() && p.parent_error.is_empty() {
         match crate::content::path::normalise(&p.parent) {
@@ -1393,17 +1440,38 @@ async fn move_view(
                 } else {
                     title.unwrap_or_else(|| "An address of its own".into())
                 };
-                let mut stay = 0;
-                for (_, title, path, live) in &items {
-                    if let Some(to) = crate::content::page::moved_path(path, &parent) {
-                        if *live && !can_publish && to != *path {
-                            stay += 1;
+                let mut stay: Vec<&Chosen> = Vec::new();
+                for x in &items {
+                    if let Some(to) = crate::content::page::moved_path(&x.path, &parent) {
+                        if !x.live.is_empty() && !can_publish && to != x.path {
+                            stay.push(x);
                         } else {
-                            mv.moves.push((title.clone(), to, path.clone()));
+                            mv.moves.push((x.title.clone(), to, x.path.clone()));
                         }
                     }
                 }
-                mv.stay = staying(stay, items.len(), "moving");
+                match stay.as_slice() {
+                    [] => {}
+                    [one] => {
+                        let is = if one.live == "scheduled" {
+                            "scheduled"
+                        } else {
+                            "live"
+                        };
+                        mv.stay = format!(
+                            "{} is {is} and stays where it is: moving it needs someone who can publish.",
+                            one.title
+                        );
+                    }
+                    several => {
+                        mv.stay = format!(
+                            "These {} stay where they are, because moving them needs someone who can publish:",
+                            several.len()
+                        );
+                        mv.stays = several.iter().take(5).map(|x| x.named()).collect();
+                        mv.stays_more = (several.len() as i64 - 5).max(0);
+                    }
+                }
                 mv.more = (mv.moves.len() as i64 - 5).max(0);
                 mv.moves.truncate(5);
                 mv.parent = parent;
@@ -1472,7 +1540,8 @@ async fn move_view(
     Ok(())
 }
 
-fn notice(p: &Params) -> Option<Notice> {
+/// What a bulk op did. `stayed`: the titles of the pages that stayed, when it names them.
+fn notice(p: &Params, stayed: &[String]) -> Option<Notice> {
     if p.done.is_empty() {
         return None;
     }
@@ -1507,14 +1576,28 @@ fn notice(p: &Params) -> Option<Notice> {
         "trash" => "deleting",
         _ => "",
     };
-    let stayed = p.live > 0 && !doing.is_empty();
-    if stayed {
-        text.push_str(&format!(
-            " {} live or scheduled and stayed where {}: {doing} {} needs someone who can publish.",
-            fmt::count(i64::from(p.live), "item is", "items are"),
-            if p.live == 1 { "it is" } else { "they are" },
-            if p.live == 1 { "it" } else { "them" }
-        ));
+    let some_stayed = p.live > 0 && !doing.is_empty();
+    if some_stayed {
+        let n = p.live as usize;
+        let who = if stayed.len() == n {
+            and(stayed)
+        } else {
+            fmt::count(i64::from(p.live), "item", "items")
+        };
+        let place = match (p.done.as_str(), n) {
+            ("move", 1) => " where it is",
+            ("move", _) => " where they are",
+            _ => "",
+        };
+        let words = format!(
+            "{who} stayed{place}: {doing} {} needs someone who can publish.",
+            it(n)
+        );
+        text = if p.ok == 0 && p.failed == 0 {
+            words
+        } else {
+            format!("{text} {words}")
+        };
     }
     let (link, link_label) = if p.done == "trash" && p.ok > 0 {
         ("/admin/content/trash".to_string(), "Open Trash")
@@ -1522,7 +1605,7 @@ fn notice(p: &Params) -> Option<Notice> {
         (String::new(), "")
     };
     Some(Notice {
-        kind: if p.failed > 0 || stayed {
+        kind: if p.failed > 0 || some_stayed {
             "warning"
         } else {
             "saved"
@@ -1554,10 +1637,20 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
         return Ok(see_other(&href(&back.here())));
     }
     // `live`: refused because the page is live or scheduled and they may not publish.
-    let (mut ok, mut failed, mut live) = (0u32, 0u32, 0u32);
-    let live_part = |live: u32| match live {
-        0 => String::new(),
-        n => format!("&live={n}"),
+    let (mut ok, mut failed) = (0u32, 0u32);
+    let mut live: Vec<Uuid> = Vec::new();
+    // Their ids, not their titles: the notice says only what is in the database.
+    let live_part = |live: &[Uuid]| {
+        let mut q = String::new();
+        if !live.is_empty() {
+            q.push_str(&format!("&live={}", live.len()));
+        }
+        if live.len() <= NAMED {
+            for id in live {
+                q.push_str(&format!("&stayed={id}"));
+            }
+        }
+        q
     };
     if op == "move" {
         let parent = f.str("parent").trim().to_string();
@@ -1567,7 +1660,7 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
                     if m.error.is_empty() {
                         ok += 1;
                     } else if m.needs_publish {
-                        live += 1;
+                        live.push(m.id);
                     } else {
                         failed += 1;
                     }
@@ -1601,7 +1694,7 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
         let sep = if here.is_empty() { "" } else { "&" };
         return Ok(see_other(&href(&format!(
             "{here}{sep}done=move&ok={ok}&failed={failed}{}",
-            live_part(live)
+            live_part(&live)
         ))));
     }
     for id in ids {
@@ -1626,7 +1719,7 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
                 ok += 1;
             }
             // They may edit (asked above), so what is missing is the right to publish.
-            Err(e) if op == "trash" && e.status == StatusCode::FORBIDDEN => live += 1,
+            Err(e) if op == "trash" && e.status == StatusCode::FORBIDDEN => live.push(id),
             Err(_) => failed += 1,
         }
     }
@@ -1634,7 +1727,7 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
     let sep = if here.is_empty() { "" } else { "&" };
     Ok(see_other(&href(&format!(
         "{here}{sep}done={op}&ok={ok}&failed={failed}{}",
-        live_part(live)
+        live_part(&live)
     ))))
 }
 

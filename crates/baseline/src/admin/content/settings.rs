@@ -61,8 +61,8 @@ struct SettingsPage {
     /// They may remove redirects (`structure.change`).
     old_can: bool,
     actions: Vec<Choice>,
-    /// What unpublishing does to a newer revision over the live one; empty when there is none,
-    /// or they may not unpublish.
+    /// What taking the live page off the site does to the newer version over it; empty when
+    /// there is none, or they may not.
     status_help: String,
     status_error: String,
     publish_on: String,
@@ -126,13 +126,13 @@ pub(crate) fn time_choices(current: &str) -> Vec<Choice> {
 
 const NEED_TIME: &str = "Choose a time as well as the day.";
 
-/// `status` is the item's own. Unpublishing a page with a newer revision over it leaves that
-/// one in its state ("In review: unpublish").
+/// `status` is the item's own. Unpublishing a page with a newer version over it leaves that
+/// one in its state, so it is named by what it does.
 fn action_label(a: Action, status: &str) -> Option<String> {
     Some(
         match a {
             Action::Unpublish if status != "published" => {
-                return Some(format!("{}: unpublish", fmt::status_label(status)));
+                return Some("Take it off the site".into());
             }
             Action::Submit => "In review: send for review",
             Action::Return => "Draft: return to the author",
@@ -237,7 +237,16 @@ async fn draw(
         .unwrap_or(160);
     let mut actions = vec![Choice::new(
         "",
-        &format!("{}: keep as it is", fmt::status_label(&item.status)),
+        &format!(
+            "{}: keep as it is",
+            fmt::live_label(
+                &item.status,
+                item.published_revision.is_some(),
+                item.scheduled.as_ref().map(|sc| sc.publish_at),
+                now,
+            )
+            .unwrap_or_else(|| fmt::status_label(&item.status).to_owned())
+        ),
         "",
         p.action.is_empty(),
     )];
@@ -251,18 +260,17 @@ async fn draw(
         action_label(*a, &item.status)
             .map(|l| Choice::new(a.as_str(), &l, "", p.action == a.as_str()))
     }));
-    let status_help = match &item.published_revision {
-        Some(r) if offered.contains(&Action::Unpublish) && item.status != "published" => format!(
-            "Visitors see revision {}. Unpublish takes it off the site and leaves revision {} as it is{}.",
-            r.number,
-            item.latest_revision.number,
+    let status_help = if offered.contains(&Action::Unpublish) && item.status != "published" {
+        format!(
+            "Visitors see the published version. Taking it off the site keeps {}.",
             if item.scheduled.is_some() {
-                ", still scheduled"
+                "the scheduled update"
             } else {
-                ""
+                "your draft"
             }
-        ),
-        _ => String::new(),
+        )
+    } else {
+        String::new()
     };
     // Dates are typed and shown in the site's time zone.
     let zone = fmt::tz(&site.time_zone);
