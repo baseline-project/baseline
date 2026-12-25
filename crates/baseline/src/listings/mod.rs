@@ -1017,6 +1017,12 @@ pub async fn run(
     } else {
         ""
     };
+    // When what visitors see last changed: the day it went live. `updated_at` moves with every
+    // saved draft, so only previews and agents (`Status::Any`) read it.
+    let (changed, changed_order) = match status {
+        Status::Published => ("coalesce(i.published_at, i.created_at)", "i.published_at"),
+        Status::Any => ("i.updated_at", "i.updated_at"),
+    };
     let order = match field_sort(&l.sort) {
         // The raw value sorts right: ISO dates and timestamps order as text. Items without a
         // value go last either way.
@@ -1029,7 +1035,7 @@ pub async fn run(
             "oldest" => format!(" ORDER BY i.published_at ASC{nulls}, i.id"),
             "title" => " ORDER BY i.title, i.id".to_owned(),
             "title_desc" => " ORDER BY i.title DESC, i.id".to_owned(),
-            "updated" => " ORDER BY i.updated_at DESC, i.id".to_owned(),
+            "updated" => format!(" ORDER BY {changed_order} DESC, i.id"),
             _ => format!(" ORDER BY i.published_at DESC{nulls}, i.id"),
         },
     };
@@ -1044,7 +1050,7 @@ pub async fn run(
         "SELECT i.id, i.path, i.type AS type_name, i.status, i.created_by,
                 r.title, r.field_values, (i.published_revision_id IS NOT NULL) AS live,
                 to_char(i.published_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS published_day,
-                to_char(i.updated_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day
+                to_char({changed} AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day
            FROM content_item i
            JOIN site s ON s.id = i.site_id
            JOIN content_revision r ON r.id = {}
