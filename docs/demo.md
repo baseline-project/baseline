@@ -27,7 +27,7 @@ fictional town. This is a demonstration of Baseline."
    ```
 
    ```text
-   made: 3 content types, 2 content types given fields, 1 footer notices, 1 forms, 7 listings, 28 menu links, 36 pages, 4 pictures, 3 taxonomies, 10 terms
+   made: 1 agents, 3 content types, 2 content types given fields, 1 footer notices, 1 forms, 7 listings, 28 menu links, 36 pages, 4 pictures, 4 review samples, 3 taxonomies, 10 terms
    published pages: 36
    accessibility: no problems
    ```
@@ -72,6 +72,8 @@ date.
 - **It reports accessibility problems and exits 1 if there are any.** It runs the product's own
   checker two ways: on each published page as visitors get it, and section by section as the
   editor checks on every save. The demo as shipped has none.
+- **It sends a few things for review, once**, so Content › Review queue has something in it.
+  See [The review queue](#the-review-queue).
 - It does not set the alert bar, add languages or rename the site.
 
 ## What is in it
@@ -91,6 +93,30 @@ date.
 Not in it: the alert bar (off until someone sets one in Structure › Alert bar), a second
 language and redirects (the sample this came from had neither), people other than the
 administrator, and files to download.
+
+## The review queue
+
+So that Content › Review queue is not empty, the loader sends four things for review
+(`demo/cabot/review.json`), through the same save and move functions as everything else:
+
+| | Sent by | |
+|---|---|---|
+| A change to **Permits & applications** | Permit desk agent | Waiting. Two sections changed. |
+| A change to **Trash & recycling** | the administrator | Waiting. It is the administrator's own request, so it is under "Waiting on others" for them. |
+| A new page, **Snow & ice: who clears what** | Permit desk agent | Waiting. Never published, so visitors do not see it. |
+| A change to **Bills & payments** | Permit desk agent | Sent back by the administrator ("Request changes"), so there is a decision under "Recently decided". |
+
+- **Visitors see none of it.** The three pages stay live as shipped; the changes are newer
+  revisions waiting on top. The new page is not published.
+- **Permit desk agent is made for this**, so that an agent is the one asking, as agents do.
+  It has no token and no role: nothing can connect as it, and it can do nothing. It is not a
+  person, and the loader still makes no person, password, token or secret. Remove it in
+  People › Agents if you do not want it.
+- **Each is sent once.** A page that has had its sample is left alone on later runs, whatever
+  was decided about it. `--reset` leaves a page alone while its sample waits and the page is
+  otherwise as shipped. It puts a page back, as it does any edited page, once the sample has
+  been approved or the page edited again.
+- A page left out by `--force` (its address was taken) gets no sample.
 
 ## Dates
 

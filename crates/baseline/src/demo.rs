@@ -13,6 +13,9 @@
 //!
 //! - **It makes no person, password, token or secret.** The administrator comes from the
 //!   installer; without one, [`load`] refuses.
+//! - **It sends a few things for review, once** ([`review_samples`]), so the review queue has
+//!   something in it: changes to three pages and one new page, some sent by an agent it makes
+//!   for the purpose (no token, no role). Visitors see none of it.
 //! - **Running it again changes nothing.** Each thing is found by its name (a type's or
 //!   listing's machine name, a term's name, a file's hash, a page's address) and left alone
 //!   when it is there.
@@ -66,6 +69,14 @@ const PAGES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../demo/cabot/pages.json"
 ));
+
+/// What the demo sends for review, so the review queue has something in it (C14).
+const REVIEW: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../demo/cabot/review.json"
+));
+/// The message on each revision the demo sends for review.
+pub const REVIEW_MARK: &str = "Sent for review by the Cabot Cove demo";
 
 macro_rules! picture {
     ($name:literal) => {
@@ -256,6 +267,48 @@ struct PageIn {
     path: String,
     values: Map<String, Value>,
     sections: Vec<SectionInput>,
+}
+
+/// `demo/cabot/review.json`: the agent that asks for some of the reviews, changes to pages of
+/// the demo, and pages that are new.
+#[derive(Deserialize)]
+struct ReviewIn {
+    agent: AgentIn,
+    changes: Vec<ChangeIn>,
+    pages: Vec<NewPageIn>,
+}
+
+#[derive(Deserialize)]
+struct AgentIn {
+    name: String,
+    connects_as: String,
+    description: String,
+}
+
+/// Who sends a sample for review: the demo's agent, or the administrator.
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ByIn {
+    Agent,
+    Owner,
+}
+
+#[derive(Deserialize)]
+struct ChangeIn {
+    path: String,
+    by: ByIn,
+    /// Words of the page as shipped, and what they become: each must be there.
+    replace: Vec<(String, String)>,
+    /// `return`: the administrator then sends it back, so there is a decision to look at.
+    #[serde(default)]
+    then: Option<Action>,
+}
+
+#[derive(Deserialize)]
+struct NewPageIn {
+    #[serde(flatten)]
+    page: PageIn,
+    by: ByIn,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -629,7 +682,8 @@ pub async fn set_theme(db: &PgPool, site: Uuid, theme: &Theme) -> anyhow::Result
 }
 
 /// Whether the page's latest revision is the live one and already holds these values and
-/// sections (section ids apart): `reset` has nothing to put back.
+/// sections (section ids apart): `reset` has nothing to put back. A page with one of the
+/// demo's own changes waiting for review on top of that is as shipped too.
 async fn as_shipped(
     conn: &mut sqlx::PgConnection,
     id: Uuid,
@@ -649,14 +703,20 @@ async fn as_shipped(
         return Ok(false);
     };
     let item = items::view(conn, id).await.explain("a page")?;
-    let live = item
-        .published_revision
-        .as_ref()
-        .is_some_and(|r| r.id == item.latest_revision.id);
-    let saved: Vec<Section> = serde_json::from_value(item.latest_revision.sections)?;
-    Ok(live
-        && item.trashed_at.is_none()
-        && item.latest_revision.values == Value::Object(wanted.values)
+    let shown = match &item.published_revision {
+        Some(r) if r.id == item.latest_revision.id => item.latest_revision,
+        // A change the demo itself sent for review waits on top ([`REVIEW_MARK`]): what
+        // visitors see is still the page to compare.
+        Some(r) if item.latest_revision.message == REVIEW_MARK => {
+            items::revision_by_number(conn, id, r.number)
+                .await
+                .explain("a page")?
+        }
+        _ => return Ok(false),
+    };
+    let saved: Vec<Section> = serde_json::from_value(shown.sections)?;
+    Ok(item.trashed_at.is_none()
+        && shown.values == Value::Object(wanted.values)
         && saved.len() == wanted.sections.len()
         && saved
             .iter()
@@ -1138,6 +1198,9 @@ async fn load_scoped(
         report.made("footer notices");
     }
 
+    // Something for the review queue: changes to a few pages, and a new one, sent for review.
+    let sent = review_samples(db, &mut conn, site, &actor, &refs, &mut report).await?;
+
     // Draw the pages that are not in the page store (a published page is checked for
     // accessibility as it is drawn), then say what the checker found.
     let stale: Vec<Uuid> = sqlx::query_scalar(
@@ -1176,8 +1239,9 @@ async fn load_scoped(
         .map(|(path, rule, message)| format!("{path}: {rule}: {message}"))
         .collect();
     // And the editor's check, as on every save: each section of the latest revision on its
-    // own (a page can pass as a whole while one long section does not).
-    for id in &ours {
+    // own (a page can pass as a whole while one long section does not). The pages sent for
+    // review are checked the same way.
+    for id in ours.iter().chain(&sent) {
         let item = items::view(&mut conn, *id).await.explain("a page")?;
         let values: Map<String, Value> = serde_json::from_value(item.latest_revision.values)?;
         let sections: Vec<Section> = serde_json::from_value(item.latest_revision.sections)?;
@@ -1208,6 +1272,188 @@ async fn load_scoped(
     // Findable by their words now, not in a minute.
     crate::search::index::sync(db).await?;
     Ok(report)
+}
+
+/// Every string in `v` with `from` in it has it swapped for `to`; how many did.
+fn swap(v: &mut Value, from: &str, to: &str) -> usize {
+    match v {
+        Value::String(s) if s.contains(from) => {
+            *s = s.replace(from, to);
+            1
+        }
+        Value::Array(a) => a.iter_mut().map(|x| swap(x, from, to)).sum(),
+        Value::Object(o) => o.values_mut().map(|x| swap(x, from, to)).sum(),
+        _ => 0,
+    }
+}
+
+/// The demo's agent: who asks for some of the sample reviews. Found by its name, or made, with
+/// no token and no role: nothing can connect as it, and it can do nothing.
+async fn review_agent(
+    conn: &mut sqlx::PgConnection,
+    site: Uuid,
+    owner: Uuid,
+    agent: &AgentIn,
+    report: &mut Report,
+) -> anyhow::Result<Uuid> {
+    let found: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM agent WHERE site_id = $1 AND name = $2 LIMIT 1")
+            .bind(site)
+            .bind(&agent.name)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if let Some(id) = found {
+        report.kept("agents");
+        return Ok(id);
+    }
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'agent')")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "INSERT INTO agent (id, name, connects_as, description, policy, created_by, site_id)
+         VALUES ($1, $2, $3, $4, 'suggest', $5, $6)",
+    )
+    .bind(id)
+    .bind(&agent.name)
+    .bind(&agent.connects_as)
+    .bind(&agent.description)
+    .bind(owner)
+    .bind(site)
+    .execute(&mut *conn)
+    .await?;
+    report.made("agents");
+    Ok(id)
+}
+
+/// Sends the demo's samples for review (`demo/cabot/review.json`), each once: a change to a
+/// page of the demo that is live as shipped, or a page that is new. A sample is there already
+/// when the page has a revision marked [`REVIEW_MARK`] (or, for a new page, when its address is
+/// taken), whatever became of it since. Returns the new pages, for the accessibility check.
+async fn review_samples(
+    db: &PgPool,
+    conn: &mut sqlx::PgConnection,
+    site: Uuid,
+    owner: &Actor,
+    refs: &Refs,
+    report: &mut Report,
+) -> anyhow::Result<Vec<Uuid>> {
+    let data: ReviewIn = serde_json::from_str(REVIEW).context("demo/cabot/review.json")?;
+    // Which samples are still to make.
+    let mut changes = Vec::new();
+    for change in &data.changes {
+        // A page left out (its address was taken) has no sample either.
+        let Some(&id) = refs.items.get(&change.path) else {
+            continue;
+        };
+        let (made, as_live): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM content_revision r WHERE r.item_id = i.id AND r.message = $2),
+                    i.status = 'published' AND i.trashed_at IS NULL
+               FROM content_item i WHERE i.id = $1",
+        )
+        .bind(id)
+        .bind(REVIEW_MARK)
+        .fetch_one(&mut *conn)
+        .await?;
+        if made || !as_live {
+            report.kept("review samples");
+        } else {
+            changes.push((id, change));
+        }
+    }
+    let mut pages = Vec::new();
+    let mut sent = Vec::new();
+    for new in &data.pages {
+        let found: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM content_item WHERE site_id = $1 AND path = $2")
+                .bind(site)
+                .bind(&new.page.path)
+                .fetch_optional(&mut *conn)
+                .await?;
+        match found {
+            Some(id) => {
+                report.kept("review samples");
+                sent.push(id);
+            }
+            None => pages.push(new),
+        }
+    }
+    if changes.is_empty() && pages.is_empty() {
+        return Ok(sent);
+    }
+    let agent = Actor::system(review_agent(conn, site, owner.id, &data.agent, report).await?);
+    let who = |by: ByIn| if by == ByIn::Agent { &agent } else { owner };
+    let submit = || TransitionInput::action(Action::Submit);
+
+    for (id, change) in changes {
+        let item = items::view(conn, id).await.explain("a page")?;
+        let (mut values, mut sections) =
+            (item.latest_revision.values, item.latest_revision.sections);
+        for (from, to) in &change.replace {
+            if swap(&mut values, from, to) + swap(&mut sections, from, to) == 0 {
+                bail!(
+                    "the demo's change for review to {} names words the page does not have: {from}",
+                    change.path
+                );
+            }
+        }
+        let by = who(change.by);
+        items::save_draft(
+            db,
+            by,
+            id,
+            SaveInput {
+                values: serde_json::from_value(values)?,
+                sections: serde_json::from_value(sections)?,
+                message: REVIEW_MARK.into(),
+                base_revision_id: None,
+            },
+        )
+        .await
+        .explain(format_args!("a change to {}", change.path))?;
+        let (_, purge) = items::transition(db, by, id, submit())
+            .await
+            .explain(format_args!("sending {} for review", change.path))?;
+        purge.send();
+        if let Some(action) = change.then {
+            let (_, purge) = items::transition(db, owner, id, TransitionInput::action(action))
+                .await
+                .explain(format_args!("deciding on {}", change.path))?;
+            purge.send();
+        }
+        report.made("review samples");
+    }
+    for new in pages {
+        let mut values = Value::Object(new.page.values.clone());
+        refs.resolve(&mut values)?;
+        let Value::Object(values) = values else {
+            unreachable!("resolve keeps an object an object")
+        };
+        let by = who(new.by);
+        let item = items::create(
+            db,
+            by,
+            CreateInput {
+                type_name: new.page.type_name.clone(),
+                values,
+                sections: Some(new.page.sections.clone()),
+                path: Some(new.page.path.clone()),
+                // The demo's own page, like the rest: a later load does not count it as
+                // someone else's.
+                message: MARK.into(),
+            },
+        )
+        .await
+        .explain(format_args!("page {}", new.page.path))?;
+        let (_, purge) = items::transition(db, by, item.id, submit())
+            .await
+            .explain(format_args!("sending {} for review", new.page.path))?;
+        purge.send();
+        sent.push(item.id);
+        report.made("review samples");
+    }
+    Ok(sent)
 }
 
 #[allow(clippy::too_many_arguments)]
