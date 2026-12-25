@@ -2,7 +2,7 @@
 
 Cabot Cove is a fictional town. `baseline demo load` fills a new, empty site with its pages
 so there is something real to look at, edit and break: content types with fields, taxonomies,
-menus, listings, a form, pictures and 36 published pages.
+menus, listings, a form, pictures, a file to download and 36 published pages.
 
 Everything in it is invented: every address, office, schedule and event, and every person,
 Ada Wendlow included (the local author its library corner and literary trail are named for).
@@ -27,14 +27,14 @@ fictional town. This is a demonstration of Baseline."
    ```
 
    ```text
-   made: 1 agents, 3 content types, 2 content types given fields, 1 footer notices, 1 forms, 7 listings, 28 menu links, 36 pages, 4 pictures, 4 review samples, 3 taxonomies, 10 terms
+   made: 1 agents, 3 content types, 2 content types given fields, 1 documents, 1 footer notices, 1 forms, 7 listings, 28 menu links, 36 pages, 4 pictures, 4 review samples, 3 taxonomies, 10 terms
    published pages: 36
    accessibility: no problems
    ```
 
-The pictures go into the media store, so the command must see the same store as the server:
-the same `BASELINE_MEDIA_DIR` directory (and volume), or the same `BASELINE_MEDIA_S3_*`
-variables.
+The pictures and the agenda go into the media store, so the command must see the same store as
+the server: the same `BASELINE_MEDIA_DIR` directory (and volume), or the same
+`BASELINE_MEDIA_S3_*` variables.
 
 **In the container image** there is no shell and nothing to copy: the demo's data is compiled
 into the `baseline` binary. Run the command in the server's container, where the database and
@@ -55,14 +55,14 @@ Pages show the original picture until its sizes are there.
 
 Everything is made through the functions the admin screens, the JSON API and the MCP tools
 call (`crates/baseline/src/demo.rs`). Pages are created as drafts and then published, so each
-has a revision, a publication and audit entries by the administrator. Pictures are uploaded
-like any file. After loading, the command draws every page into the page store, which records
-the accessibility check for each (Reports › Accessibility), and brings the search index up to
-date.
+has a revision, a publication and audit entries by the administrator. Pictures and the agenda
+are uploaded like any file. After loading, the command draws every page into the page store,
+which records the accessibility check for each (Reports › Accessibility), and brings the search
+index up to date.
 
 - **Running it again changes nothing.** Each thing is found by its name and left alone when it
   is there: a content type, taxonomy, listing or form by its machine name, a term or menu link
-  by its words, a picture by its file's hash, a page by its address.
+  by its words, a picture or document by its file's hash, a page by its address.
 - **Its dates follow the day it is loaded**, so the calendar is not in the past. See
   [Dates](#dates).
 - **It refuses a site that has other pages** (pages in the trash count). A page is the demo's
@@ -80,7 +80,7 @@ date.
 
 | | |
 |---|---|
-| Content types | **Event** (date, time, place, category), **Meeting** (meeting date, time, place) and **Department** (location, hours, a reference to its services page, topics) are new. **Page** gets a Topics field; **News** gets a Date and a Category. |
+| Content types | **Event** (date, time, place, category), **Meeting** (meeting date, time, place, and the agenda as a file) and **Department** (location, hours, a reference to its services page, topics) are new. **Page** gets a Topics field; **News** gets a Date and a Category. |
 | Pages | 36, all published: 19 pages, 3 news stories, 5 events, 1 meeting (the coming Select Board meeting, with its agenda), 8 departments. |
 | Taxonomies | Topics (4 terms), News categories (3), Event categories (3). |
 | Listings | `latest_news` and `news` (by the story's date), `events` (by event date), `library_events` (events with the term "Library & arts"), `meetings`, `departments` (with location and hours), `all_pages`. They are shown by Listing sections on the home page, `/news`, `/events`, `/library`, `/government`, `/departments` and `/accessibility`. |
@@ -88,11 +88,12 @@ date.
 | Menus | Main menu: 5 top links, 14 under them (the public theme shows a section's links on the pages under it). Footer menu: 9 links. |
 | Page frame | One text block in the footer of the default frame: the notice that the town is fictional. |
 | Pictures | 4 photographs, each with a description (alt text) and a credit, on the home page and two news stories. |
+| Files | 1 PDF, the Select Board's agenda, in the Meeting's Agenda field. Its page links to it by name: "Select Board meeting agenda (PDF, 57 KB)" ([theme.md](theme.md#files)). The PDF is tagged, with a title and a language, and passes Reports › PDFs. |
 | Sections used | Page head, Text, Image, Steps, Callout, Contact, Listing, Form, Related links. |
 
 Not in it: the alert bar (off until someone sets one in Structure › Alert bar), a second
-language and redirects (the sample this came from had neither), people other than the
-administrator, and files to download.
+language and redirects (the sample this came from had neither), and people other than the
+administrator.
 
 ## The review queue
 
@@ -236,14 +237,15 @@ days, weekdays and spacing kept, moved only by `--reset`.
 The data is three kinds of file in `demo/cabot/`, read at build time:
 
 - `structure.json`: taxonomies and terms, content types (the same shape as the content type
-  API), pictures (file, alt text, credit), forms and listings (the same shapes as their APIs),
+  API), pictures (file, alt text, credit) and documents (file, and the `name` it has in Media,
+  which is what the link to it reads), forms and listings (the same shapes as their APIs),
   menus, and the footer notice.
 - `pages.json`: each page's type, address, field values and sections, in the order they are
   made. The shape is the content API's (`POST /api/v1/content`).
-- `media/`: the picture files, with where each came from in `CREDITS.md`. A new file also needs
-  a line in `FILES` in `crates/baseline/src/demo.rs`.
+- `media/`: the pictures and the agenda PDF, with where each came from in `CREDITS.md`. A new
+  file also needs a line in `FILES` in `crates/baseline/src/demo.rs`.
 
-A value can point at something by name instead of by id: `media:harbor` (a picture's key),
+A value can point at something by name instead of by id: `media:harbor` (a file's key),
 `term:event_categories/Library & arts` (taxonomy and term), `item:/library` (a page made
 earlier in the file).
 
@@ -262,7 +264,8 @@ that line is how the loader knows the demo's notice on a site loaded earlier, so
 
 When you change the words, keep them passing the checker: `baseline demo load` (and the
 tests) fail on any problem, a section that reads above grade 8 included. Use real alt text
-from the picture's source, or leave the picture out.
+from the picture's source, or leave the picture out. A PDF has to pass the PDF check (real
+text, tags, a title and a language): the tests run it.
 
 ## Where it came from
 
@@ -281,7 +284,7 @@ things changed on the way:
 - The contact form was a preview in the browser that sent nothing. Here it is a real form whose
   answers are stored for 7 days, so the words around it changed to say that.
 - The sample agenda was a text file. The media library does not accept text files, so its
-  words are the Meeting page.
+  words are the Meeting page, which also links to them as a PDF to print.
 - Sentences were split and a few long words swapped where a section read above grade 8.
 - Two of six photographs were left out because their origin could not be confirmed
   (`demo/cabot/CREDITS.md`).

@@ -30,6 +30,17 @@ License".
 The credit is also kept with each file in the media library (its Credit field) and on the
 demo's own page at `/accessibility`.
 
+## The agenda
+
+`media/select-board-agenda.pdf` is the Meeting page's agenda as a one-page PDF, for the page's
+Agenda field. Its words are this repository's (GPL-2.0-or-later), as invented as the rest. It
+was made for the demo on 2026-12-25: the words as an HTML page, printed to PDF by Chrome 159
+(which tags it: headings, paragraphs and a numbered list), then given a metadata stream with
+its title, its language and the PDF/UA mark. veraPDF 1.30 finds it compliant with PDF/UA-1
+(`verapdf --flavour ua1`), and Baseline's own PDF check passes it. Its type is Schibsted
+Grotesk, the admin's own font, embedded as a subset; the font is under the SIL Open Font
+License (`crates/baseline-ui/assets/fonts/OFL-SchibstedGrotesk.txt`).
+
 Two photographs from the earlier sample were left out because their origin could not be
 confirmed: `books.jpg` (the source page on record shows a different photograph) and
 `library.jpg` (the source page on record no longer exists).

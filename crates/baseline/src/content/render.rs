@@ -1011,6 +1011,9 @@ async fn render_value(
     v: &Value,
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
+    if is_file_field(&f.kind) {
+        return files_html(conn, v, deps).await;
+    }
     if let Value::Array(items) = v {
         let mut parts = Vec::new();
         for item in items {
@@ -1022,6 +1025,55 @@ async fn render_value(
         return Ok(parts.join(", "));
     }
     render_one(conn, site_id, f, v, deps).await
+}
+
+/// A field that holds files of the media library: "Image or file", or a reference to media.
+fn is_file_field(k: &FieldKind) -> bool {
+    matches!(
+        k,
+        FieldKind::Media
+            | FieldKind::Reference {
+                target: RefTarget::Media,
+                ..
+            }
+    )
+}
+
+/// A file field's value, one file or several (docs/theme.md): each picture as a `<picture>`,
+/// each other file as a link to it by its name, with its type and size
+/// (`crate::theme::field_file`). One file is drawn alone, in the field's own wrapper; several
+/// with a link among them are a list, `ul.files`, so a screen reader says how many there are.
+/// Pictures alone stay as they were, one after another. A file that is not in the library any
+/// more is left out, and a field left with none draws nothing.
+async fn files_html(
+    conn: &mut PgConnection,
+    v: &Value,
+    deps: &mut BTreeSet<String>,
+) -> Result<String> {
+    let values: Vec<&Value> = match v {
+        Value::Array(items) => items.iter().collect(),
+        one => vec![one],
+    };
+    let mut parts = Vec::new();
+    let mut links = false;
+    for id in values
+        .into_iter()
+        .filter_map(|x| x.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+    {
+        match crate::theme::field_file(conn, id, "(min-width: 48rem) 22rem, 50vw", deps).await? {
+            Some(crate::theme::FieldFile::Picture(html)) => parts.push(html),
+            Some(crate::theme::FieldFile::Link(html)) => {
+                links = true;
+                parts.push(html);
+            }
+            None => {}
+        }
+    }
+    if links && parts.len() > 1 {
+        let items: String = parts.iter().map(|p| format!("<li>{p}</li>\n")).collect();
+        return Ok(format!("<ul class=\"files\">\n{items}</ul>"));
+    }
+    Ok(parts.join(", "))
 }
 
 async fn render_one(
@@ -1091,12 +1143,7 @@ async fn render_one(
             target: RefTarget::Media,
             ..
         }
-        | FieldKind::Media => match v.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
-            Some(id) => {
-                crate::theme::picture(conn, id, "(min-width: 48rem) 22rem, 50vw", deps).await?
-            }
-            None => String::new(),
-        },
+        | FieldKind::Media => files_html(conn, v, deps).await?,
     })
 }
 

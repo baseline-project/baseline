@@ -1,5 +1,6 @@
 //! Markup for showing media in templates: `<picture>` with AVIF and WebP sources and an `<img>`
-//! that always has `width`, `height` (no layout shift) and `alt`.
+//! that always has `width`, `height` (no layout shift) and `alt`; and, for a file that is not
+//! a picture, a link to it ([`file_link`]).
 //!
 //! ```ignore
 //! {{ crate::media::html::picture(m, &Pic::new("(min-width: 64rem) 50vw, 100vw"))|safe }}
@@ -143,6 +144,29 @@ pub fn picture(m: &Media, p: &Pic) -> String {
         largest.height,
     ));
     out
+}
+
+/// A link to a file that is not a picture (a PDF, a spreadsheet, a recording), as public pages
+/// show one in a file field (docs/theme.md):
+///
+/// ```html
+/// <a class="file" href="/media/o/ab/….pdf" data-media-id="…">Select Board agenda, March 4 (PDF, 240 KB)</a>
+/// ```
+///
+/// The link's words are the file's name as the library has it ([`Media::title`]), then what
+/// kind of file it is and how big, in plain words and inside the link, so it says what it opens
+/// wherever it is read out, a list of the page's links included (WCAG 2.4.4). It opens where
+/// the visitor is, and the browser decides whether to show the file or save it: no `target`,
+/// no `download`.
+pub fn file_link(m: &Media) -> String {
+    format!(
+        "<a class=\"file\" href=\"{}\" data-media-id=\"{}\">{} ({}, {})</a>",
+        escape(&m.url()),
+        m.id,
+        escape(&m.title()),
+        m.type_label(),
+        super::human_size(m.size)
+    )
 }
 
 /// The file to show when a page is shared (`og:image`): the "social" crop (1.9:1) as JPEG or

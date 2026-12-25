@@ -1,0 +1,620 @@
+//! File fields on public pages, against a real Postgres, through the API as an editor or an
+//! agent uses it: a file that is not a picture is a link to it, by its name, with its type and
+//! size; a picture is drawn as before; several files are a list; a file that is gone draws
+//! nothing; and a page follows its files (`media:<uuid>`).
+
+use crate::content::actor::PRINCIPAL_HEADER;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use base64::Engine;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+struct App {
+    router: Router,
+    db: PgPool,
+    editor: Uuid,
+}
+
+async fn app() -> App {
+    let db = crate::db::test_database().await;
+    crate::content::seed::ensure_site(&db).await.unwrap();
+    let a = App {
+        router: crate::routes::router(crate::sites::tests::state(db.clone())),
+        db,
+        editor: Uuid::now_v7(),
+    };
+    // A meeting, with the files towns attach to one.
+    a.ok(
+        "POST",
+        "/api/v1/content-types",
+        json!({"machine_name": "meeting", "label": "Meeting", "url_pattern": "/meetings/{title}",
+               "default_sections": [{"type": "page_head"}],
+               "fields": [
+                   {"name": "title", "label": "Title", "kind": "text", "required": true},
+                   {"name": "agenda", "label": "Agenda", "kind": "media"},
+                   {"name": "documents", "label": "Documents", "kind": "media", "cardinality": 0},
+                   {"name": "minutes", "label": "Minutes", "kind": "reference", "target": "media"},
+                   {"name": "photo", "label": "Photo", "kind": "media"},
+                   {"name": "photos", "label": "Photos", "kind": "media", "cardinality": 0}]}),
+    )
+    .await;
+    a
+}
+
+impl App {
+    async fn call(&self, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(PRINCIPAL_HEADER, self.editor.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn ok(&self, method: &str, uri: &str, body: Value) -> Value {
+        let (s, v) = self.call(method, uri, body).await;
+        assert!(s.is_success(), "{method} {uri}: {s} {v:#}");
+        v
+    }
+
+    /// A file in the library, uploaded as the media API takes it.
+    async fn upload(&self, filename: &str, bytes: &[u8], alt: &str) -> Value {
+        self.ok(
+            "POST",
+            "/api/v1/media",
+            json!({"filename": filename, "alt_text": alt,
+                   "data": base64::engine::general_purpose::STANDARD.encode(bytes)}),
+        )
+        .await
+    }
+
+    /// A published meeting with these field values; its id and address.
+    async fn meeting(&self, title: &str, values: Value) -> (String, String) {
+        self.meeting_with(title, values, json!([{"type": "page_head", "values": {}}]))
+            .await
+    }
+
+    /// [`App::meeting`], with these sections.
+    async fn meeting_with(&self, title: &str, values: Value, sections: Value) -> (String, String) {
+        let mut all = json!({"title": title});
+        for (k, v) in values.as_object().unwrap() {
+            all[k] = v.clone();
+        }
+        let item = self
+            .ok(
+                "POST",
+                "/api/v1/content",
+                json!({"type": "meeting", "values": all, "sections": sections}),
+            )
+            .await;
+        let id = item["id"].as_str().unwrap().to_owned();
+        self.ok(
+            "POST",
+            &format!("/api/v1/content/{id}/transitions"),
+            json!({"action": "publish"}),
+        )
+        .await;
+        (id, item["path"].as_str().unwrap().to_owned())
+    }
+
+    /// The page as a visitor gets it.
+    async fn visit(&self, path: &str) -> String {
+        let res = self
+            .router
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    async fn stored(&self, path: &str) -> Option<Vec<String>> {
+        sqlx::query_scalar("SELECT dependencies FROM rendered_page WHERE path = $1")
+            .bind(path)
+            .fetch_optional(&self.db)
+            .await
+            .unwrap()
+    }
+}
+
+/// A file the library takes as a PDF (it reads the signature), `size` bytes long.
+fn pdf(words: &str, size: usize) -> Vec<u8> {
+    let mut b = format!("%PDF-1.7\n% {words}\n").into_bytes();
+    assert!(b.len() <= size);
+    b.resize(size, b' ');
+    b
+}
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([x as u8, y as u8, 90]));
+    let mut buf = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+    buf.into_inner()
+}
+
+/// The page's details list, where an item's own fields are drawn.
+fn details(html: &str) -> &str {
+    let a = html
+        .find("<section class=\"details\"")
+        .unwrap_or_else(|| panic!("the page has no details: {html}"));
+    let b = html[a..].find("</section>").unwrap() + a;
+    &html[a..b]
+}
+
+#[tokio::test]
+async fn a_pdf_in_a_file_field_is_a_link_with_its_name_type_and_size() {
+    let a = app().await;
+    let file = a
+        .upload(
+            "Select Board agenda, March 4.pdf",
+            &pdf("agenda", 240_000),
+            "",
+        )
+        .await;
+    let (id, url) = (file["id"].as_str().unwrap(), file["url"].as_str().unwrap());
+    assert!(
+        url.starts_with("/media/o/") && url.ends_with(".pdf"),
+        "{url}"
+    );
+    let (_, path) = a.meeting("Select Board", json!({"agenda": id})).await;
+
+    let html = a.visit(&path).await;
+    let link = format!(
+        "<a class=\"file\" href=\"{url}\" data-media-id=\"{id}\">Select Board agenda, March 4 (PDF, 240 KB)</a>"
+    );
+    assert!(
+        details(&html).contains(&format!("<dt>Agenda</dt><dd>{link}</dd>\n")),
+        "{}",
+        details(&html)
+    );
+    // It opens where the visitor is, and the browser decides whether to show or save it.
+    assert!(!html.contains("target=") && !html.contains(" download"));
+    // The page follows the file.
+    let deps = a.stored(&path).await.unwrap();
+    assert!(deps.contains(&format!("media:{id}")), "{deps:?}");
+    // And the link leads to the file.
+    let res = a
+        .router
+        .clone()
+        .oneshot(Request::get(url).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "application/pdf");
+    assert!(!res.headers().contains_key("content-disposition"));
+}
+
+#[tokio::test]
+async fn a_picture_in_a_file_field_is_drawn_as_before() {
+    let a = app().await;
+    let one = a
+        .upload(
+            "town-hall.png",
+            &png(40, 30),
+            "The front steps of Town Hall",
+        )
+        .await;
+    let two = a
+        .upload(
+            "wharf.png",
+            &png(30, 40),
+            "Lobster boats tied up at the wharf",
+        )
+        .await;
+    let (_, path) = a
+        .meeting_with(
+            "Open house",
+            json!({"photo": one["id"], "photos": [one["id"], two["id"]]}),
+            json!([
+                {"type": "page_head", "values": {}},
+                {"type": "image", "values": {"image": one["id"], "caption": "Doors open at six"}},
+                {"type": "image", "values": {"image": two["id"]}}]),
+        )
+        .await;
+    let html = a.visit(&path).await;
+    // Byte for byte what the Image section drew before files became links: the page's first
+    // picture loads at once, the next lazily.
+    let figure = |m: &Value, dims: &str, alt: &str, loading: &str, caption: &str| {
+        format!(
+            "<figure class=\"image\" data-media-id=\"{}\"><img src=\"{}\" {dims} alt=\"{alt}\"{loading}>{caption}</figure>\n",
+            m["id"].as_str().unwrap(),
+            m["url"].as_str().unwrap()
+        )
+    };
+    assert!(
+        html.contains(&format!(
+            "</header>\n{}{}<section class=\"details\"",
+            figure(
+                &one,
+                "width=\"40\" height=\"30\"",
+                "The front steps of Town Hall",
+                " fetchpriority=\"high\"",
+                "<figcaption>Doors open at six</figcaption>"
+            ),
+            figure(
+                &two,
+                "width=\"30\" height=\"40\"",
+                "Lobster boats tied up at the wharf",
+                " loading=\"lazy\" decoding=\"async\"",
+                ""
+            )
+        )),
+        "{html}"
+    );
+    let img = |m: &Value, w: u32, h: u32, alt: &str| {
+        format!(
+            "<img src=\"{}\" width=\"{w}\" height=\"{h}\" alt=\"{alt}\" loading=\"lazy\" decoding=\"async\">",
+            m["url"].as_str().unwrap()
+        )
+    };
+    let (one, two) = (
+        img(&one, 40, 30, "The front steps of Town Hall"),
+        img(&two, 30, 40, "Lobster boats tied up at the wharf"),
+    );
+    // And what these fields drew.
+    assert_eq!(
+        details(&html),
+        format!(
+            "<section class=\"details\" aria-label=\"Details\">\n<dl>\n\
+             <dt>Photo</dt><dd>{one}</dd>\n<dt>Photos</dt><dd>{one}, {two}</dd>\n</dl>\n"
+        )
+    );
+}
+
+#[tokio::test]
+async fn several_files_in_one_field_are_a_list_of_links() {
+    let a = app().await;
+    let agenda = a.upload("agenda.pdf", &pdf("agenda", 1_800), "").await;
+    let budget = a
+        .upload("FY27 budget & warrant.pdf", &pdf("budget", 2_400_000), "")
+        .await;
+    let photo = a
+        .upload(
+            "town-hall.png",
+            &png(40, 30),
+            "The front steps of Town Hall",
+        )
+        .await;
+    let gone = Uuid::now_v7();
+    let link = |m: &Value, words: &str| {
+        format!(
+            "<a class=\"file\" href=\"{}\" data-media-id=\"{}\">{words}</a>",
+            m["url"].as_str().unwrap(),
+            m["id"].as_str().unwrap()
+        )
+    };
+    let (agenda_link, budget_link) = (
+        link(&agenda, "Agenda (PDF, 2 KB)"),
+        link(&budget, "FY27 budget &amp; warrant (PDF, 2.4 MB)"),
+    );
+
+    // Two files, and one that is not in the library: a list of the two.
+    let (_, path) = a
+        .meeting(
+            "Town meeting",
+            json!({"documents": [agenda["id"], gone, budget["id"]], "minutes": agenda["id"]}),
+        )
+        .await;
+    let html = a.visit(&path).await;
+    assert!(
+        details(&html).contains(&format!(
+            "<dt>Documents</dt><dd><ul class=\"files\">\n<li>{agenda_link}</li>\n<li>{budget_link}</li>\n</ul></dd>\n"
+        )),
+        "{}",
+        details(&html)
+    );
+    // A reference to a file is drawn the same way.
+    assert!(
+        details(&html).contains(&format!("<dt>Minutes</dt><dd>{agenda_link}</dd>\n")),
+        "{}",
+        details(&html)
+    );
+
+    // One file in a field that takes several: the link alone.
+    let (_, path) = a
+        .meeting("Budget hearing", json!({"documents": [budget["id"]]}))
+        .await;
+    assert!(
+        details(&a.visit(&path).await)
+            .contains(&format!("<dt>Documents</dt><dd>{budget_link}</dd>\n"))
+    );
+
+    // A picture among the files is an item of the list.
+    let (_, path) = a
+        .meeting(
+            "Site walk",
+            json!({"documents": [photo["id"], agenda["id"]]}),
+        )
+        .await;
+    let html = a.visit(&path).await;
+    let list = details(&html);
+    assert!(
+        list.contains("<dd><ul class=\"files\">\n<li><img src=\"")
+            && list.contains(&format!("</li>\n<li>{agenda_link}</li>\n</ul></dd>")),
+        "{list}"
+    );
+}
+
+#[tokio::test]
+async fn a_section_type_made_on_the_site_draws_its_files() {
+    let a = app().await;
+    a.ok(
+        "POST",
+        "/api/v1/section-types",
+        json!({"machine_name": "downloads", "label": "Downloads", "allowed_everywhere": true,
+               "fields": [
+                   {"name": "heading", "label": "Heading", "kind": "text"},
+                   {"name": "form", "label": "Form", "kind": "media"},
+                   {"name": "files", "label": "Files", "kind": "media", "cardinality": 0}]}),
+    )
+    .await;
+    let form = a
+        .upload("dog-licence-form.pdf", &pdf("form", 96_000), "")
+        .await;
+    let sheet = a.upload("fee-schedule.pdf", &pdf("fees", 12_000), "").await;
+    let item = a
+        .ok(
+            "POST",
+            "/api/v1/content",
+            json!({"type": "page", "path": "/dog-licences", "values": {"title": "Dog licences"},
+                   "sections": [{"type": "downloads", "values": {
+                       "heading": "Forms", "form": form["id"],
+                       "files": [form["id"], sheet["id"]]}}]}),
+        )
+        .await;
+    a.ok(
+        "POST",
+        &format!(
+            "/api/v1/content/{}/transitions",
+            item["id"].as_str().unwrap()
+        ),
+        json!({"action": "publish"}),
+    )
+    .await;
+    let html = a.visit("/dog-licences").await;
+    let link = |m: &Value, words: &str| {
+        format!(
+            "<a class=\"file\" href=\"{}\" data-media-id=\"{}\">{words}</a>",
+            m["url"].as_str().unwrap(),
+            m["id"].as_str().unwrap()
+        )
+    };
+    let (form_link, sheet_link) = (
+        link(&form, "Dog licence form (PDF, 96 KB)"),
+        link(&sheet, "Fee schedule (PDF, 12 KB)"),
+    );
+    assert!(
+        html.contains(&format!(
+            "<div class=\"field-form\">{form_link}</div>\n\
+             <div class=\"field-files\"><ul class=\"files\">\n<li>{form_link}</li>\n<li>{sheet_link}</li>\n</ul></div>\n"
+        )),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn a_page_follows_its_file_when_it_is_renamed_replaced_or_deleted() {
+    let a = app().await;
+    let file = a.upload("agenda.pdf", &pdf("draft", 30_000), "").await;
+    let id = file["id"].as_str().unwrap();
+    let (_, path) = a.meeting("Select Board", json!({"agenda": id})).await;
+    assert!(a.visit(&path).await.contains(">Agenda (PDF, 30 KB)</a>"));
+    assert!(a.stored(&path).await.is_some());
+
+    // A new name: the stored page is dropped, and drawn again with it.
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/media/{id}"),
+        json!({"filename": "Select Board agenda.pdf"}),
+    )
+    .await;
+    assert!(a.stored(&path).await.is_none(), "renaming drops the page");
+    assert!(
+        a.visit(&path)
+            .await
+            .contains(">Select Board agenda (PDF, 30 KB)</a>")
+    );
+
+    // A new file under the same id: its address and its size.
+    let new = a
+        .ok(
+            "PUT",
+            &format!("/api/v1/media/{id}/file"),
+            json!({"filename": "Select Board agenda (final).pdf",
+                   "data": base64::engine::general_purpose::STANDARD.encode(pdf("final", 52_000))}),
+        )
+        .await;
+    assert_ne!(new["url"], file["url"]);
+    assert!(a.stored(&path).await.is_none(), "replacing drops the page");
+    let html = a.visit(&path).await;
+    assert!(
+        html.contains(&format!(
+            "<a class=\"file\" href=\"{}\" data-media-id=\"{id}\">Select Board agenda (final) (PDF, 52 KB)</a>",
+            new["url"].as_str().unwrap()
+        )),
+        "{}",
+        details(&html)
+    );
+    assert!(!html.contains(file["url"].as_str().unwrap()));
+
+    // Deleted: the page is drawn again without the field, and nothing points at the file.
+    let (s, _) = a
+        .call(
+            "DELETE",
+            &format!("/api/v1/media/{id}?confirm=true"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(a.stored(&path).await.is_none(), "deleting drops the page");
+    let html = a.visit(&path).await;
+    assert!(
+        !html.contains("class=\"file\"") && !html.contains("<dt>Agenda</dt>"),
+        "{html}"
+    );
+    assert!(!html.contains("/media/o/"), "{html}");
+    // It still follows the id, as a picture's page does.
+    assert!(
+        a.stored(&path)
+            .await
+            .unwrap()
+            .contains(&format!("media:{id}"))
+    );
+}
+
+/// The Image section is for pictures, but its picker can be turned to any kind of file. A file
+/// that is not a picture is a link in the picture's place, and does not count as the page's
+/// first picture.
+#[tokio::test]
+async fn a_file_in_an_image_section_is_a_link_in_the_figure() {
+    let a = app().await;
+    let map = a.upload("harbor-map.pdf", &pdf("map", 880_000), "").await;
+    let pic = a
+        .upload(
+            "wharf.png",
+            &png(30, 40),
+            "Lobster boats tied up at the wharf",
+        )
+        .await;
+    let (id, url) = (map["id"].as_str().unwrap(), map["url"].as_str().unwrap());
+    let (_, path) = a
+        .meeting_with(
+            "Harbor committee",
+            json!({}),
+            json!([
+                {"type": "page_head", "values": {}},
+                {"type": "image", "values": {"image": id, "caption": "Moorings as of May"}},
+                {"type": "image", "values": {"image": id}},
+                {"type": "image", "values": {"image": pic["id"]}}]),
+        )
+        .await;
+    let html = a.visit(&path).await;
+    let link = format!(
+        "<a class=\"file\" href=\"{url}\" data-media-id=\"{id}\">Harbor map (PDF, 880 KB)</a>"
+    );
+    assert!(
+        html.contains(&format!(
+            "<figure class=\"image\" data-media-id=\"{id}\">{link}<figcaption>Moorings as of May</figcaption></figure>\n\
+             <figure class=\"image\" data-media-id=\"{id}\">{link}</figure>\n\
+             <figure class=\"image\" data-media-id=\"{}\"><img src=\"{}\" width=\"30\" height=\"40\" \
+             alt=\"Lobster boats tied up at the wharf\" fetchpriority=\"high\"></figure>\n",
+            pic["id"].as_str().unwrap(),
+            pic["url"].as_str().unwrap()
+        )),
+        "{html}"
+    );
+    assert!(
+        a.stored(&path)
+            .await
+            .unwrap()
+            .contains(&format!("media:{id}"))
+    );
+}
+
+/// The other way a field's value reaches a public page is a listing, and a listing cannot be
+/// given a file field to show (nor a picture): there is nothing for it to draw.
+#[tokio::test]
+async fn a_listing_cannot_show_a_file_field() {
+    let a = app().await;
+    let (s, v) = a
+        .call(
+            "POST",
+            "/api/v1/listings",
+            json!({"label": "Meetings", "content_type": "meeting",
+                   "fields": ["title", "f:agenda"]}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["errors"][0]["path"], "fields[1]", "{v}");
+    for field in ["f:documents", "f:minutes", "f:photo"] {
+        let (s, v) = a
+            .call(
+                "POST",
+                "/api/v1/listings",
+                json!({"label": "Meetings", "content_type": "meeting", "fields": ["title", field]}),
+            )
+            .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{field}: {v}");
+    }
+}
+
+#[test]
+fn every_kind_of_file_says_what_it_is() {
+    use crate::media::{Media, html::file_link};
+    let m = |filename: &str, kind: &str, ext: &str, size: i64| Media {
+        id: Uuid::nil(),
+        kind: kind.into(),
+        filename: filename.into(),
+        mime: String::new(),
+        ext: ext.into(),
+        size,
+        sha256: "ab".repeat(32),
+        width: None,
+        height: None,
+        alt_text: String::new(),
+        decorative: false,
+        caption: String::new(),
+        credit: String::new(),
+        focal_x: 0.5,
+        focal_y: 0.5,
+        crops: json!({}),
+        derivatives: json!([]),
+        derive_error: String::new(),
+        usage_count: 0,
+        uploaded_by: Uuid::nil(),
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+    };
+    let words = |m: &Media| {
+        let html = file_link(m);
+        let text = html.split_once('>').unwrap().1;
+        text.strip_suffix("</a>").unwrap().to_owned()
+    };
+    assert_eq!(
+        file_link(&m("fee-schedule.pdf", "document", "pdf", 312_000)),
+        format!(
+            "<a class=\"file\" href=\"/media/o/ab/{}.pdf\" data-media-id=\"{}\">Fee schedule (PDF, 312 KB)</a>",
+            "ab".repeat(32),
+            Uuid::nil()
+        )
+    );
+    assert_eq!(
+        words(&m("permit_application.docx", "document", "docx", 48_200)),
+        "Permit application (Word, 48 KB)"
+    );
+    assert_eq!(
+        words(&m("FY27 budget.xlsx", "document", "xlsx", 1_260_000)),
+        "FY27 budget (Excel, 1.3 MB)"
+    );
+    assert_eq!(
+        words(&m("hearing.mp3", "audio", "mp3", 22_000_000)),
+        "Hearing (MP3, 22 MB)"
+    );
+    assert_eq!(
+        words(&m("notice.pdf", "document", "pdf", 640)),
+        "Notice (PDF, 640 bytes)"
+    );
+    // A name is the editor's words: nothing in it is markup.
+    assert_eq!(
+        words(&m("<b>Fees</b> & \"fines\".pdf", "document", "pdf", 2_000)),
+        "&lt;b&gt;Fees&lt;/b&gt; &amp; &quot;fines&quot; (PDF, 2 KB)"
+    );
+}

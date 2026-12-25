@@ -188,13 +188,52 @@ above it has `aria-current="true"`. Style those, there is no class.
 | `header.page-head` | The `<h1>` and `div.summary` |
 | `div.text` | Formatted text: `p`, `h2` to `h4`, `ul`, `ol`, `blockquote`, `strong`, `em`, `a`, `br` |
 | `section.steps` | Numbered steps: `<h2>`, `ol` › `li` |
-| `figure.image` | A picture: `<picture>` or `<img>` with its width and height, and `<figcaption>`. The page's first one loads at once (`fetchpriority="high"`), the rest lazily. On the home page that first one is the hero: its `sizes` is `100vw`, so give it the window's width |
+| `figure.image` | A picture: `<picture>` or `<img>` with its width and height, and `<figcaption>`. The page's first one loads at once (`fetchpriority="high"`), the rest lazily. On the home page that first one is the hero: its `sizes` is `100vw`, so give it the window's width. If the file chosen for the section is not a picture, the figure holds an `a.file` link to it in the picture's place |
 | `aside.callout`, `.callout-notice`, `.callout-warning`, `.callout-good_news` | A callout. `p.tone` holds "Warning" or "Good news" |
 | `section.contact` | A person or office: name in `<strong>`, then a `ul` of email, phone and hours |
 | `nav.related-links` | A short list of links |
 | `section.details` | The item's other fields, as a `<dl>` |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
+| `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
+| `ul.files` › `li` | Several files in one field: one `a.file` in each `li` |
 | `div.section-<extension>-<type>` | A section drawn by an extension |
+
+### Files
+
+An "Image or file" field (and a reference to media) shows a picture as a picture, and any
+other file as a link to it. The link is where the field's value goes: in the `<dd>` of
+`section.details` for an item's own field, in `div.field-<name>` for a field of a section type
+made on the site, and in `figure.image`, before its `<figcaption>`, for an Image section given
+a file that is not a picture.
+
+```html
+<dt>Agenda</dt><dd><a class="file" href="/media/o/3f/3f9c….pdf" data-media-id="0193a…">Select Board agenda, March 4 (PDF, 240 KB)</a></dd>
+```
+
+Several files in one field are a list. One file is the link alone, with no list around it.
+
+```html
+<dt>Documents</dt><dd><ul class="files">
+<li><a class="file" href="/media/o/3f/3f9c….pdf" data-media-id="0193a…">Select Board agenda, March 4 (PDF, 240 KB)</a></li>
+<li><a class="file" href="/media/o/a1/a1b2….xlsx" data-media-id="0193b…">FY27 budget (Excel, 1.3 MB)</a></li>
+</ul></dd>
+```
+
+- **The link's words** are the file's name, then its type and size in brackets, all inside the
+  link, so it says what it opens wherever it is read out. The name is the file's name in Media
+  without its ending, with `-` and `_` read as spaces and a capital first letter:
+  `fee-schedule.pdf` is "Fee schedule". Name a file as you want the link to read. The type is
+  PDF, Word, Excel, PowerPoint, MP4, QuickTime, WebM, MP3, M4A, Ogg, WAV or FLAC.
+- **It opens where the visitor is**: no new tab, and the browser shows a PDF or saves the file
+  as it sees fit. Word, Excel and PowerPoint files are always saved.
+- **`data-media-id`** is the file's id in Media, as on `figure.image`.
+- **To style one type**, match the end of the address: `a.file[href$=".pdf"]`. If you add an
+  icon, add it as decoration (a background, or `content` with empty alternative text:
+  `content: url("data:…") / ""`), and leave the words: they are the link's name.
+- A picture among several files is an `<li>` of the list too. Pictures alone are drawn one
+  after another, with no list.
+- A file that has been deleted from Media draws nothing, and a field left with no files is left
+  out. Renaming, replacing or deleting a file draws its pages again.
 
 ### Listings
 
