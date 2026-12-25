@@ -13,12 +13,14 @@
 //! - **Query length** ([`MAX_QUERY`]): a longer `q` (or MCP `query`) is refused with 400.
 //!   Search reads only the first 100 characters anyway (`search::clean`).
 //! - **Result size**: at most [`MAX_LIMIT`] items a page; search pages are 20 results, 50 pages.
-//! - **MCP request body**: at most [`MCP_BODY_MAX`] bytes (413 past that).
+//! - **MCP request body**: at most [`MCP_BODY_MAX`] bytes (413 past that), and all of it
+//!   within [`MCP_BODY_WAIT`] (408 past that).
 //! - **Database connections** ([`Shared`]): the content API, MCP and the site search share
 //!   [`SHARED_CONNECTIONS`] of the server's connections, half of them. A request that finds
 //!   them all in use waits up to [`SHARED_WAIT`], then answers `503 Service Unavailable` with
 //!   `Retry-After`. The site's pages, its files, the sitemap and the feed use the rest and
-//!   never wait for these.
+//!   never wait for these. An API or search request takes its connection as it starts; an MCP
+//!   tool call takes its once the request has been read.
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -34,6 +36,8 @@ pub const MAX_QUERY: usize = 200;
 pub const MAX_LIMIT: i64 = 50;
 /// The largest MCP request body, in bytes.
 pub const MCP_BODY_MAX: usize = 64 * 1024;
+/// How long an MCP request's body has to arrive.
+pub const MCP_BODY_WAIT: Duration = Duration::from_secs(10);
 
 /// Default requests a minute per address.
 pub const SEARCH_PER_MINUTE: u32 = 30;
@@ -52,8 +56,8 @@ const MAX_ADDRESSES: usize = 100_000;
 pub const SHARED_CONNECTIONS: usize = (super::POOL_CONNECTIONS / 2) as usize;
 /// How long a request waits for one of them before it answers 503.
 pub const SHARED_WAIT: Duration = Duration::from_secs(1);
-/// What that 503's `Retry-After` says, in seconds.
-pub const SHARED_RETRY_AFTER: u64 = 2;
+/// What a 503's `Retry-After` says, in seconds ([`busy`]).
+pub const RETRY_AFTER: u64 = 2;
 
 /// What a bucket is kept under: an IPv4 address, or an IPv6 address's /64 (one subscriber's
 /// network is usually a whole /64, and IPv4 written as IPv6 counts as IPv4).
@@ -218,6 +222,8 @@ pub struct Limits {
     pub mcp: Arc<Limiter>,
     pub pages: Arc<Limiter>,
     pub shared: Arc<Shared>,
+    /// How long an MCP request's body has to arrive ([`MCP_BODY_WAIT`]).
+    pub mcp_body_wait: Duration,
 }
 
 impl Default for Limits {
@@ -234,6 +240,7 @@ impl Limits {
             mcp: Limiter::new("mcp", mcp, trust_proxy),
             pages: Limiter::new("pages", PAGES_PER_MINUTE, trust_proxy),
             shared: Shared::new(SHARED_CONNECTIONS, SHARED_WAIT),
+            mcp_body_wait: MCP_BODY_WAIT,
         }
     }
 
@@ -291,7 +298,7 @@ pub async fn share(State(shared): State<Arc<Shared>>, req: Request, next: Next) 
     }
 }
 
-/// 503 with `Retry-After`.
+/// 503 with `Retry-After`: the shared connections, or all of the server's, are in use.
 pub fn busy() -> Response {
     let mut r = (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -303,7 +310,7 @@ pub fn busy() -> Response {
     )
         .into_response();
     r.headers_mut()
-        .insert(header::RETRY_AFTER, HeaderValue::from(SHARED_RETRY_AFTER));
+        .insert(header::RETRY_AFTER, HeaderValue::from(RETRY_AFTER));
     r
 }
 

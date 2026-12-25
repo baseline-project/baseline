@@ -8,8 +8,12 @@
 //!   resources, and the list never changes (`listChanged: false`). They read through the same
 //!   service as the content API (`public::read`); the manage build's MCP module and its write
 //!   tools are not compiled into this edition at all.
-//! - **Limits.** The MCP rate per address, a body of at most `limits::MCP_BODY_MAX` bytes, the
-//!   query length cap, and the API's page size.
+//! - **Limits.** The MCP rate per address, a body of at most `limits::MCP_BODY_MAX` bytes that
+//!   has `limits::MCP_BODY_WAIT` to arrive, the query length cap, and the API's page size.
+//! - **A shared connection, once the request has been read.** A tool call takes one of the
+//!   database connections MCP shares with the content API and the site search
+//!   (`limits::Shared`) when its request is in and understood, and keeps it while the tool
+//!   reads. `initialize`, `ping`, `tools/list` and notifications read nothing and take none.
 //! - JSON-RPC 2.0, one message per request (no batches). A notification is answered `202`.
 //! - **Only as JSON, only to this site** ([`refused`]): `Content-Type: application/json`, a
 //!   `Host` that is `BASELINE_ORIGIN`'s, and no `Origin` but `BASELINE_ORIGIN`.
@@ -17,13 +21,15 @@ use super::limits::{self, Limits, MAX_QUERY};
 use super::read;
 use crate::AppState;
 use crate::manifest::{Body, Kind, Route, Routes};
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::Extension;
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// The protocol versions answered, newest first (the manage build's MCP speaks the same).
 pub const SUPPORTED: &[&str] = &["2025-06-18", "2025-03-26"];
@@ -121,10 +127,20 @@ pub fn routes(r: Routes, limits: &Limits) -> Routes {
             ..Route::POST
         },
         post(endpoint)
-            .layer(DefaultBodyLimit::max(limits::MCP_BODY_MAX))
-            .layer(from_fn_with_state(limits.shared.clone(), limits::share))
+            .layer(Extension(Gate {
+                shared: limits.shared.clone(),
+                body_wait: limits.mcp_body_wait,
+            }))
             .layer(from_fn_with_state(limits.mcp.clone(), limits::rate)),
     )
+}
+
+/// What the endpoint holds a request to, besides its rate: how long the body has to arrive,
+/// and the shared database connections a tool call takes one of.
+#[derive(Clone)]
+struct Gate {
+    shared: Arc<limits::Shared>,
+    body_wait: Duration,
 }
 
 fn json_response(status: StatusCode, v: &Value) -> Response {
@@ -203,13 +219,42 @@ fn authority_of(u: &url::Url) -> Option<String> {
     })
 }
 
-async fn endpoint(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    if let Some((status, why)) = refused(&headers, &s.config.origin) {
-        return json_response(
+async fn endpoint(
+    State(s): State<AppState>,
+    Extension(gate): Extension<Gate>,
+    req: Request,
+) -> Response {
+    let invalid = |status: StatusCode, why: &str| {
+        json_response(
             status,
             &json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": why}}),
-        );
+        )
+    };
+    let (parts, body) = req.into_parts();
+    if let Some((status, why)) = refused(&parts.headers, &s.config.origin) {
+        return invalid(status, why);
     }
+    // The body: at most `MCP_BODY_MAX` bytes, all of it here within `body_wait`.
+    let declared = parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if declared.is_some_and(|n| n > limits::MCP_BODY_MAX) {
+        return invalid(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large.");
+    }
+    let read = axum::body::to_bytes(body, limits::MCP_BODY_MAX);
+    let body = match tokio::time::timeout(gate.body_wait, read).await {
+        Ok(Ok(body)) => body,
+        // Longer than it said, or than it may be.
+        Ok(Err(_)) => return invalid(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large."),
+        Err(_) => {
+            return invalid(
+                StatusCode::REQUEST_TIMEOUT,
+                "The request did not arrive in time.",
+            );
+        }
+    };
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
         return json_response(
             StatusCode::BAD_REQUEST,
@@ -253,10 +298,17 @@ async fn endpoint(State(s): State<AppState>, headers: HeaderMap, body: Bytes) ->
         }
         "ping" => json!({}),
         "tools/list" => tool_list(),
-        "tools/call" => match call(&s, &params).await {
-            Ok(v) => v,
-            Err((code, message)) => return error(id, code, &message),
-        },
+        "tools/call" => {
+            // The request is read and is a tool call: now one of the shared connections, kept
+            // while the tool reads.
+            let Some(_turn) = gate.shared.turn().await else {
+                return limits::busy();
+            };
+            match call(&s, &params).await {
+                Ok(v) => v,
+                Err((code, message)) => return error(id, code, &message),
+            }
+        }
         _ => return error(id, -32601, "Method not found"),
     };
     json_response(

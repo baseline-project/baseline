@@ -61,11 +61,12 @@ snapshots, one way (docs/public-edition-snapshots.md).
     600. Over that it answers `429` with `Retry-After`.
   - Queries over 200 characters are refused.
   - Lists return at most 50 items a page.
-  - An MCP request body is at most 64 KiB.
+  - An MCP request body is at most 64 KiB and has 10 seconds to arrive (`408` past that).
   - The server keeps 16 connections to its database. The content API, MCP and the site search
     share 8 of them, half. A request that finds all 8 in use waits up to a second, then
     answers `503` with `Retry-After`. The pages, the files, the sitemap and the feed use the
-    rest and never wait for those.
+    rest and never wait for those. MCP takes its shared connection once a request has been
+    read, and only for a tool call.
 
 ## The database role
 
@@ -189,7 +190,7 @@ BASELINE_BIND=0.0.0.0:8090 BASELINE_ORIGIN=https://www.example.gov \
   - the limits hold: per address and per /64, with least-recently-used forgetting, and a strict
     `X-Forwarded-For`;
   - the API, MCP and the site search share their connections, and the pages do not wait for
-    them;
+    them; MCP takes its own once a request has been read;
   - the media list is the files on published pages, however it is paged;
   - a cache miss and a redirect are served without writing;
   - addresses are the box's own.

@@ -584,6 +584,9 @@ async fn limits_hold() {
     );
 }
 
+/// An MCP tool call, whole.
+const LIST_MEDIA: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_media","arguments":{}}}"#;
+
 /// The content API, MCP and the site search share half of the server's database connections.
 /// While those are all in use, a request to any of them waits a little and then answers 503
 /// with `Retry-After`; the pages, the files, the sitemap, the feed and health answer as ever.
@@ -618,7 +621,7 @@ async fn the_api_mcp_and_search_share_connections_and_pages_have_the_rest() {
         }),
         Box::new(|| get("/api/public/v1/media")),
         Box::new(|| get("/api/public/v1/search?q=seeded")),
-        Box::new(|| mcp_post(mcp::SAMPLE)),
+        Box::new(|| mcp_post(LIST_MEDIA)),
         Box::new(|| get("/search?q=seeded")),
     ];
     let own = [
@@ -643,7 +646,7 @@ async fn the_api_mcp_and_search_share_connections_and_pages_have_the_rest() {
         assert_eq!(res.status(), 503, "{what}");
         assert_eq!(
             res.headers()["retry-after"],
-            limits::SHARED_RETRY_AFTER.to_string().as_str(),
+            limits::RETRY_AFTER.to_string().as_str(),
             "{what}"
         );
         assert_eq!(res.headers()["cache-control"], "no-store", "{what}");
@@ -651,6 +654,23 @@ async fn the_api_mcp_and_search_share_connections_and_pages_have_the_rest() {
     for p in own {
         assert_eq!(send(&app, get(p)).await.status(), 200, "{p}");
     }
+    // So do the MCP requests that read nothing from the database.
+    for body in [
+        mcp::SAMPLE,
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+    ] {
+        assert_eq!(send(&app, mcp_post(body)).await.status(), 200, "{body}");
+    }
+    assert_eq!(
+        send(
+            &app,
+            mcp_post(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        )
+        .await
+        .status(),
+        202
+    );
     // Given back: they answer again.
     drop(turn);
     for make in &sharing {
@@ -682,6 +702,125 @@ async fn the_api_mcp_and_search_share_connections_and_pages_have_the_rest() {
     assert_eq!(send(&app, get("/api/public/v1/pages")).await.status(), 200);
     let _turn = shared.turn().await.unwrap();
     assert_eq!(send(&app, get("/api/public/v1/pages")).await.status(), 429);
+}
+
+/// A request body that arrives as the test sends it: the sender, and the body to post.
+fn body_in_parts() -> (tokio::sync::mpsc::Sender<&'static str>, Body) {
+    let (tx, rx) = tokio::sync::mpsc::channel::<&'static str>(4);
+    let parts = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|part| (Ok::<_, std::io::Error>(axum::body::Bytes::from(part)), rx))
+    });
+    (tx, Body::from_stream(parts))
+}
+
+fn mcp_post_body(body: Body) -> Request<Body> {
+    Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("host", "www.public.example")
+        .body(body)
+        .unwrap()
+}
+
+/// MCP takes its shared connection once a request has been read. Requests to it that are
+/// still arriving, more of them than there are shared connections, hold none: the site search,
+/// the API and other MCP calls answer meanwhile, and each of those requests is answered when
+/// the rest of it comes. One that has not arrived in the time it has answers 408.
+#[tokio::test]
+async fn mcp_takes_its_shared_connection_once_a_request_has_been_read() {
+    let (_admin, url) = seeded().await;
+    let mut l = limits::Limits::new(0, 0, 0, false);
+    l.shared = limits::Shared::new(2, std::time::Duration::from_millis(40));
+    l.mcp_body_wait = std::time::Duration::from_secs(30);
+    let shared = l.shared.clone();
+    let app = public_app(&url, l).await;
+
+    // Five requests, each with the first half of a tool call sent and the rest to come.
+    let (first, rest) = LIST_MEDIA.split_at(LIST_MEDIA.len() / 2);
+    let mut arriving = Vec::new();
+    for _ in 0..5 {
+        let (tx, body) = body_in_parts();
+        tx.send(first).await.unwrap();
+        let answer = tokio::spawn({
+            let app = app.clone();
+            async move { send(&app, mcp_post_body(body)).await }
+        });
+        arriving.push((tx, answer));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        arriving.iter().all(|(_, answer)| !answer.is_finished()),
+        "each waits for the rest of its request"
+    );
+    // Both shared connections are free, and everything that shares them answers.
+    for uri in [
+        "/search?q=seeded",
+        "/api/public/v1/pages",
+        "/api/public/v1/media",
+    ] {
+        assert_eq!(send(&app, get(uri)).await.status(), 200, "{uri}");
+    }
+    assert_eq!(send(&app, mcp_post(LIST_MEDIA)).await.status(), 200);
+    {
+        let _one = shared.turn().await.expect("a shared connection is free");
+        let _two = shared.turn().await.expect("and the other");
+    }
+    // The rest of each arrives: each is answered, as a tool call is.
+    for (tx, answer) in arriving {
+        tx.send(rest).await.unwrap();
+        drop(tx);
+        let res = answer.await.unwrap();
+        assert_eq!(res.status(), 200);
+        let got = json_of(res).await;
+        assert_eq!(got["result"]["isError"], false, "{got}");
+    }
+
+    // A request that is read takes a shared connection for its tool call: with none free it
+    // answers 503, and one that reads nothing still answers.
+    let _one = shared.turn().await.unwrap();
+    let _two = shared.turn().await.unwrap();
+    let (tx, body) = body_in_parts();
+    tx.send(LIST_MEDIA).await.unwrap();
+    drop(tx);
+    let res = send(&app, mcp_post_body(body)).await;
+    assert_eq!(res.status(), 503);
+    assert_eq!(
+        res.headers()["retry-after"],
+        limits::RETRY_AFTER.to_string().as_str()
+    );
+    assert_eq!(send(&app, mcp_post(mcp::SAMPLE)).await.status(), 200);
+
+    // A body has a time to arrive in: past it the request answers 408, and one that is whole
+    // in time is answered as ever. A body that says it is too long is refused unread.
+    let mut l = limits::Limits::new(0, 0, 0, false);
+    l.mcp_body_wait = std::time::Duration::from_millis(80);
+    let app = public_app(&url, l).await;
+    let (tx, body) = body_in_parts();
+    tx.send(first).await.unwrap();
+    let asked = std::time::Instant::now();
+    let res = send(&app, mcp_post_body(body)).await;
+    assert_eq!(res.status(), 408);
+    assert!(asked.elapsed() < std::time::Duration::from_secs(5));
+    drop(tx);
+    let (tx, body) = body_in_parts();
+    tx.send(first).await.unwrap();
+    tx.send(rest).await.unwrap();
+    drop(tx);
+    assert_eq!(send(&app, mcp_post_body(body)).await.status(), 200);
+    let (_tx, body) = body_in_parts();
+    let mut req = mcp_post_body(body);
+    req.headers_mut().insert(
+        "content-length",
+        (limits::MCP_BODY_MAX + 1).to_string().parse().unwrap(),
+    );
+    assert_eq!(send(&app, req).await.status(), 413);
+    // A request not for this site is refused before any of its body is read.
+    let (_tx, body) = body_in_parts();
+    let mut req = mcp_post_body(body);
+    req.headers_mut()
+        .insert("host", "elsewhere.example".parse().unwrap());
+    assert_eq!(send(&app, req).await.status(), 421);
 }
 
 // ---- Red-team fixes: the live database, media, the role ------------------------------------
