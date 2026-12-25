@@ -409,12 +409,14 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
 async fn the_meeting_links_to_its_agenda_as_a_file() {
     let t = installed().await;
     load(&t.db, t.id, QUICK).await.unwrap();
-    let (name, size, sha): (String, i64, String) =
-        sqlx::query_as("SELECT filename, size, sha256 FROM media WHERE kind = 'document'")
+    let (name, title, size, sha): (String, String, i64, String) =
+        sqlx::query_as("SELECT filename, title, size, sha256 FROM media WHERE kind = 'document'")
             .fetch_one(&t.db)
             .await
             .unwrap();
-    assert_eq!(name, "Select Board meeting agenda.pdf");
+    // Its file keeps its own name; the link reads its title.
+    assert_eq!(name, "select-board-agenda.pdf");
+    assert_eq!(title, "Select Board meeting agenda");
     let (_, bytes) = FILES
         .iter()
         .find(|(n, _)| *n == "select-board-agenda.pdf")

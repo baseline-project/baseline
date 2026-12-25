@@ -240,10 +240,10 @@ struct MediaIn {
     key: String,
     /// The file in `demo/cabot/media/`.
     file: String,
-    /// The name it gets in the library, when that is not the file's own. A document's name is
-    /// the words of the link to it (`media::html::file_link`).
+    /// A document's title: the words of the link to it (`media::html::file_link`). Left out,
+    /// it is worked out from the file's name, as for any upload.
     #[serde(default)]
-    name: Option<String>,
+    title: String,
     /// A picture's description.
     #[serde(default)]
     alt_text: String,
@@ -898,7 +898,8 @@ async fn load_scoped(
                     db,
                     &actor,
                     media::UploadInput {
-                        filename: m.name.clone().unwrap_or_else(|| m.file.clone()),
+                        filename: m.file.clone(),
+                        title: m.title.clone(),
                         bytes: axum::body::Bytes::from_static(bytes),
                         alt_text: m.alt_text.clone(),
                         credit: m.credit.clone(),

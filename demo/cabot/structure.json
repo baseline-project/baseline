@@ -228,7 +228,7 @@
           "name": "agenda",
           "label": "Agenda",
           "kind": "media",
-          "help": "The agenda as a file to print. Name the file as the link should read."
+          "help": "The agenda as a file to print. Its title in Media is what the link reads."
         }
       ],
       "default_sections": [
@@ -332,7 +332,7 @@
     {
       "key": "agenda",
       "file": "select-board-agenda.pdf",
-      "name": "Select Board meeting agenda.pdf"
+      "title": "Select Board meeting agenda"
     }
   ],
   "forms": [

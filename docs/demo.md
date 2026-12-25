@@ -88,7 +88,7 @@ index up to date.
 | Menus | Main menu: 5 top links, 14 under them (the public theme shows a section's links on the pages under it). Footer menu: 9 links. |
 | Page frame | One text block in the footer of the default frame: the notice that the town is fictional. |
 | Pictures | 4 photographs, each with a description (alt text) and a credit, on the home page and two news stories. |
-| Files | 1 PDF, the Select Board's agenda, in the Meeting's Agenda field. Its page links to it by name: "Select Board meeting agenda (PDF, 57 KB)" ([theme.md](theme.md#files)). The PDF is tagged, with a title and a language, and passes Reports › PDFs. |
+| Files | 1 PDF, the Select Board's agenda, in the Meeting's Agenda field. Its page links to it by its title in Media: "Select Board meeting agenda (PDF, 57 KB)" ([theme.md](theme.md#files)). The PDF is tagged, with a title and a language, and passes Reports › PDFs. |
 | Sections used | Page head, Text, Image, Steps, Callout, Contact, Listing, Form, Related links. |
 
 Not in it: the alert bar (off until someone sets one in Structure › Alert bar), a second
@@ -237,8 +237,8 @@ days, weekdays and spacing kept, moved only by `--reset`.
 The data is three kinds of file in `demo/cabot/`, read at build time:
 
 - `structure.json`: taxonomies and terms, content types (the same shape as the content type
-  API), pictures (file, alt text, credit) and documents (file, and the `name` it has in Media,
-  which is what the link to it reads), forms and listings (the same shapes as their APIs),
+  API), pictures (file, alt text, credit) and documents (file, and its `title` in Media, which
+  is what the link to it reads), forms and listings (the same shapes as their APIs),
   menus, and the footer notice.
 - `pages.json`: each page's type, address, field values and sections, in the order they are
   made. The shape is the content API's (`POST /api/v1/content`).
