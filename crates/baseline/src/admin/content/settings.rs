@@ -61,6 +61,9 @@ struct SettingsPage {
     /// They may remove redirects (`structure.change`).
     old_can: bool,
     actions: Vec<Choice>,
+    /// What unpublishing does to a newer revision over the live one; empty when there is none,
+    /// or they may not unpublish.
+    status_help: String,
     status_error: String,
     publish_on: String,
     times: Vec<Choice>,
@@ -123,17 +126,25 @@ pub(crate) fn time_choices(current: &str) -> Vec<Choice> {
 
 const NEED_TIME: &str = "Choose a time as well as the day.";
 
-fn action_label(a: Action) -> Option<&'static str> {
-    Some(match a {
-        Action::Submit => "In review: send for review",
-        Action::Return => "Draft: return to the author",
-        Action::Publish => "Published: publish now",
-        Action::Unpublish => "Draft: unpublish",
-        Action::Archive => "Archived: take off the site",
-        Action::Unarchive => "Draft: unarchive",
-        Action::Unschedule => "Draft: cancel the schedule",
-        Action::Schedule => return None,
-    })
+/// `status` is the item's own. Unpublishing a page with a newer revision over it leaves that
+/// one in its state ("In review: unpublish").
+fn action_label(a: Action, status: &str) -> Option<String> {
+    Some(
+        match a {
+            Action::Unpublish if status != "published" => {
+                return Some(format!("{}: unpublish", fmt::status_label(status)));
+            }
+            Action::Submit => "In review: send for review",
+            Action::Return => "Draft: return to the author",
+            Action::Publish => "Published: publish now",
+            Action::Unpublish => "Draft: unpublish",
+            Action::Archive => "Archived: take off the site",
+            Action::Unarchive => "Draft: unarchive",
+            Action::Unschedule => "Draft: cancel the schedule",
+            Action::Schedule => return None,
+        }
+        .to_owned(),
+    )
 }
 
 fn parse_action(s: &str) -> Option<Action> {
@@ -230,9 +241,29 @@ async fn draw(
         "",
         p.action.is_empty(),
     )];
-    actions.extend(item.allowed_actions.iter().filter_map(|a| {
-        action_label(*a).map(|l| Choice::new(a.as_str(), l, "", p.action == a.as_str()))
+    let offered: Vec<Action> = item
+        .allowed_actions
+        .iter()
+        .copied()
+        .filter(|a| me.can(crate::content::actor::action_permission(*a)))
+        .collect();
+    actions.extend(offered.iter().filter_map(|a| {
+        action_label(*a, &item.status)
+            .map(|l| Choice::new(a.as_str(), &l, "", p.action == a.as_str()))
     }));
+    let status_help = match &item.published_revision {
+        Some(r) if offered.contains(&Action::Unpublish) && item.status != "published" => format!(
+            "Visitors see revision {}. Unpublish takes it off the site and leaves revision {} as it is{}.",
+            r.number,
+            item.latest_revision.number,
+            if item.scheduled.is_some() {
+                ", still scheduled"
+            } else {
+                ""
+            }
+        ),
+        _ => String::new(),
+    };
     // Dates are typed and shown in the site's time zone.
     let zone = fmt::tz(&site.time_zone);
     let zone_words = fmt::tz_words(&site.time_zone);
@@ -491,6 +522,7 @@ async fn draw(
             .collect(),
         old_can: me.can(crate::permissions::STRUCTURE_CHANGE),
         actions,
+        status_help,
         status_error: err("status"),
         publish_on: date,
         times,
@@ -603,6 +635,9 @@ pub async fn save(
     let mut c = s.db.acquire().await?;
     let mut item = super::get_here(&mut c, &me.actor, id).await?;
     drop(c);
+    // "Unpublish on" as the form showed it: sent back unchanged, it asks for nothing, also
+    // when the status change below clears it.
+    let unpublish_was = item.unpublish_at;
     let mut p = Posting {
         // Typed in a wrapping box: line breaks and spaces are never part of an address.
         path: Some(f.str("path").split_whitespace().collect()),
@@ -770,7 +805,7 @@ pub async fn save(
             .ok_or("Enter the date as year-month-day.")
     };
     match wanted_un {
-        Ok(at) if at != item.unpublish_at => timing.unpublish_at = Some(at),
+        Ok(at) if at != unpublish_was => timing.unpublish_at = Some(at),
         Ok(_) => {}
         Err(m) => p.errors.push(("unpublish_at", m.into())),
     }

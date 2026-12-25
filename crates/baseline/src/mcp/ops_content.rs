@@ -324,7 +324,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.transition",
         title: "Move through the workflow",
-        description: "Moves an item through its content type's workflow: an action (submit for review, return, schedule with publish_at, publish, unpublish, archive, unarchive), or `to`, a state id from the item's `moves` in `content.get`. The workflow decides which moves exist and which roles, and whether agents, may make them.",
+        description: "Moves an item through its content type's workflow: an action (submit for review, return, schedule with publish_at, publish, unpublish, archive, unarchive), or `to`, a state id from the item's `moves` in `content.get`. unpublish takes the live page off the site; a newer draft over it, or one in review or scheduled, stays as it is. The workflow decides which moves exist and which roles, and whether agents, may make them.",
         path: "/api/v1/content/{id}/transitions",
         permission: Some(PUBLISH),
         classify: Some(classify_transition),

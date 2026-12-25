@@ -228,7 +228,8 @@ pub struct ItemView {
     /// The named state it is in, in its type's workflow (`None` if the workflow has no state
     /// of its status).
     pub state: Option<StateRef>,
-    /// Every move its workflow allows now: send `{"to": <state id>}` or the action.
+    /// Every move its workflow allows now: send `{"to": <state id>}` or the action. A live
+    /// page with a newer draft has `unpublish` among them, which leaves the item in its state.
     pub moves: Vec<Move>,
     pub pending_suggestions: i64,
     /// C10 "Unpublish on": when the live page comes off the site.
@@ -264,6 +265,19 @@ pub async fn revision(
     revision_by_number(conn, item_id, number).await
 }
 
+/// Where an item is in its workflow and every move it can make now, the live page's own among
+/// them when a newer revision is over it (`workflows::with_live_page`).
+async fn place(conn: &mut PgConnection, item: &ItemRow) -> Result<workflows::Position> {
+    let mut pos =
+        workflows::position(&mut *conn, &item.type_name, item.status(), item.state_id).await?;
+    if item.trashed_at.is_some() {
+        pos.moves.clear();
+    } else if item.published_revision_id.is_some() {
+        workflows::with_live_page(conn, &item.type_name, &mut pos).await?;
+    }
+    Ok(pos)
+}
+
 /// The item, unchecked: for this module's own use after a write it has checked.
 pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
     let item = crate::timing::db(sqlx::query_as::<_, ItemRow>(r#"SELECT id, site_id, type AS type_name, status, title, path, latest_revision_id,
@@ -290,11 +304,7 @@ pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
         None => None,
     };
     let pending = crate::timing::db(sqlx::query_scalar(r#"SELECT count(*) AS n FROM content_suggestion WHERE item_id = $1 AND status = 'pending'"#).bind(id).fetch_one(&mut *conn)).await?;
-    let mut pos =
-        workflows::position(&mut *conn, &item.type_name, item.status(), item.state_id).await?;
-    if item.trashed_at.is_some() {
-        pos.moves.clear();
-    }
+    let pos = place(&mut *conn, &item).await?;
     Ok(ItemView {
         allowed_actions: pos.actions(),
         state: pos.state,
@@ -761,7 +771,7 @@ pub async fn transition(
         tx.commit().await?;
         return Ok((v, purge));
     }
-    let pos = workflows::position(&mut tx, &item.type_name, item.status(), item.state_id).await?;
+    let pos = place(&mut tx, &item).await?;
     let m = pos.pick(input.action, input.to)?;
     workflows::check_move(&mut tx, actor, &m).await?;
     let purge = apply_transition(&mut tx, actor.id, &item, &m, input).await?;
@@ -801,6 +811,9 @@ async fn apply_transition(
         item.scheduled_by,
     );
     let mut visible_change = false;
+    // Unpublishing a page with a newer revision over it takes down the one visitors see. The
+    // newer one stays as it is: its state, and its schedule if it has one.
+    let stays = action == Action::Unpublish && item.status() != Status::Published;
     match action {
         Action::Schedule => {
             let at = input.publish_at.ok_or_else(|| {
@@ -833,8 +846,10 @@ async fn apply_transition(
         }
         Action::Submit | Action::Return | Action::Unarchive => {}
     }
-    // Taken off the site by hand: a pending "Unpublish on" has nothing left to do.
-    let off = matches!(action, Action::Unpublish | Action::Archive);
+    // Taken off the site by hand: a pending "Unpublish on" has nothing left to do, unless it is
+    // for the revision that is still scheduled to go live before it.
+    let off = matches!(action, Action::Unpublish | Action::Archive)
+        && !(sched_rev.is_some() && item.unpublish_at > publish_at);
     crate::timing::db(
         sqlx::query(
             "UPDATE content_item SET status = $2, published_revision_id = $3, published_at = $4,
@@ -854,7 +869,7 @@ async fn apply_transition(
         .bind(sched_by)
         .bind(actor)
         .bind(off)
-        .bind(m.to)
+        .bind(if stays { item.state_id } else { m.to })
         .execute(&mut *conn),
     )
     .await?;
@@ -865,7 +880,7 @@ async fn apply_transition(
             .await?;
     }
     // Sent for review: what changed, in one line, for the review queue.
-    if to == Status::InReview {
+    if to == Status::InReview && !stays {
         super::review::remember(conn, item.id).await?;
     }
     // The move by its name in the workflow: the review queue says what was decided with it.

@@ -1867,3 +1867,92 @@ async fn changing_redirects_needs_structure_change_from_agents() {
     assert_eq!(done["status"], "approved", "{done:#}");
     assert_eq!(leads("/ice").await.as_deref(), Some("/parking"));
 }
+
+/// Unpublishing a live page with a newer draft, from agents: `content.publish`, the workflow's
+/// word on agents, and a person's approval when the policy asks for one. The draft stays.
+#[tokio::test]
+async fn unpublishing_under_a_draft_from_agents() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    let id = app.page_at("Winter parking", "/winter", true).await;
+    let mut draft = page_input("Winter parking 2027");
+    draft.as_object_mut().unwrap().remove("type");
+    app.admin_ok(
+        Method::PUT,
+        &format!("/api/v1/content/{id}/draft"),
+        Some(draft),
+    )
+    .await;
+    let visit = async || {
+        app.raw(Method::GET, "/winter", Who::Nobody, None, &[])
+            .await
+            .status
+    };
+    let args = json!({"id": id, "action": "unpublish"});
+
+    let (_, token) = app
+        .agent("Writer", &["content.view", "content.edit"], "act_alone")
+        .await;
+    let r = app.tool(&token, "content.transition", args.clone()).await;
+    assert!(err(&r).contains("content.publish"), "{r:#}");
+    assert_eq!(visit().await, StatusCode::OK);
+
+    // One that may, with a person asked first: the request says what stays.
+    let (_, token) = app.agent("Clerk", EDITOR, "draft").await;
+    let r = app.tool(&token, "content.get", json!({"id": id})).await;
+    assert!(
+        ok(&r)["allowed_actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("unpublish")),
+        "{r:#}"
+    );
+    let r = app.tool(&token, "content.transition", args.clone()).await;
+    let asked = ok(&r)["approval"].clone();
+    assert_eq!(
+        asked["summary"], "Page, live as revision 1; revision 2 stays as it is",
+        "{asked:#}"
+    );
+    let approve = format!(
+        "/api/v1/agents/approvals/{}/approve",
+        asked["id"].as_str().unwrap()
+    );
+    let editor = app
+        .person("Rae", &["agents.review", "content.view", "content.edit"])
+        .await;
+    let r = app
+        .send(Method::POST, &approve, Who::Person(&editor), None)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+    assert_eq!(visit().await, StatusCode::OK);
+    let done = app.admin_ok(Method::POST, &approve, None).await;
+    assert_eq!(done["status"], "approved", "{done:#}");
+    assert_eq!(visit().await, StatusCode::NOT_FOUND);
+    let item = app
+        .admin_ok(Method::GET, &format!("/api/v1/content/{id}"), None)
+        .await;
+    assert_eq!(item["status"], "draft");
+    assert_eq!(item["latest_revision"]["title"], "Winter parking 2027");
+
+    // A workflow that does not let agents unpublish means this too.
+    app.admin_ok(
+        Method::POST,
+        &format!("/api/v1/content/{id}/transitions"),
+        Some(json!({"action": "publish"})),
+    )
+    .await;
+    app.admin_ok(
+        Method::PUT,
+        &format!("/api/v1/content/{id}/draft"),
+        Some(json!({"values": {"title": "Winter parking 2028"}, "sections": []})),
+    )
+    .await;
+    sqlx::query("UPDATE workflow_transition SET agents = false WHERE name = 'Unpublish'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let (_, token) = app.agent("Night clerk", EDITOR, "act_alone").await;
+    let r = app.tool(&token, "content.transition", args).await;
+    assert!(err(&r).contains("does not let agents"), "{r:#}");
+    assert_eq!(visit().await, StatusCode::OK);
+}

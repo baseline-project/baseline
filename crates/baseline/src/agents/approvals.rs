@@ -171,6 +171,20 @@ async fn preview(db: &PgPool, op: &Op, args: &Map<String, Value>) -> Preview {
             )
             .await
         }
+        // Takes the live page down: nothing of a newer draft goes anywhere.
+        "content.transition" if args.get("action").and_then(Value::as_str) == Some("unpublish") => {
+            if let Some(r) = item
+                .published_revision
+                .as_ref()
+                .filter(|r| r.id != latest.id)
+            {
+                p.summary = format!(
+                    "{}, live as revision {}; revision {} stays as it is",
+                    info.type_label, r.number, latest.number
+                );
+            }
+            None
+        }
         "content.transition" => match &item.published_revision {
             Some(r) if r.id != latest.id => {
                 match items::revision_by_number(&mut conn, id, r.number).await {
