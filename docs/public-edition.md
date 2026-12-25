@@ -62,6 +62,10 @@ snapshots, one way (docs/public-edition-snapshots.md).
   - Queries over 200 characters are refused.
   - Lists return at most 50 items a page.
   - An MCP request body is at most 64 KiB.
+  - The server keeps 16 connections to its database. The content API, MCP and the site search
+    share 8 of them, half. A request that finds all 8 in use waits up to a second, then
+    answers `503` with `Retry-After`. The pages, the files, the sitemap and the feed use the
+    rest and never wait for those.
 
 ## The database role
 
@@ -184,6 +188,8 @@ BASELINE_BIND=0.0.0.0:8090 BASELINE_ORIGIN=https://www.example.gov \
   - the schema check refuses a mismatch;
   - the limits hold: per address and per /64, with least-recently-used forgetting, and a strict
     `X-Forwarded-For`;
+  - the API, MCP and the site search share their connections, and the pages do not wait for
+    them;
   - the media list is the files on published pages, however it is paged;
   - a cache miss and a redirect are served without writing;
   - addresses are the box's own.

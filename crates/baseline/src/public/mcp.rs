@@ -122,6 +122,7 @@ pub fn routes(r: Routes, limits: &Limits) -> Routes {
         },
         post(endpoint)
             .layer(DefaultBodyLimit::max(limits::MCP_BODY_MAX))
+            .layer(from_fn_with_state(limits.shared.clone(), limits::share))
             .layer(from_fn_with_state(limits.mcp.clone(), limits::rate)),
     )
 }

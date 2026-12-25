@@ -17,7 +17,8 @@
 //! - **No migrations.** It checks the database's schema version against its own
 //!   ([`check_schema`]) and refuses to start on a mismatch.
 //! - **Limits** ([`limits`]): per-address request rates for search, the API and MCP, a cap on
-//!   query length and result size, and on the MCP request body.
+//!   query length and result size, and on the MCP request body. The API, MCP and the site
+//!   search share a limited number of the database connections; pages have the rest.
 
 pub mod api;
 pub mod limits;
@@ -75,12 +76,16 @@ pub fn internal(err: impl std::fmt::Display) -> Response {
 
 // ---- The database --------------------------------------------------------------------------
 
+/// How many connections the server keeps to its database ([`connect`]). The content API, MCP
+/// and the site search share half of them ([`limits::SHARED_CONNECTIONS`]).
+pub const POOL_CONNECTIONS: u32 = 16;
+
 /// A pool whose every connection is read-only (`default_transaction_read_only = on`), whatever
 /// the role may do. A write through it fails with "cannot execute … in a read-only transaction".
 pub async fn connect(url: &str) -> anyhow::Result<PgPool> {
     let opts = PgConnectOptions::from_str(url)?.application_name("baseline-public");
     Ok(PgPoolOptions::new()
-        .max_connections(16)
+        .max_connections(POOL_CONNECTIONS)
         .acquire_timeout(Duration::from_secs(10))
         .after_connect(|conn, _meta| {
             Box::pin(async move {
@@ -178,6 +183,10 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
         },
         get(crate::search::terms::page)
             .layer(middleware::from_fn(crate::extensions::builtin::gate_search))
+            .layer(middleware::from_fn_with_state(
+                limits.shared.clone(),
+                limits::share,
+            ))
             .layer(middleware::from_fn(limits::cap_query))
             .layer(middleware::from_fn_with_state(
                 limits.search.clone(),

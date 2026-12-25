@@ -584,6 +584,106 @@ async fn limits_hold() {
     );
 }
 
+/// The content API, MCP and the site search share half of the server's database connections.
+/// While those are all in use, a request to any of them waits a little and then answers 503
+/// with `Retry-After`; the pages, the files, the sitemap, the feed and health answer as ever.
+#[tokio::test]
+async fn the_api_mcp_and_search_share_connections_and_pages_have_the_rest() {
+    let (admin, url) = seeded().await;
+    assert_eq!(
+        limits::Limits::default().shared.size(),
+        limits::SHARED_CONNECTIONS
+    );
+    assert_eq!(limits::SHARED_CONNECTIONS * 2, POOL_CONNECTIONS as usize);
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    // One at a time here, and a short wait.
+    let mut l = limits::Limits::new(0, 0, 0, false);
+    l.shared = limits::Shared::new(1, std::time::Duration::from_millis(40));
+    let shared = l.shared.clone();
+    let app = public_app(&url, l).await;
+    let sharing: Vec<Box<dyn Fn() -> Request<Body>>> = vec![
+        Box::new(|| get("/api/public/v1/pages")),
+        Box::new({
+            let path = path.clone();
+            move || get(&format!("/api/public/v1/page?path={path}"))
+        }),
+        Box::new({
+            let path = path.clone();
+            move || get(&format!("/api/public/v1/sections?path={path}"))
+        }),
+        Box::new(|| get("/api/public/v1/media")),
+        Box::new(|| get("/api/public/v1/search?q=seeded")),
+        Box::new(|| mcp_post(mcp::SAMPLE)),
+        Box::new(|| get("/search?q=seeded")),
+    ];
+    let own = [
+        path.as_str(),
+        "/sitemap.xml",
+        "/rss.xml",
+        "/media/placeholder/3x2.svg",
+        "/healthz",
+    ];
+    for make in &sharing {
+        let req = make();
+        let what = req.uri().to_string();
+        assert_eq!(send(&app, req).await.status(), 200, "{what}");
+    }
+
+    // The one turn is taken.
+    let turn = shared.turn().await.expect("the turn is free");
+    for make in &sharing {
+        let req = make();
+        let what = req.uri().to_string();
+        let res = send(&app, req).await;
+        assert_eq!(res.status(), 503, "{what}");
+        assert_eq!(
+            res.headers()["retry-after"],
+            limits::SHARED_RETRY_AFTER.to_string().as_str(),
+            "{what}"
+        );
+        assert_eq!(res.headers()["cache-control"], "no-store", "{what}");
+    }
+    for p in own {
+        assert_eq!(send(&app, get(p)).await.status(), 200, "{p}");
+    }
+    // Given back: they answer again.
+    drop(turn);
+    for make in &sharing {
+        let req = make();
+        let what = req.uri().to_string();
+        assert_eq!(send(&app, req).await.status(), 200, "{what}");
+    }
+
+    // A request waits for a turn that comes free in time.
+    let mut l = limits::Limits::new(0, 0, 0, false);
+    l.shared = limits::Shared::new(1, std::time::Duration::from_secs(20));
+    let shared = l.shared.clone();
+    let app = public_app(&url, l).await;
+    let turn = shared.turn().await.unwrap();
+    let waiting = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, get("/api/public/v1/pages")).await.status() }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!waiting.is_finished(), "it waits its turn");
+    drop(turn);
+    assert_eq!(waiting.await.unwrap(), 200);
+
+    // Over its rate, a request is refused at once, turn or no turn.
+    let mut l = limits::Limits::new(0, 1, 0, false);
+    l.shared = limits::Shared::new(1, std::time::Duration::from_secs(20));
+    let shared = l.shared.clone();
+    let app = public_app(&url, l).await;
+    assert_eq!(send(&app, get("/api/public/v1/pages")).await.status(), 200);
+    let _turn = shared.turn().await.unwrap();
+    assert_eq!(send(&app, get("/api/public/v1/pages")).await.status(), 429);
+}
+
 // ---- Red-team fixes: the live database, media, the role ------------------------------------
 
 /// The server URL with no database in it: the server follows live.json.

@@ -10,7 +10,8 @@
 //! | `GET /api/public/v1/search?q&page` | the site search: 20 results a page |
 //!
 //! `limit` is 1 to 50 (default 20). Every route is held to the API's rate per address, and
-//! search to the search rate as well (`limits`).
+//! search to the search rate as well (`limits`). Each takes one of the database connections
+//! the API shares with MCP and the site search (`limits::Shared`).
 use super::limits::{self, Limits};
 use super::read;
 use crate::AppState;
@@ -36,12 +37,13 @@ const API: Route = Route {
 
 pub fn routes(r: Routes, limits: &Limits) -> Routes {
     let api = || from_fn_with_state(limits.api.clone(), limits::rate);
+    let shared = || from_fn_with_state(limits.shared.clone(), limits::share);
     r.add(
         Route {
             path: "/api/public/v1/pages",
             ..API
         },
-        get(pages).layer(api()),
+        get(pages).layer(shared()).layer(api()),
     )
     .add(
         Route {
@@ -49,7 +51,7 @@ pub fn routes(r: Routes, limits: &Limits) -> Routes {
             query: "path=/about",
             ..API
         },
-        get(page).layer(api()),
+        get(page).layer(shared()).layer(api()),
     )
     .add(
         Route {
@@ -57,14 +59,14 @@ pub fn routes(r: Routes, limits: &Limits) -> Routes {
             query: "path=/about",
             ..API
         },
-        get(sections).layer(api()),
+        get(sections).layer(shared()).layer(api()),
     )
     .add(
         Route {
             path: "/api/public/v1/media",
             ..API
         },
-        get(media).layer(api()),
+        get(media).layer(shared()).layer(api()),
     )
     .add(
         Route {
@@ -73,6 +75,7 @@ pub fn routes(r: Routes, limits: &Limits) -> Routes {
             ..API
         },
         get(search)
+            .layer(shared())
             .layer(axum::middleware::from_fn(limits::cap_query))
             .layer(from_fn_with_state(limits.search.clone(), limits::rate))
             .layer(api()),
