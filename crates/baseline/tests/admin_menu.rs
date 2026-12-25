@@ -19,6 +19,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const ORIGIN: &str = "http://localhost:8090";
+/// Content › Review queue (C14).
+const REVIEW_QUEUE: &str = "/admin/content/review-queue";
 /// The built-in Editor role (migrations/0301_content_roles.sql).
 const EDITOR_ROLE: &str = "01938a00-0000-7000-8000-00000000e001";
 /// Every permission a built-in page asks for, and some it doesn't.
@@ -147,8 +149,18 @@ async fn every_menu_page_is_listed_exactly_when_it_opens() {
                 if listed {
                     assert_ne!(status, StatusCode::FORBIDDEN, "{href} listed for {set:?}");
                 } else {
-                    // Not listed: refused (Review queue answers 400 to everyone, listed or not).
+                    // Not listed: refused.
                     assert_ne!(status, StatusCode::OK, "{href} left out for {set:?}");
+                }
+                // The review queue (C14) is a page of its own, not an item called
+                // "review-queue": it opens for exactly the people its menu entry is shown to.
+                if href == REVIEW_QUEUE {
+                    let want = if listed {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::FORBIDDEN
+                    };
+                    assert_eq!(status, want, "{href} for {set:?}");
                 }
             }
         }
@@ -173,12 +185,18 @@ async fn an_editor_sees_no_extend_and_an_admin_does() {
         .skip(1)
         .map(|r| &r[..r.find('"').unwrap()])
     {
-        if href == "/admin/content/review-queue" {
-            continue; // a menu entry with no page of its own yet (answers 400 to everyone)
-        }
         let (s, _) = get(&app, &editor, href).await;
         assert_ne!(s, StatusCode::FORBIDDEN, "{href}");
     }
+    // The review queue among them: the page, with its own entry marked in the menu.
+    assert!(m.contains(&format!("href=\"{REVIEW_QUEUE}\"")), "{m}");
+    let (s, html) = get(&app, &editor, REVIEW_QUEUE).await;
+    assert_eq!(s, StatusCode::OK, "{html}");
+    assert!(html.contains("<h1>Review queue</h1>"), "{html}");
+    assert!(
+        menu(&html).contains(&format!("href=\"{REVIEW_QUEUE}\" aria-current=\"page\"")),
+        "{html}"
+    );
     // The 403 page is still there for the address itself.
     assert_eq!(
         get(&app, &editor, "/admin/extend").await.0,

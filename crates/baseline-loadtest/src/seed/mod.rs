@@ -5,7 +5,8 @@
 //! against: 10,000 content items, 5,000 media rows and 50 editors. It must
 //! seed in under 60s. Forms add 50,000 answers (`forms.rs`); a second language, Spanish, has a
 //! third of the published pages translated (`translations.rs`). The sample extension is
-//! installed with its pages and a dozen events (`extensions.rs`).
+//! installed with its pages and a dozen events (`extensions.rs`). Six items give the review
+//! queue something real to show (`review.rs`).
 //!
 //! # Adding a seeder
 //!
@@ -34,6 +35,7 @@ pub mod media;
 pub mod ops;
 pub mod pending;
 pub mod people;
+pub mod review;
 pub mod rng;
 pub mod site;
 pub mod sitebuild;
@@ -97,6 +99,7 @@ pub fn registry() -> Vec<Box<dyn Seeder>> {
         Box::new(activity::Activity),
         Box::new(ops::Ops),
         Box::new(sitebuild::SiteBuild),
+        Box::new(review::Review),
         Box::new(forms::Forms),
         Box::new(translations::Translations),
         Box::new(extensions::Extensions),

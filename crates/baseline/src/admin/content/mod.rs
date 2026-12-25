@@ -9,6 +9,7 @@
 //! | C07 section settings | `GET, POST /admin/content/{id}/sections/{section}` |
 //! | C10 page settings | `GET, POST /admin/content/{id}/settings` |
 //! | C12 revisions and compare, restore with X04 | `GET /admin/content/{id}/revisions`, `POST .../revisions/{n}/restore` |
+//! | C14 review queue | `GET /admin/content/review-queue`, `POST .../review-queue/{id}/moves/{move}` |
 //! | C15 trash, delete for good with X04 | `GET /admin/content/trash`, `POST .../trash/{id}/restore`, `.../delete` |
 //! | C13 translate, side by side | `GET, POST /admin/content/{id}/translate/{lang}`, `.../request`, `.../suggestions/{sid}/accept`, `.../dismiss` |
 //! | R04 accessibility checks | `GET /admin/reports/accessibility`, `POST .../run` |
@@ -28,11 +29,14 @@ pub(crate) use crate::fmt;
 mod form;
 mod list;
 mod new;
+mod review;
 mod revisions;
 mod settings;
 mod translate;
 mod trash;
 
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 pub(crate) mod site_tests;
 #[cfg(test)]
@@ -486,11 +490,15 @@ const T_SETTINGS: &[&str] = &[
     "crates/baseline/templates/admin/content/band.html",
 ];
 const T_REVISIONS: &[&str] = &["crates/baseline/templates/admin/content/revisions.html"];
+const T_REVIEW: &[&str] = &["crates/baseline/templates/admin/content/review_queue.html"];
 const T_TRASH: &[&str] = &["crates/baseline/templates/admin/content/trash.html"];
 const T_CHECKS: &[&str] = &["crates/baseline/templates/admin/content/checks.html"];
 const T_TRANSLATE: &[&str] = &["crates/baseline/templates/admin/content/translate.html"];
 /// `id content 0` in Spanish: the reference seed translates `/about`.
 const TRANSLATION: &[(&str, &str)] = &[ITEM, ("lang", "es")];
+/// A move from the review queue, on `id content 0`: the built-in workflow's "Approve and
+/// publish". That page is published, not in review, so the route check is sent back to the queue.
+const REVIEW_MOVE: &[(&str, &str)] = &[ITEM, ("move", "01938a00-0000-7000-8000-0000000f0202")];
 /// No translation suggestion is in the reference seed: the route check gets the 404 page.
 const TRANSLATION_SUGGESTION: &[(&str, &str)] = &[
     ITEM,
@@ -602,6 +610,19 @@ pub fn routes(r: Routes) -> Routes {
             &[ITEM, ("n", "1")],
         ),
         post(revisions::restore),
+    )
+    // Static, like `new` and `trash`: the router takes it before `/admin/content/{id}`.
+    .add(
+        Route {
+            path: "/admin/content/review-queue",
+            templates: T_REVIEW,
+            ..SCREEN
+        },
+        get(review::page),
+    )
+    .add(
+        write("/admin/content/review-queue/{id}/moves/{move}", REVIEW_MOVE),
+        post(review::decide),
     )
     .add(
         Route {

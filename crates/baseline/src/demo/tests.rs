@@ -168,6 +168,9 @@ async fn loads_once_and_then_changes_nothing() {
     assert_eq!(made("listings"), 7);
     assert_eq!(made("menu links"), 28);
     assert_eq!(made("footer notices"), 1);
+    // For the review queue: three changes and a new page, and the agent that sends three.
+    assert_eq!(made("review samples"), 4);
+    assert_eq!(made("agents"), 1);
     assert!(first.kept.is_empty(), "{:?}", first.kept);
     assert!(first.notes.is_empty(), "{:?}", first.notes);
     assert_eq!(first.pages.len(), 36);
@@ -192,19 +195,29 @@ async fn loads_once_and_then_changes_nothing() {
     assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
 
     let after = counts(&t.db).await;
-    assert_eq!(after["content_item"], 36);
-    // One revision each: created with its words, then published.
-    assert_eq!(after["content_revision"], 36);
+    // The 36 pages, and the new page sent for review.
+    assert_eq!(after["content_item"], 37);
+    // One revision each: created with its words, then published. Three have a change waiting
+    // on top.
+    assert_eq!(after["content_revision"], 36 + 1 + 3);
     assert_eq!(after["content_publication"], 36);
     assert_eq!(after["rendered_page"], 36);
     assert_eq!(after["a11y_page_check"], 36);
-    assert_eq!(after["search_doc"], 36);
+    // The admin's search finds the page in review too; visitors' search does not.
+    assert_eq!(after["search_doc"], 37);
+    let public: i64 = sqlx::query_scalar("SELECT count(*) FROM search_doc WHERE published")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert_eq!(public, 36);
     assert_eq!(after["media"], 4);
     // No one is made: the administrator is the installer's.
     assert_eq!(after["person"], people_before);
     assert_eq!(after["person"], 1);
+    // What visitors see: every page of the demo, the three with a change in review included.
     let by_type: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT type, count(*) FROM content_item WHERE status = 'published' GROUP BY type ORDER BY type",
+        "SELECT type, count(*) FROM content_item WHERE published_revision_id IS NOT NULL
+          GROUP BY type ORDER BY type",
     )
     .fetch_all(&t.db)
     .await
@@ -258,12 +271,77 @@ async fn loads_once_and_then_changes_nothing() {
         .unwrap();
     assert_eq!(alerts, 0);
 
+    // The review queue, as the administrator finds it: the agent's two requests wait on them,
+    // their own waits on others, and one was sent back.
+    let admin = Actor::system(owner(&t.db).await.unwrap());
+    let queue = |show| {
+        let (db, admin) = (t.db.clone(), admin.clone());
+        sites::scope(t.id, async move {
+            crate::content::review::queue(&db, &admin, show, 1)
+                .await
+                .unwrap()
+        })
+    };
+    use crate::content::review::Show;
+    let q = queue(Show::You).await;
+    assert_eq!((q.you, q.others), (2, 1));
+    let mut waiting: Vec<(&str, &str)> = q
+        .waiting
+        .iter()
+        .map(|w| (w.title.as_str(), w.changed.as_str()))
+        .collect();
+    waiting.sort();
+    assert_eq!(
+        waiting,
+        [
+            ("Permits & applications", "15 words changed in 2 sections"),
+            ("Snow & ice: who clears what", "New page"),
+        ]
+    );
+    let agent: Uuid = sqlx::query_scalar("SELECT id FROM agent WHERE name = 'Permit desk agent'")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert!(
+        q.waiting
+            .iter()
+            .all(|w| w.asked_by.id == agent && w.asked_by.agent)
+    );
+    let q = queue(Show::Others).await;
+    assert_eq!(q.waiting.len(), 1);
+    assert_eq!(q.waiting[0].title, "Trash & recycling");
+    assert_eq!(q.waiting[0].asked_by.id, admin.id);
+    assert_eq!(q.waiting[0].asked_by.name, "Ada Admin");
+    assert_eq!(q.waiting[0].changed, "15 words changed in 1 section");
+    let q = queue(Show::Decided).await;
+    assert_eq!(q.decided.len(), 1);
+    assert_eq!(q.decided[0].title, "Bills & payments");
+    assert_eq!(q.decided[0].decision, "Request changes");
+    assert_eq!(q.decided[0].by.id, admin.id);
+    // The agent is nobody's way in: no token, no role.
+    let ways_in: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM agent_token WHERE agent_id = $1)
+              + (SELECT count(*) FROM principal_role WHERE principal_id = $1)",
+    )
+    .bind(agent)
+    .fetch_one(&t.db)
+    .await
+    .unwrap();
+    assert_eq!(ways_in, 0);
+    // Visitors still see the pages as shipped.
+    let (_, permits, _) = send(&t.router, "GET", "/permits", None, "").await;
+    assert!(permits.contains("Sample review time: 10 business days."));
+    assert!(!permits.contains("A photo of the site helps."));
+    let (s, _, _) = send(&t.router, "GET", "/snow-and-ice", None, "").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
     // Again: every count is the same, the audit log and the job queue included.
     let second = load(&t.db, t.id, QUICK).await.unwrap();
     assert!(!second.changed(), "{second}");
     assert!(second.problems.is_empty());
     assert_eq!(second.kept["pages"], 36);
     assert_eq!(second.kept["menu links"], 28);
+    assert_eq!(second.kept["review samples"], 4);
     assert_eq!(counts(&t.db).await, after);
 }
 
