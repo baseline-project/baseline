@@ -164,6 +164,8 @@ async fn loads_once_and_then_changes_nothing() {
     assert_eq!(made("content types"), 3);
     assert_eq!(made("content types given fields"), 2);
     assert_eq!(made("pictures"), 4);
+    // The agenda the Meeting page links to.
+    assert_eq!(made("documents"), 1);
     assert_eq!(made("forms"), 1);
     assert_eq!(made("listings"), 7);
     assert_eq!(made("menu links"), 28);
@@ -210,7 +212,7 @@ async fn loads_once_and_then_changes_nothing() {
         .await
         .unwrap();
     assert_eq!(public, 36);
-    assert_eq!(after["media"], 4);
+    assert_eq!(after["media"], 5);
     // No one is made: the administrator is the installer's.
     assert_eq!(after["person"], people_before);
     assert_eq!(after["person"], 1);
@@ -393,6 +395,63 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
     let (s, found, _) = send(&t.router, "GET", "/search?q=wharf", None, "").await;
     assert_eq!(s, StatusCode::OK);
     assert!(found.contains("/news/wharf"), "{found}");
+}
+
+/// The Meeting page links to its agenda, a file in a file field: by the file's name, with its
+/// type and size, to a PDF the product's own PDF check passes.
+#[tokio::test]
+async fn the_meeting_links_to_its_agenda_as_a_file() {
+    let t = installed().await;
+    load(&t.db, t.id, QUICK).await.unwrap();
+    let (name, size, sha): (String, i64, String) =
+        sqlx::query_as("SELECT filename, size, sha256 FROM media WHERE kind = 'document'")
+            .fetch_one(&t.db)
+            .await
+            .unwrap();
+    assert_eq!(name, "Select Board meeting agenda.pdf");
+    let (_, bytes) = FILES
+        .iter()
+        .find(|(n, _)| *n == "select-board-agenda.pdf")
+        .unwrap();
+    assert_eq!(size, bytes.len() as i64);
+    // Small, and as accessible as a PDF's structure can show: real text, tags, a title, a
+    // language, nothing to describe or label.
+    assert!(bytes.len() < 100_000);
+    let found = crate::checks::pdf::inspect(bytes).unwrap();
+    assert_eq!(found.verdict(), ("ok", Vec::new()), "{found:?}");
+    assert_eq!(found.pages, 1);
+
+    let (s, html, _) = send(&t.router, "GET", "/meetings/select-board", None, "").await;
+    assert_eq!(s, StatusCode::OK);
+    let url = media::keys::url(&media::keys::original(&sha, "pdf"));
+    let words = format!(
+        ">Select Board meeting agenda (PDF, {})</a>",
+        media::human_size(size)
+    );
+    let link = html
+        .split("<dt>Agenda</dt><dd>")
+        .nth(1)
+        .and_then(|rest| rest.split("</dd>").next())
+        .unwrap_or_else(|| panic!("no agenda on the page: {html}"));
+    assert!(
+        link.starts_with(&format!(
+            "<a class=\"file\" href=\"{url}\" data-media-id=\""
+        )) && link.ends_with(&words),
+        "{link}"
+    );
+    // The file itself, as the link's words say.
+    let res = t
+        .router
+        .clone()
+        .oneshot(Request::get(&url).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "application/pdf");
+    let body = axum::body::to_bytes(res.into_body(), 1 << 24)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], *bytes);
 }
 
 #[tokio::test]

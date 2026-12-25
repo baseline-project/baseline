@@ -1331,7 +1331,8 @@
       "summary": "<p>On the agenda: public wharf repairs, road maintenance, and the library’s next program.</p>",
       "meeting_date": "{{date:2026-09-29}}",
       "time": "6:30–8:00 pm Eastern",
-      "place": "Town Hall meeting room, 1 Harbor Square (fictional address)"
+      "place": "Town Hall meeting room, 1 Harbor Square (fictional address)",
+      "agenda": "media:agenda"
     },
     "sections": [
       {
