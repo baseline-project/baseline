@@ -9,10 +9,14 @@
 //!   title, the only ones a visitor's search is corrected to.
 //!
 //! [`sync`] finds items whose latest or published revision differs from the indexed one and
-//! indexes them in batches; it runs as a job every minute (`checks::TASKS`), so a save or a
-//! publish is findable by its words within a minute. An unpublished page leaves visitors'
-//! results at once (the search reads `content_item` for that) and its document goes at the next
-//! run. Items in the trash, or of a type T05 leaves out, are dropped from both.
+//! indexes them in batches. It runs as a job every minute (`checks::TASKS`), so a saved draft
+//! is findable by its words within a minute, and it is queued whenever what visitors see of an
+//! item changes (`content::render::item_changed`: publish, unpublish, trash), so a published
+//! page is findable by its new words a moment later. In between, visitors' search matches
+//! neither the old words nor the new (it counts a document only while it is of the current
+//! published revision), and an unpublished page is gone at once (the search reads
+//! `content_item` for that); its document goes at the next run. Items in the trash, or of a
+//! type T05 leaves out, are dropped from both.
 #[cfg(feature = "manage")]
 use crate::checks::activity::{self, Level};
 #[cfg(feature = "manage")]

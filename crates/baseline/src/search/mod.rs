@@ -25,7 +25,9 @@
 //! latest revision, drafts included. A `published_only` search (the site search, the public API
 //! and MCP tools, an agent that asks for it) reads the published revision for everything: the
 //! words it matches and ranks by, the title and summary it shows, and the words a typo is
-//! corrected to. Nothing of a newer draft reaches it, not even the order of the results.
+//! corrected to. Nothing of a newer draft reaches it, not even the order of the results. Nor
+//! do the words of the revision a publish replaced: a page is matched by its indexed words only
+//! while they are of its current published revision.
 pub mod index;
 #[cfg(all(test, feature = "manage"))]
 mod site_tests;
@@ -272,30 +274,45 @@ const LATEST: &str = "WITH tq AS (SELECT CASE WHEN $1 = '' THEN NULL ELSE to_tsq
 
 /// Visitors: the published revision's words (`search_published`), and its title and summary
 /// read from that revision. Nothing here reads `search_doc`, `content_item.title` or
-/// `content_item.status`, which follow the latest revision: equal scores are ordered by the
-/// indexed published title (shortest first, as for editors), and a pinned page that is not in
-/// the index still shows its published title. An unpublished or trashed page is gone at once
-/// (the join on `content_item`), whatever the index still holds. Same parameters as [`LATEST`],
-/// and the same work: one GIN probe, the candidates ranked, and one revision read per result
-/// shown (as the summary always needed).
+/// `content_item.status`, which follow the latest revision.
+///
+/// An indexed document counts only while it is of the item's current published revision. After
+/// a publish and until the index job has run (it is queued with the publish,
+/// `content::render::item_changed`), the page matches no words at all, rather than the words
+/// of the revision it replaced. A pin still shows it, with its published title. Equal scores
+/// are ordered by the indexed published title (shortest first, as for editors); a pinned page
+/// with no current document comes after those. An unpublished or trashed page is gone at once
+/// (the join on `content_item`), whatever the index still holds.
+///
+/// Same parameters as [`LATEST`], and the same work: one GIN probe, the candidates ranked, and
+/// one revision read per result shown (as the summary always needed).
 const PUBLISHED: &str =
     "WITH tq AS (SELECT CASE WHEN $1 = '' THEN NULL ELSE to_tsquery('english', $1) END AS tq),
-         f AS (SELECT d.item_id AS id, (1 + ts_rank(d.tsv, tq.tq))::real AS s, d.title
-                 FROM (SELECT item_id, tsv, title FROM search_published, tq
+         f AS (SELECT d.item_id AS id, (1 + ts_rank(d.tsv, tq.tq))::real AS s, d.title,
+                      d.revision_id AS rev
+                 FROM (SELECT item_id, tsv, title, revision_id FROM search_published, tq
                         WHERE tsv @@ tq.tq AND site_id = COALESCE($6::uuid, site_only())
                         LIMIT $5) d, tq),
-         p AS (SELECT u.id, 100::real AS s, d.title
+         p AS (SELECT DISTINCT u.id, d.title, d.revision_id AS rev
                  FROM unnest($2::uuid[]) AS u(id) LEFT JOIN search_published d ON d.item_id = u.id),
-         c AS (SELECT id, sum(s)::real AS s, max(title) AS title
-                 FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id),
-         page AS (
-         SELECT i.id, coalesce(ct.label, i.type) AS label, i.path, i.id = ANY($2) AS pinned, c.s,
-                c.title AS indexed, count(*) OVER () AS total, i.published_revision_id AS live
+         c AS (SELECT coalesce(f.id, p.id) AS id, f.s AS matched, p.id IS NOT NULL AS pinned,
+                      coalesce(f.title, p.title) AS title, coalesce(f.rev, p.rev) AS rev
+                 FROM f FULL JOIN p ON p.id = f.id),
+         found AS (
+         SELECT i.id, coalesce(ct.label, i.type) AS label, i.path, c.pinned,
+                (CASE WHEN c.pinned THEN 100 ELSE 0 END
+                 + CASE WHEN c.rev = i.published_revision_id THEN coalesce(c.matched, 0) ELSE 0 END
+                )::real AS s,
+                CASE WHEN c.rev = i.published_revision_id THEN c.title END AS indexed,
+                i.published_revision_id AS live
            FROM c JOIN content_item i ON i.id = c.id
            LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
           WHERE i.site_id = COALESCE($6::uuid, site_only())
             AND i.trashed_at IS NULL AND i.published_revision_id IS NOT NULL
-          ORDER BY c.s DESC, length(c.title), c.title, i.id
+            AND (c.pinned OR c.rev = i.published_revision_id)),
+         page AS (
+         SELECT found.*, count(*) OVER () AS total FROM found
+          ORDER BY s DESC, length(indexed), indexed, id
           LIMIT $3 OFFSET $4)
          SELECT p.id, r.title, p.label, 'published' AS status, p.path, p.pinned, p.s, p.total,
                 r.field_values ->> 'summary' AS summary

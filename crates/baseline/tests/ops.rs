@@ -380,6 +380,20 @@ impl App {
             .map(|i| i["title"].as_str().unwrap().to_owned())
             .collect()
     }
+    /// How many runs of the index job are waiting.
+    async fn index_jobs(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM job WHERE kind = $1 AND locked_at IS NULL")
+            .bind(search::SYNC_JOB)
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+    /// The job worker's turn: runs the index jobs that are waiting. Returns how many.
+    async fn run_index_jobs(&self) -> usize {
+        baseline::jobs::drain(&self.db, &search::handlers(baseline::jobs::Handlers::new()))
+            .await
+            .unwrap()
+    }
     /// Whether `word` is in the typo list, and if so whether visitors may be offered it.
     async fn word(&self, word: &str) -> Option<bool> {
         sqlx::query_scalar("SELECT published FROM search_word WHERE word = $1")
@@ -498,10 +512,39 @@ async fn visitors_search_the_published_revision_and_editors_the_latest() {
     let page = a.get("/admin/search?in=content&q=xylophone").await;
     assert!(page.body.contains(draft_title), "{}", page.body);
 
-    // Published: the new words match, the old ones stop.
+    // Published. The index job has not run yet: the words the new revision removed find
+    // nothing from this moment, and its new words nothing yet. Where a pin shows the page, it
+    // has its new title and summary.
+    a.run_index_jobs().await;
     a.act(&id, "publish").await;
-    assert_eq!(search::sync(&a.db).await.unwrap(), 1);
     let now_live = vec![(draft_title.to_owned(), draft_summary.to_owned())];
+    for q in [
+        "quillwort",
+        "timetable",
+        "timetabel",
+        "harbor",
+        "boats",
+        "xylophone",
+        "zebrafinch",
+    ] {
+        assert!(a.found(q).await.is_empty(), "{q}");
+        let page = a.search_page(q).await;
+        assert!(page.contains("Nothing found for"), "{q}: {page}");
+    }
+    assert_eq!(a.found("sailings").await, now_live);
+    let page = a.search_page("sailings").await;
+    assert!(page.contains(">Zebrafinch closure notice</a>"), "{page}");
+    assert!(page.contains("<p>The pier shuts in March.</p>"), "{page}");
+    assert!(
+        !page.contains("Harbor ferry") && !page.contains("Boats leave"),
+        "{page}"
+    );
+    let both: Vec<String> = a.found("both").await.into_iter().map(|h| h.0).collect();
+    assert_eq!(both, ["Dog licenses", draft_title]);
+    // The publish queued the index job. Once the worker has run it, the new words find the
+    // page, and the old ones still do not.
+    assert_eq!(a.index_jobs().await, 1);
+    assert_eq!(a.run_index_jobs().await, 1);
     for q in ["xylophone", "zebrafinch", "zebrafinsh", "sailings"] {
         assert_eq!(a.found(q).await, now_live, "{q}");
     }
@@ -522,7 +565,12 @@ async fn visitors_search_the_published_revision_and_editors_the_latest() {
         assert!(a.found(q).await.is_empty(), "{q}");
         assert!(a.search_page(q).await.contains("Nothing found for"), "{q}");
     }
-    search::sync(&a.db).await.unwrap();
+    assert_eq!(
+        a.index_jobs().await,
+        1,
+        "an unpublish queues the index job too"
+    );
+    assert_eq!(a.run_index_jobs().await, 1);
     let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM search_published WHERE item_id = $1")
         .bind(uuid::Uuid::parse_str(&id).unwrap())
         .fetch_one(&a.db)
