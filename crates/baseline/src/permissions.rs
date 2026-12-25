@@ -85,7 +85,7 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     (
         "Structure",
         STRUCTURE_CHANGE,
-        "Change content types, sections, taxonomies, menus, listings, the page frame and addresses",
+        "Change content types, sections, taxonomies, menus, listings, the page frame, addresses and redirects",
     ),
     ("Settings", AUDIT_VIEW, "See the audit log"),
     (

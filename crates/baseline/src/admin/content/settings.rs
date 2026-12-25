@@ -13,6 +13,9 @@
 //! through `menus::place_page`, as `PUT /api/v1/content/{id}/menu-link` does, and needs
 //! `structure.change`; without it the panel only says where the page is. A draft page's link
 //! waits: pages showing the menu are rebuilt when the page goes live (`menus::item_changed`).
+//!
+//! Removing one of the addresses that redirect here needs `structure.change` too, as on the
+//! Structure screen (`content::redirects`); without it they are listed with no Remove.
 
 use super::form::Posted;
 use super::{AdminResult, Editor, fmt, page_with, see_other, site};
@@ -38,6 +41,7 @@ pub struct ParentGroup {
 pub struct OldAddress {
     pub path: String,
     pub since: String,
+    /// Where Remove posts; the button is drawn only with `old_can`.
     pub remove: String,
 }
 
@@ -54,6 +58,8 @@ struct SettingsPage {
     path: String,
     path_error: String,
     old: Vec<OldAddress>,
+    /// They may remove redirects (`structure.change`).
+    old_can: bool,
     actions: Vec<Choice>,
     status_error: String,
     publish_on: String,
@@ -483,6 +489,7 @@ async fn draw(
                 remove: format!("/admin/content/{}/redirects/{}/remove", item.id, r.id),
             })
             .collect(),
+        old_can: me.can(crate::permissions::STRUCTURE_CHANGE),
         actions,
         status_error: err("status"),
         publish_on: date,
@@ -856,7 +863,7 @@ pub async fn remove_redirect(
     me: Editor,
     Path((id, rid)): Path<(Uuid, Uuid)>,
 ) -> AdminResult<Response> {
-    me.need(crate::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::STRUCTURE_CHANGE)?;
     super::on_this_site(&s.db, id).await?;
     super::redirect_on_this_site(&s.db, rid).await?;
     redirects::delete(&s.db, &me.actor, rid).await?;

@@ -25,7 +25,7 @@
 //! | `GET /api/v1/trash` | the trash |
 //! | `GET, POST /api/v1/content/{id}/suggestions` | suggestions on an item |
 //! | `POST /api/v1/suggestions/{id}/accept`, `.../dismiss` | decide |
-//! | `GET, POST /api/v1/redirects?to&after&limit`, `DELETE /api/v1/redirects/{id}` | redirects |
+//! | `GET, POST /api/v1/redirects?to&after&limit`, `DELETE /api/v1/redirects/{id}` | redirects; `structure.change` to add or remove one |
 //! | `GET /api/v1/redirects/conflicts` | addresses that clash |
 //! | `GET /`, `GET /{*path}` | the public site, from the rendered-page store |
 //!

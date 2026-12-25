@@ -534,6 +534,8 @@ struct NotFoundPage {
     rows: Vec<MissRow>,
     /// The inline "Make a redirect" form: (from, to, error).
     form: Option<(String, String, String)>,
+    /// They may make redirects (`structure.change`); without it the report only lists.
+    can_redirect: bool,
     notice: String,
     total: i64,
     paging: Paging,
@@ -558,6 +560,8 @@ async fn not_found_page(
     page: i64,
 ) -> Response {
     let page = page.clamp(1, 1000);
+    let can_redirect = me.can(crate::permissions::STRUCTURE_CHANGE);
+    let form = form.filter(|_| can_redirect);
     let shell = match shell(s, me, "Not found").await {
         Ok(sh) => sh,
         Err(r) => return r,
@@ -620,6 +624,7 @@ async fn not_found_page(
             })
             .collect(),
         form,
+        can_redirect,
         notice,
         total,
         paging: paging(page, total, |p| {

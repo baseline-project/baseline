@@ -1762,3 +1762,108 @@ async fn trashing_and_restoring_a_live_page_need_content_publish_from_agents() {
     assert_eq!(r.body["status"], "approved", "{:#}", r.body);
     assert_eq!(visit("/winter").await, StatusCode::NOT_FOUND);
 }
+
+/// Redirects are `structure.change`'s for agents, over MCP and plain HTTP, and to approve. The
+/// one an address change makes is part of the change.
+#[tokio::test]
+async fn changing_redirects_needs_structure_change_from_agents() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    let live = app.page_at("Winter parking", "/winter", true).await;
+    let made = app
+        .admin_ok(
+            Method::POST,
+            "/api/v1/redirects",
+            Some(json!({"from_path": "/snow", "to_path": "/winter"})),
+        )
+        .await;
+    let made = made["id"].as_str().unwrap().to_owned();
+    // Where an address leads, for a visitor.
+    let leads = async |path: &str| {
+        let r = app.raw(Method::GET, path, Who::Nobody, None, &[]).await;
+        r.headers
+            .get(header::LOCATION)
+            .map(|l| l.to_str().unwrap().to_owned())
+    };
+
+    let (_, token) = app.agent("Clerk", EDITOR, "act_alone").await;
+    for to in ["/winter", "https://parking.example/apply"] {
+        for (tool, args) in [
+            (
+                "redirects.create",
+                json!({"from_path": "/ice", "to_path": to}),
+            ),
+            (
+                "redirects.update",
+                json!({"id": made, "from_path": "/snow", "to_path": to}),
+            ),
+            ("redirects.delete", json!({"id": made})),
+        ] {
+            let r = app.tool(&token, tool, args).await;
+            assert!(err(&r).contains("structure.change"), "{tool}: {r:#}");
+            assert_eq!(
+                r["structuredContent"]["error"]["code"], "missing_permission",
+                "{tool}"
+            );
+        }
+        let r = app
+            .send(
+                Method::POST,
+                "/api/v1/redirects",
+                Who::Token(&token),
+                Some(json!({"from_path": "/ice", "to_path": to})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+    }
+    assert_eq!(leads("/ice").await, None);
+    assert_eq!(leads("/snow").await.as_deref(), Some("/winter"));
+    // Reading them is not a change.
+    let r = app.tool(&token, "redirects.list", json!({})).await;
+    assert_eq!(ok(&r)["items"][0]["id"], made.as_str());
+    // The page moves, and both addresses lead to where it is now.
+    let r = app
+        .tool(
+            &token,
+            "content.path.set",
+            json!({"id": live, "path": "/parking"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["path"], "/parking");
+    for old in ["/winter", "/snow"] {
+        assert_eq!(leads(old).await.as_deref(), Some("/parking"), "{old}");
+    }
+
+    // An agent that may, whose policy asks a person first: one who may too.
+    let builder = &["content.view", "structure.change"];
+    let (_, token) = app.agent("Builder", builder, "draft").await;
+    let r = app
+        .tool(
+            &token,
+            "redirects.create",
+            json!({"from_path": "/ice", "to_path": "/parking"}),
+        )
+        .await;
+    let asked = ok(&r)["approval"]["id"].as_str().unwrap().to_owned();
+    let approve = format!("/api/v1/agents/approvals/{asked}/approve");
+    let publisher = app
+        .person(
+            "Rae",
+            &[
+                "agents.review",
+                "content.view",
+                "content.edit",
+                "content.publish",
+            ],
+        )
+        .await;
+    let r = app
+        .send(Method::POST, &approve, Who::Person(&publisher), None)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+    assert!(r.body.to_string().contains("structure.change"));
+    assert_eq!(leads("/ice").await, None);
+    let done = app.admin_ok(Method::POST, &approve, None).await;
+    assert_eq!(done["status"], "approved", "{done:#}");
+    assert_eq!(leads("/ice").await.as_deref(), Some("/parking"));
+}

@@ -280,6 +280,7 @@ fn no_permission(user: &str, permission: &str, why: String) -> Response {
         perm::CONTENT_REVIEW => "send content back from review",
         perm::CONTENT_PUBLISH => "publish, schedule or archive content",
         perm::CONTENT_DELETE => "delete content for good",
+        perm::STRUCTURE_CHANGE => "change addresses and redirects",
         _ => "do this",
     };
     let site = SITE_NAME.read().map(|s| s.clone()).unwrap_or_default();

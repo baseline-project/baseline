@@ -1,5 +1,10 @@
 //! Redirects (S14). Items' own address changes make redirects automatically (see
 //! `items::set_path`); this module is the manual list, and the conflict check.
+//!
+//! Reading them needs `content.view`; adding, changing and removing one needs
+//! `structure.change`, wherever the request comes from (the Structure screen, page settings,
+//! the Not found report, `/api/v1`, MCP). The redirect an address change makes is part of
+//! that change and needs only what the change needs.
 
 use super::actor::Actor;
 use super::audit;
@@ -148,8 +153,9 @@ async fn check_target(
     Ok(())
 }
 
+/// Adds a redirect. Needs `structure.change`.
 pub async fn create(db: &PgPool, actor: &Actor, input: CreateInput) -> Result<Redirect> {
-    actor.require(crate::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::STRUCTURE_CHANGE)?;
     let actor = actor.id;
     let (from, to) = check_input(&input)?;
     let mut tx = db.begin().await?;
@@ -211,9 +217,9 @@ pub async fn get(conn: &mut sqlx::PgConnection, id: Uuid) -> Result<Redirect> {
     .ok_or_else(|| Problem::not_found("Redirect"))
 }
 
-/// Changes a redirect's addresses or kind, with the same checks as [`create`].
+/// Changes a redirect's addresses or kind, with the same checks (and permission) as [`create`].
 pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: CreateInput) -> Result<Redirect> {
-    actor.require(crate::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::STRUCTURE_CHANGE)?;
     let actor = actor.id;
     let (from, to) = check_input(&input)?;
     let mut tx = db.begin().await?;
@@ -261,8 +267,9 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: CreateInput) ->
     Ok(r)
 }
 
+/// Removes a redirect. Needs `structure.change`.
 pub async fn delete(db: &PgPool, actor: &Actor, id: Uuid) -> Result<()> {
-    actor.require(crate::permissions::CONTENT_EDIT)?;
+    actor.require(crate::permissions::STRUCTURE_CHANGE)?;
     let actor = actor.id;
 
     let mut tx = db.begin().await?;

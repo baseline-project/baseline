@@ -10,10 +10,11 @@
 //! | Permission | Allows |
 //! |---|---|
 //! | `content.view` | lists, items, revisions, compare, the trash, suggestions, redirects |
-//! | `content.edit` | create, save, restore a revision, submit, unarchive, suggestions, redirects; trash, untrash, the address, title for search and sharing image of a page that is not live |
+//! | `content.edit` | create, save, restore a revision, submit, unarchive, suggestions; trash, untrash, the address, title for search and sharing image of a page that is not live |
 //! | `content.review` | return from review |
 //! | `content.publish` | publish, schedule, unschedule, unpublish, archive, "Unpublish on"; with `content.edit`, trash, untrash, the address, title for search and sharing image of a live or scheduled page |
 //! | `content.delete` | delete for good |
+//! | `structure.change` | add, change and remove redirects (one made by an address change is part of that change) |
 //!
 //! In tests, and with the `dev-principal` feature only, an
 //! `x-baseline-principal: <uuid>` header is accepted instead, with every

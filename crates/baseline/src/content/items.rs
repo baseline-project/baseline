@@ -1055,7 +1055,8 @@ pub fn spawn_scheduler(db: PgPool) {
 ///
 /// Needs `content.edit`, and `content.publish` as well when the page is live or scheduled
 /// ([`ItemRow::publisher_only`]): the page moves for visitors at once. Sending the address it
-/// already has changes nothing and needs only `content.edit`.
+/// already has changes nothing and needs only `content.edit`. The redirects are part of the
+/// change: whoever may make it needs no `structure.change` for them.
 pub async fn set_path(
     db: &PgPool,
     actor: &Actor,

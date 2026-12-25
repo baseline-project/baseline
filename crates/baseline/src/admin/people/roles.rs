@@ -173,7 +173,7 @@ pub const PLAIN: &[(&str, &str, &str, &str)] = &[
         "Structure",
         "structure.change",
         "Add or change content types, sections and addresses",
-        "",
+        "Also needed to add, change or remove a redirect.",
     ),
     ("People", "people.view", "See the list of people", ""),
     ("People", "people.invite", "Invite people", ""),

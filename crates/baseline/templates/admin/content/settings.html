@@ -21,9 +21,12 @@
     {%- if old.is_empty() %}
     <p class="help">None. When you change the address, the old one stays here and sends visitors on.</p>
     {%- else %}
+    {%- if !old_can %}
+    <p class="help">Only people who can change redirects can remove these.</p>
+    {%- endif %}
     <ul class="st-old">
       {%- for o in old %}
-      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span><button class="btn btn-s btn-outline btn-danger st-remove" type="submit" formaction="{{ o.remove }}" formmethod="post"><span class="btn-label">Remove<span class="sr-only"> {{ o.path }}</span></span></button></li>
+      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span>{% if old_can %}<button class="btn btn-s btn-outline btn-danger st-remove" type="submit" formaction="{{ o.remove }}" formmethod="post"><span class="btn-label">Remove<span class="sr-only"> {{ o.path }}</span></span></button>{% endif %}</li>
       {%- endfor %}
     </ul>
     {%- endif %}

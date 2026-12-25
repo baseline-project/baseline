@@ -510,9 +510,9 @@ pub const OPS: &[Op] = &[
     Op {
         name: "redirects.create",
         title: "Add a redirect",
-        description: "Sends visitors from an old address to a page on this site or a full https:// address.",
+        description: "Sends visitors from an old address to a page on this site or a full https:// address. Changing a page's address makes its redirect by itself.",
         path: "/api/v1/redirects",
-        permission: Some(EDIT),
+        permission: Some(STRUCTURE),
         input: || {
             obj(
                 json!({
@@ -531,7 +531,7 @@ pub const OPS: &[Op] = &[
         description: "Removes a redirect.",
         method: Method::Delete,
         path: "/api/v1/redirects/{id}",
-        permission: Some(EDIT),
+        permission: Some(STRUCTURE),
         input: || obj(json!({"id": uuid("The redirect's id")}), &["id"]),
         ..Op::write(Effect::Delete, "delete")
     },
