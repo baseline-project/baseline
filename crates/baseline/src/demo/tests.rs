@@ -110,6 +110,7 @@ async fn counts(db: &PgPool) -> BTreeMap<&'static str, i64> {
         "rendered_page",
         "a11y_page_check",
         "search_doc",
+        "search_published",
         "audit_event",
         "job",
         "person",
@@ -203,13 +204,18 @@ async fn loads_once_and_then_changes_nothing() {
     assert_eq!(after["content_publication"], 36);
     assert_eq!(after["rendered_page"], 36);
     assert_eq!(after["a11y_page_check"], 36);
-    // The admin's search finds the page in review too; visitors' search does not.
+    // The admin's search finds the page in review too. Visitors' search has the 36 live pages,
+    // each by its published revision: the three with a change in review included.
     assert_eq!(after["search_doc"], 37);
-    let public: i64 = sqlx::query_scalar("SELECT count(*) FROM search_doc WHERE published")
-        .fetch_one(&t.db)
-        .await
-        .unwrap();
-    assert_eq!(public, 36);
+    assert_eq!(after["search_published"], 36);
+    let current: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM search_published p JOIN content_item i ON i.id = p.item_id
+          WHERE p.revision_id = i.published_revision_id AND i.latest_revision_id <> p.revision_id",
+    )
+    .fetch_one(&t.db)
+    .await
+    .unwrap();
+    assert_eq!(current, 3);
     assert_eq!(after["media"], 4);
     // No one is made: the administrator is the installer's.
     assert_eq!(after["person"], people_before);

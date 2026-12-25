@@ -51,7 +51,7 @@ advisory lock; times are UTC). Add a task to `checks::TASKS`.
 
 | Task | When | Job |
 |---|---|---|
-| Search sync | every minute | `search.sync` |
+| Search sync | every minute, and at once when a page is published, unpublished or put in the trash | `search.sync` |
 | Notifications | every 20 seconds | `notifications.sweep` |
 | Traffic roll-up (R01, R05, visits) | every 5 minutes | `traffic.rollup` |
 | Link checker (R03) | 2:00 | `links.check_all` |

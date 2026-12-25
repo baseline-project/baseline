@@ -1,7 +1,7 @@
 //! What visitors searched for on the public site (R06), and the public search page that counts it.
 //!
-//! - `GET /search?q=` is the site search: published pages only, ranked by [`super::content`]
-//!   (with the site's synonyms and pinned results).
+//! - `GET /search?q=` is the site search: published pages only, by their published revision
+//!   alone, ranked by [`super::content`] (with the site's synonyms and pinned results).
 //! - Each search adds one to its term's count for the day, on the request's site
 //!   (`crate::sites`), in `search_term_day` (migration 0900),
 //!   with whether it found nothing. Only the words are kept: no address, cookie, session or
@@ -192,8 +192,8 @@ async fn flush_database(key: &str) -> sqlx::Result<()> {
 pub struct Term {
     pub term: String,
     pub count: i64,
-    /// A page title is close to it, so a synonym would likely help (R06 offers "Add a
-    /// synonym"); otherwise the site may need a page ("Create a page"). Only for
+    /// A published page's title is close to it, so a synonym would likely help (R06 offers
+    /// "Add a synonym"); otherwise the site may need a page ("Create a page"). Only for
     /// [`found_nothing`].
     pub near: bool,
     /// Its latest search found nothing (R06 marks it "No results" under Most searched).
@@ -252,7 +252,7 @@ pub async fn found_nothing(
                  WHERE site_id = $3 AND day > current_date - $1::int
                  GROUP BY term HAVING sum(empty) > 0)
              SELECT t.term, t.n, EXISTS (
-                        SELECT 1 FROM search_word w WHERE w.site_id = $3
+                        SELECT 1 FROM search_word w WHERE w.site_id = $3 AND w.published
                                                    AND w.word % ANY (string_to_array(t.term, ' ')))
                FROM t WHERE t.latest = 0
               ORDER BY t.n DESC, t.term LIMIT $2",

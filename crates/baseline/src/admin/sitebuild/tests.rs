@@ -1157,6 +1157,93 @@ async fn a_listing_of_one_type_says_which() {
     );
 }
 
+/// A public listing says when the page visitors see last changed, and orders by it. A draft
+/// saved since changes neither (finding 2026-12-25-baseline-search-indexes-draft-revision: the
+/// same kind of thing, in listings).
+#[tokio::test]
+async fn a_public_listing_is_dated_by_what_is_live_not_by_a_draft() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        Some(
+            json!({"label": "Changed", "content_type": "news", "sort": "updated",
+                    "per_page": 1, "fields": ["title", "updated"]}),
+        ),
+    )
+    .await;
+    let summary = json!({"summary": "<p>A notice.</p>"});
+    let older = a
+        .publish("news", "Older notice", "/older", summary.clone(), json!([]))
+        .await;
+    let newer = a
+        .publish("news", "Newer notice", "/newer", summary, json!([]))
+        .await;
+    for (id, day) in [(&older, "2026-03-02"), (&newer, "2026-06-09")] {
+        sqlx::query(
+            "UPDATE content_item SET published_at = $2::date + interval '12 hours',
+                    updated_at = $2::date + interval '12 hours' WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .bind(day)
+        .execute(&a.db)
+        .await
+        .unwrap();
+    }
+    a.publish(
+        "page",
+        "Lists",
+        "/lists",
+        json!({}),
+        json!([{"type": "listing", "values": {"heading": "Changed", "listing": "changed"}}]),
+    )
+    .await;
+    // The listing shows one item a page: its title and when it last changed.
+    async fn row(a: &App, page: u32) -> (String, String) {
+        let r = a
+            .ok(
+                "GET",
+                &format!("/api/v1/listings/changed/results?page={page}"),
+                None,
+            )
+            .await;
+        let cells = &r["items"][0]["cells"];
+        (
+            cells[0]["text"].as_str().unwrap().to_owned(),
+            cells[1]["text"].as_str().unwrap().to_owned(),
+        )
+    }
+    let first = ("Newer notice".to_owned(), "Jun 9, 2026".to_owned());
+    let second = ("Older notice".to_owned(), "Mar 2, 2026".to_owned());
+    assert_eq!(row(&a, 1).await, first);
+    assert_eq!(row(&a, 2).await, second);
+
+    // A draft of the older page, saved now: `updated_at` moves, what is live does not.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{older}/draft"),
+        Some(json!({"values": {"title": "Older notice, rewritten",
+                               "summary": "<p>A notice.</p>"},
+                    "sections": []})),
+    )
+    .await;
+    assert_eq!(row(&a, 1).await, first);
+    assert_eq!(row(&a, 2).await, second);
+    // The second page of the listing is drawn for each request: still the older page, dated
+    // when it went live.
+    let drawn = a.page("/lists?page=2").await;
+    assert!(drawn.body.contains("Older notice"), "{}", drawn.body);
+    assert!(
+        drawn
+            .body
+            .contains("<time datetime=\"2026-03-02\">Mar 2, 2026</time>"),
+        "{}",
+        drawn.body
+    );
+    assert!(!drawn.body.contains("rewritten") && !drawn.body.contains("Newer notice"));
+}
+
 /// Drag to reorder (sort.js): the lists say where a drop is saved, and the arrange APIs they
 /// name do what a drop sends. Rows open for editing switch it off.
 #[tokio::test]

@@ -7,16 +7,27 @@
 //!   agents, settings pages, actions. A few of each.
 //! - [`content`]: content only, ranked and paged (the "Search all content" page and the
 //!   `search.content` operation).
-//! - [`sync`] keeps [`search_doc`](index) current (a job every minute, and after T05 changes);
+//! - [`sync`] keeps the [index] current (a job every minute, and after T05 changes);
 //!   [`rebuild`] starts again from nothing.
 //!
 //! # How content is found
 //!
 //! Postgres full-text search (English stemming, every word as a prefix, so "perm" finds
-//! "permit") over each item's title and latest revision, the title weighted above the body;
-//! when that finds little, titles by trigram similarity (so "permt" does too). Synonyms from T05 widen the query ("dump" also
-//! finds "transfer station"); pinned results come first. Only a few hundred candidates are
-//! ranked, so a common word costs the same as a rare one.
+//! "permit") over each item's title and words, the title weighted above the body; when that
+//! finds little, the words typed are swapped for the nearest words in titles (trigram
+//! similarity, so "permt" does too) and the search runs again. Synonyms from T05 widen the query
+//! ("dump" also finds "transfer station"); pinned results come first. Only a few hundred
+//! candidates are ranked, so a common word costs the same as a rare one.
+//!
+//! # Which revision
+//!
+//! An item has two documents in the index ([`index`]). A signed-in editor's search reads the
+//! latest revision, drafts included. A `published_only` search (the site search, the public API
+//! and MCP tools, an agent that asks for it) reads the published revision for everything: the
+//! words it matches and ranks by, the title and summary it shows, and the words a typo is
+//! corrected to. Nothing of a newer draft reaches it, not even the order of the results. Nor
+//! do the words of the revision a publish replaced: a page is matched by its indexed words only
+//! while they are of its current published revision.
 pub mod index;
 #[cfg(all(test, feature = "manage"))]
 mod site_tests;
@@ -83,8 +94,11 @@ impl Results {
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct ContentHit {
     pub id: Uuid,
+    /// The latest revision's title; the published revision's for `published_only` searches.
     pub title: String,
     pub type_label: String,
+    /// The item's status; always `published` for `published_only` searches, which say nothing
+    /// of a newer draft.
     pub status: String,
     pub path: String,
     pub pinned: bool,
@@ -97,7 +111,8 @@ pub struct ContentHit {
 #[derive(Clone, Debug)]
 pub struct ContentQuery<'a> {
     pub q: &'a str,
-    /// Only what visitors can see (the public site search, agents' `search.content`).
+    /// Only what visitors can see (the public site search, agents' `search.content`): live
+    /// items, by their published revision alone.
     pub published_only: bool,
     pub limit: i64,
     pub offset: i64,
@@ -208,7 +223,8 @@ type Row = (
 /// Candidates: up to 200 items whose title or words match every word typed, the last as a
 /// prefix (full text, GIN-indexed), and the pinned items. Only those are ranked (title matches
 /// weigh most), so a word on every page costs the same as a rare one. When that finds fewer
-/// than three, titles are tried again by trigram similarity, for typos ("permt").
+/// than three, the words typed are corrected to the nearest words in titles and it runs again,
+/// for typos ("permt").
 pub async fn content(db: &PgPool, cq: &ContentQuery<'_>) -> sqlx::Result<(Vec<ContentHit>, i64)> {
     let q = clean(cq.q);
     if q.is_empty() {
@@ -239,39 +255,76 @@ pub async fn content(db: &PgPool, cq: &ContentQuery<'_>) -> sqlx::Result<(Vec<Co
     ))
 }
 
-async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec<Row>> {
-    let (tsq, pins) = widen(db, q).await?;
-    let sql = "WITH tq AS (SELECT CASE WHEN $2 = '' THEN NULL ELSE to_tsquery('english', $2) END AS tq),
+/// Editors: the latest revision's words (`search_doc`) and the item's own title and status.
+/// `$1` the tsquery text, `$2` pinned ids, `$3` limit, `$4` offset, `$5` candidates, `$6` site.
+const LATEST: &str = "WITH tq AS (SELECT CASE WHEN $1 = '' THEN NULL ELSE to_tsquery('english', $1) END AS tq),
          f AS (SELECT d.item_id AS id, (1 + ts_rank(d.tsv, tq.tq))::real AS s
                  FROM (SELECT item_id, tsv FROM search_doc, tq
-                        WHERE tsv @@ tq.tq AND site_id = COALESCE($9::uuid, site_only())
-                        LIMIT $8) d, tq),
-         p AS (SELECT unnest($4::uuid[]) AS id, 100::real AS s),
-         c AS (SELECT id, sum(s)::real AS s FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id),
-         page AS (
+                        WHERE tsv @@ tq.tq AND site_id = COALESCE($6::uuid, site_only())
+                        LIMIT $5) d, tq),
+         p AS (SELECT unnest($2::uuid[]) AS id, 100::real AS s),
+         c AS (SELECT id, sum(s)::real AS s FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id)
          SELECT i.id, i.title, coalesce(ct.label, i.type) AS label, i.status, i.path,
-                i.id = ANY($4) AS pinned, c.s, count(*) OVER () AS total,
+                i.id = ANY($2) AS pinned, c.s, count(*) OVER () AS total, NULL::text AS summary
+           FROM c JOIN content_item i ON i.id = c.id
+           LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
+          WHERE i.site_id = COALESCE($6::uuid, site_only()) AND i.trashed_at IS NULL
+          ORDER BY c.s DESC, length(i.title), i.title, i.id
+          LIMIT $3 OFFSET $4";
+
+/// Visitors: the published revision's words (`search_published`), and its title and summary
+/// read from that revision. Nothing here reads `search_doc`, `content_item.title` or
+/// `content_item.status`, which follow the latest revision.
+///
+/// An indexed document counts only while it is of the item's current published revision. After
+/// a publish and until the index job has run (it is queued with the publish,
+/// `content::render::item_changed`), the page matches no words at all, rather than the words
+/// of the revision it replaced. A pin still shows it, with its published title. Equal scores
+/// are ordered by the indexed published title (shortest first, as for editors); a pinned page
+/// with no current document comes after those. An unpublished or trashed page is gone at once
+/// (the join on `content_item`), whatever the index still holds.
+///
+/// Same parameters as [`LATEST`], and the same work: one GIN probe, the candidates ranked, and
+/// one revision read per result shown (as the summary always needed).
+const PUBLISHED: &str =
+    "WITH tq AS (SELECT CASE WHEN $1 = '' THEN NULL ELSE to_tsquery('english', $1) END AS tq),
+         f AS (SELECT d.item_id AS id, (1 + ts_rank(d.tsv, tq.tq))::real AS s, d.title,
+                      d.revision_id AS rev
+                 FROM (SELECT item_id, tsv, title, revision_id FROM search_published, tq
+                        WHERE tsv @@ tq.tq AND site_id = COALESCE($6::uuid, site_only())
+                        LIMIT $5) d, tq),
+         p AS (SELECT DISTINCT u.id, d.title, d.revision_id AS rev
+                 FROM unnest($2::uuid[]) AS u(id) LEFT JOIN search_published d ON d.item_id = u.id),
+         c AS (SELECT coalesce(f.id, p.id) AS id, f.s AS matched, p.id IS NOT NULL AS pinned,
+                      coalesce(f.title, p.title) AS title, coalesce(f.rev, p.rev) AS rev
+                 FROM f FULL JOIN p ON p.id = f.id),
+         found AS (
+         SELECT i.id, coalesce(ct.label, i.type) AS label, i.path, c.pinned,
+                (CASE WHEN c.pinned THEN 100 ELSE 0 END
+                 + CASE WHEN c.rev = i.published_revision_id THEN coalesce(c.matched, 0) ELSE 0 END
+                )::real AS s,
+                CASE WHEN c.rev = i.published_revision_id THEN c.title END AS indexed,
                 i.published_revision_id AS live
            FROM c JOIN content_item i ON i.id = c.id
            LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
-          WHERE i.site_id = COALESCE($9::uuid, site_only())
-            AND i.trashed_at IS NULL AND (NOT $5 OR i.published_revision_id IS NOT NULL)
-            AND $3 <> ''
-          ORDER BY c.s DESC, length(i.title), i.title, i.id
-          LIMIT $6 OFFSET $7)
-         -- The summary only for the page of results, and only where visitors see it.
-         SELECT p.id, p.title, p.label, p.status, p.path, p.pinned, p.s, p.total,
-                CASE WHEN $5 THEN (SELECT r.field_values->>'summary' FROM content_revision r
-                                    WHERE r.id = p.live) END
-           FROM page p
-          ORDER BY p.s DESC, length(p.title), p.title, p.id";
+          WHERE i.site_id = COALESCE($6::uuid, site_only())
+            AND i.trashed_at IS NULL AND i.published_revision_id IS NOT NULL
+            AND (c.pinned OR c.rev = i.published_revision_id)),
+         page AS (
+         SELECT found.*, count(*) OVER () AS total FROM found
+          ORDER BY s DESC, length(indexed), indexed, id
+          LIMIT $3 OFFSET $4)
+         SELECT p.id, r.title, p.label, 'published' AS status, p.path, p.pinned, p.s, p.total,
+                r.field_values ->> 'summary' AS summary
+           FROM page p JOIN content_revision r ON r.id = p.live
+          ORDER BY p.s DESC, length(p.indexed), p.indexed, p.id";
+
+async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec<Row>> {
+    let (tsq, pins) = widen(db, q).await?;
     crate::timing::db(
-        sqlx::query_as(sql)
-            .bind(q)
+        sqlx::query_as(if cq.published_only { PUBLISHED } else { LATEST })
             .bind(&tsq)
-            .bind(like(q))
             .bind(&pins)
-            .bind(cq.published_only)
             .bind(cq.limit)
             .bind(cq.offset)
             .bind(CANDIDATES)
@@ -282,8 +335,10 @@ async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec
 }
 
 /// For typos: each word typed that no title uses, swapped for the most similar word that one
-/// does (`search_word`, trigram-indexed). `None` when nothing changes.
-async fn corrected(db: &PgPool, q: &str) -> sqlx::Result<Option<String>> {
+/// does (`search_word`, trigram-indexed). `None` when nothing changes. For visitors
+/// (`published_only`) only words in published titles count, on both sides: a word that is only
+/// in a draft's title is neither taken as known nor offered.
+async fn corrected(db: &PgPool, q: &str, published_only: bool) -> sqlx::Result<Option<String>> {
     let words = tokens(q);
     if words.is_empty() {
         return Ok(None);
@@ -293,13 +348,16 @@ async fn corrected(db: &PgPool, q: &str) -> sqlx::Result<Option<String>> {
             "WITH here AS (SELECT COALESCE($2::uuid, site_only()) AS site)
              SELECT w, (SELECT s.word FROM search_word s, here
                          WHERE s.site_id = here.site AND s.word % w AND s.word <> w
+                           AND (s.published OR NOT $3)
                          ORDER BY similarity(s.word, w) DESC, s.word LIMIT 1)
                FROM unnest($1::text[]) AS u(w), here
               WHERE NOT EXISTS (SELECT 1 FROM search_word s
-                                 WHERE s.site_id = here.site AND s.word = u.w)",
+                                 WHERE s.site_id = here.site AND s.word = u.w
+                                   AND (s.published OR NOT $3))",
         )
         .bind(&words)
         .bind(crate::sites::current())
+        .bind(published_only)
         .fetch_all(db),
     )
     .await?;
@@ -325,7 +383,7 @@ async fn fuzzy(
     cq: &ContentQuery<'_>,
     have: &[Row],
 ) -> sqlx::Result<Vec<Row>> {
-    let Some(fixed) = corrected(db, q).await? else {
+    let Some(fixed) = corrected(db, q, cq.published_only).await? else {
         return Ok(Vec::new());
     };
     let rows = ranked(db, &fixed, cq).await?;
