@@ -603,8 +603,9 @@ pub async fn approve(
     if let Some(p) = class.permission {
         me.require(p)?;
     }
-    // And what the pages it touches add: moving a live page, or changing its title for search
-    // or sharing image, is `content.publish`'s to approve (`content::page`).
+    // And what the pages it touches add: moving a live page, changing its title for search or
+    // sharing image, or putting it in the trash or taking it out, is `content.publish`'s to
+    // approve (`content::page`).
     if let Some(p) = crate::content::page::live_change_permission(&app.db, op.name, args)
         .await
         .map_err(ApiError::internal)?

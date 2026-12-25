@@ -1343,10 +1343,21 @@ async fn permissions_are_enforced_by_the_service_layer() {
         }
     }
 
-    // Trash is editing; deleting for good needs content.delete.
+    // Trashing a live page is publishing; deleting for good needs content.delete.
+    forbidden(
+        call_with(
+            &a,
+            EDITOR,
+            "POST",
+            &format!("/api/v1/content/{id}/trash"),
+            None,
+        )
+        .await,
+        "content.publish",
+    );
     let (s, _) = call_with(
         &a,
-        EDITOR,
+        PUBLISHER,
         "POST",
         &format!("/api/v1/content/{id}/trash"),
         None,

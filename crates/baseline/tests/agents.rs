@@ -1667,3 +1667,98 @@ async fn approving_a_change_to_a_live_page_needs_content_publish() {
     assert_eq!(done["status"], "approved", "{done:#}");
     assert_eq!(app.settings_of(&live).await.0, "/elsewhere");
 }
+
+/// Trashing and restoring a live page need `content.publish` from agents too: they are told
+/// which permission is missing before a request is filed, and approving one needs it as well.
+#[tokio::test]
+async fn trashing_and_restoring_a_live_page_need_content_publish_from_agents() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    let live = app.page_at("Winter parking", "/winter", true).await;
+    let gone = app.page_at("Summer parking", "/summer", true).await;
+    app.admin_ok(Method::POST, &format!("/api/v1/content/{gone}/trash"), None)
+        .await;
+    let draft = app.page_at("Spring cleanup", "/spring", false).await;
+    let visit = async |path: &str| {
+        app.raw(Method::GET, path, Who::Nobody, None, &[])
+            .await
+            .status
+    };
+
+    // `draft`: what visitors would see goes to a person. Refused all the same, not filed.
+    for policy in ["act_alone", "draft"] {
+        let (_, token) = app
+            .agent(
+                &format!("Writer {policy}"),
+                &["content.view", "content.edit"],
+                policy,
+            )
+            .await;
+        for (tool, id) in [("content.trash", &live), ("content.untrash", &gone)] {
+            let r = app.tool(&token, tool, json!({"id": id})).await;
+            assert!(err(&r).contains("content.publish"), "{tool}: {r:#}");
+            assert_eq!(
+                r["structuredContent"]["error"]["code"], "missing_permission",
+                "{tool}"
+            );
+        }
+        let r = app
+            .send(
+                Method::POST,
+                &format!("/api/v1/content/{live}/trash"),
+                Who::Token(&token),
+                None,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+        assert_eq!(r.body["error"]["code"], "missing_permission");
+    }
+    let filed: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_approval")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(filed, 0);
+    assert_eq!(visit("/winter").await, StatusCode::OK);
+    assert_eq!(visit("/summer").await, StatusCode::NOT_FOUND);
+
+    // An item nobody has published is theirs.
+    let (_, token) = app
+        .agent("Tidier", &["content.view", "content.edit"], "act_alone")
+        .await;
+    for tool in ["content.trash", "content.untrash"] {
+        let r = app.tool(&token, tool, json!({"id": draft})).await;
+        assert_eq!(ok(&r)["id"], draft.as_str(), "{tool}");
+    }
+
+    // An agent whose role may publish, and whose policy asks a person first.
+    let (_, token) = app.agent("Clerk", EDITOR, "draft").await;
+    let r = app.tool(&token, "content.trash", json!({"id": live})).await;
+    let asked = ok(&r)["approval"]["id"].as_str().unwrap().to_owned();
+    let approve = format!("/api/v1/agents/approvals/{asked}/approve");
+    let reviewer = app
+        .person("Rae", &["agents.review", "content.view", "content.edit"])
+        .await;
+    let r = app
+        .send(Method::POST, &approve, Who::Person(&reviewer), None)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+    assert!(r.body.to_string().contains("content.publish"));
+    assert_eq!(visit("/winter").await, StatusCode::OK);
+    let publisher = app
+        .person(
+            "Pat",
+            &[
+                "agents.review",
+                "content.view",
+                "content.edit",
+                "content.publish",
+            ],
+        )
+        .await;
+    let r = app
+        .send(Method::POST, &approve, Who::Person(&publisher), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:#}", r.body);
+    assert_eq!(r.body["status"], "approved", "{:#}", r.body);
+    assert_eq!(visit("/winter").await, StatusCode::NOT_FOUND);
+}

@@ -20,8 +20,9 @@
 //! or one scheduled, changing them is publishing and needs `content.publish`
 //! ([`items::ItemRow::publisher_only`]). The check is on the stored values, under the row's
 //! lock: a request that sends what is already there changes nothing and is not refused.
-//! [`live_change_permission`] answers the same question before the service runs, for the
-//! agent gate and for the person approving an agent's request.
+//! Putting a live page in the trash and taking it out again follow the same rule
+//! ([`items::trash`], [`items::untrash`]). [`live_change_permission`] answers the same question
+//! before the service runs, for the agent gate and for the person approving an agent's request.
 
 use super::actor::Actor;
 use super::audit;
@@ -100,7 +101,7 @@ pub async fn update(
         seen.push("sharing image");
     }
     if !seen.is_empty() {
-        item.publisher_only(actor, &seen.join(" and "))?;
+        item.publisher_only(actor, &format!("changing its {}", seen.join(" and ")))?;
     }
     if item.trashed_at.is_some() {
         return Err(Problem::conflict(
@@ -397,10 +398,11 @@ pub async fn move_items(
     Ok(out)
 }
 
-/// The permission a call to one of this module's operations needs beyond the operation's own,
-/// because of the pages it would change: `content.publish` when it would change the address,
-/// title for search or sharing image of a live or scheduled page. `op` is the operation's
-/// name (`content.path.set`, `content.settings.set`, `content.move`) and `args` its arguments.
+/// The permission a call to one of these operations needs beyond the operation's own, because
+/// of the pages it would change: `content.publish` when it would change the address, title for
+/// search or sharing image of a live or scheduled page, or put one in the trash or take it
+/// out. `op` is the operation's name (`content.path.set`, `content.settings.set`,
+/// `content.move`, `content.trash`, `content.untrash`) and `args` its arguments.
 ///
 /// The service functions hold every caller to this themselves. This is for callers that
 /// decide before the service runs: the agent gate (so an agent is told which permission it
@@ -413,7 +415,7 @@ pub async fn live_change_permission(
 ) -> Result<Option<&'static str>> {
     let uuid_of = |v: &Value| v.as_str().and_then(|s| Uuid::parse_str(s).ok());
     let ids: Vec<Uuid> = match op {
-        "content.path.set" | "content.settings.set" => {
+        "content.path.set" | "content.settings.set" | "content.trash" | "content.untrash" => {
             args.get("id").and_then(uuid_of).into_iter().collect()
         }
         "content.move" => args
@@ -427,9 +429,9 @@ pub async fn live_change_permission(
         return Ok(None);
     }
     // Live or scheduled pages among them, as `ItemRow::live` counts them.
-    let rows: Vec<(String, String, Option<Uuid>)> = crate::timing::db(
+    let rows: Vec<(String, String, Option<Uuid>, bool)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT path, search_title, share_image FROM content_item
+            "SELECT path, search_title, share_image, trashed_at IS NOT NULL FROM content_item
               WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only())
                 AND (published_revision_id IS NOT NULL OR scheduled_revision_id IS NOT NULL)",
         )
@@ -439,7 +441,10 @@ pub async fn live_change_permission(
     )
     .await?;
     let text = |k: &str| args.get(k).and_then(Value::as_str);
-    let changes = rows.iter().any(|(at, title, image)| match op {
+    let changes = rows.iter().any(|(at, title, image, trashed)| match op {
+        // One that is in the trash already, or not in it, is the service's to answer (409).
+        "content.trash" => !trashed,
+        "content.untrash" => *trashed,
         // An address that does not parse is refused by the service before it changes anything.
         "content.path.set" => text("path")
             .and_then(|p| path::normalise(p).ok())

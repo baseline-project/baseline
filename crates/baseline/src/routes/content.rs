@@ -20,7 +20,7 @@
 //! | `PUT /api/v1/content/{id}/path` | change the address (makes a redirect); `content.publish` on a live page |
 //! | `PATCH /api/v1/content/{id}/settings` | "Unpublish on", title for search, sharing image (`content::page`); `content.publish` on a live page |
 //! | `POST /api/v1/content/move` | move pages under another address (`content::page`); `content.publish` for the live ones |
-//! | `POST /api/v1/content/{id}/trash`, `.../untrash` | to and from the trash |
+//! | `POST /api/v1/content/{id}/trash`, `.../untrash` | to and from the trash; `content.publish` for a live page |
 //! | `DELETE /api/v1/content/{id}` | delete a trashed item for good |
 //! | `GET /api/v1/trash` | the trash |
 //! | `GET, POST /api/v1/content/{id}/suggestions` | suggestions on an item |

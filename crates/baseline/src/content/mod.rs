@@ -65,6 +65,8 @@ mod site_tests;
 mod tests;
 #[cfg(all(test, feature = "manage"))]
 mod translation_site_tests;
+#[cfg(all(test, feature = "manage"))]
+mod trash_tests;
 
 pub use actor::Actor;
 pub use error::Problem;

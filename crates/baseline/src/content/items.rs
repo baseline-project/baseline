@@ -56,8 +56,9 @@ pub struct ItemRow {
     pub state_id: Option<Uuid>,
 }
 
-/// Why a page's own settings (its address, title for search and sharing image) are not an
-/// editor's to change: visitors see them at once, with no publish in between.
+/// Why a page's own settings (its address, title for search and sharing image), and putting it
+/// in the trash or taking it out again, are not an editor's: visitors see the change at once,
+/// with no publish in between.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Live {
     /// It has a published revision. In the trash it still counts: restoring puts it back on
@@ -79,10 +80,12 @@ impl Live {
     }
 
     /// "This page …", for a refusal.
-    pub fn words(self) -> &'static str {
-        match self {
-            Live::Published => "is live",
-            Live::Scheduled => "is scheduled to go live",
+    pub fn words(self, trashed: bool) -> &'static str {
+        match (self, trashed) {
+            (Live::Published, false) => "is live",
+            (Live::Scheduled, false) => "is scheduled to go live",
+            (Live::Published, true) => "was live when it went to the trash",
+            (Live::Scheduled, true) => "was scheduled to go live when it went to the trash",
         }
     }
 }
@@ -91,25 +94,25 @@ impl ItemRow {
     fn status(&self) -> Status {
         Status::parse(&self.status).unwrap_or(Status::Draft)
     }
-    /// Whether changing this item's own settings changes what visitors see (or will see)
-    /// without anyone publishing.
+    /// Whether changing this item's own settings, or trashing or restoring it, changes what
+    /// visitors see (or will see) without anyone publishing.
     pub fn live(&self) -> Option<Live> {
         Live::of(
             self.published_revision_id.is_some(),
             self.scheduled_revision_id.is_some(),
         )
     }
-    /// The rule for a live page's own settings: changing its address, title for search or
-    /// sharing image (`what`) is publishing, so it needs `content.publish`. A page nobody
-    /// has published or scheduled stays `content.edit`'s. Checked on the locked row, in the
-    /// functions that write those columns ([`set_path`], `page::update`), so every caller is
-    /// held to it.
+    /// The rule for a live page: what `doing` names ("changing its address", "moving it to the
+    /// trash") changes the site at once, so it is publishing and needs `content.publish`. A
+    /// page nobody has published or scheduled stays `content.edit`'s. Checked on the locked
+    /// row, in the functions that write ([`set_path`], [`trash`], [`untrash`],
+    /// `page::update`), so every caller is held to it.
     #[cfg(feature = "manage")]
-    pub(crate) fn publisher_only(&self, actor: &Actor, what: &str) -> Result<()> {
+    pub(crate) fn publisher_only(&self, actor: &Actor, doing: &str) -> Result<()> {
         match self.live() {
-            Some(live) if !actor.can(crate::permissions::CONTENT_PUBLISH) => {
-                Err(super::actor::forbidden_live(live, what))
-            }
+            Some(live) if !actor.can(crate::permissions::CONTENT_PUBLISH) => Err(
+                super::actor::forbidden_live(live.words(self.trashed_at.is_some()), doing),
+            ),
             _ => Ok(()),
         }
     }
@@ -1068,7 +1071,7 @@ pub async fn set_path(
         let v = view(&mut tx, id).await?;
         return Ok((v, Purge::default()));
     }
-    item.publisher_only(actor, "address")?;
+    item.publisher_only(actor, "changing its address")?;
     let actor = actor.id;
     if path_taken(&mut tx, item.site_id, &new_path, Some(id)).await? {
         return Err(Problem::conflict(
@@ -1132,9 +1135,12 @@ pub async fn set_path(
 }
 
 #[cfg(feature = "manage")]
+/// Puts an item in the trash, off the site.
+///
+/// Needs `content.edit`, and `content.publish` as well when the item is live or scheduled
+/// ([`ItemRow::publisher_only`]): it leaves the site at once.
 pub async fn trash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Purge)> {
     actor.require(crate::permissions::CONTENT_EDIT)?;
-    let actor = actor.id;
 
     let mut tx = db.begin().await?;
     let item = lock(&mut tx, id).await?;
@@ -1144,6 +1150,8 @@ pub async fn trash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Pu
             "This item is already in the trash.",
         ));
     }
+    item.publisher_only(actor, "moving it to the trash")?;
+    let actor = actor.id;
     crate::timing::db(
         sqlx::query("UPDATE content_item SET trashed_at = now(), trashed_by = $2 WHERE id = $1")
             .bind(id)
@@ -1168,9 +1176,12 @@ pub async fn trash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Pu
 }
 
 #[cfg(feature = "manage")]
+/// Takes an item out of the trash, as it was.
+///
+/// Needs `content.edit`, and `content.publish` as well when the item was live or scheduled:
+/// it is back on the site (or its schedule) at once.
 pub async fn untrash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Purge)> {
     actor.require(crate::permissions::CONTENT_EDIT)?;
-    let actor = actor.id;
 
     let mut tx = db.begin().await?;
     let item = lock(&mut tx, id).await?;
@@ -1180,6 +1191,8 @@ pub async fn untrash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, 
             "This item is not in the trash.",
         ));
     }
+    item.publisher_only(actor, "restoring it")?;
+    let actor = actor.id;
     crate::timing::db(sqlx::query("UPDATE content_item SET trashed_at = NULL, trashed_by = NULL, updated_by = $2, updated_at = now()
           WHERE id = $1").bind(id).bind(actor).execute(&mut *tx)).await?;
     audit::record(
@@ -1409,6 +1422,9 @@ pub struct TrashRow {
     pub trashed_at: DateTime<Utc>,
     /// When it will be deleted for good.
     pub purge_at: DateTime<Utc>,
+    /// It was live or scheduled ([`ItemRow::live`]): restoring it puts it back, so that needs
+    /// `content.publish`.
+    pub live: bool,
 }
 
 pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
@@ -1419,7 +1435,8 @@ pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
     Ok(crate::timing::db(
         sqlx::query_as::<_, TrashRow>(
             r#"SELECT id, type AS type_name, title, trashed_by, trashed_at AS trashed_at,
-                  trashed_at + make_interval(days => $2::int) AS purge_at
+                  trashed_at + make_interval(days => $2::int) AS purge_at,
+                  (published_revision_id IS NOT NULL OR scheduled_revision_id IS NOT NULL) AS live
              FROM content_item WHERE site_id = $1 AND trashed_at IS NOT NULL
                   AND held_by_extension IS NULL
             ORDER BY trashed_at DESC, id DESC LIMIT 500"#,

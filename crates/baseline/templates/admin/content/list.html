@@ -246,6 +246,7 @@
   <input type="hidden" name="back" value="{{ c.back }}">
   {%- for id in c.ids %}<input type="hidden" name="ids" value="{{ id }}">{% endfor %}
 {% call ui::dialog_open("x04", c.title) %}
+  {%- if c.stay.is_empty() || !c.titles.is_empty() %}
   <p class="x04-p">{{ c.lead }}</p>
   {%- if !c.titles.is_empty() %}
   <ul>
@@ -253,9 +254,13 @@
   </ul>
   {%- endif %}
   <p class="x04-p">{{ c.after }}</p>
+  {%- endif %}
+  {%- if !c.stay.is_empty() %}<p class="x04-p">{{ c.stay }}</p>{% endif %}
 {% call ui::dialog_foot() %}
   <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {%- if c.stay.is_empty() || !c.titles.is_empty() %}
   {% call ui::btn(c.button, danger = c.danger) %}
+  {%- endif %}
 {% call ui::dialog_close() %}
 </form>
 {%- endif %}

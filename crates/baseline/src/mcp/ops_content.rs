@@ -398,7 +398,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.trash",
         title: "Move to the trash",
-        description: "Takes an item off the site and puts it in the trash, where it can be restored.",
+        description: "Takes an item off the site and puts it in the trash, where it can be restored. Needs content.publish when the item is live or scheduled: it leaves the site at once.",
         path: "/api/v1/content/{id}/trash",
         permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),
@@ -407,7 +407,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.untrash",
         title: "Restore from the trash",
-        description: "Brings an item back from the trash as it was.",
+        description: "Brings an item back from the trash as it was. Needs content.publish when it was live or scheduled: it is back on the site at once.",
         path: "/api/v1/content/{id}/untrash",
         permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),
