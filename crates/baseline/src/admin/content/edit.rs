@@ -1041,6 +1041,14 @@ async fn draw(
         ),
         None => format!("Not published yet. Your changes are saved as revision {latest}."),
     };
+    let status_note = match status {
+        Status::Draft | Status::InReview => {
+            let mut c = s.db.acquire().await?;
+            let missed = items::missed_note(&mut c, item.id).await?;
+            format!("{missed} {status_note}").trim_start().to_owned()
+        }
+        _ => status_note,
+    };
     let scheduled = match &item.scheduled {
         Some(sc) => {
             let at = sc.publish_at;

@@ -407,7 +407,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.untrash",
         title: "Restore from the trash",
-        description: "Brings an item back from the trash as it was. Needs content.publish when it was live or scheduled: it is back on the site at once.",
+        description: "Brings an item back from the trash as it was. Needs content.publish when it was live or scheduled: it is back on the site at once. One whose scheduled time passed in the trash comes back as a draft, with its schedule cleared.",
         path: "/api/v1/content/{id}/untrash",
         permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),

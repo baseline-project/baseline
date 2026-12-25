@@ -128,6 +128,10 @@ pub async fn page(
         .collect();
     let notice = match get("done") {
         Some("restore") => "Restored. It is back in the content list where it was.",
+        Some("restore-late") => {
+            "Restored as a draft. Its time to go live passed while it was in the trash, so its \
+             schedule was cleared. Set a new time in page settings."
+        }
         Some("delete") => "Deleted for good.",
         _ => "",
     }
@@ -147,10 +151,19 @@ pub async fn restore(
     Path(id): Path<Uuid>,
 ) -> AdminResult<Response> {
     me.need(crate::permissions::CONTENT_EDIT)?;
-    super::on_this_site(&s.db, id).await?;
-    let (_, purge) = items::untrash(&s.db, &me.actor, id).await?;
+    // Another site's item is a missing one here (`items::view`).
+    let was = {
+        let mut c = s.db.acquire().await?;
+        items::view(&mut c, id).await?
+    };
+    let (now, purge) = items::untrash(&s.db, &me.actor, id).await?;
     purge.send();
-    Ok(see_other("/admin/content/trash?done=restore"))
+    let done = if was.scheduled.is_some() && now.scheduled.is_none() {
+        "restore-late"
+    } else {
+        "restore"
+    };
+    Ok(see_other(&format!("/admin/content/trash?done={done}")))
 }
 
 pub async fn delete(
