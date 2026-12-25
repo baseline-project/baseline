@@ -7,7 +7,8 @@
 //! database that holds a snapshot gives back exactly the rows it was loaded with, so one
 //! [`project`] serves the management side (what to send), the import (what was applied) and
 //! `snapshot verify` (what is there now). Two tables are derived on the management side and read
-//! as stored on the public side: the search index and its words.
+//! as stored on the public side: the search index visitors read (`search_published`) and the
+//! words of its titles.
 //!
 //! Nothing outside this list is ever read for a snapshot: not people (only the display name of
 //! those credited on live content, `public_person`), not sessions, passkeys, TOTP,
@@ -363,10 +364,11 @@ pub static TABLES: &[Table] = &[
         ),
         stored: None,
     },
-    // Built from the published revision (`search_doc` on the management side holds the
-    // latest one, drafts included).
+    // What visitors' search reads: built here from the published revision, as the index job
+    // builds it, so it is exact at this publish sequence whenever the job last ran. `search_doc`
+    // (the latest revision, drafts included, for editors) never leaves the management side.
     Table {
-        name: "search_doc",
+        name: "search_published",
         phase: Phase::Item,
         prune: Prune::Item,
         key: "t.item_id::text",
@@ -375,7 +377,7 @@ pub static TABLES: &[Table] = &[
         update: true,
         export: "",
         stored: Some(
-            "SELECT t.item_id::text, t.item_id, (to_jsonb(t) - 'tsv')::text FROM search_doc t
+            "SELECT t.item_id::text, t.item_id, (to_jsonb(t) - 'tsv')::text FROM search_published t
               WHERE t.site_id = $1 ORDER BY 1",
         ),
     },
@@ -582,7 +584,7 @@ pub static TABLES: &[Table] = &[
               WHERE t.site_id = $1 ORDER BY 1",
         ),
     },
-    // Words of live titles, for "did you mean".
+    // Words of live titles, for "did you mean": all of them words visitors may be offered.
     Table {
         name: "search_word",
         phase: Phase::Dependent,
@@ -592,7 +594,8 @@ pub static TABLES: &[Table] = &[
         conflict: "(site_id, word)",
         update: false,
         export: concat!(
-            "SELECT DISTINCT w, NULL::uuid, jsonb_build_object('word', w, 'site_id', $1::uuid)::text
+            "SELECT DISTINCT w, NULL::uuid,
+                    jsonb_build_object('word', w, 'site_id', $1::uuid, 'published', true)::text
                FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id,
                     regexp_split_to_table(lower(r.title), '[^[:alnum:]]+') AS w
               WHERE i.site_id = $1 AND ",
@@ -727,7 +730,7 @@ async fn project_inner(
         let sql = match (side, t.stored) {
             (Side::Public, Some(stored)) => stored.to_owned(),
             _ => match t.name {
-                "search_doc" => {
+                "search_published" => {
                     by_table.push((t, search_docs(conn, site).await?));
                     continue;
                 }
@@ -797,7 +800,7 @@ async fn project_inner(
 }
 
 /// The search index for live items, from their published revisions (as `search::index::sync`
-/// builds it from the latest), for the content types Settings › Search indexes.
+/// builds `search_published`), for the content types Settings › Search indexes.
 async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Error> {
     let types: Option<serde_json::Value> = sqlx::query_scalar(
         "SELECT value -> 'types' FROM site_setting WHERE site_id = $1 AND key = 'search'",
@@ -809,7 +812,6 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     let types: Option<Vec<String>> = types.and_then(|v| serde_json::from_value(v).ok());
     type Item = (
         Uuid,
-        String,
         Uuid,
         String,
         serde_json::Value,
@@ -817,7 +819,7 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
         chrono::DateTime<chrono::Utc>,
     );
     let rows: Vec<Item> = sqlx::query_as(concat!(
-        "SELECT i.id, i.type, r.id, r.title, r.field_values, r.sections,
+        "SELECT i.id, r.id, r.title, r.field_values, r.sections,
                 coalesce(i.published_at, i.created_at)
            FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
           WHERE i.site_id = $1 AND ($2::text[] IS NULL OR i.type = ANY ($2)) AND ",
@@ -829,34 +831,31 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     .fetch_all(&mut *conn)
     .await?;
     let mut ids = Vec::with_capacity(rows.len());
-    let mut kinds = Vec::with_capacity(rows.len());
     let mut revs = Vec::with_capacity(rows.len());
     let mut titles = Vec::with_capacity(rows.len());
     let mut bodies = Vec::with_capacity(rows.len());
     let mut at = Vec::with_capacity(rows.len());
-    for (id, kind, rev, title, fields, sections, when) in rows {
+    for (id, rev, title, fields, sections, when) in rows {
         let mut body = String::new();
         crate::search::index::words(&fields, &mut body);
         crate::search::index::words(&sections, &mut body);
         ids.push(id);
-        kinds.push(kind);
         revs.push(rev);
         titles.push(title);
         bodies.push(body);
         at.push(when);
     }
+    // The columns of `search_published`, less the generated `tsv`.
     Ok(sqlx::query_as(
         "SELECT d.item_id::text, d.item_id, to_jsonb(d)::text
-           FROM (SELECT u.item_id, $1::uuid AS site_id, u.type, u.revision_id, u.title, u.body,
-                        true AS published, u.indexed_at
-                   FROM unnest($2::uuid[], $3::text[], $4::uuid[], $5::text[], $6::text[],
-                               $7::timestamptz[])
-                        AS u(item_id, type, revision_id, title, body, indexed_at)) d
+           FROM (SELECT u.item_id, $1::uuid AS site_id, u.revision_id, u.title, u.body,
+                        u.indexed_at
+                   FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::timestamptz[])
+                        AS u(item_id, revision_id, title, body, indexed_at)) d
           ORDER BY 1",
     )
     .bind(site)
     .bind(&ids)
-    .bind(&kinds)
     .bind(&revs)
     .bind(&titles)
     .bind(&bodies)
@@ -965,7 +964,10 @@ mod tests {
             assert!(names.insert(t.name), "{} twice", t.name);
             assert!(
                 !t.export.is_empty()
-                    || matches!(t.name, "search_doc" | "menu_link" | "menu_link_translation"),
+                    || matches!(
+                        t.name,
+                        "search_published" | "menu_link" | "menu_link_translation"
+                    ),
                 "{}",
                 t.name
             );

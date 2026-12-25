@@ -92,6 +92,26 @@ impl App {
     async fn get(&self, uri: &str) -> Res {
         self.send("GET", uri, "", String::new()).await
     }
+    /// A visitor's request: no session.
+    async fn visitor(&self, uri: &str) -> Res {
+        let res = self
+            .router
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let headers = res.headers().clone();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 24)
+            .await
+            .unwrap();
+        Res {
+            status,
+            location: String::new(),
+            headers,
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
     async fn form(&self, uri: &str, form: &[(&str, &str)]) -> Res {
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(form)
@@ -270,6 +290,389 @@ async fn search_finds_by_prefix_typo_synonym_and_pin() {
         settings.body.contains("/admin/settings/email"),
         "places by their words"
     );
+}
+
+// ---- Visitors search the published revision (2026-12-25-baseline-search-indexes-draft-revision)
+
+const FERRY_PUBLISHED: (&str, &str, &str) = (
+    "Harbor ferry timetable",
+    "<p>Boats leave at noon.</p>",
+    "<p>Tickets at the quillwort kiosk.</p>",
+);
+const FERRY_DRAFT: (&str, &str, &str) = (
+    "Zebrafinch closure notice",
+    "<p>The pier shuts in March.</p>",
+    "<p>Refunds at the xylophone desk.</p>",
+);
+
+impl App {
+    /// A page with a title, summary and text, published. Returns its id.
+    async fn publish(&self, path: &str, (title, summary, text): (&str, &str, &str)) -> String {
+        let r = self
+            .api(
+                "POST",
+                "/api/v1/content",
+                json!({"type": "page", "path": path,
+                       "values": {"title": title, "summary": summary},
+                       "sections": [{"type": "text", "values": {"body": text}}]}),
+            )
+            .await;
+        assert!(r.status.is_success(), "{} {}", r.status, r.body);
+        let id = r.json()["id"].as_str().unwrap().to_string();
+        self.act(&id, "publish").await;
+        id
+    }
+    /// A new draft revision of an item; what visitors see does not change.
+    async fn draft(&self, id: &str, (title, summary, text): (&str, &str, &str)) {
+        let r = self
+            .api(
+                "PUT",
+                &format!("/api/v1/content/{id}/draft"),
+                json!({"values": {"title": title, "summary": summary},
+                       "sections": [{"type": "text", "values": {"body": text}}]}),
+            )
+            .await;
+        assert!(r.status.is_success(), "{} {}", r.status, r.body);
+    }
+    async fn act(&self, id: &str, action: &str) {
+        let r = self
+            .api(
+                "POST",
+                &format!("/api/v1/content/{id}/transitions"),
+                json!({"action": action}),
+            )
+            .await;
+        assert!(r.status.is_success(), "{action}: {} {}", r.status, r.body);
+    }
+    /// What a signed-out search for `q` finds: each result's title and summary, through the
+    /// library (what the public API and MCP tools call).
+    async fn found(&self, q: &str) -> Vec<(String, String)> {
+        search::content(
+            &self.db,
+            &search::ContentQuery {
+                q,
+                published_only: true,
+                limit: 20,
+                offset: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .0
+        .into_iter()
+        .map(|h| (h.title, h.summary.unwrap_or_default()))
+        .collect()
+    }
+    /// The site's search page for `q`, as a signed-out visitor gets it.
+    async fn search_page(&self, q: &str) -> String {
+        let r = self.visitor(&format!("/search?q={q}")).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        r.body
+    }
+    /// The titles a signed-in editor's search for `q` finds (`GET /api/v1/search/content`).
+    async fn editor_finds(&self, q: &str) -> Vec<String> {
+        let r = self.get(&format!("/api/v1/search/content?q={q}")).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        r.json()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    }
+    /// How many runs of the index job are waiting.
+    async fn index_jobs(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM job WHERE kind = $1 AND locked_at IS NULL")
+            .bind(search::SYNC_JOB)
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+    /// The job worker's turn: runs the index jobs that are waiting. Returns how many.
+    async fn run_index_jobs(&self) -> usize {
+        baseline::jobs::drain(&self.db, &search::handlers(baseline::jobs::Handlers::new()))
+            .await
+            .unwrap()
+    }
+    /// Whether `word` is in the typo list, and if so whether visitors may be offered it.
+    async fn word(&self, word: &str) -> Option<bool> {
+        sqlx::query_scalar("SELECT published FROM search_word WHERE word = $1")
+            .bind(word)
+            .fetch_optional(&self.db)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn visitors_search_the_published_revision_and_editors_the_latest() {
+    let db = baseline::db::test_database().await;
+    let a = app(db).await;
+    let (title, summary, _) = FERRY_PUBLISHED;
+    let (draft_title, draft_summary, _) = FERRY_DRAFT;
+    let live = vec![(title.to_owned(), summary.to_owned())];
+    let id = a.publish("/ferry", FERRY_PUBLISHED).await;
+    a.publish(
+        "/dogs",
+        (
+            "Dog licenses",
+            "<p>Every dog needs one.</p>",
+            "<p>Renew yearly.</p>",
+        ),
+    )
+    .await;
+    search::sync(&a.db).await.unwrap();
+    assert_eq!(a.found("quillwort").await, live);
+
+    // A draft that adds a word, removes one, and changes the title and the summary.
+    a.draft(&id, FERRY_DRAFT).await;
+    assert_eq!(search::sync(&a.db).await.unwrap(), 1);
+
+    // Signed out: nothing of the draft. Not its text, its title or its summary.
+    for only_in_draft in ["xylophone", "zebrafinch", "closure", "refunds", "pier"] {
+        assert!(a.found(only_in_draft).await.is_empty(), "{only_in_draft}");
+        let page = a.search_page(only_in_draft).await;
+        assert!(
+            page.contains("Nothing found for"),
+            "{only_in_draft}: {page}"
+        );
+    }
+    // The word the draft removed is still on the public page, and still finds it; so do the
+    // published title's words. The result is the published title and summary.
+    for still_public in ["quillwort", "timetable", "harbor ferry", "boats"] {
+        assert_eq!(a.found(still_public).await, live, "{still_public}");
+    }
+    let page = a.search_page("quillwort").await;
+    assert!(
+        page.contains("<a href=\"/ferry\">Harbor ferry timetable</a>"),
+        "{page}"
+    );
+    assert!(page.contains("<p>Boats leave at noon.</p>"), "{page}");
+    for draft_words in ["Zebrafinch", "closure", "pier shuts", "xylophone"] {
+        assert!(!page.contains(draft_words), "{draft_words}: {page}");
+    }
+    // Typos: a visitor's is corrected to a word of a published title, never to one that is
+    // only in the draft's.
+    assert_eq!(a.found("timetabel").await, live);
+    assert!(a.found("zebrafinsh").await.is_empty());
+    assert!(
+        a.search_page("zebrafinsh")
+            .await
+            .contains("Nothing found for")
+    );
+    assert_eq!(a.word("timetable").await, Some(true));
+    assert_eq!(a.word("zebrafinch").await, Some(false));
+    // A pinned result shows the published title too.
+    let r = a
+        .form(
+            "/admin/settings/search/pins",
+            &[("term", "sailings"), ("page", "/ferry")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(a.found("sailings").await, live);
+    let page = a.search_page("sailings").await;
+    assert!(page.contains(">Harbor ferry timetable</a>") && !page.contains("Zebrafinch"));
+    // Equal scores are ordered by the published titles, shortest first ("Dog licenses", then
+    // "Harbor ferry timetable"), whatever a draft is called: a draft title shorter than both
+    // does not move its page up.
+    for path in ["/dogs", "/ferry"] {
+        let r = a
+            .form(
+                "/admin/settings/search/pins",
+                &[("term", "both"), ("page", path)],
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    }
+    a.draft(&id, ("Aardvarks", draft_summary, FERRY_DRAFT.2))
+        .await;
+    search::sync(&a.db).await.unwrap();
+    let both: Vec<String> = a.found("both").await.into_iter().map(|h| h.0).collect();
+    assert_eq!(both, ["Dog licenses", title]);
+    a.draft(&id, FERRY_DRAFT).await;
+    search::sync(&a.db).await.unwrap();
+    // The same for a signed-in caller that asks for what visitors see.
+    let api = a
+        .get("/api/v1/search/content?q=quillwort&published_only=true")
+        .await
+        .json();
+    assert_eq!(api["items"][0]["title"], title, "{api}");
+    assert_eq!(api["items"][0]["status"], "published", "{api}");
+    let api = a
+        .get("/api/v1/search/content?q=xylophone&published_only=true")
+        .await
+        .json();
+    assert_eq!(api["total"], 0, "{api}");
+
+    // Signed in: the latest revision, as before.
+    assert_eq!(a.editor_finds("xylophone").await, [draft_title]);
+    assert_eq!(a.editor_finds("zebrafinsh").await, [draft_title], "typo");
+    assert!(a.editor_finds("quillwort").await.is_empty());
+    let page = a.get("/admin/search?in=content&q=xylophone").await;
+    assert!(page.body.contains(draft_title), "{}", page.body);
+
+    // Published. The index job has not run yet: the words the new revision removed find
+    // nothing from this moment, and its new words nothing yet. Where a pin shows the page, it
+    // has its new title and summary.
+    a.run_index_jobs().await;
+    a.act(&id, "publish").await;
+    let now_live = vec![(draft_title.to_owned(), draft_summary.to_owned())];
+    for q in [
+        "quillwort",
+        "timetable",
+        "timetabel",
+        "harbor",
+        "boats",
+        "xylophone",
+        "zebrafinch",
+    ] {
+        assert!(a.found(q).await.is_empty(), "{q}");
+        let page = a.search_page(q).await;
+        assert!(page.contains("Nothing found for"), "{q}: {page}");
+    }
+    assert_eq!(a.found("sailings").await, now_live);
+    let page = a.search_page("sailings").await;
+    assert!(page.contains(">Zebrafinch closure notice</a>"), "{page}");
+    assert!(page.contains("<p>The pier shuts in March.</p>"), "{page}");
+    assert!(
+        !page.contains("Harbor ferry") && !page.contains("Boats leave"),
+        "{page}"
+    );
+    let both: Vec<String> = a.found("both").await.into_iter().map(|h| h.0).collect();
+    assert_eq!(both, ["Dog licenses", draft_title]);
+    // The publish queued the index job. Once the worker has run it, the new words find the
+    // page, and the old ones still do not.
+    assert_eq!(a.index_jobs().await, 1);
+    assert_eq!(a.run_index_jobs().await, 1);
+    for q in ["xylophone", "zebrafinch", "zebrafinsh", "sailings"] {
+        assert_eq!(a.found(q).await, now_live, "{q}");
+    }
+    for q in ["quillwort", "timetable", "timetabel", "boats"] {
+        assert!(a.found(q).await.is_empty(), "{q}");
+    }
+    let page = a.search_page("xylophone").await;
+    assert!(page.contains(">Zebrafinch closure notice</a>"), "{page}");
+    assert!(page.contains("<p>The pier shuts in March.</p>"), "{page}");
+    // A word no title uses any more is no longer offered to anyone.
+    assert_eq!(a.word("zebrafinch").await, Some(true));
+    assert_eq!(a.word("timetable").await, None);
+
+    // Unpublished: gone from visitors' search at once, before the index job runs; then its
+    // document and its words go. Editors still find it.
+    a.act(&id, "unpublish").await;
+    for q in ["xylophone", "zebrafinch", "sailings"] {
+        assert!(a.found(q).await.is_empty(), "{q}");
+        assert!(a.search_page(q).await.contains("Nothing found for"), "{q}");
+    }
+    assert_eq!(
+        a.index_jobs().await,
+        1,
+        "an unpublish queues the index job too"
+    );
+    assert_eq!(a.run_index_jobs().await, 1);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM search_published WHERE item_id = $1")
+        .bind(uuid::Uuid::parse_str(&id).unwrap())
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
+    assert_eq!(a.word("zebrafinch").await, Some(false));
+    assert!(a.found("zebrafinsh").await.is_empty());
+    assert_eq!(a.editor_finds("xylophone").await, [draft_title]);
+    // The other page is untouched throughout.
+    assert_eq!(a.found("dog").await.len(), 1);
+}
+
+/// A database as the release before update `version` left it: every update below that one.
+async fn database_before(version: i64) -> PgPool {
+    let db = baseline::db::test_database().await;
+    sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut earlier = sqlx::migrate!("./migrations");
+    earlier.migrations = earlier
+        .migrations
+        .iter()
+        .filter(|m| m.version < version)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    earlier.run(&db).await.unwrap();
+    db
+}
+
+#[tokio::test]
+async fn an_upgraded_index_is_corrected_by_the_update_and_one_sync() {
+    // A site on the release before: a page as published, and one with a newer draft.
+    let db = database_before(1060).await;
+    let a = app(db).await;
+    let (title, summary, _) = FERRY_PUBLISHED;
+    let live = vec![(title.to_owned(), summary.to_owned())];
+    let ferry = a.publish("/ferry", FERRY_PUBLISHED).await;
+    a.draft(&ferry, FERRY_DRAFT).await;
+    a.publish(
+        "/dogs",
+        (
+            "Dog licenses",
+            "<p>Every dog needs one.</p>",
+            "<p>Renew yearly.</p>",
+        ),
+    )
+    .await;
+    // Its index, as that release's job built it: the latest revision of each item, and every
+    // title word it ever saw ("marmoset" was in a draft title since changed).
+    sqlx::raw_sql(
+        "INSERT INTO search_doc (item_id, site_id, type, revision_id, title, body, published)
+         SELECT i.id, i.site_id, i.type, i.latest_revision_id, r.title,
+                regexp_replace(r.field_values::text || ' ' || r.sections::text, '<[^>]+>', ' ', 'g'),
+                i.published_revision_id IS NOT NULL
+           FROM content_item i JOIN content_revision r ON r.id = i.latest_revision_id;
+         INSERT INTO search_word (site_id, word)
+         SELECT DISTINCT i.site_id, w
+           FROM content_item i, regexp_split_to_table(lower(i.title), '[^[:alnum:]]+') AS w
+          WHERE length(w) BETWEEN 3 AND 40;
+         INSERT INTO search_word (site_id, word) SELECT id, 'marmoset' FROM site;",
+    )
+    .execute(&a.db)
+    .await
+    .unwrap();
+
+    // The update alone, before any index job has run.
+    baseline::db::migrate(&a.db).await.unwrap();
+    // The page with no draft is found at once, by the words it was indexed with.
+    assert_eq!(a.found("licenses").await.len(), 1);
+    assert_eq!(a.found("licences").await.len(), 1, "typo");
+    // The page with a draft: nothing of the draft, and words that came from draft titles are
+    // not offered. (Its published words follow with the first index job.)
+    for q in [
+        "xylophone",
+        "zebrafinch",
+        "zebrafinsh",
+        "closure",
+        "marmoset",
+        "marmosett",
+    ] {
+        assert!(a.found(q).await.is_empty(), "{q}");
+    }
+    assert_eq!(a.word("marmoset").await, None);
+    assert_eq!(a.word("zebrafinch").await, Some(false));
+    assert_eq!(a.word("licenses").await, Some(true));
+
+    // One run of the index job reads the published revision of what is left.
+    assert_eq!(search::sync(&a.db).await.unwrap(), 1);
+    for q in ["quillwort", "timetable", "timetabel", "boats"] {
+        assert_eq!(a.found(q).await, live, "{q}");
+    }
+    for q in ["xylophone", "zebrafinch", "zebrafinsh", "closure"] {
+        assert!(a.found(q).await.is_empty(), "{q}");
+    }
+    assert_eq!(a.word("timetable").await, Some(true));
+    assert_eq!(a.word("zebrafinch").await, Some(false));
+    assert_eq!(a.editor_finds("xylophone").await, [FERRY_DRAFT.0]);
+    // And there is nothing left to do.
+    assert_eq!(search::sync(&a.db).await.unwrap(), 0);
 }
 
 #[tokio::test]

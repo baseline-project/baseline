@@ -138,7 +138,8 @@ pub async fn invalidate(
 }
 
 /// After an item changes in a way visitors can see (publish, unpublish, archive, trash, new
-/// address): drop its page and every page that shows it, then render it again if it is live.
+/// address): drop its page and every page that shows it, render it again if it is live, and
+/// queue the search index job.
 #[cfg(feature = "manage")]
 pub async fn item_changed(
     conn: &mut PgConnection,
@@ -160,6 +161,16 @@ pub async fn item_changed(
     .await?;
     purge.extend(crate::theme::item_changed(conn, site_id, item_id).await?);
     render_item(conn, item_id).await?;
+    // The index visitors search, now rather than at the next minute's run: until it has this
+    // item's published revision, their search matches none of its words (`search::content`).
+    // Queued with the change, as the scheduler queues it, so a waiting run is the same job.
+    crate::jobs::enqueue(
+        &mut *conn,
+        crate::jobs::Job::new(crate::search::SYNC_JOB, serde_json::json!({}))
+            .site(Some(site_id))
+            .dedupe(crate::search::SYNC_JOB),
+    )
+    .await?;
     Ok(purge)
 }
 

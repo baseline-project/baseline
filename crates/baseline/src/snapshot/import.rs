@@ -629,7 +629,7 @@ pub async fn apply(
         .bind(&revs)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("DELETE FROM search_doc WHERE item_id = ANY ($1)")
+    sqlx::query("DELETE FROM search_published WHERE item_id = ANY ($1)")
         .bind(&incoming)
         .execute(&mut **tx)
         .await?;
@@ -637,7 +637,7 @@ pub async fn apply(
         "content_revision",
         "content_translation",
         "content_translation_revision",
-        "search_doc",
+        "search_published",
     ] {
         upsert(tx, tables::table(name).unwrap(), &cols, rows_of(name)).await?;
     }
@@ -981,7 +981,7 @@ pub async fn smoke(db: &PgPool, site: Uuid) -> Result<()> {
         }
         tx.rollback().await?;
         let title: Option<String> = sqlx::query_scalar(
-            "SELECT title FROM search_doc WHERE site_id = $1 ORDER BY item_id LIMIT 1",
+            "SELECT title FROM search_published WHERE site_id = $1 ORDER BY item_id LIMIT 1",
         )
         .bind(site)
         .fetch_optional(db)

@@ -4,6 +4,8 @@
 //! | Table | Rows (reference) |
 //! |---|---|
 //! | `search_doc` | every item not in the trash (the index the sync job would build) |
+//! | `search_published` | every live item, from its published revision (what visitors search) |
+//! | `search_word` | the words of those titles; `published` for the ones in a published title |
 //! | `activity_log` | 20,000 over 60 days |
 //! | `notification` | 120 per editor and for the load-test administrator |
 //! | `traffic_hour` | 24 hours of server time for 160 routes, and TTFB for 2,000 pages |
@@ -23,6 +25,7 @@ pub struct Ops;
 /// The tables this seeder fills (`--reset` truncates them).
 const TABLES: &[&str] = &[
     "search_doc",
+    "search_published",
     "search_word",
     "activity_log",
     "notification",
@@ -57,10 +60,27 @@ const STEPS: &[(&str, &str)] = &[
           WHERE i.trashed_at IS NULL",
     ),
     (
+        // As the sync job would leave it, so a server started on the seed has nothing to index
+        // while the load test measures it.
+        "search_published",
+        "INSERT INTO search_published (item_id, site_id, revision_id, title, body)
+         SELECT i.id, i.site_id, i.published_revision_id, r.title,
+                left(regexp_replace(r.field_values::text || ' ' || r.sections::text,
+                     '<[^>]+>|\"[a-z_]+\":|[{}\\[\\],\"]|[0-9a-f]{8}-[0-9a-f-]{27}', ' ', 'g'), 20000)
+           FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
+          WHERE i.trashed_at IS NULL",
+    ),
+    (
         "search_word",
-        "INSERT INTO search_word (word)
-         SELECT DISTINCT w FROM content_item i, regexp_split_to_table(lower(i.title), '[^[:alnum:]]+') AS w
-          WHERE i.trashed_at IS NULL AND length(w) BETWEEN 3 AND 40",
+        "INSERT INTO search_word (word, published)
+         SELECT x.w, bool_or(x.live)
+           FROM (SELECT regexp_split_to_table(lower(d.title), '[^[:alnum:]]+') AS w, false AS live
+                   FROM search_doc d
+                 UNION ALL
+                 SELECT regexp_split_to_table(lower(p.title), '[^[:alnum:]]+'), true
+                   FROM search_published p) x
+          WHERE length(x.w) BETWEEN 3 AND 40
+          GROUP BY x.w",
     ),
     (
         "activity_log",

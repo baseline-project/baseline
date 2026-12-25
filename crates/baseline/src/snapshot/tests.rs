@@ -347,7 +347,7 @@ impl Public {
             .map(|h| (h.site, h.sequence, h.checksum));
         let rows: i64 = sqlx::query_scalar(
             "SELECT (SELECT count(*) FROM content_item) + (SELECT count(*) FROM content_revision)
-                  + (SELECT count(*) FROM search_doc) + (SELECT count(*) FROM menu_link)
+                  + (SELECT count(*) FROM search_published) + (SELECT count(*) FROM menu_link)
                   + (SELECT count(*) FROM redirect) + (SELECT count(*) FROM snapshot_row)",
         )
         .fetch_one(&db)
@@ -573,6 +573,8 @@ async fn a_snapshot_holds_published_content_and_no_secrets() {
         "content_suggestion",
         "backup",
         "job",
+        // The editors' search index: the latest revision of every item, drafts included.
+        "search_doc",
     ] {
         assert!(
             !allowed.contains(forbidden),
@@ -1207,12 +1209,26 @@ async fn a_removal_leaves_pages_search_and_the_feeds() {
     let delete = m
         .publish("Lighthouse tours", "/lighthouse", "<p>Lamp room.</p>")
         .await;
+    // A newer draft of a live page: its words are in the editors' index, and stay there.
+    m.edit(&keep, "Ferry zebrafinch notice", "<p>Xylophone desk.</p>")
+        .await;
+    crate::sites::scope(m.site, crate::search::index::sync(&m.db))
+        .await
+        .unwrap();
     p.import(&m.export(None, &key()).await.0).await.unwrap();
     let base = m.seq().await;
     for path in ["/meadow", "/tidepools", "/lighthouse", "/ferry"] {
         assert_eq!(p.page(path).await.0, StatusCode::OK, "{path}");
     }
     assert_eq!(p.search(m.site, "quillwort").await, ["/meadow"]);
+    // A typo is corrected on the public side too: its title words are ones visitors may be
+    // offered.
+    assert_eq!(p.search(m.site, "quillwurt").await, ["/meadow"]);
+    // The published page is found by its published words, and by nothing of the draft.
+    assert_eq!(p.search(m.site, "boats").await, ["/ferry"]);
+    for q in ["zebrafinch", "zebrafinsh", "xylophone"] {
+        assert!(p.search(m.site, q).await.is_empty(), "{q}");
+    }
     let (map, rss) = p.feeds(m.site).await;
     assert!(map.contains("https://portalder.gov/meadow</loc>") && rss.contains("Quillwort"));
 

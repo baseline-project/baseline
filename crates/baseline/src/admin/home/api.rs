@@ -63,7 +63,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "search.content",
         title: "Search content",
-        description: "Content matching some words, best first: full-text over every page's words (with the site's synonyms and pinned results) and titles by similarity. Drafts included unless published_only.",
+        description: "Content matching some words, best first: full-text over every page's words (with the site's synonyms and pinned results) and titles by similarity. Drafts included unless published_only, which searches and shows each live page's published revision alone.",
         path: "/api/v1/search/content",
         permission: Some(permissions::CONTENT_VIEW),
         input: || {
@@ -71,7 +71,7 @@ pub const OPS: &[Op] = &[
                 json!({
                     "q": string("The words to look for"),
                     "page": integer("Page, from 1 (25 a page)"),
-                    "published_only": {"type": "boolean", "description": "Only what visitors can see"},
+                    "published_only": {"type": "boolean", "description": "Only what visitors can see: live pages, by their published words, title and status"},
                 }),
                 &["q"],
             )

@@ -177,6 +177,12 @@ flight. Compose gives it 30 seconds.
 
 ## Security headers
 
-Caddy adds `Strict-Transport-Security`, and `X-Content-Type-Options`, `X-Frame-Options` and
-`Referrer-Policy` where Baseline has not set them. Baseline does not send a
-`Content-Security-Policy` for its pages yet.
+Baseline sends its own on every page and API answer: a `Content-Security-Policy` (scripts run
+only from Baseline's own files), `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
+`Permissions-Policy`, `Cross-Origin-Opener-Policy` and, when `BASELINE_ORIGIN` is https,
+`Strict-Transport-Security`. What each one says is in
+[security.md](security.md#what-browsers-are-told).
+
+Caddy sets `Strict-Transport-Security` as well, and fills in `X-Content-Type-Options`,
+`X-Frame-Options` and `Referrer-Policy` only on answers that lack them: the ones Caddy gives
+itself, such as the 403 for an address outside `SITE_ALLOW_FROM`.
