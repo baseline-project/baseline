@@ -1,0 +1,69 @@
+{% extends "kit/layout.html" %}
+{%- import "kit/ui.html" as ui -%}
+{% block title %}{% if let Some(c) = confirm %}{{ c.title }}{% else %}Review queue{% endif %}{% endblock %}
+{% block inert %}{% if confirm.is_some() %} inert{% endif %}{% endblock %}
+{% block main %}
+{% call ui::header("Review queue", "list-checks") %}
+{%- if let Some(n) = notice %}
+<div class="ed-notice">{% call ui::alert(n.text, kind = n.kind, action = n.link_label, href = n.link, live = true) %}</div>
+{%- endif %}
+{% call ui::chips(chips, label = "Filter the review queue") %}
+{%- if rows.is_empty() %}
+<div class="cl-empty">
+  <div class="empty-tile">{{ baseline_ui::icon("list-checks", 36) }}</div>
+  <h2 class="h2">{{ empty_title }}</h2>
+  <p class="help">{{ empty_help }}</p>
+</div>
+{%- else if baseline_ui::is(show, "decided") %}
+{% call ui::table_open(caption) %}
+{% call ui::thead_open() %}
+  {% call ui::th("Item") %}{% call ui::th("Type", class = "hide-m") %}{% call ui::th("Decision", class = "hide-m") %}{% call ui::th("Decided by", class = "hide-m") %}{% call ui::th("Decided", class = "hide-m") %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main">{% call ui::row_title(r.title, href = r.href) %}<span class="row-sub tr-kind hide-d">{{ r.kind }}<span class="tr-who-m">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 16, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 16, "2") }}{% endif %}{{ r.who }}</span></span></td>
+    <td class="hide-m">{{ r.kind }}</td>
+    <td class="hide-m">{{ r.line }}</td>
+    <td class="hide-m"><span class="tr-who">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 18, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 18, "2") }}{% endif %}{{ r.who }}</span></td>
+    <td class="hide-m cell-muted">{{ r.when }}</td>
+    <td class="cell-block hide-d">{{ r.line }}</td>
+    <td class="cell-block hide-d"><span class="row-sub">Decided {{ r.when_words }}</span></td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{%- else %}
+{% call ui::table_open(caption) %}
+{% call ui::thead_open() %}
+  {% call ui::th("Item and what changed") %}{% call ui::th("Type", class = "hide-m") %}{% call ui::th("Asked by", class = "hide-m") %}{% call ui::th("Waiting since", class = "hide-m") %}{% call ui::th("Actions", class = "cell-act", hidden = true) %}
+{% call ui::thead_close() %}
+{%- for r in rows %}
+  <tr>
+    <td class="cell-main">{% call ui::row_title(r.title, href = r.href) %}<span class="row-sub hide-m-any">{{ r.line }}</span><span class="row-sub tr-kind hide-d">{{ r.kind }}<span class="tr-who-m">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 16, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 16, "2") }}{% endif %}{{ r.who }}</span></span></td>
+    <td class="hide-m">{{ r.kind }}</td>
+    <td class="hide-m"><span class="tr-who">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 18, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 18, "2") }}{% endif %}{{ r.who }}</span></td>
+    <td class="hide-m cell-muted">{{ r.when }}</td>
+    <td class="cell-block hide-d">{{ r.line }}</td>
+    <td class="cell-block hide-d"><span class="row-sub">Waiting since {{ r.when_words }}</span></td>
+    <td class="cell-act cell-block">{% call ui::actions(r.actions.as_slice(), row = r.title) %}</td>
+  </tr>
+{%- endfor %}
+{% call ui::table_close() %}
+{%- endif %}
+{%- if !pages.is_empty() %}
+{% call ui::pager(summary, pages, next_href = next_href, label = "Review queue pages", prev_href = prev_href) %}
+{%- endif %}
+{% endblock %}
+{% block after %}
+{%- if let Some(c) = confirm %}
+{% call ui::overlay_open() %}
+<form method="post" action="{{ c.action }}">
+{% call ui::dialog_open("x04", c.title) %}
+  <p class="x04-p">{{ c.lead }}</p>
+{% call ui::dialog_foot() %}
+  <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {% call ui::btn(c.button, danger = true) %}
+{% call ui::dialog_close() %}
+</form>
+{% call ui::overlay_close() %}
+{%- endif %}
+{% endblock %}

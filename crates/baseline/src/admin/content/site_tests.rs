@@ -197,3 +197,74 @@ async fn home_shows_this_sites_work() {
     assert!(body.contains("Parks draft"));
     assert!(!body.contains("Alder draft"));
 }
+
+#[tokio::test]
+async fn the_review_queue_is_this_sites() {
+    let t = two().await;
+    t.admin_of(t.b).await;
+    // Someone else sends a page for review on each site.
+    let author = Actor::system(Uuid::now_v7());
+    let a1 = item(&t, t.a, "Alder harbour", "/alder-harbour", false).await;
+    let b1 = item(&t, t.b, "Parks trail", "/parks-trail", false).await;
+    for (site, id) in [(t.a, a1), (t.b, b1)] {
+        crate::sites::scope(
+            site,
+            items::transition(&t.db, &author, id, TransitionInput::action(Action::Submit)),
+        )
+        .await
+        .unwrap()
+        .1
+        .send();
+    }
+    let queue = "/admin/content/review-queue";
+    let (s, body) = t.get(A, queue).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body.contains("Alder harbour"));
+    assert!(!body.contains("Parks trail"), "B's item in A's queue");
+    let (s, body) = t.get(B, queue).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body.contains("Parks trail"));
+    assert!(!body.contains("Alder harbour"), "A's item in B's queue");
+
+    // Each site has its own copy of the workflow: B's queue offers B's moves.
+    let moves: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT w.site_id, t.id FROM workflow_transition t JOIN workflow w ON w.id = t.workflow_id
+          WHERE w.built_in AND t.name = 'Request changes'",
+    )
+    .fetch_all(&t.db)
+    .await
+    .unwrap();
+    let send_back = |site: Uuid| moves.iter().find(|m| m.0 == site).unwrap().1;
+    assert!(body.contains(&send_back(t.b).to_string()));
+    assert!(!body.contains(&send_back(t.a).to_string()));
+
+    // A move by id from the other site: 404, and nothing changes.
+    let (s, _) = t
+        .send(
+            "POST",
+            A,
+            &format!("{queue}/{b1}/moves/{}", send_back(t.b)),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(status_of(&t, b1).await.0, "in_review");
+    // On its own site it is made, and the decision is listed there only.
+    let (s, _) = t
+        .send(
+            "POST",
+            B,
+            &format!("{queue}/{b1}/moves/{}", send_back(t.b)),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert_eq!(status_of(&t, b1).await.0, "draft");
+    let (_, body) = t.get(B, &format!("{queue}?show=decided")).await;
+    assert!(body.contains("Parks trail") && body.contains("Request changes"));
+    let (_, body) = t.get(A, &format!("{queue}?show=decided")).await;
+    assert!(
+        body.contains("Nothing was decided in the last 30 days."),
+        "{body}"
+    );
+}

@@ -477,6 +477,10 @@ async fn save_revision(
         Some(json!({"status": next_status.as_str(), "revision": number, "credited": rev.credited})),
     )
     .await?;
+    // Saved while it waits for review: the queue's line about what changed follows.
+    if next_status == Status::InReview {
+        super::review::remember(conn, item.id).await?;
+    }
     revision_by_id(conn, rev_id).await
 }
 
@@ -796,7 +800,13 @@ async fn apply_transition(
         crate::extensions::hooks::published(conn, item.site_id, item.id, &item.type_name, actor)
             .await?;
     }
-    let mut after = json!({"status": to.as_str(), "published_revision_id": published});
+    // Sent for review: what changed, in one line, for the review queue.
+    if to == Status::InReview {
+        super::review::remember(conn, item.id).await?;
+    }
+    // The move by its name in the workflow: the review queue says what was decided with it.
+    let mut after =
+        json!({"status": to.as_str(), "published_revision_id": published, "move": m.name});
     if let Some(state) = m.to {
         after["state_id"] = json!(state);
         after["state"] = json!(m.to_name);
@@ -843,7 +853,8 @@ async fn move_within_shape(
         .execute(&mut *conn),
     )
     .await?;
-    let mut after = json!({"status": item.status, "state_id": m.to, "state": m.to_name});
+    let mut after =
+        json!({"status": item.status, "state_id": m.to, "state": m.to_name, "move": m.name});
     if !message.is_empty() {
         after["message"] = json!(message);
     }

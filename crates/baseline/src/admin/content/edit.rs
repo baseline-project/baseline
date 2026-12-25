@@ -862,6 +862,14 @@ async fn check_saved(
     Ok((checks::check_sections(&html), each))
 }
 
+/// How many accessibility problems the saved revision has (C16). Send for review and Publish
+/// here wait until there are none; so does a move that publishes from the review queue (C14).
+pub(super) async fn problems(s: &AppState, me: &Editor, id: Uuid) -> AdminResult<usize> {
+    let l = load(s, me, id).await?;
+    let (report, _) = check_saved(s, &l).await?;
+    Ok(report.problems().count())
+}
+
 fn section_note(s: &SectionInput) -> String {
     let v = &s.values;
     let count = |k: &str| v.get(k).and_then(Value::as_array).map_or(0, Vec::len) as i64;
