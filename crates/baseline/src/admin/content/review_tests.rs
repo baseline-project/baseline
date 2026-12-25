@@ -721,6 +721,90 @@ async fn decisions_leave_the_list_after_30_days_and_long_lists_are_paged() {
 }
 
 #[tokio::test]
+async fn a_move_to_a_second_review_state_asks_again_and_is_a_decision() {
+    let a = app().await;
+    let dana = a.person("Dana Okafor", REVIEWER).await;
+    let ruth = a.person("Ruth Marsh", REVIEWER).await;
+    let luis = a.person("Luis Ferreira", AUTHOR).await;
+    // The built-in workflow with a second review state after the first.
+    let (wf, first, live) = (
+        "01938a00-0000-7000-8000-0000000f0001",
+        "01938a00-0000-7000-8000-0000000f0102",
+        "01938a00-0000-7000-8000-0000000f0104",
+    );
+    let last = Uuid::now_v7();
+    let pass_on = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workflow_state (id, workflow_id, name, shape, position)
+         VALUES ($1, $2::uuid, 'Final review', 'in_review', 2)",
+    )
+    .bind(last)
+    .bind(wf)
+    .execute(&a.db)
+    .await
+    .unwrap();
+    for (id, name, from, to) in [
+        (
+            pass_on,
+            "Send to final review",
+            first.to_owned(),
+            last.to_string(),
+        ),
+        (
+            Uuid::now_v7(),
+            "Sign off and publish",
+            last.to_string(),
+            live.to_owned(),
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO workflow_transition (id, workflow_id, name, from_state, to_state, position)
+             VALUES ($1, $2::uuid, $3, $4::uuid, $5::uuid, 20)",
+        )
+        .bind(id)
+        .bind(wf)
+        .bind(name)
+        .bind(from)
+        .bind(to)
+        .execute(&a.db)
+        .await
+        .unwrap();
+    }
+    let id = a.draft(luis, "Harbor fees", "<p>Fees.</p>").await;
+    a.act(luis, id, Action::Submit).await;
+
+    // The first review: its menu has the move on to the second, and Dana makes it.
+    let html = a.get(dana, QUEUE).await;
+    assert!(rows(&html)[0].contains("Send to final review"), "{html}");
+    let (s, loc, _) = a
+        .send(
+            dana,
+            "POST",
+            &format!("{QUEUE}/{id}/moves/{pass_on}?show=you&page=1"),
+        )
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert!(loc.ends_with(&format!("done=in_review&item={id}")), "{loc}");
+    assert_eq!(a.status(id).await, "in_review");
+    let html = a.get(dana, &loc).await;
+    assert!(html.contains("Moved \u{201c}Harbor fees\u{201d} on. It is still in review."));
+    // It is Dana who asks now: it waits on others for her, and on Ruth, with the moves out of
+    // the second state.
+    assert_eq!(chip(&html, "Waiting on you"), "0");
+    assert_eq!(chip(&html, "Waiting on others"), "1");
+    let html = a.get(ruth, QUEUE).await;
+    let r = rows(&html);
+    assert_eq!(r.len(), 1);
+    assert!(r[0].contains("Dana Okafor") && r[0].contains("Sign off and publish"));
+    assert!(!r[0].contains("Send to final review") && !r[0].contains("Request changes"));
+    // And it was a decision.
+    let html = a.get(ruth, &format!("{QUEUE}?show=decided")).await;
+    let r = rows(&html);
+    assert_eq!(r.len(), 1, "{html}");
+    assert!(r[0].contains(">Send to final review<") && r[0].contains("Dana Okafor"));
+}
+
+#[tokio::test]
 async fn the_line_about_what_changed_follows_the_item() {
     let a = app().await;
     let dana = a.person("Dana Okafor", REVIEWER).await;
