@@ -590,7 +590,10 @@ fn strip_tags(s: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // Section and field pieces the theme owns
 
-/// The Image section: the picture with its description, and the caption.
+/// The Image section: the picture with its description, and the caption. The section is for
+/// pictures and its picker offers them first, but any file of the library can be chosen: one
+/// that is not a picture is a link to it in the picture's place (`media::html::file_link`), so
+/// visitors still get the file.
 pub async fn image_html(
     conn: &mut PgConnection,
     media: &str,
@@ -599,21 +602,29 @@ pub async fn image_html(
 ) -> Result<String> {
     // The page's first picture, if this is it ([`FIRST_PICTURE`]): `Some(home)`.
     let first = FIRST_PICTURE.try_with(Cell::get).ok().flatten();
-    let pic = match Uuid::parse_str(media.trim()) {
-        Ok(id) => {
-            let sizes = if first == Some(true) {
+    let file = match Uuid::parse_str(media.trim()) {
+        Ok(id) => library_file(conn, id, deps).await?,
+        Err(_) => None,
+    };
+    let pic = match &file {
+        Some(m) if m.is_image() => {
+            let pic = crate::media::html::Pic::new(if first == Some(true) {
                 // The home page's hero: the stylesheet draws it the full width of the window.
                 "100vw"
             } else {
                 "(min-width: 48rem) 44rem, calc(100vw - 2rem)"
-            };
-            picture_as(conn, id, sizes, first.is_some(), deps).await?
+            });
+            // It loads at once (`fetchpriority="high"`) when it is the page's first.
+            let html =
+                crate::media::html::picture(m, &if first.is_some() { pic.eager() } else { pic });
+            if first.is_some() {
+                first_picture_done();
+            }
+            html
         }
-        Err(_) => String::new(),
+        Some(m) => crate::media::html::file_link(m),
+        None => String::new(),
     };
-    if first.is_some() && !pic.is_empty() {
-        first_picture_done();
-    }
     if pic.is_empty() && caption.is_empty() {
         return Ok(String::new());
     }
@@ -628,44 +639,57 @@ pub async fn image_html(
     ))
 }
 
-/// `<picture>` for one image from the library, recording `media:<uuid>`. Empty when it is not
-/// there or not an image. It loads lazily.
-pub async fn picture(
+/// One file of the site's library, recording `media:<uuid>` whether or not it is there: a page
+/// that shows a file is drawn again when the file is renamed, replaced or deleted
+/// (`media_changed`).
+async fn library_file(
     conn: &mut PgConnection,
     id: Uuid,
-    sizes: &str,
     deps: &mut BTreeSet<String>,
-) -> Result<String> {
-    picture_as(conn, id, sizes, false, deps).await
-}
-
-/// [`picture`], loading at once (`fetchpriority="high"`) when `eager`.
-async fn picture_as(
-    conn: &mut PgConnection,
-    id: Uuid,
-    sizes: &str,
-    eager: bool,
-    deps: &mut BTreeSet<String>,
-) -> Result<String> {
+) -> Result<Option<crate::media::Media>> {
     deps.insert(format!("media:{id}"));
     let sql = format!(
         "SELECT {} FROM media WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
         crate::media::COLUMNS
     );
-    let m: Option<crate::media::Media> = timing::db(
+    Ok(timing::db(
         sqlx::query_as(&sql)
             .bind(id)
             .bind(crate::sites::current())
             .fetch_optional(conn),
     )
-    .await?;
-    Ok(match m {
-        Some(m) if m.is_image() => {
-            let pic = crate::media::html::Pic::new(sizes);
-            crate::media::html::picture(&m, &if eager { pic.eager() } else { pic })
+    .await?)
+}
+
+/// What a file field shows for one file of the library ([`field_file`]).
+pub enum FieldFile {
+    /// An image: its `<picture>`, loading lazily.
+    Picture(String),
+    /// Any other file (a PDF, a spreadsheet, a recording): a link to it, `a.file`
+    /// (`media::html::file_link`).
+    Link(String),
+}
+
+/// One file as a file field shows it ("Image or file", or a reference to media), recording
+/// `media:<uuid>`: a picture is drawn, any other file is a link to it by its name, with its
+/// type and size. `None` when the file is not in the library (deleted, or another site's):
+/// the page draws nothing for it.
+pub async fn field_file(
+    conn: &mut PgConnection,
+    id: Uuid,
+    sizes: &str,
+    deps: &mut BTreeSet<String>,
+) -> Result<Option<FieldFile>> {
+    Ok(library_file(conn, id, deps).await?.map(|m| {
+        if m.is_image() {
+            FieldFile::Picture(crate::media::html::picture(
+                &m,
+                &crate::media::html::Pic::new(sizes),
+            ))
+        } else {
+            FieldFile::Link(crate::media::html::file_link(&m))
         }
-        _ => String::new(),
-    })
+    }))
 }
 
 /// A term reference's value: the term's name, recording `term:<uuid>`.
