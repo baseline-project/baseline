@@ -67,6 +67,8 @@ snapshots, one way (docs/public-edition-snapshots.md).
     answers `503` with `Retry-After`. The pages, the files, the sitemap and the feed use the
     rest and never wait for those. MCP takes its shared connection once a request has been
     read, and only for a tool call.
+  - A request that finds every one of the 16 in use, a page's included, waits up to 2 seconds,
+    then answers `503` with `Retry-After`. Every `503` it gives carries `Retry-After`.
 
 ## The database role
 
@@ -191,6 +193,7 @@ BASELINE_BIND=0.0.0.0:8090 BASELINE_ORIGIN=https://www.example.gov \
     `X-Forwarded-For`;
   - the API, MCP and the site search share their connections, and the pages do not wait for
     them; MCP takes its own once a request has been read;
+  - a page that finds the database busy answers 503;
   - the media list is the files on published pages, however it is paged;
   - a cache miss and a redirect are served without writing;
   - addresses are the box's own.

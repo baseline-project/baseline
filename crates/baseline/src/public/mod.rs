@@ -80,13 +80,38 @@ pub fn internal(err: impl std::fmt::Display) -> Response {
 /// and the site search share half of them ([`limits::SHARED_CONNECTIONS`]).
 pub const POOL_CONNECTIONS: u32 = 16;
 
+/// How long a request waits for one of them when all are in use. Past that it answers 503
+/// with `Retry-After` ([`unread`]).
+pub const POOL_WAIT: Duration = Duration::from_secs(2);
+
+/// Whether a read failed because every connection stayed in use for [`POOL_WAIT`].
+pub fn busy(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::PoolTimedOut)
+}
+
+/// What a request answers when the database could not be read: 503 with `Retry-After` when it
+/// was only busy ([`busy`]), else the 500 page ([`internal`]).
+pub fn unread(err: sqlx::Error) -> Response {
+    if busy(&err) {
+        tracing::warn!("public: every database connection is in use");
+        limits::busy()
+    } else {
+        internal(err)
+    }
+}
+
 /// A pool whose every connection is read-only (`default_transaction_read_only = on`), whatever
 /// the role may do. A write through it fails with "cannot execute … in a read-only transaction".
 pub async fn connect(url: &str) -> anyhow::Result<PgPool> {
+    connect_waiting(url, POOL_WAIT).await
+}
+
+/// [`connect`], with this long to wait for a connection (tests).
+pub async fn connect_waiting(url: &str, wait: Duration) -> anyhow::Result<PgPool> {
     let opts = PgConnectOptions::from_str(url)?.application_name("baseline-public");
     Ok(PgPoolOptions::new()
         .max_connections(POOL_CONNECTIONS)
-        .acquire_timeout(Duration::from_secs(10))
+        .acquire_timeout(wait)
         .after_connect(|conn, _meta| {
             Box::pin(async move {
                 sqlx::query("SET default_transaction_read_only = on")

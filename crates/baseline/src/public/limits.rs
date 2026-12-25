@@ -21,6 +21,8 @@
 //!   `Retry-After`. The site's pages, its files, the sitemap and the feed use the rest and
 //!   never wait for these. An API or search request takes its connection as it starts; an MCP
 //!   tool call takes its once the request has been read.
+//! - **A busy database**: a request that finds every connection of the server in use waits up
+//!   to [`super::POOL_WAIT`], then answers 503 with `Retry-After` ([`busy`]).
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;

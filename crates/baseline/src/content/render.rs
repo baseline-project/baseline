@@ -1400,6 +1400,9 @@ pub async fn serve(
     .await;
     match res {
         Ok(r) => r,
+        // The public edition, its database busy: 503 with `Retry-After`.
+        #[cfg(not(feature = "manage"))]
+        Err(p) if p.status == StatusCode::SERVICE_UNAVAILABLE => crate::public::limits::busy(),
         Err(p) => {
             tracing::error!(error = %p, path = uri.path(), "content: public page failed");
             let mut r = not_found();

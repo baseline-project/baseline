@@ -283,6 +283,19 @@ pub async fn public_guard(
     next: Next,
 ) -> Response {
     let mut res = limited(req, next).await;
+    // A 503 (busy, or not ready) says when to come back, and is not kept by a cache.
+    if res.status() == StatusCode::SERVICE_UNAVAILABLE
+        && !res.headers().contains_key(header::RETRY_AFTER)
+    {
+        res.headers_mut().insert(
+            header::RETRY_AFTER,
+            axum::http::HeaderValue::from(crate::public::limits::RETRY_AFTER),
+        );
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+    }
     headers.apply(&mut res);
     res
 }

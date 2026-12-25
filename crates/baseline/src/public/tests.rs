@@ -823,6 +823,75 @@ async fn mcp_takes_its_shared_connection_once_a_request_has_been_read() {
     assert_eq!(send(&app, req).await.status(), 421);
 }
 
+/// A request that finds every database connection in use waits a little, then answers 503
+/// with `Retry-After`: a page, the sitemap, the feed, the search, the API. When connections
+/// are free again it is answered as ever.
+#[tokio::test]
+async fn a_page_that_finds_the_database_busy_answers_503() {
+    let (admin, url) = seeded().await;
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert!(POOL_WAIT <= std::time::Duration::from_secs(2));
+    // The server's pool, with a short wait here.
+    let db = connect_waiting(&url, std::time::Duration::from_millis(150))
+        .await
+        .unwrap();
+    crate::settings::runtime::refresh(&db).await;
+    crate::sites::set_public_origin(ORIGIN);
+    let app = router(
+        AppState {
+            db: db.clone(),
+            config: Arc::new(config(&url)),
+        },
+        limits::Limits::new(0, 0, 0, false),
+    );
+    let asked = [
+        path.clone(),
+        "/sitemap.xml".to_owned(),
+        "/rss.xml".to_owned(),
+        "/search?q=seeded".to_owned(),
+        "/api/public/v1/pages".to_owned(),
+        format!("/api/public/v1/page?path={path}"),
+    ];
+    for uri in &asked {
+        assert_eq!(send(&app, get(uri)).await.status(), 200, "{uri}");
+    }
+
+    // Every connection is taken.
+    let mut held = Vec::new();
+    for _ in 0..POOL_CONNECTIONS {
+        held.push(db.acquire().await.unwrap());
+    }
+    for uri in &asked {
+        let waited = std::time::Instant::now();
+        let res = send(&app, get(uri)).await;
+        assert_eq!(res.status(), 503, "{uri}");
+        assert_eq!(
+            res.headers()["retry-after"],
+            limits::RETRY_AFTER.to_string().as_str(),
+            "{uri}"
+        );
+        assert_eq!(res.headers()["cache-control"], "no-store", "{uri}");
+        assert!(
+            waited.elapsed() < std::time::Duration::from_secs(5),
+            "{uri} waited {:?}",
+            waited.elapsed()
+        );
+    }
+    // What reads nothing answers as ever.
+    assert_eq!(send(&app, get("/healthz")).await.status(), 200);
+
+    // Free again.
+    drop(held);
+    for uri in &asked {
+        assert_eq!(send(&app, get(uri)).await.status(), 200, "{uri}");
+    }
+}
+
 // ---- Red-team fixes: the live database, media, the role ------------------------------------
 
 /// The server URL with no database in it: the server follows live.json.

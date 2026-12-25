@@ -337,7 +337,10 @@ pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response
             }
             #[cfg(not(feature = "manage"))]
             {
-                crate::public::internal(e)
+                match e.downcast::<sqlx::Error>() {
+                    Ok(db) => crate::public::unread(db),
+                    Err(e) => crate::public::internal(e),
+                }
             }
         }
     }

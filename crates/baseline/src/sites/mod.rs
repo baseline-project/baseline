@@ -435,7 +435,7 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
             }
             #[cfg(not(feature = "manage"))]
             {
-                crate::public::internal(e)
+                crate::public::unread(e)
             }
         }
     }

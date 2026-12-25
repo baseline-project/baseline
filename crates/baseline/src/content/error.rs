@@ -101,6 +101,16 @@ impl From<sqlx::Error> for Problem {
         {
             return Problem::conflict("conflict", "That already exists").detail(db.message());
         }
+        // The public edition: every connection in use for as long as a request waits.
+        #[cfg(not(feature = "manage"))]
+        if crate::public::busy(&e) {
+            tracing::warn!("content: every database connection is in use");
+            return Problem::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "busy",
+                "The site is busy. Wait a little and try again.",
+            );
+        }
         tracing::error!(error = %e, "content: database error");
         Problem::new(
             StatusCode::INTERNAL_SERVER_ERROR,
