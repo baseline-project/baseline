@@ -203,6 +203,46 @@ impl Manage {
             .unwrap();
         id
     }
+
+    /// A PDF in the library under `filename`, its file in the store.
+    async fn document(&self, filename: &str, bytes: &[u8]) -> (Uuid, String) {
+        let sha = tables::hex(&<sha2::Sha256 as sha2::Digest>::digest(bytes));
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
+             VALUES ($1, $2, 'document', $3, 'application/pdf', 'pdf', $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(self.site)
+        .bind(filename)
+        .bind(bytes.len() as i64)
+        .bind(&sha)
+        .bind(self.editor)
+        .execute(&self.db)
+        .await
+        .unwrap();
+        let key = crate::media::keys::original(&sha, "pdf");
+        self.store
+            .put(&key, bytes.to_vec().into(), "application/pdf")
+            .await
+            .unwrap();
+        (id, key)
+    }
+
+    /// A visitor's request to the management side's own site.
+    async fn page(&self, path: &str) -> (StatusCode, String) {
+        let res = self
+            .router
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
 }
 
 // ---- The public side --------------------------------------------------------------------------
@@ -1600,6 +1640,148 @@ async fn full_imports_respect_readers_files_and_the_serving_role() {
     // Neither the live nor the previous database uses it now.
     assert!(!p.store.exists(&pic_key).await.unwrap());
     assert_same(&m, &p).await;
+}
+
+/// A file that is not a picture, in a field of a page, is a link by the file's name: the public
+/// side draws the same link, holds the file, and follows a new name. That name is the only
+/// upload name a snapshot carries (RT-PUB-12): a picture's, and that of a file pages only link
+/// to in their text, stay behind.
+#[tokio::test]
+async fn a_file_in_a_field_crosses_with_its_name_and_draws_the_same_link() {
+    let m = manage().await;
+    let p = public().await;
+    m.ok(
+        "POST",
+        "/api/v1/content-types",
+        Some(json!({"machine_name": "meeting", "label": "Meeting",
+            "default_sections": [{"type": "page_head"}, {"type": "text"}],
+            "fields": [
+                {"name": "title", "label": "Title", "kind": "text", "required": true},
+                {"name": "agenda", "label": "Agenda", "kind": "media"},
+                {"name": "photo", "label": "Photo", "kind": "media"}]})),
+    )
+    .await;
+    let mut bytes = b"%PDF-1.7\n% the agenda\n".to_vec();
+    bytes.resize(240_000, b' ');
+    let (agenda, agenda_key) = m.document("Select Board agenda, March 4.pdf", &bytes).await;
+    let (budget, budget_key) = m
+        .document("budget-INTERNAL-draft-3.pdf", b"%PDF-1.7\n% the budget\n")
+        .await;
+    let pic = m.picture(b"\x89PNG the town hall").await;
+    let meeting = m
+        .ok(
+            "POST",
+            "/api/v1/content",
+            Some(json!({"type": "meeting", "path": "/meetings/select-board",
+                "values": {"title": "Select Board", "agenda": agenda, "photo": pic},
+                "sections": [{"type": "page_head", "values": {}}, {"type": "text", "values": {
+                    "body": format!("<p>Read <a href=\"/media/{budget_key}\">the budget</a>.</p>")}}]})),
+        )
+        .await;
+    m.act(meeting["id"].as_str().unwrap(), "publish").await;
+
+    let (f1, m1) = m.export(None, &key()).await;
+    let rows = format::decode_rows(
+        &Opened::open(&f1)
+            .unwrap()
+            .read(&m1, format::SITE_PART)
+            .unwrap(),
+    )
+    .unwrap();
+    let name_of = |id: Uuid| -> String {
+        let row = rows
+            .iter()
+            .find(|r| r.table == "media" && r.key == id.to_string())
+            .unwrap_or_else(|| panic!("no media row for {id}"));
+        serde_json::from_str::<Value>(&row.json).unwrap()["filename"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // The file the page lists keeps its name; the others go by their ids.
+    assert_eq!(name_of(agenda), "Select Board agenda, March 4.pdf");
+    assert_eq!(name_of(budget), format!("{budget}.pdf"));
+    assert_eq!(name_of(pic), format!("{pic}.png"));
+    let site_part = String::from_utf8_lossy(
+        &Opened::open(&f1)
+            .unwrap()
+            .read(&m1, format::SITE_PART)
+            .unwrap(),
+    )
+    .into_owned();
+    assert!(!site_part.contains("INTERNAL") && !site_part.contains("harbour.png"));
+
+    p.import(&f1).await.unwrap();
+    assert_same(&m, &p).await;
+    let link = format!(
+        "<a class=\"file\" href=\"/media/{agenda_key}\" data-media-id=\"{agenda}\">Select Board agenda, March 4 (PDF, 240 KB)</a>"
+    );
+    let (s, ours) = m.page("/meetings/select-board").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(ours.contains(&link), "{ours}");
+    let (s, theirs) = p.page("/meetings/select-board").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(theirs.contains(&link), "{theirs}");
+    // Both files are in the public side's store, and its database refers to them, which is
+    // what lets the public edition serve them (`media::serve::referenced`).
+    let db = p.db().await;
+    for key in [&agenda_key, &budget_key] {
+        assert!(p.store.exists(key).await.unwrap(), "{key}");
+        assert!(
+            crate::media::serve::referenced(&db, key).await.unwrap(),
+            "{key}"
+        );
+    }
+    db.close().await;
+
+    // A new name reaches the public side with the next delta, and its page is drawn again.
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/media/{agenda}"),
+        Some(json!({"filename": "Agenda for March 4.pdf"})),
+    )
+    .await;
+    p.import(&m.export(Some(m1.sequence), &key()).await.0)
+        .await
+        .unwrap();
+    assert_same(&m, &p).await;
+    let (_, theirs) = p.page("/meetings/select-board").await;
+    assert!(
+        theirs.contains(">Agenda for March 4 (PDF, 240 KB)</a>"),
+        "{theirs}"
+    );
+
+    // Taken off the page: the file and its name leave the public side.
+    let id = meeting["id"].as_str().unwrap();
+    m.ok(
+        "PUT",
+        &format!("/api/v1/content/{id}/draft"),
+        Some(json!({"values": {"title": "Select Board", "photo": pic},
+            "sections": [{"type": "page_head", "values": {}}, {"type": "text", "values": {
+                "body": "<p>The agenda is on its way.</p>"}}]})),
+    )
+    .await;
+    m.act(id, "publish").await;
+    let (f3, m3) = m.export(None, &key()).await;
+    let site_part = String::from_utf8_lossy(
+        &Opened::open(&f3)
+            .unwrap()
+            .read(&m3, format::SITE_PART)
+            .unwrap(),
+    )
+    .into_owned();
+    assert!(!site_part.contains("Agenda for March 4"), "{site_part}");
+    p.import(&f3).await.unwrap();
+    assert_same(&m, &p).await;
+    let (_, theirs) = p.page("/meetings/select-board").await;
+    assert!(!theirs.contains("class=\"file\""), "{theirs}");
+    let db = p.db().await;
+    assert!(
+        !crate::media::serve::referenced(&db, &agenda_key)
+            .await
+            .unwrap()
+    );
+    db.close().await;
 }
 
 /// RT-PUB-16: a page's title, which search results show, is in the checksum.

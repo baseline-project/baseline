@@ -54,6 +54,8 @@ pub mod workflow;
 pub mod workflows;
 
 #[cfg(all(test, feature = "manage"))]
+mod file_field_tests;
+#[cfg(all(test, feature = "manage"))]
 mod live_settings_tests;
 #[cfg(all(test, feature = "manage"))]
 mod not_found_tests;

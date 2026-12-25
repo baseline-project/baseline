@@ -1,8 +1,8 @@
 //! The Cabot Cove demo site (`baseline demo load`, docs/demo.md).
 //!
-//! Cabot Cove is a fictional town. Its content types, taxonomies, pictures, form, listings,
-//! pages, menus and footer notice are in `demo/cabot/` and are built into the binary, so the
-//! command works wherever the server does.
+//! Cabot Cove is a fictional town. Its content types, taxonomies, pictures, the agenda its
+//! meeting links to, form, listings, pages, menus and footer notice are in `demo/cabot/` and
+//! are built into the binary, so the command works wherever the server does.
 //!
 //! Everything is made through the functions the admin screens, the JSON API and the MCP tools
 //! call (`content::items`, `content::types`, `taxonomy`, `menus`, `listings`, `forms`,
@@ -78,7 +78,7 @@ const REVIEW: &str = include_str!(concat!(
 /// The message on each revision the demo sends for review.
 pub const REVIEW_MARK: &str = "Sent for review by the Cabot Cove demo";
 
-macro_rules! picture {
+macro_rules! built_in {
     ($name:literal) => {
         (
             $name,
@@ -92,12 +92,14 @@ macro_rules! picture {
     };
 }
 
-/// The demo's pictures, by file name (credits in `demo/cabot/CREDITS.md`).
+/// The demo's files, by file name: its pictures, and the agenda the Meeting page links to
+/// (where each came from is in `demo/cabot/CREDITS.md`).
 const FILES: &[(&str, &[u8])] = &[
-    picture!("harbor.jpg"),
-    picture!("boat.jpg"),
-    picture!("lighthouse.jpg"),
-    picture!("woods.jpg"),
+    built_in!("harbor.jpg"),
+    built_in!("boat.jpg"),
+    built_in!("lighthouse.jpg"),
+    built_in!("woods.jpg"),
+    built_in!("select-board-agenda.pdf"),
 ];
 
 /// A theme folder as `build.rs` writes it into the build: the stylesheet, and each font's file
@@ -236,8 +238,16 @@ struct VocabularyIn {
 #[derive(Deserialize)]
 struct MediaIn {
     key: String,
+    /// The file in `demo/cabot/media/`.
     file: String,
+    /// The name it gets in the library, when that is not the file's own. A document's name is
+    /// the words of the link to it (`media::html::file_link`).
+    #[serde(default)]
+    name: Option<String>,
+    /// A picture's description.
+    #[serde(default)]
     alt_text: String,
+    #[serde(default)]
     credit: String,
 }
 
@@ -858,13 +868,18 @@ async fn load_scoped(
         }
     }
 
-    // Pictures: uploaded like any file, then their derivatives from the job queue.
+    // Pictures and documents: uploaded like any file, then the pictures' derivatives from the
+    // job queue.
     for m in &s.media {
         let bytes = FILES
             .iter()
             .find(|(name, _)| *name == m.file)
             .map(|(_, b)| *b)
             .ok_or_else(|| anyhow!("{} is not built in", m.file))?;
+        let what = match media::sniff::sniff(bytes) {
+            Some(t) if t.kind == media::Kind::Image => "pictures",
+            _ => "documents",
+        };
         let found: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM media WHERE site_id = $1 AND sha256 = $2 ORDER BY created_at LIMIT 1",
         )
@@ -874,16 +889,16 @@ async fn load_scoped(
         .await?;
         let id = match found {
             Some(id) => {
-                report.kept("pictures");
+                report.kept(what);
                 id
             }
             None => {
-                report.made("pictures");
+                report.made(what);
                 media::upload(
                     db,
                     &actor,
                     media::UploadInput {
-                        filename: m.file.clone(),
+                        filename: m.name.clone().unwrap_or_else(|| m.file.clone()),
                         bytes: axum::body::Bytes::from_static(bytes),
                         alt_text: m.alt_text.clone(),
                         credit: m.credit.clone(),
@@ -891,7 +906,7 @@ async fn load_scoped(
                     },
                 )
                 .await
-                .explain(format_args!("picture {}", m.file))?
+                .explain(format_args!("file {}", m.file))?
                 .id
             }
         };

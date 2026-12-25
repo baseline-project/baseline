@@ -21,7 +21,8 @@ It holds what visitors can see, and nothing else:
   pins;
 - the site settings public pages read (`basics`, `text_formats`, `search`, `cache`,
   `extensions`, `translation`);
-- media rows and files that published content refers to.
+- media rows and files that published content refers to (a file field's file included: the
+  public side draws the same link to it and serves it).
 
 Of people it holds only a byline: for each person or agent credited on live content, their id
 and display name (`public_person`), so listings that show an author name them. It never holds
@@ -216,7 +217,10 @@ soon. With `BASELINE_MEDIA_PUBLIC_URL` (a CDN or bucket in front) the server is 
 the store's own access rules apply.
 
 Point `BASELINE_MEDIA_*` at the store the import writes, never at a copy of the management
-side's files. Snapshots carry no upload file names: a file is named by its id.
+side's files. Snapshots carry no upload file names: a file is named by its id. The one
+exception is a name visitors read: a file that is not a picture, in a file field of a live page,
+is drawn as a link whose words are its name ([theme.md](theme.md#files)), so that file keeps
+its name. A picture never does, nor a file that pages only link to in their text.
 
 ### Rollback
 

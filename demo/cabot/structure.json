@@ -223,6 +223,12 @@
           "label": "Place",
           "kind": "text",
           "max_length": 120
+        },
+        {
+          "name": "agenda",
+          "label": "Agenda",
+          "kind": "media",
+          "help": "The agenda as a file to print. Name the file as the link should read."
         }
       ],
       "default_sections": [
@@ -322,6 +328,11 @@
       "file": "woods.jpg",
       "alt_text": "Sunlight filtering between tall trees in a green woodland",
       "credit": "Sebastian Unrau, Unsplash"
+    },
+    {
+      "key": "agenda",
+      "file": "select-board-agenda.pdf",
+      "name": "Select Board meeting agenda.pdf"
     }
   ],
   "forms": [

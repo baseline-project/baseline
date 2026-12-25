@@ -262,7 +262,8 @@ pub static TABLES: &[Table] = &[
                   ORDER BY 1",
         stored: None,
     },
-    // Every file of the site; [`project`] keeps those the other rows refer to.
+    // Every file of the site; [`project`] keeps those the other rows refer to, and reads this
+    // table last: `$2` is the ids those rows name.
     Table {
         name: "media",
         phase: Phase::Parent,
@@ -274,8 +275,13 @@ pub static TABLES: &[Table] = &[
         export: "SELECT t.id::text, NULL::uuid,
                         (to_jsonb(t) || jsonb_build_object(
                             'usage_count', 0, 'upload_batch', NULL, 'derive_error', '',
-                            -- Not the name it was uploaded under (RT-PUB-12): its id.
-                            'filename', t.id::text || '.' || t.ext,
+                            -- Not the name it was uploaded under (RT-PUB-12): its id. One
+                            -- kind of file keeps its name, because visitors read it: a file
+                            -- that is not a picture, named by its id in a page's field, is
+                            -- drawn as a link whose words are its name (media::html::file_link).
+                            'filename', CASE WHEN t.kind <> 'image' AND t.id = ANY ($2::uuid[])
+                                             THEN t.filename
+                                             ELSE t.id::text || '.' || t.ext END,
                             'uploaded_by', '00000000-0000-0000-0000-000000000000'))::text
                    FROM media t WHERE t.site_id = $1 ORDER BY 1",
         stored: None,
@@ -716,6 +722,11 @@ async fn project_inner(
     let settings: Vec<String> = PUBLIC_SETTINGS.iter().map(|s| s.to_string()).collect();
     let mut by_table: Vec<(&'static Table, Vec<Raw>)> = Vec::with_capacity(TABLES.len());
     for t in TABLES {
+        if t.name == "media" {
+            // Read below, once it is known what the other rows refer to.
+            by_table.push((t, Vec::new()));
+            continue;
+        }
         let sql = match (side, t.stored) {
             (Side::Public, Some(stored)) => stored.to_owned(),
             _ => match t.name {
@@ -745,13 +756,24 @@ async fn project_inner(
         let rows = q.fetch_all(&mut *conn).await?;
         by_table.push((t, rows));
     }
-    // Media: only files something public refers to, by id or by content hash.
+    // Media: only files something public refers to, by id or by content hash. A file a row
+    // names by its id may be one a page lists by name (see the table's export).
     let mut refs = Refs::default();
     for (t, rows) in &by_table {
         if t.name != "media" {
             for r in rows {
                 refs.scan(&r.2);
             }
+        }
+    }
+    let named = refs.ids();
+    for (t, rows) in &mut by_table {
+        if t.name == "media" {
+            *rows = sqlx::query_as::<_, Raw>(t.export)
+                .bind(site)
+                .bind(&named)
+                .fetch_all(&mut *conn)
+                .await?;
         }
     }
     let mut out = Projection::default();
@@ -896,6 +918,15 @@ impl Refs {
         }
     }
 
+    /// The ids the rows mention.
+    fn ids(&self) -> Vec<Uuid> {
+        self.seen
+            .iter()
+            .filter(|s| s.len() == 36)
+            .filter_map(|s| Uuid::parse_str(s).ok())
+            .collect()
+    }
+
     fn media(&self, id: &str, json: &str) -> bool {
         if self.seen.contains(id) {
             return true;
@@ -922,6 +953,8 @@ mod tests {
         assert!(r.media(id, "{}"));
         assert!(r.media("other", &format!(r#"{{"sha256": "{sha}"}}"#)));
         assert!(!r.media("0193a000-0000-7000-8000-00000000000b", "{}"));
+        // The hash is not an id.
+        assert_eq!(r.ids(), [Uuid::parse_str(id).unwrap()]);
     }
 
     #[test]
