@@ -63,6 +63,8 @@ async fn app(db: PgPool) -> App {
 enum Who<'a> {
     Admin,
     Token(&'a str),
+    /// Another person's session cookie ([`App::person`]).
+    Person(&'a str),
     Nobody,
 }
 
@@ -90,6 +92,7 @@ impl App {
         match who {
             Who::Admin => req = req.header(header::COOKIE, &self.admin),
             Who::Token(t) => req = req.header(header::AUTHORIZATION, format!("Bearer {t}")),
+            Who::Person(c) => req = req.header(header::COOKIE, c),
             Who::Nobody => {}
         }
         for (k, v) in headers {
@@ -158,6 +161,64 @@ impl App {
         let token = r.body["token"].as_str().unwrap().to_owned();
         assert!(token.starts_with("bl_agt_"));
         (r.body["agent"]["id"].as_str().unwrap().to_owned(), token)
+    }
+
+    /// An active person with a new role holding `perms`; returns their session cookie.
+    async fn person(&self, name: &str, perms: &[&str]) -> String {
+        let role = self.role(&format!("{name}'s role"), perms).await;
+        let id = uuid::Uuid::now_v7();
+        sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'person')")
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO person (id, name, email, status) VALUES ($1, $2, $3, 'active')")
+            .bind(id)
+            .bind(name)
+            .bind(format!("{}@example.org", name.to_lowercase()))
+            .execute(&self.db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO principal_role (principal_id, role_id, site_id)
+             VALUES ($1, $2::uuid, site_only())",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(&self.db)
+        .await
+        .unwrap();
+        dev::mint_session_cookie(&self.db, &AuthConfig::new(ORIGIN).unwrap(), id)
+            .await
+            .unwrap()
+    }
+
+    /// A page at `path`, published by the administrator when `live`; returns its id.
+    async fn page_at(&self, title: &str, path: &str, live: bool) -> String {
+        let mut input = page_input(title);
+        input["path"] = json!(path);
+        let item = self
+            .admin_ok(Method::POST, "/api/v1/content", Some(input))
+            .await;
+        let id = item["id"].as_str().unwrap().to_owned();
+        if live {
+            self.admin_ok(
+                Method::POST,
+                &format!("/api/v1/content/{id}/transitions"),
+                Some(json!({"action": "publish"})),
+            )
+            .await;
+        }
+        id
+    }
+
+    /// (address, title for search) as stored.
+    async fn settings_of(&self, id: &str) -> (String, String) {
+        sqlx::query_as("SELECT path, search_title FROM content_item WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
     }
 
     async fn rpc(&self, token: &str, msg: Value) -> Res {
@@ -1359,4 +1420,250 @@ async fn translating_agents() {
         .tool(&token, "languages.add", json!({"code": "pt"}))
         .await;
     assert!(err(&r).contains("settings.change"), "{r:#}");
+}
+
+/// Finding 2026-12-25-baseline-live-settings-need-only-content-edit, for agents: a live page's
+/// address, title for search and sharing image need `content.publish`, over MCP and over plain
+/// HTTP with the token, and the refusal names the permission. A page nobody has published, and
+/// values that are already stored, stay `content.edit`'s.
+#[tokio::test]
+async fn a_live_pages_settings_need_content_publish_from_agents() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    app.role(
+        "Desk lead",
+        &["content.view", "content.edit", "content.publish"],
+    )
+    .await;
+    let live = app.page_at("Winter parking", "/winter", true).await;
+    let draft = app.page_at("Spring cleanup", "/spring", false).await;
+    let (_, token) = app
+        .agent("Writer", &["content.view", "content.edit"], "act_alone")
+        .await;
+
+    for (tool, args) in [
+        (
+            "content.settings.set",
+            json!({"id": live, "search_title": "Anything"}),
+        ),
+        (
+            "content.settings.set",
+            json!({"id": live, "share_image": "01938a00-0000-7000-8000-0000000000ff"}),
+        ),
+        (
+            "content.path.set",
+            json!({"id": live, "path": "/elsewhere"}),
+        ),
+    ] {
+        let r = app.tool(&token, tool, args.clone()).await;
+        let text = err(&r);
+        assert!(text.contains("content.publish"), "{tool} {args}: {text}");
+        assert!(text.contains("Desk lead"), "the roles that have it: {text}");
+        assert_eq!(
+            r["structuredContent"]["error"]["code"], "missing_permission",
+            "{tool}"
+        );
+        assert_eq!(r["structuredContent"]["error"]["status"], 403);
+    }
+    // The same over plain HTTP with the token.
+    let r = app
+        .send(
+            Method::PATCH,
+            &format!("/api/v1/content/{live}/settings"),
+            Who::Token(&token),
+            Some(json!({"search_title": "Anything"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.body["error"]["code"], "missing_permission");
+    let r = app
+        .send(
+            Method::PUT,
+            &format!("/api/v1/content/{live}/path"),
+            Who::Token(&token),
+            Some(json!({"path": "/elsewhere"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.settings_of(&live).await,
+        ("/winter".into(), String::new())
+    );
+
+    // A move of several pages: the draft moves, the live one is reported with the reason.
+    let r = app
+        .tool(
+            &token,
+            "content.move",
+            json!({"ids": [live, draft], "parent": "/services"}),
+        )
+        .await;
+    let moved = ok(&r)["items"].clone();
+    let why = moved[0]["error"].as_str().unwrap();
+    assert!(
+        why.contains("is live") && why.contains("content.publish"),
+        "{moved:#}"
+    );
+    assert_eq!(moved[1]["error"], "", "{moved:#}");
+    assert_eq!(app.settings_of(&live).await.0, "/winter");
+    assert_eq!(app.settings_of(&draft).await.0, "/services/spring");
+    let page = app
+        .raw(Method::GET, "/winter", Who::Nobody, None, &[])
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "the live page is where it was");
+    assert!(
+        app.raw(Method::GET, "/elsewhere", Who::Nobody, None, &[])
+            .await
+            .status
+            == StatusCode::NOT_FOUND
+    );
+
+    // What is already stored is not refused, and a page nobody has published is theirs.
+    let r = app
+        .tool(
+            &token,
+            "content.settings.set",
+            json!({"id": live, "search_title": ""}),
+        )
+        .await;
+    assert_eq!(ok(&r)["path"], "/winter");
+    let r = app
+        .tool(
+            &token,
+            "content.path.set",
+            json!({"id": live, "path": "/winter"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["path"], "/winter");
+    let r = app
+        .tool(
+            &token,
+            "content.settings.set",
+            json!({"id": draft, "search_title": "Spring cleanup week"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["search_title"], "Spring cleanup week");
+    let r = app
+        .tool(
+            &token,
+            "content.path.set",
+            json!({"id": draft, "path": "/cleanup"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["path"], "/cleanup");
+
+    // An agent whose role may publish changes the live page.
+    let (_, token) = app.agent("Clerk", EDITOR, "act_alone").await;
+    let r = app
+        .tool(
+            &token,
+            "content.settings.set",
+            json!({"id": live, "search_title": "Winter parking rules"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["search_title"], "Winter parking rules");
+    let r = app
+        .tool(
+            &token,
+            "content.path.set",
+            json!({"id": live, "path": "/parking/winter"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["path"], "/parking/winter");
+}
+
+/// Nobody approves what they could not do themselves: an agent's request to move a live page,
+/// or to change its title for search, is `content.publish`'s to approve.
+#[tokio::test]
+async fn approving_a_change_to_a_live_page_needs_content_publish() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    let live = app.page_at("Winter parking", "/winter", true).await;
+    let draft = app.page_at("Spring cleanup", "/spring", false).await;
+    // The agent's role may publish; its policy sends what visitors would see to a person.
+    let (_, token) = app.agent("Clerk", EDITOR, "draft").await;
+    let reviewer = app
+        .person("Rae", &["agents.review", "content.view", "content.edit"])
+        .await;
+    let mut asked = Vec::new();
+    for (tool, args) in [
+        (
+            "content.path.set",
+            json!({"id": live, "path": "/elsewhere"}),
+        ),
+        (
+            "content.settings.set",
+            json!({"id": live, "search_title": "Anything"}),
+        ),
+        (
+            "content.move",
+            json!({"ids": [live, draft], "parent": "/services"}),
+        ),
+    ] {
+        let r = app.tool(&token, tool, args).await;
+        let s = ok(&r);
+        assert_eq!(s["status"], "waiting_for_approval", "{tool}: {s:#}");
+        asked.push(s["approval"]["id"].as_str().unwrap().to_owned());
+    }
+    for id in &asked {
+        let r = app
+            .send(
+                Method::POST,
+                &format!("/api/v1/agents/approvals/{id}/approve"),
+                Who::Person(&reviewer),
+                None,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+        assert_eq!(r.body["error"]["code"], "missing_permission");
+        assert!(
+            r.body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("content.publish"),
+            "{:#}",
+            r.body
+        );
+        let full = app
+            .admin_ok(Method::GET, &format!("/api/v1/agents/approvals/{id}"), None)
+            .await;
+        assert_eq!(full["status"], "pending", "still to be decided");
+    }
+    assert_eq!(
+        app.settings_of(&live).await,
+        ("/winter".into(), String::new())
+    );
+    assert_eq!(app.settings_of(&draft).await.0, "/spring");
+
+    // A page nobody has published: the reviewer approves its move, as before.
+    let r = app
+        .tool(
+            &token,
+            "content.path.set",
+            json!({"id": draft, "path": "/cleanup"}),
+        )
+        .await;
+    let id = ok(&r)["approval"]["id"].as_str().unwrap().to_owned();
+    let r = app
+        .send(
+            Method::POST,
+            &format!("/api/v1/agents/approvals/{id}/approve"),
+            Who::Person(&reviewer),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:#}", r.body);
+    assert_eq!(r.body["status"], "approved", "{:#}", r.body);
+    assert_eq!(app.settings_of(&draft).await.0, "/cleanup");
+
+    // Someone who may publish approves the live page's.
+    let done = app
+        .admin_ok(
+            Method::POST,
+            &format!("/api/v1/agents/approvals/{}/approve", asked[0]),
+            None,
+        )
+        .await;
+    assert_eq!(done["status"], "approved", "{done:#}");
+    assert_eq!(app.settings_of(&live).await.0, "/elsewhere");
 }

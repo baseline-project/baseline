@@ -597,8 +597,18 @@ pub async fn approve(
             format!("{operation} no longer exists, so this cannot be approved. Decline it."),
         )
     })?;
-    let class = op.class(args.as_object().unwrap_or(&Map::new()));
+    let no_args = Map::new();
+    let args = args.as_object().unwrap_or(&no_args);
+    let class = op.class(args);
     if let Some(p) = class.permission {
+        me.require(p)?;
+    }
+    // And what the pages it touches add: moving a live page, or changing its title for search
+    // or sharing image, is `content.publish`'s to approve (`content::page`).
+    if let Some(p) = crate::content::page::live_change_permission(&app.db, op.name, args)
+        .await
+        .map_err(ApiError::internal)?
+    {
         me.require(p)?;
     }
     let (principal, agent, active) = tokens::load_agent(&app.db, agent_id)

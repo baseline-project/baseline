@@ -14,11 +14,13 @@ pub const SETTINGS_CHANGE: &str = "settings.change";
 pub const AGENTS_REVIEW: &str = "agents.review";
 /// See content, its revisions, the trash and redirects.
 pub const CONTENT_VIEW: &str = "content.view";
-/// Create and change content, send it for review, move it to and from the trash.
+/// Create and change content, send it for review, move it to and from the trash. A page's
+/// address, title for search and sharing image too, until it is live or scheduled.
 pub const CONTENT_EDIT: &str = "content.edit";
 /// Send content back to its author from review.
 pub const CONTENT_REVIEW: &str = "content.review";
-/// Publish, schedule, unpublish and archive.
+/// Publish, schedule, unpublish and archive; change the address, title for search or sharing
+/// image of a page that is live or scheduled (visitors see those at once).
 pub const CONTENT_PUBLISH: &str = "content.publish";
 /// Delete for good from the trash.
 pub const CONTENT_DELETE: &str = "content.delete";
@@ -57,7 +59,7 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     (
         "Content",
         CONTENT_PUBLISH,
-        "Publish, schedule, unpublish and archive",
+        "Publish, schedule, unpublish and archive, and change a live page's address, title for search and sharing image",
     ),
     ("Content", CONTENT_DELETE, "Delete content for good"),
     ("Media", MEDIA_VIEW, "See the media library"),

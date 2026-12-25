@@ -55,6 +55,9 @@ struct Params {
     done: String,
     ok: u32,
     failed: u32,
+    /// Move: pages that stayed because they are live or scheduled and this person may not
+    /// publish (counted apart from `failed`, with their own words).
+    live: u32,
     /// The saved view opened (C02); it is current while the filters are still its own.
     view: Option<Uuid>,
     /// `confirm_view=delete`: the X04 to delete the current view.
@@ -90,6 +93,7 @@ impl Params {
                 "done" if OPS.contains(&v.as_str()) => p.done = v,
                 "ok" => p.ok = v.parse().unwrap_or(0),
                 "failed" => p.failed = v.parse().unwrap_or(0),
+                "live" => p.live = v.parse().unwrap_or(0),
                 "view" => p.view = Uuid::parse_str(&v).ok(),
                 "confirm_view" if v == "delete" => p.confirm_view = true,
                 "vdone" if ["saved", "changed", "deleted"].contains(&v.as_str()) => p.vdone = v,
@@ -305,6 +309,9 @@ pub struct MoveView {
     /// (title, new address, old address), first five.
     pub moves: Vec<(String, String, String)>,
     pub more: i64,
+    /// "2 of these are live or scheduled and will stay where they are: …": pages this person
+    /// may not move (`content.publish`). They are left out of `moves`. Empty when none.
+    pub stay: String,
 }
 
 pub struct Notice {
@@ -720,7 +727,7 @@ async fn render(
     if let Some(c) = confirm.as_mut()
         && c.op == "move"
     {
-        move_view(s, p, c).await?;
+        move_view(s, p, c, me.can(crate::permissions::CONTENT_PUBLISH)).await?;
     }
     let notice = notice(p);
 
@@ -1227,10 +1234,18 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
 
 /// Fills in C03 Move's dialog: the items' titles and addresses, the place chosen (or the
 /// picker's results), and the new addresses.
-async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()> {
-    let items: Vec<(Uuid, String, String)> = crate::timing::db(
+async fn move_view(
+    s: &AppState,
+    p: &Params,
+    c: &mut Confirm,
+    can_publish: bool,
+) -> AdminResult<()> {
+    // `live`: as `content::items::ItemRow::live`, the pages only a publisher may move.
+    let items: Vec<(Uuid, String, String, bool)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT id, title, path FROM content_item
+            "SELECT id, title, path,
+                    (published_revision_id IS NOT NULL OR scheduled_revision_id IS NOT NULL)
+               FROM content_item
               WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only()) ORDER BY title",
         )
         .bind(&p.ids)
@@ -1238,7 +1253,7 @@ async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()>
         .fetch_all(&s.db),
     )
     .await?;
-    if let [(_, title, _)] = items.as_slice() {
+    if let [(_, title, ..)] = items.as_slice() {
         c.title = format!("Move \u{201c}{title}\u{201d}?");
         c.button = "Move page".into();
     } else {
@@ -1270,6 +1285,7 @@ async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()>
         typed_error: p.parent_error.clone(),
         moves: Vec::new(),
         more: 0,
+        stay: String::new(),
     };
     if !p.parent.is_empty() && p.parent_error.is_empty() {
         match crate::content::path::normalise(&p.parent) {
@@ -1290,11 +1306,29 @@ async fn move_view(s: &AppState, p: &Params, c: &mut Confirm) -> AdminResult<()>
                 } else {
                     title.unwrap_or_else(|| "An address of its own".into())
                 };
-                for (_, title, path) in &items {
+                let mut stay = 0;
+                for (_, title, path, live) in &items {
                     if let Some(to) = crate::content::page::moved_path(path, &parent) {
-                        mv.moves.push((title.clone(), to, path.clone()));
+                        if *live && !can_publish && to != *path {
+                            stay += 1;
+                        } else {
+                            mv.moves.push((title.clone(), to, path.clone()));
+                        }
                     }
                 }
+                mv.stay = match (stay, items.len()) {
+                    (0, _) => String::new(),
+                    (1, 1) => "This page is live or scheduled and will stay where it is: \
+                               moving it needs someone who can publish."
+                        .into(),
+                    (1, _) => "1 of these is live or scheduled and will stay where it is: \
+                               moving it needs someone who can publish."
+                        .into(),
+                    (n, _) => format!(
+                        "{n} of these are live or scheduled and will stay where they are: \
+                         moving them needs someone who can publish."
+                    ),
+                };
                 mv.more = (mv.moves.len() as i64 - 5).max(0);
                 mv.moves.truncate(5);
                 mv.parent = parent;
@@ -1393,13 +1427,25 @@ fn notice(p: &Params) -> Option<Notice> {
             fmt::count(i64::from(p.failed), "item", "items")
         ));
     }
+    if p.done == "move" && p.live > 0 {
+        text.push_str(&format!(
+            " {} live or scheduled and stayed where {}: moving {} needs someone who can publish.",
+            fmt::count(i64::from(p.live), "item is", "items are"),
+            if p.live == 1 { "it is" } else { "they are" },
+            if p.live == 1 { "it" } else { "them" }
+        ));
+    }
     let (link, link_label) = if p.done == "trash" && p.ok > 0 {
         ("/admin/content/trash".to_string(), "Open Trash")
     } else {
         (String::new(), "")
     };
     Some(Notice {
-        kind: if p.failed > 0 { "warning" } else { "saved" },
+        kind: if p.failed > 0 || (p.done == "move" && p.live > 0) {
+            "warning"
+        } else {
+            "saved"
+        },
         text,
         link,
         link_label,
@@ -1429,11 +1475,14 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
     let (mut ok, mut failed) = (0u32, 0u32);
     if op == "move" {
         let parent = f.str("parent").trim().to_string();
+        let mut live = 0u32;
         match crate::content::page::move_items(&s.db, &me.actor, &ids, &parent).await {
             Ok(moved) => {
                 for m in moved {
                     if m.error.is_empty() {
                         ok += 1;
+                    } else if m.needs_publish {
+                        live += 1;
                     } else {
                         failed += 1;
                     }
@@ -1465,8 +1514,13 @@ pub async fn bulk(State(s): State<AppState>, me: Editor, body: String) -> AdminR
         }
         let here = back.here();
         let sep = if here.is_empty() { "" } else { "&" };
+        let live = if live > 0 {
+            format!("&live={live}")
+        } else {
+            String::new()
+        };
         return Ok(see_other(&href(&format!(
-            "{here}{sep}done=move&ok={ok}&failed={failed}"
+            "{here}{sep}done=move&ok={ok}&failed={failed}{live}"
         ))));
     }
     for id in ids {

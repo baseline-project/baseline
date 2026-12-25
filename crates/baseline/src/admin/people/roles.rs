@@ -162,7 +162,7 @@ pub const PLAIN: &[(&str, &str, &str, &str)] = &[
         "Content",
         "content.publish",
         "Publish content",
-        "Makes it live for visitors.",
+        "Makes it live for visitors. Also needed to change a live page's address, title for search or sharing image.",
     ),
     ("Content", "content.delete", "Delete content for good", ""),
     ("Media", "media.view", "See the media library", ""),
