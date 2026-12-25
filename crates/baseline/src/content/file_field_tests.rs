@@ -1,7 +1,7 @@
 //! File fields on public pages, against a real Postgres, through the API as an editor or an
-//! agent uses it: a file that is not a picture is a link to it, by its name, with its type and
+//! agent uses it: a file that is not a picture is a link to it, by its title, with its type and
 //! size; a picture is drawn as before; several files are a list; a file that is gone draws
-//! nothing; and a page follows its files (`media:<uuid>`).
+//! nothing; and a page follows its files (`media:<uuid>`), a new title included.
 
 use crate::content::actor::PRINCIPAL_HEADER;
 use axum::Router;
@@ -411,10 +411,12 @@ async fn a_section_type_made_on_the_site_draws_its_files() {
 }
 
 #[tokio::test]
-async fn a_page_follows_its_file_when_it_is_renamed_replaced_or_deleted() {
+async fn a_page_follows_its_file_when_it_is_retitled_replaced_or_deleted() {
     let a = app().await;
     let file = a.upload("agenda.pdf", &pdf("draft", 30_000), "").await;
     let id = file["id"].as_str().unwrap();
+    // Uploaded, it is called by its file's name.
+    assert_eq!(file["title"], "Agenda");
     let (_, path) = a.meeting("Select Board", json!({"agenda": id})).await;
     assert!(
         a.visit(&path)
@@ -423,21 +425,40 @@ async fn a_page_follows_its_file_when_it_is_renamed_replaced_or_deleted() {
     );
     assert!(a.stored(&path).await.is_some());
 
-    // A new name: the stored page is dropped, and drawn again with it.
-    a.ok(
-        "PATCH",
-        &format!("/api/v1/media/{id}"),
-        json!({"filename": "Select Board agenda.pdf"}),
-    )
-    .await;
-    assert!(a.stored(&path).await.is_none(), "renaming drops the page");
+    // A new title: the stored page is dropped, and drawn again with it.
+    let changed = a
+        .ok(
+            "PATCH",
+            &format!("/api/v1/media/{id}"),
+            json!({"title": "  Select Board agenda,\n March 4 "}),
+        )
+        .await;
+    assert_eq!(changed["title"], "Select Board agenda, March 4");
+    assert_eq!(changed["filename"], "agenda.pdf");
+    assert!(
+        a.stored(&path).await.is_none(),
+        "a new title drops the page"
+    );
     assert!(
         a.visit(&path)
             .await
-            .contains(">Select Board agenda (PDF, 30\u{a0}KB)</a>")
+            .contains(">Select Board agenda, March 4 (PDF, 30\u{a0}KB)</a>")
     );
 
-    // A new file under the same id: its address and its size.
+    // A new file name changes nothing visitors read.
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/media/{id}"),
+        json!({"filename": "sb-2026-03-04-v2.pdf"}),
+    )
+    .await;
+    assert!(
+        a.visit(&path)
+            .await
+            .contains(">Select Board agenda, March 4 (PDF, 30\u{a0}KB)</a>")
+    );
+
+    // A new file under the same id: its address and its size, under the same title.
     let new = a
         .ok(
             "PUT",
@@ -447,17 +468,50 @@ async fn a_page_follows_its_file_when_it_is_renamed_replaced_or_deleted() {
         )
         .await;
     assert_ne!(new["url"], file["url"]);
+    assert_eq!(new["title"], "Select Board agenda, March 4");
     assert!(a.stored(&path).await.is_none(), "replacing drops the page");
     let html = a.visit(&path).await;
     assert!(
         html.contains(&format!(
-            "<a class=\"file\" href=\"{}\" data-media-id=\"{id}\">Select Board agenda (final) (PDF, 52\u{a0}KB)</a>",
+            "<a class=\"file\" href=\"{}\" data-media-id=\"{id}\">Select Board agenda, March 4 (PDF, 52\u{a0}KB)</a>",
             new["url"].as_str().unwrap()
         )),
         "{}",
         details(&html)
     );
     assert!(!html.contains(file["url"].as_str().unwrap()));
+    // A replacement does not take a title: it keeps the one the file has.
+    let (s, v) = a
+        .call(
+            "PUT",
+            &format!("/api/v1/media/{id}/file"),
+            json!({"filename": "x.pdf", "title": "Another",
+                   "data": base64::engine::general_purpose::STANDARD.encode(pdf("x", 1_000))}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["errors"][0]["path"], "title", "{v}");
+
+    // Emptied: the link reads as the name worked out from the file's name, as before titles.
+    let emptied = a
+        .ok(
+            "PATCH",
+            &format!("/api/v1/media/{id}"),
+            json!({"title": " "}),
+        )
+        .await;
+    assert_eq!(emptied["title"], "Select Board agenda (final)");
+    let kept: String = sqlx::query_scalar("SELECT title FROM media WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(kept, "");
+    assert!(
+        a.visit(&path)
+            .await
+            .contains(">Select Board agenda (final) (PDF, 52\u{a0}KB)</a>")
+    );
 
     // Deleted: the page is drawn again without the field, and nothing points at the file.
     let (s, _) = a
@@ -533,6 +587,107 @@ async fn a_file_in_an_image_section_is_a_link_in_the_figure() {
     );
 }
 
+/// A file that is not a picture gets its title when it is uploaded: the one sent, else the
+/// name worked out from its file name. A picture has none, and is not given one.
+#[tokio::test]
+async fn a_file_gets_its_title_when_it_is_uploaded() {
+    let a = app().await;
+    let stored = |id: String| {
+        let db = a.db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT title FROM media WHERE id = $1::uuid")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let plain = a
+        .upload("fee-schedule_2027.pdf", &pdf("fees", 9_000), "")
+        .await;
+    assert_eq!(plain["title"], "Fee schedule 2027");
+    assert_eq!(
+        stored(plain["id"].as_str().unwrap().to_owned()).await,
+        "Fee schedule 2027"
+    );
+    let named = a
+        .ok(
+            "POST",
+            "/api/v1/media",
+            json!({"filename": "scan0042.pdf", "title": " Dog licence  form ",
+                   "data": base64::engine::general_purpose::STANDARD.encode(pdf("form", 9_100))}),
+        )
+        .await;
+    assert_eq!(named["title"], "Dog licence form");
+    assert_eq!(named["filename"], "scan0042.pdf");
+    let (_, path) = a
+        .meeting("Licences", json!({"documents": [plain["id"], named["id"]]}))
+        .await;
+    let html = a.visit(&path).await;
+    assert!(
+        html.contains(">Fee schedule 2027 (PDF, 9\u{a0}KB)</a>")
+            && html.contains(">Dog licence form (PDF, 9\u{a0}KB)</a>"),
+        "{}",
+        details(&html)
+    );
+
+    // A picture: no title is kept, and the API still says what it is called.
+    let photo = a
+        .upload(
+            "town-hall.png",
+            &png(40, 30),
+            "The front steps of Town Hall",
+        )
+        .await;
+    assert_eq!(photo["title"], "Town hall");
+    assert_eq!(stored(photo["id"].as_str().unwrap().to_owned()).await, "");
+    for (method, uri, body) in [
+        (
+            "POST",
+            "/api/v1/media".to_owned(),
+            json!({"filename": "wharf.png", "title": "The wharf",
+                   "alt_text": "Lobster boats tied up at the wharf",
+                   "data": base64::engine::general_purpose::STANDARD.encode(png(30, 40))}),
+        ),
+        (
+            "PATCH",
+            format!("/api/v1/media/{}", photo["id"].as_str().unwrap()),
+            json!({"title": "Town Hall"}),
+        ),
+    ] {
+        let (s, v) = a.call(method, &uri, body).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{method}: {v}");
+        assert_eq!(
+            (
+                v["errors"][0]["path"].as_str(),
+                v["errors"][0]["code"].as_str()
+            ),
+            (Some("title"), Some("not_for_pictures")),
+            "{v}"
+        );
+    }
+    // Too long for a link: refused, and nothing changes.
+    let (s, v) = a
+        .call(
+            "PATCH",
+            &format!("/api/v1/media/{}", plain["id"].as_str().unwrap()),
+            json!({"title": "a".repeat(256)}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["errors"][0]["code"], "too_long", "{v}");
+    assert_eq!(
+        stored(plain["id"].as_str().unwrap().to_owned()).await,
+        "Fee schedule 2027"
+    );
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/media/{}", plain["id"].as_str().unwrap()),
+        json!({"title": "é".repeat(255)}),
+    )
+    .await;
+}
+
 /// The other way a field's value reaches a public page is a listing, and a listing cannot be
 /// given a file field to show (nor a picture): there is nothing for it to draw.
 #[tokio::test]
@@ -577,6 +732,7 @@ fn every_kind_of_file_says_what_it_is() {
         decorative: false,
         caption: String::new(),
         credit: String::new(),
+        title: String::new(),
         focal_x: 0.5,
         focal_y: 0.5,
         crops: json!({}),
@@ -616,8 +772,15 @@ fn every_kind_of_file_says_what_it_is() {
         words(&m("notice.pdf", "document", "pdf", 640)),
         "Notice (PDF, 640\u{a0}bytes)"
     );
+    // Its own title, when it has one: the editor's words, not the file's name.
+    let mut titled = m("sb-agenda-0304-FINAL(2).pdf", "document", "pdf", 240_000);
+    titled.title = "Select Board agenda, March 4".into();
+    assert_eq!(
+        words(&titled),
+        "Select Board agenda, March 4 (PDF, 240\u{a0}KB)"
+    );
     // The number and its unit never part: the space between them does not break.
-    assert!(!words(&m("notice.pdf", "document", "pdf", 240_000)).contains("240 KB"));
+    assert!(!words(&titled).contains("240 KB"));
     // A name is the editor's words: nothing in it is markup.
     assert_eq!(
         words(&m("<b>Fees</b> & \"fines\".pdf", "document", "pdf", 2_000)),

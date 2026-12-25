@@ -123,6 +123,11 @@ pub struct Media {
     pub decorative: bool,
     pub caption: String,
     pub credit: String,
+    /// The words visitors read as the link to a file that is not a picture (`html::file_link`).
+    /// Set from the file's name when it is uploaded, and changed like its alt text. Empty for a
+    /// picture, whose words are its alt text, and for a file whose title was emptied: read it
+    /// through [`Media::title`].
+    pub title: String,
     pub focal_x: f32,
     pub focal_y: f32,
     pub crops: serde_json::Value,
@@ -136,8 +141,11 @@ pub struct Media {
 
 /// The columns of [`Media`], for `SELECT {COLUMNS} FROM media`.
 pub const COLUMNS: &str = "id, kind, filename, mime, ext, size, sha256, width, height, alt_text, \
-    decorative, caption, credit, focal_x, focal_y, crops, derivatives, derive_error, usage_count, \
-    uploaded_by, created_at, updated_at";
+    decorative, caption, credit, title, focal_x, focal_y, crops, derivatives, derive_error, \
+    usage_count, uploaded_by, created_at, updated_at";
+
+/// The longest title a file can have, in characters (the column's own limit).
+pub const TITLE_MAX: usize = 255;
 
 impl Media {
     pub fn kind(&self) -> Kind {
@@ -169,9 +177,19 @@ impl Media {
             k => k.label(),
         }
     }
-    /// `harbor-ferry-dock.jpg` → `Harbor ferry dock`.
+    /// What the file is called: its title, when it has one (any file but a picture gets one
+    /// when it is uploaded, and an editor can change it); else the name worked out from its
+    /// file name, `harbor-ferry-dock.jpg` → `Harbor ferry dock`.
     pub fn title(&self) -> String {
-        title_from_filename(&self.filename)
+        match self.title.trim() {
+            "" => title_from_filename(&self.filename),
+            t => t.to_owned(),
+        }
+    }
+    /// Whether the file has a title of its own to set: any file but a picture, whose words are
+    /// its alt text.
+    pub fn takes_title(&self) -> bool {
+        !self.is_image()
     }
     /// Ready derivatives of the current file.
     pub fn ready(&self) -> Vec<derive::Derivative> {
@@ -179,7 +197,9 @@ impl Media {
     }
 }
 
-/// `harbor-ferry-dock.jpg` → `Harbor ferry dock`.
+/// `harbor-ferry-dock.jpg` → `Harbor ferry dock`: what a file's title starts as. The database
+/// works out the same name (`media_title_from_filename`, migration 1100), for the files that
+/// were there before titles and for snapshots; a test holds the two to each other.
 pub fn title_from_filename(name: &str) -> String {
     let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
     let words: Vec<&str> = stem

@@ -51,7 +51,7 @@ pub const TOOLS: &[(&str, &str, &str)] = &[
     (
         "list_media",
         "List media",
-        "Files shown on published pages: id, kind, type, address, size in pixels, alt text, caption and credit. 20 a page by default, at most 50; pass next as cursor for more.",
+        "Files shown on published pages: id, kind, type, address, size in pixels, alt text, caption and credit; for a file that is not an image, title is the words pages show as the link to it. 20 a page by default, at most 50; pass next as cursor for more.",
     ),
 ];
 

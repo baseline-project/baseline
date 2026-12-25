@@ -189,7 +189,9 @@ pub fn routes(r: Routes) -> Routes {
         )
 }
 
-/// A file as the API shows it: the row, its URLs and ready derivatives.
+/// A file as the API shows it: the row, its URLs and ready derivatives. `title` is what the
+/// file is called ([`Media::title`]): for a file that is not a picture, the words visitors
+/// read as the link to it.
 pub fn view(m: &Media) -> Value {
     let mut v = serde_json::to_value(m).unwrap_or(Value::Null);
     if let Value::Object(o) = &mut v {
@@ -501,6 +503,8 @@ struct UploadJson {
     caption: String,
     credit: String,
     keep_alt: Option<bool>,
+    /// For a file that is not a picture: the words visitors read as the link to it.
+    title: Option<String>,
 }
 
 fn decode_b64(s: &str) -> Result<Bytes, Problem> {
@@ -534,6 +538,7 @@ struct OneFile {
     caption: String,
     credit: String,
     keep_alt: Option<bool>,
+    title: Option<String>,
 }
 
 async fn one_file(s: &AppState, req: Request) -> Result<OneFile, Problem> {
@@ -554,6 +559,11 @@ async fn one_file(s: &AppState, req: Request) -> Result<OneFile, Problem> {
             .iter()
             .any(|(k, _)| k == "keep_alt")
             .then(|| form.flag("keep_alt"));
+        let title = form
+            .fields
+            .iter()
+            .any(|(k, _)| k == "title")
+            .then(|| get("title"));
         let Some(f) = form.files.into_iter().find(|f| f.field == "file") else {
             return Err(Problem::validation(vec![FieldError::new(
                 "file",
@@ -576,6 +586,7 @@ async fn one_file(s: &AppState, req: Request) -> Result<OneFile, Problem> {
             caption,
             credit,
             keep_alt,
+            title,
         })
     } else {
         let body = Bytes::from_request(req, s)
@@ -597,6 +608,7 @@ async fn one_file(s: &AppState, req: Request) -> Result<OneFile, Problem> {
             caption: u.caption,
             credit: u.credit,
             keep_alt: u.keep_alt,
+            title: u.title,
         })
     }
 }
@@ -614,6 +626,7 @@ async fn upload(State(s): State<AppState>, actor: Actor, req: Request) -> ApiRes
             decorative: u.decorative,
             caption: u.caption,
             credit: u.credit,
+            title: u.title.unwrap_or_default(),
             batch: None,
         },
     )
@@ -629,6 +642,14 @@ async fn replace(
 ) -> ApiResult {
     actor.require(super::MEDIA_EDIT)?;
     let u = one_file(&s, req).await?;
+    if u.title.is_some() {
+        // A new file under the same id: a link to it reads as it did.
+        return Err(Problem::validation(vec![FieldError::new(
+            "title",
+            "not_here",
+            "Replacing a file keeps its title. Change the title with media.update.",
+        )]));
+    }
     let m = svc::replace(
         &s.db,
         &actor,

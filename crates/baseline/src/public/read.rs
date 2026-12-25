@@ -75,6 +75,12 @@ pub struct MediaView {
     pub alt_text: String,
     pub caption: String,
     pub credit: String,
+    /// For a file that is not a picture: the words pages show as the link to it
+    /// (`media::Media::title`). Empty for a picture, whose words are its alt text.
+    pub title: String,
+    /// What a title falls back to; never shown.
+    #[serde(skip)]
+    pub filename: String,
 }
 
 /// A search result.
@@ -277,7 +283,7 @@ pub async fn media(
     let mut rows: Vec<MediaView> = timing::db(
         sqlx::query_as(
             "SELECT m.id, m.kind, m.mime, m.sha256, m.ext, m.width, m.height, m.alt_text,
-                    m.caption, m.credit
+                    m.caption, m.credit, m.title, m.filename
                FROM media m
               WHERE m.site_id = COALESCE($1::uuid, site_only())
                 AND ($2::uuid IS NULL OR m.id > $2)
@@ -299,6 +305,12 @@ pub async fn media(
     rows.truncate(limit as usize);
     for m in &mut rows {
         m.url = crate::media::keys::url(&crate::media::keys::original(&m.sha256, &m.ext));
+        // As its link reads on the page: the title, or the name worked out from the file name.
+        m.title = match (m.kind.as_str(), m.title.trim()) {
+            ("image", _) => String::new(),
+            (_, "") => crate::media::title_from_filename(&m.filename),
+            (_, t) => t.to_owned(),
+        };
     }
     let next = more
         .then(|| rows.last().map(|m| m.id.to_string()))

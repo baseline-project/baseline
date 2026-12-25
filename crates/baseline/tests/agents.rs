@@ -459,6 +459,93 @@ const EDITOR: &[&str] = &[
     "content.delete",
 ];
 
+/// An agent reads and changes a file's title with the tools it reads and changes alt text
+/// with (`media.get`, `media.upload`, `media.update`), under the same permission.
+#[tokio::test]
+async fn an_agent_reads_and_changes_a_files_title() {
+    // Uploads go to a folder of their own, not the working tree's `media/`.
+    baseline::media::set_store(Box::new(baseline::media::store::LocalStore::new(
+        std::env::temp_dir().join("baseline-media-tests"),
+    )));
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    let (_, token) = app
+        .agent(
+            "Clerk",
+            &["media.view", "media.upload", "media.edit"],
+            "act_alone",
+        )
+        .await;
+    let r = app
+        .rpc(
+            &token,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .await;
+    let tools = r.body["result"]["tools"].as_array().unwrap();
+    for name in ["media.upload", "media.update"] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        // Beside alt text, wherever that can be sent.
+        for field in ["alt_text", "title"] {
+            assert_eq!(
+                tool["inputSchema"]["properties"][field]["type"], "string",
+                "{name}.{field}"
+            );
+        }
+    }
+    let pdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7\n% the minutes\n");
+    let r = app
+        .tool(
+            &token,
+            "media.upload",
+            json!({"filename": "sb-minutes-0304.pdf", "data": pdf}),
+        )
+        .await;
+    let file = ok(&r);
+    assert_eq!(file["title"], "Sb minutes 0304");
+    let id = file["id"].as_str().unwrap();
+    let r = app
+        .tool(
+            &token,
+            "media.update",
+            json!({"id": id, "title": "Select Board minutes, March 4"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["title"], "Select Board minutes, March 4");
+    let r = app.tool(&token, "media.get", json!({"id": id})).await;
+    assert_eq!(ok(&r)["title"], "Select Board minutes, March 4");
+    assert_eq!(ok(&r)["filename"], "sb-minutes-0304.pdf");
+    // And at upload.
+    let pdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7\n% the agenda\n");
+    let r = app
+        .tool(
+            &token,
+            "media.upload",
+            json!({"filename": "scan-0042.pdf", "title": "Select Board agenda, March 4", "data": pdf}),
+        )
+        .await;
+    assert_eq!(ok(&r)["title"], "Select Board agenda, March 4");
+
+    // An agent that may look at files and not change them reads the title and cannot set it.
+    let (_, looker) = app.agent("Looker", &["media.view"], "act_alone").await;
+    let r = app.tool(&looker, "media.get", json!({"id": id})).await;
+    assert_eq!(ok(&r)["title"], "Select Board minutes, March 4");
+    let r = app
+        .tool(
+            &looker,
+            "media.update",
+            json!({"id": id, "title": "Mine now"}),
+        )
+        .await;
+    assert!(err(&r).contains("media.edit"), "{r:#}");
+    let kept: String = sqlx::query_scalar("SELECT title FROM media WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(kept, "Select Board minutes, March 4");
+}
+
 #[tokio::test]
 async fn act_alone() {
     let db = baseline::db::test_database().await;

@@ -540,18 +540,57 @@ pub struct UploadInput {
     pub decorative: bool,
     pub caption: String,
     pub credit: String,
+    /// For a file that is not a picture: the words visitors read as the link to it. Empty: the
+    /// name worked out from the file's name.
+    pub title: String,
     /// The upload screen's batch (M02), to list this file in its queue.
     pub batch: Option<Uuid>,
+}
+
+/// A title as it is kept: one line, single spaces. `Err` with the field's problem when it is
+/// given for a picture or is too long.
+fn checked_title(kind: Kind, raw: &str) -> std::result::Result<String, FieldError> {
+    let title = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if kind == Kind::Image {
+        return if title.is_empty() {
+            Ok(title)
+        } else {
+            Err(FieldError::new(
+                "title",
+                "not_for_pictures",
+                "A picture has no title. Describe it in its alt text.",
+            ))
+        };
+    }
+    if title.chars().count() > super::TITLE_MAX {
+        return Err(FieldError::new(
+            "title",
+            "too_long",
+            format!(
+                "Keep the title to {} characters or fewer.",
+                super::TITLE_MAX
+            ),
+        ));
+    }
+    Ok(title)
 }
 
 #[cfg(feature = "manage")]
 /// `media.upload`: store a file and add it to the library. Images get their derivatives from
 /// the background queue. Alt text is checked if given; an image without any shows as "Missing
-/// alt text" until it gets one.
+/// alt text" until it gets one. A file that is not a picture gets its title: the one given,
+/// else the name worked out from its file name.
 pub async fn upload(db: &PgPool, actor: &Actor, input: UploadInput) -> Result<Media> {
     actor.require(perm::MEDIA_UPLOAD)?;
     let c = check_file(&input.bytes).await?;
     let filename = clean_filename(&input.filename, c.sniffed.ext);
+    let title = match checked_title(c.sniffed.kind, &input.title) {
+        Ok(t) if t.is_empty() && c.sniffed.kind != Kind::Image => {
+            super::title_from_filename(&filename)
+        }
+        Ok(t) => t,
+        Err(e) => return Err(Problem::validation(vec![e])),
+    };
     let alt = input.alt_text.trim().to_string();
     if !alt.is_empty() || input.decorative {
         let errs: Vec<FieldError> = check_alt(
@@ -574,8 +613,8 @@ pub async fn upload(db: &PgPool, actor: &Actor, input: UploadInput) -> Result<Me
     let id = Uuid::now_v7();
     let sql = format!(
         "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, width, height,
-                            alt_text, decorative, caption, credit, upload_batch, uploaded_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                            alt_text, decorative, caption, credit, upload_batch, uploaded_by, title)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          RETURNING {COLUMNS}"
     );
     let m: Media = timing::db(
@@ -596,6 +635,7 @@ pub async fn upload(db: &PgPool, actor: &Actor, input: UploadInput) -> Result<Me
             .bind(input.credit.trim())
             .bind(input.batch)
             .bind(actor.id)
+            .bind(&title)
             .fetch_one(&mut *tx),
     )
     .await?;
@@ -762,12 +802,16 @@ pub struct UpdateInput {
     /// focal point.
     pub crops: Option<serde_json::Map<String, Value>>,
     pub filename: Option<String>,
+    /// For a file that is not a picture: the words visitors read as the link to it. Emptied,
+    /// the link reads as the name worked out from the file's name.
+    pub title: Option<String>,
 }
 
 #[cfg(feature = "manage")]
-/// `media.update`: alt text, caption, credit, focal point, crops, file name. Alt text is
-/// required for an image unless it is decorative, and must pass the accessibility checker's
-/// image rules (no filler words or file names).
+/// `media.update`: alt text, caption, credit, focal point, crops, file name, and the title of
+/// a file that is not a picture. Alt text is required for an image unless it is decorative, and
+/// must pass the accessibility checker's image rules (no filler words or file names). The
+/// pages that show the file are drawn again (`theme::media_changed`).
 pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) -> Result<Media> {
     actor.require(perm::MEDIA_EDIT)?;
     let mut tx = db.begin().await?;
@@ -797,6 +841,12 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) ->
     }
     if let Some(v) = &input.credit {
         m.credit = v.trim().to_string();
+    }
+    if let Some(v) = &input.title {
+        match checked_title(m.kind(), v) {
+            Ok(t) => m.title = t,
+            Err(e) => errs.push(e),
+        }
     }
     if let Some(v) = &input.filename {
         let v = v.trim();
@@ -866,7 +916,7 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) ->
         m.focal_x != before.focal_x || m.focal_y != before.focal_y || m.crops != before.crops;
     let sql = format!(
         "UPDATE media SET alt_text = $2, decorative = $3, caption = $4, credit = $5, focal_x = $6,
-                focal_y = $7, crops = $8, filename = $9, updated_at = now()
+                focal_y = $7, crops = $8, filename = $9, title = $10, updated_at = now()
           WHERE id = $1 RETURNING {COLUMNS}"
     );
     let after: Media = timing::db(
@@ -880,6 +930,7 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) ->
             .bind(m.focal_y)
             .bind(&m.crops)
             .bind(&m.filename)
+            .bind(&m.title)
             .fetch_one(&mut *tx),
     )
     .await?;
@@ -903,7 +954,7 @@ pub async fn update(db: &PgPool, actor: &Actor, id: Uuid, input: UpdateInput) ->
 
 fn summary(m: &Media) -> Value {
     json!({
-        "filename": m.filename, "alt_text": m.alt_text, "decorative": m.decorative,
+        "filename": m.filename, "title": m.title, "alt_text": m.alt_text, "decorative": m.decorative,
         "caption": m.caption, "credit": m.credit, "focal": [m.focal_x, m.focal_y],
         "sha256": m.sha256,
     })
@@ -924,7 +975,7 @@ pub struct ReplaceInput {
 #[cfg(feature = "manage")]
 /// `media.replace`: swap the file and keep every use (same id, so every page that shows it
 /// shows the new file). The new file must be the same kind. Its own crops are cleared; the
-/// focal point is kept.
+/// focal point is kept, and so is the title: a link to the file reads as it did.
 pub async fn replace(db: &PgPool, actor: &Actor, id: Uuid, input: ReplaceInput) -> Result<Media> {
     actor.require(perm::MEDIA_EDIT)?;
     let before = load(&mut *db.acquire().await?, id).await?;

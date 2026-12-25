@@ -724,8 +724,9 @@ async fn media_is_served_only_while_the_live_database_uses_it() {
 }
 
 /// A file in a file field (an agenda on a meeting): the public edition draws the link to it, by
-/// the file's name with its type and size, and serves the file, because the live database
-/// refers to it. A file that leaves the library takes its link and its address with it.
+/// the file's title with its type and size, and serves the file, because the live database
+/// refers to it. A file with no title of its own is called by the name worked out from its
+/// file name. A file that leaves the library takes its link and its address with it.
 #[tokio::test]
 async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
     let (admin, url) = seeded().await;
@@ -744,13 +745,16 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
         uuid::Uuid::now_v7(),
     );
     // Two files of the library, a type with file fields, and a live page that uses them: as
-    // the management side (or a snapshot of it) leaves them.
+    // the management side (or a snapshot of it) leaves them. The first has its title; the
+    // second has none of its own.
     sqlx::query(
-        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
-         SELECT m.id, s.id, 'document', m.filename, 'application/pdf', 'pdf', m.size, m.sha, m.id
-           FROM site s, (VALUES ($1::uuid, 'Select Board agenda, March 4.pdf', $2::bigint, $3),
-                                ($4::uuid, 'minutes-february.pdf', 96000, repeat('cd', 32)))
-                        AS m(id, filename, size, sha)",
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by, title)
+         SELECT m.id, s.id, 'document', m.filename, 'application/pdf', 'pdf', m.size, m.sha, m.id,
+                m.title
+           FROM site s, (VALUES ($1::uuid, 'sb-0304-final.pdf', $2::bigint, $3,
+                                 'Select Board agenda, March 4'),
+                                ($4::uuid, 'minutes-february.pdf', 96000, repeat('cd', 32), ''))
+                        AS m(id, filename, size, sha, title)",
     )
     .bind(agenda)
     .bind(bytes.len() as i64)
@@ -831,16 +835,21 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
         .await
         .unwrap();
     assert_eq!(body.len(), bytes.len());
-    // The public API lists it among the files shown on published pages.
+    // The public API lists them among the files shown on published pages, each with the
+    // words its link reads, and never with its file's name.
     let list = json_of(send(&app, get("/api/public/v1/media")).await).await;
+    let titles: Vec<(&str, &str)> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["id"].as_str().unwrap(), m["title"].as_str().unwrap()))
+        .collect();
     assert!(
-        list["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["id"] == agenda.to_string()),
+        titles.contains(&(agenda.to_string().as_str(), "Select Board agenda, March 4"))
+            && titles.contains(&(minutes.to_string().as_str(), "Minutes february")),
         "{list}"
     );
+    assert!(!list.to_string().contains("filename"), "{list}");
 
     // Out of the library (deleted on the management side; the next snapshot drops the row).
     sqlx::query("DELETE FROM media WHERE id = $1")

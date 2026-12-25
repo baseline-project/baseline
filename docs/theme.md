@@ -219,11 +219,13 @@ Several files in one field are a list. One file is the link alone, with no list 
 </ul></dd>
 ```
 
-- **The link's words** are the file's name, then its type and size in brackets, all inside the
-  link, so it says what it opens wherever it is read out. The name is the file's name in Media
-  without its ending, with `-` and `_` read as spaces and a capital first letter:
-  `fee-schedule.pdf` is "Fee schedule". Name a file as you want the link to read. The type is
-  PDF, Word, Excel, PowerPoint, MP4, QuickTime, WebM, MP3, M4A, Ogg, WAV or FLAC.
+- **The link's words** are the file's title, then its type and size in brackets, all inside
+  the link, so it says what it opens wherever it is read out. The title is the file's **Title**
+  in Media, which an editor changes on the file's screen (an agent with `media.update`). It
+  starts as the file's name without its ending, with `-` and `_` read as spaces and a capital
+  first letter: `fee-schedule.pdf` is "Fee schedule". A file whose title has been emptied is
+  called that again. The type is PDF, Word, Excel, PowerPoint, MP4, QuickTime, WebM, MP3, M4A,
+  Ogg, WAV or FLAC.
 - **The size does not break.** Between its number and its unit is a no-break space (U+00A0),
   so a narrow column never ends a line on "1.3" and starts the next with "MB". The examples
   above have it too.
@@ -236,7 +238,7 @@ Several files in one field are a list. One file is the link alone, with no list 
 - A picture among several files is an `<li>` of the list too. Pictures alone are drawn one
   after another, with no list.
 - A file that has been deleted from Media draws nothing, and a field left with no files is left
-  out. Renaming, replacing or deleting a file draws its pages again.
+  out. A new title, a new file in its place, or deleting it draws its pages again.
 
 ### Listings
 
