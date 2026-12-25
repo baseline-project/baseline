@@ -8,10 +8,20 @@
 //! - **Title for search.** The whole `<title>` of the page when set (at most
 //!   [`SEARCH_TITLE_MAX`] characters); the page's title and the site's name otherwise.
 //! - **Sharing image.** The picture in `og:image`; the site's default (T01) when not set.
-//!   Both need `content.edit`, and a change to a live page rebuilds it at once.
+//!   Both need `content.edit`. A change to a live page rebuilds it at once, so on a live or
+//!   scheduled page changing either needs `content.publish` too.
 //! - **Move.** Puts pages under another address, keeping the last part of each address
 //!   (`/news/permit-fees` under `/services` is `/services/permit-fees`). Each move is an address
-//!   change ([`items::set_path`]), so the old address redirects to the new one.
+//!   change ([`items::set_path`]), so the old address redirects to the new one, and moving a
+//!   live or scheduled page needs `content.publish`.
+//!
+//! **Live pages.** A page's address, title for search and sharing image are the item's own,
+//! not a revision's: visitors see a change at once. So on a page with a published revision,
+//! or one scheduled, changing them is publishing and needs `content.publish`
+//! ([`items::ItemRow::publisher_only`]). The check is on the stored values, under the row's
+//! lock: a request that sends what is already there changes nothing and is not refused.
+//! [`live_change_permission`] answers the same question before the service runs, for the
+//! agent gate and for the person approving an agent's request.
 
 use super::actor::Actor;
 use super::audit;
@@ -21,9 +31,10 @@ use super::path;
 use super::render::{self, Purge};
 use crate::jobs::{self, Job};
 use crate::permissions::{CONTENT_EDIT, CONTENT_PUBLISH};
+use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -51,7 +62,15 @@ pub struct SettingsInput {
     pub share_image: Option<Option<Uuid>>,
 }
 
+/// The title for search as stored: single spaces, none at the ends.
+fn tidy_title(t: &str) -> String {
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Changes a page's settings. Returns the item and the pages to purge (send after commit).
+///
+/// "Unpublish on" needs `content.publish`; the rest `content.edit`, and `content.publish` as
+/// well to change the title for search or the sharing image of a live or scheduled page.
 pub async fn update(
     db: &PgPool,
     actor: &Actor,
@@ -61,11 +80,28 @@ pub async fn update(
     if input.unpublish_at.is_some() {
         actor.require(CONTENT_PUBLISH)?;
     }
-    if input.search_title.is_some() || input.share_image.is_some() {
+    // Everything else, and a request that asks for nothing (it still answers with the item).
+    if input.unpublish_at.is_none() || input.search_title.is_some() || input.share_image.is_some() {
         actor.require(CONTENT_EDIT)?;
     }
     let mut tx = db.begin().await?;
     let item = items::lock(&mut tx, id).await?;
+    let search_title = input.search_title.as_deref().map(tidy_title);
+    // What visitors would see change at once. Before anything is looked up or checked, so a
+    // refusal says nothing about the media library.
+    let mut seen = Vec::new();
+    if search_title
+        .as_ref()
+        .is_some_and(|t| *t != item.search_title)
+    {
+        seen.push("title for search");
+    }
+    if input.share_image.is_some_and(|m| m != item.share_image) {
+        seen.push("sharing image");
+    }
+    if !seen.is_empty() {
+        item.publisher_only(actor, &seen.join(" and "))?;
+    }
     if item.trashed_at.is_some() {
         return Err(Problem::conflict(
             "trashed",
@@ -89,10 +125,6 @@ pub async fn update(
             ));
         }
     }
-    let search_title = input
-        .search_title
-        .as_ref()
-        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "));
     if let Some(t) = &search_title
         && t.chars().count() > SEARCH_TITLE_MAX
     {
@@ -263,6 +295,10 @@ pub struct Moved {
     pub to: String,
     /// Why it did not move; empty when it did (or was there already).
     pub error: String,
+    /// It stayed because it is live or scheduled and the caller may not publish (C03 says so
+    /// in its own words).
+    #[serde(skip)]
+    pub needs_publish: bool,
 }
 
 /// The address a page at `from` has under `parent` (both normalised).
@@ -276,7 +312,8 @@ pub fn moved_path(from: &str, parent: &str) -> Option<String> {
 }
 
 /// Moves pages under `parent`, one address change each. A page that cannot move (its new
-/// address is taken, it is the home page) is reported and the rest still move.
+/// address is taken, it is the home page, or it is live and the caller may not publish) is
+/// reported and the rest still move.
 pub async fn move_items(
     db: &PgPool,
     actor: &Actor,
@@ -305,6 +342,7 @@ pub async fn move_items(
                     from: String::new(),
                     to: String::new(),
                     error: e.title,
+                    needs_publish: false,
                 });
                 continue;
             }
@@ -317,6 +355,7 @@ pub async fn move_items(
                 from: item.path,
                 to: String::new(),
                 error: "The home page stays at /.".into(),
+                needs_publish: false,
             });
             continue;
         };
@@ -327,19 +366,24 @@ pub async fn move_items(
                 from: item.path,
                 to,
                 error: String::new(),
+                needs_publish: false,
             });
             continue;
         }
-        let error = match items::set_path(db, actor, id, &to).await {
+        let (error, needs_publish) = match items::set_path(db, actor, id, &to).await {
             Ok((_, purge)) => {
                 purge.send();
-                String::new()
+                (String::new(), false)
             }
-            Err(e) => e
-                .errors
-                .first()
-                .map(|f| f.message.clone())
-                .unwrap_or(e.title),
+            // The refusal's own words say why ("This page is live, so …").
+            Err(e) if e.status == StatusCode::FORBIDDEN => (e.detail.unwrap_or(e.title), true),
+            Err(e) => (
+                e.errors
+                    .first()
+                    .map(|f| f.message.clone())
+                    .unwrap_or(e.title),
+                false,
+            ),
         };
         out.push(Moved {
             id,
@@ -347,9 +391,71 @@ pub async fn move_items(
             from: item.path,
             to,
             error,
+            needs_publish,
         });
     }
     Ok(out)
+}
+
+/// The permission a call to one of this module's operations needs beyond the operation's own,
+/// because of the pages it would change: `content.publish` when it would change the address,
+/// title for search or sharing image of a live or scheduled page. `op` is the operation's
+/// name (`content.path.set`, `content.settings.set`, `content.move`) and `args` its arguments.
+///
+/// The service functions hold every caller to this themselves. This is for callers that
+/// decide before the service runs: the agent gate (so an agent is told which permission it
+/// lacks, and no request is filed that could only be refused) and approving an agent's
+/// request (nobody approves what they could not do themselves).
+pub async fn live_change_permission(
+    db: &PgPool,
+    op: &str,
+    args: &Map<String, Value>,
+) -> Result<Option<&'static str>> {
+    let uuid_of = |v: &Value| v.as_str().and_then(|s| Uuid::parse_str(s).ok());
+    let ids: Vec<Uuid> = match op {
+        "content.path.set" | "content.settings.set" => {
+            args.get("id").and_then(uuid_of).into_iter().collect()
+        }
+        "content.move" => args
+            .get("ids")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(uuid_of).take(100).collect())
+            .unwrap_or_default(),
+        _ => return Ok(None),
+    };
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    // Live or scheduled pages among them, as `ItemRow::live` counts them.
+    let rows: Vec<(String, String, Option<Uuid>)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT path, search_title, share_image FROM content_item
+              WHERE id = ANY($1) AND site_id = COALESCE($2::uuid, site_only())
+                AND (published_revision_id IS NOT NULL OR scheduled_revision_id IS NOT NULL)",
+        )
+        .bind(&ids)
+        .bind(crate::sites::current())
+        .fetch_all(db),
+    )
+    .await?;
+    let text = |k: &str| args.get(k).and_then(Value::as_str);
+    let changes = rows.iter().any(|(at, title, image)| match op {
+        // An address that does not parse is refused by the service before it changes anything.
+        "content.path.set" => text("path")
+            .and_then(|p| path::normalise(p).ok())
+            .is_some_and(|p| p != *at),
+        "content.move" => text("parent")
+            .and_then(|p| path::normalise(p).ok())
+            .and_then(|parent| moved_path(at, &parent))
+            .is_some_and(|to| to != *at),
+        _ => {
+            text("search_title").is_some_and(|t| tidy_title(t) != *title)
+                || args
+                    .get("share_image")
+                    .is_some_and(|v| uuid_of(v) != *image)
+        }
+    });
+    Ok(changes.then_some(CONTENT_PUBLISH))
 }
 
 #[cfg(test)]

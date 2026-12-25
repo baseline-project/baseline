@@ -87,6 +87,9 @@ pub(crate) fn classify_transition(args: &Map<String, Value>) -> Class {
 }
 
 /// "Unpublish on" needs content.publish; the title for search and the image, content.edit.
+/// On a live or scheduled page those two need content.publish as well, which depends on the
+/// page, not the arguments: the gate asks `content::page::live_change_permission`, and the
+/// service checks again.
 fn classify_settings(args: &Map<String, Value>) -> Class {
     Class {
         effect: Effect::Publish,
@@ -342,7 +345,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.path.set",
         title: "Change an address",
-        description: "Changes an item's address. The old address redirects to the new one.",
+        description: "Changes an item's address. The old address redirects to the new one. Needs content.publish when the page is live or scheduled: it moves for visitors at once.",
         method: Method::Put,
         path: "/api/v1/content/{id}/path",
         permission: Some(EDIT),
@@ -357,7 +360,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.settings.set",
         title: "Change page settings",
-        description: "Sets when a live page comes off the site (unpublish_at; a job takes it down then, null cancels), the title search engines show (search_title, at most 60 characters, empty for the page title) and the picture shown when it is shared (share_image, an image's media id, null for the site's default). Send only what changes.",
+        description: "Sets when a live page comes off the site (unpublish_at; a job takes it down then, null cancels), the title search engines show (search_title, at most 60 characters, empty for the page title) and the picture shown when it is shared (share_image, an image's media id, null for the site's default). Send only what changes. On a live or scheduled page, changing search_title or share_image needs content.publish: visitors see it at once.",
         method: Method::Patch,
         path: "/api/v1/content/{id}/settings",
         permission: Some(EDIT),
@@ -367,8 +370,8 @@ pub const OPS: &[Op] = &[
                 json!({
                     "id": item_id(),
                     "unpublish_at": string("When the page comes off the site, RFC 3339; null to cancel. Needs content.publish"),
-                    "search_title": string("The page's <title> in search results, at most 60 characters; empty to use the page title"),
-                    "share_image": uuid("The image shown when the page is shared; null for the site's default"),
+                    "search_title": string("The page's <title> in search results, at most 60 characters; empty to use the page title. Needs content.publish on a live or scheduled page"),
+                    "share_image": uuid("The image shown when the page is shared; null for the site's default. Needs content.publish on a live or scheduled page"),
                 }),
                 &["id"],
             )
@@ -378,7 +381,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.move",
         title: "Move pages",
-        description: "Puts pages under another address, keeping the last part of each address (/news/permit-fees under /services becomes /services/permit-fees). Old addresses redirect to the new ones. Returns each page's move, with an error for any that could not move.",
+        description: "Puts pages under another address, keeping the last part of each address (/news/permit-fees under /services becomes /services/permit-fees). Old addresses redirect to the new ones. Moving a live or scheduled page needs content.publish. Returns each page's move, with an error for any that could not move.",
         path: "/api/v1/content/move",
         permission: Some(EDIT),
         input: || {

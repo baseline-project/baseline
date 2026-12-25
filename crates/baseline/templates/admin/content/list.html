@@ -217,7 +217,8 @@
   <p class="lbl"><span class="lbl-text">Move it under</span><span class="help">Search for a page, or choose Top level.</span></p>
   <div class="box mv-chosen">{{ baseline_ui::icon_stroke("file-text", 22, "2.2") }}<span class="mv-chosen-text"><b>{{ mv.parent_title }}</b><span class="mono">{{ mv.parent }}</span></span><a href="{{ mv.change_href }}">Change<span class="sr-only"> where it goes</span></a></div>
   <div class="mv-new">
-    {%- if mv.moves.len() == 1 %}
+    {%- if mv.moves.is_empty() && !mv.stay.is_empty() %}
+    {%- else if mv.moves.len() == 1 %}
     {%- for (_t, to, from) in mv.moves %}
     <p class="help">New address</p>
     <p class="mono mv-to">{{ to }}</p>
@@ -229,10 +230,13 @@
     {%- if mv.more > 0 %}<p class="help">And {{ mv.more }} more, each under {{ mv.parent }}.</p>{% endif %}
     <p class="help">The old addresses send visitors on.</p>
     {%- endif %}
+    {%- if !mv.stay.is_empty() %}<p class="help">{{ mv.stay }}</p>{% endif %}
   </div>
 {% call ui::dialog_foot() %}
   <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {%- if !mv.moves.is_empty() || mv.stay.is_empty() %}
   {% call ui::btn(c.button) %}
+  {%- endif %}
 {% call ui::dialog_close() %}
 </form>
 {%- endif %}

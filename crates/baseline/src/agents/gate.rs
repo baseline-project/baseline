@@ -345,9 +345,19 @@ async fn run(
             )
             .await;
     }
-    if let Some(p) = class.permission
-        && !principal.can(p)
-    {
+    // The operation's permission, then the one the page it touches adds: a live page's
+    // address, title for search and sharing image are `content.publish`'s to change
+    // (`content::page`). A move of several pages is left to the service, which moves the ones
+    // it may and reports the rest.
+    let mut needed = class.permission.filter(|p| !principal.can(p));
+    if needed.is_none() && matches!(op.name, "content.path.set" | "content.settings.set") {
+        needed = crate::content::page::live_change_permission(&app.db, op.name, &args)
+            .await
+            .ok()
+            .flatten()
+            .filter(|p| !principal.can(p));
+    }
+    if let Some(p) = needed {
         let (message, detail) = missing_permission(&app, &agent, p).await;
         let res = (
             StatusCode::FORBIDDEN,

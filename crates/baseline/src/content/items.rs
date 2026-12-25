@@ -56,9 +56,62 @@ pub struct ItemRow {
     pub state_id: Option<Uuid>,
 }
 
+/// Why a page's own settings (its address, title for search and sharing image) are not an
+/// editor's to change: visitors see them at once, with no publish in between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Live {
+    /// It has a published revision. In the trash it still counts: restoring puts it back on
+    /// the site as it is.
+    Published,
+    /// Nobody has published it, but a revision is scheduled: the change would go live with it.
+    Scheduled,
+}
+
+impl Live {
+    fn of(published: bool, scheduled: bool) -> Option<Live> {
+        if published {
+            Some(Live::Published)
+        } else if scheduled {
+            Some(Live::Scheduled)
+        } else {
+            None
+        }
+    }
+
+    /// "This page …", for a refusal.
+    pub fn words(self) -> &'static str {
+        match self {
+            Live::Published => "is live",
+            Live::Scheduled => "is scheduled to go live",
+        }
+    }
+}
+
 impl ItemRow {
     fn status(&self) -> Status {
         Status::parse(&self.status).unwrap_or(Status::Draft)
+    }
+    /// Whether changing this item's own settings changes what visitors see (or will see)
+    /// without anyone publishing.
+    pub fn live(&self) -> Option<Live> {
+        Live::of(
+            self.published_revision_id.is_some(),
+            self.scheduled_revision_id.is_some(),
+        )
+    }
+    /// The rule for a live page's own settings: changing its address, title for search or
+    /// sharing image (`what`) is publishing, so it needs `content.publish`. A page nobody
+    /// has published or scheduled stays `content.edit`'s. Checked on the locked row, in the
+    /// functions that write those columns ([`set_path`], `page::update`), so every caller is
+    /// held to it.
+    #[cfg(feature = "manage")]
+    pub(crate) fn publisher_only(&self, actor: &Actor, what: &str) -> Result<()> {
+        match self.live() {
+            Some(live) if !actor.can(crate::permissions::CONTENT_PUBLISH) => {
+                Err(super::actor::forbidden_live(live, what))
+            }
+            _ => Ok(()),
+        }
     }
     fn summary(&self) -> Value {
         json!({
@@ -181,6 +234,14 @@ pub struct ItemView {
     pub search_title: String,
     /// C10 sharing image (a media id); the site's default when `None`.
     pub share_image: Option<Uuid>,
+}
+
+impl ItemView {
+    /// As [`ItemRow::live`]: its address, title for search and sharing image need
+    /// `content.publish` to change.
+    pub fn live(&self) -> Option<Live> {
+        Live::of(self.published_revision.is_some(), self.scheduled.is_some())
+    }
 }
 
 /// One item, for a caller: needs `content.view`.
@@ -988,6 +1049,10 @@ pub fn spawn_scheduler(db: PgPool) {
 /// Changes an item's address. If visitors could reach the old address, it becomes a
 /// permanent redirect to the new one, and older redirects to it are pointed straight at the
 /// new address so there are no chains.
+///
+/// Needs `content.edit`, and `content.publish` as well when the page is live or scheduled
+/// ([`ItemRow::publisher_only`]): the page moves for visitors at once. Sending the address it
+/// already has changes nothing and needs only `content.edit`.
 pub async fn set_path(
     db: &PgPool,
     actor: &Actor,
@@ -995,7 +1060,6 @@ pub async fn set_path(
     new_path: &str,
 ) -> Result<(ItemView, Purge)> {
     actor.require(crate::permissions::CONTENT_EDIT)?;
-    let actor = actor.id;
 
     let new_path = path::normalise(new_path).map_err(|m| path_error(&m))?;
     let mut tx = db.begin().await?;
@@ -1004,6 +1068,8 @@ pub async fn set_path(
         let v = view(&mut tx, id).await?;
         return Ok((v, Purge::default()));
     }
+    item.publisher_only(actor, "address")?;
+    let actor = actor.id;
     if path_taken(&mut tx, item.site_id, &new_path, Some(id)).await? {
         return Err(Problem::conflict(
             "path_taken",
