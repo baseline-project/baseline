@@ -723,6 +723,144 @@ async fn media_is_served_only_while_the_live_database_uses_it() {
     );
 }
 
+/// A file in a file field (an agenda on a meeting): the public edition draws the link to it, by
+/// the file's name with its type and size, and serves the file, because the live database
+/// refers to it. A file that leaves the library takes its link and its address with it.
+#[tokio::test]
+async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
+    let (admin, url) = seeded().await;
+    let mut bytes = format!("%PDF-1.7\n% agenda {}\n", uuid::Uuid::now_v7()).into_bytes();
+    bytes.resize(240_000, b' ');
+    let sha = crate::snapshot::tables::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes));
+    let key = crate::media::keys::original(&sha, "pdf");
+    crate::media::store()
+        .put(&key, bytes.clone().into(), "application/pdf")
+        .await
+        .unwrap();
+    let (agenda, minutes, item, rev) = (
+        uuid::Uuid::now_v7(),
+        uuid::Uuid::now_v7(),
+        uuid::Uuid::now_v7(),
+        uuid::Uuid::now_v7(),
+    );
+    // Two files of the library, a type with file fields, and a live page that uses them: as
+    // the management side (or a snapshot of it) leaves them.
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
+         SELECT m.id, s.id, 'document', m.filename, 'application/pdf', 'pdf', m.size, m.sha, m.id
+           FROM site s, (VALUES ($1::uuid, 'Select Board agenda, March 4.pdf', $2::bigint, $3),
+                                ($4::uuid, 'minutes-february.pdf', 96000, repeat('cd', 32)))
+                        AS m(id, filename, size, sha)",
+    )
+    .bind(agenda)
+    .bind(bytes.len() as i64)
+    .bind(&sha)
+    .bind(minutes)
+    .execute(&admin)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'news'")
+        .bind(serde_json::json!([
+        {"name": "agenda", "label": "Agenda", "kind": "media"},
+        {"name": "documents", "label": "Documents", "kind": "media", "cardinality": 0}]))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let mut tx = admin.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                                   published_revision_id, published_at, revision_count,
+                                   created_by, updated_by)
+         SELECT $1, id, 'news', 'published', 'Select Board', '/meetings/select-board', $2, $2,
+                now(), 1, $1, $1 FROM site",
+    )
+    .bind(item)
+    .bind(rev)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id)
+         VALUES ($1, $2, 1, 'Select Board', $3, '[]', $2)",
+    )
+    .bind(rev)
+    .bind(item)
+    .bind(serde_json::json!({"title": "Select Board", "summary": "<p>The board meets.</p>",
+        "agenda": agenda, "documents": [agenda, minutes]}))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let app = public_app(&url, limits::Limits::default()).await;
+    let page = || async {
+        let res = send(&app, get("/meetings/select-board")).await;
+        assert_eq!(res.status(), 200);
+        let body = axum::body::to_bytes(res.into_body(), 4 << 20)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    };
+    let html = page().await;
+    let link = format!(
+        "<a class=\"file\" href=\"/media/{key}\" data-media-id=\"{agenda}\">Select Board agenda, March 4 (PDF, 240 KB)</a>"
+    );
+    assert!(
+        html.contains(&format!("<dt>Agenda</dt><dd>{link}</dd>\n")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<dt>Documents</dt><dd><ul class=\"files\">\n<li>{link}</li>\n<li><a class=\"file\" href=\"/media/o/cd/{}.pdf\" data-media-id=\"{minutes}\">Minutes february (PDF, 96 KB)</a></li>\n</ul></dd>\n",
+            "cd".repeat(32)
+        )),
+        "{html}"
+    );
+    // Drawn for this visitor, on a read-only connection: nothing was kept.
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM rendered_page")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
+    // The link's address answers with the file itself.
+    let res = send(&app, get(&format!("/media/{key}"))).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.headers()["content-type"], "application/pdf");
+    assert!(!res.headers().contains_key("content-disposition"));
+    let body = axum::body::to_bytes(res.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    assert_eq!(body.len(), bytes.len());
+    // The public API lists it among the files shown on published pages.
+    let list = json_of(send(&app, get("/api/public/v1/media")).await).await;
+    assert!(
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == agenda.to_string()),
+        "{list}"
+    );
+
+    // Out of the library (deleted on the management side; the next snapshot drops the row).
+    sqlx::query("DELETE FROM media WHERE id = $1")
+        .bind(agenda)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let html = page().await;
+    assert!(!html.contains("<dt>Agenda</dt>"), "{html}");
+    assert!(
+        html.contains("<dt>Documents</dt><dd><a class=\"file\" href=\"/media/o/cd/")
+            && !html.contains(&key),
+        "{html}"
+    );
+    assert_eq!(
+        send(&app, get(&format!("/media/{key}"))).await.status(),
+        404
+    );
+}
+
 /// RT-PUB-3, RT-PUB-4: the role file makes a role that can only read, and the audit `check`
 /// runs finds anything more, from the catalogs.
 #[tokio::test]
