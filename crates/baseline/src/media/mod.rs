@@ -347,6 +347,34 @@ pub fn routes(r: crate::manifest::Routes) -> crate::manifest::Routes {
     serve::routes(r)
 }
 
+/// Tests: the files on published pages, twice over. First read from the pages by the meaning
+/// itself: a page that is live (published, not in the trash) names the file's id anywhere in
+/// its published revision's fields or sections, or has it as its sharing image. Then as
+/// `published_media` (migration 1140) holds them, which is what the public media list reads.
+/// The two are the same after any change.
+#[cfg(test)]
+pub(crate) async fn on_published_pages(db: &sqlx::PgPool) -> (Vec<Uuid>, Vec<Uuid>) {
+    let read = sqlx::query_scalar(
+        "SELECT m.id FROM media m
+          WHERE EXISTS (
+                SELECT 1 FROM content_item i
+                  JOIN content_revision r ON r.id = i.published_revision_id
+                 WHERE i.site_id = m.site_id AND i.trashed_at IS NULL
+                   AND (i.share_image = m.id
+                        OR strpos(r.field_values::text || r.sections::text, m.id::text) > 0))
+          ORDER BY m.id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let kept =
+        sqlx::query_scalar("SELECT DISTINCT media_id FROM published_media ORDER BY media_id")
+            .fetch_all(db)
+            .await
+            .unwrap();
+    (read, kept)
+}
+
 #[cfg(test)]
 mod unit {
     use super::*;

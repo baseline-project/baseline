@@ -1855,6 +1855,167 @@ async fn a_file_in_a_field_crosses_with_its_title_and_draws_the_same_link() {
 }
 
 /// RT-PUB-16: a page's title, which search results show, is in the checksum.
+/// The files on published pages (`published_media`, which the public media list reads) are
+/// right on the public side after every kind of import: a full snapshot; a delta that adds a
+/// page, one that takes off a page that shared a file, and one that takes off the last page
+/// showing a file; and a rollback. Each time they are what the public database's own pages
+/// say, and what the management side has.
+#[tokio::test]
+async fn the_files_on_published_pages_are_right_after_every_import() {
+    let m = manage().await;
+    let p = public().await;
+    m.ok(
+        "POST",
+        "/api/v1/content-types",
+        Some(json!({"machine_name": "meeting", "label": "Meeting",
+            "default_sections": [{"type": "page_head"}],
+            "fields": [
+                {"name": "title", "label": "Title", "kind": "text", "required": true},
+                {"name": "agenda", "label": "Agenda", "kind": "media"},
+                {"name": "minutes", "label": "Minutes", "kind": "media"}]})),
+    )
+    .await;
+    let (agenda, _) = m.document("agenda.pdf", b"%PDF-1.7\n% the agenda\n").await;
+    let (minutes, _) = m
+        .document("minutes.pdf", b"%PDF-1.7\n% the minutes\n")
+        .await;
+    let (notice, _) = m.document("notice.pdf", b"%PDF-1.7\n% the notice\n").await;
+    let card = m.picture(b"\x89PNG the town seal").await;
+    let meeting = |path: &'static str, values: Value| {
+        let m = &m;
+        async move {
+            let item = m
+                .ok(
+                    "POST",
+                    "/api/v1/content",
+                    Some(json!({"type": "meeting", "path": path, "values": values,
+                                "sections": [{"type": "page_head", "values": {}}]})),
+                )
+                .await;
+            let id = item["id"].as_str().unwrap().to_owned();
+            m.act(&id, "publish").await;
+            id
+        }
+    };
+    let board = meeting(
+        "/meetings/select-board",
+        json!({"title": "Select Board", "agenda": agenda, "minutes": minutes}),
+    )
+    .await;
+    let planning = meeting(
+        "/meetings/planning-board",
+        json!({"title": "Planning Board", "agenda": agenda}),
+    )
+    .await;
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/content/{planning}/settings"),
+        Some(json!({"share_image": card})),
+    )
+    .await;
+
+    let set = |ids: &[Uuid]| {
+        let mut v = ids.to_vec();
+        v.sort();
+        v
+    };
+    // Kept and read from the pages, on the public side's live database and on the
+    // management side: all four the same.
+    let shown = |why: &'static str| {
+        let (m, p) = (&m, &p);
+        async move {
+            let db = p.db().await;
+            let (read, kept) = crate::media::on_published_pages(&db).await;
+            db.close().await;
+            assert_eq!(kept, read, "the public side, {why}");
+            let (theirs_read, theirs) = crate::media::on_published_pages(&m.db).await;
+            assert_eq!(theirs, theirs_read, "the management side, {why}");
+            assert_eq!(kept, theirs, "both sides, {why}");
+            kept
+        }
+    };
+
+    // A full snapshot.
+    let first = p.import(&m.export(None, &key()).await.0).await.unwrap();
+    assert_eq!(first.kind, Kind::Full);
+    assert_eq!(shown("a full import").await, set(&[agenda, minutes, card]));
+
+    // A delta that adds a page with a file no page showed.
+    meeting(
+        "/meetings/harbor-board",
+        json!({"title": "Harbor Board", "agenda": notice}),
+    )
+    .await;
+    let d = p
+        .import(&m.export(Some(first.sequence), &key()).await.0)
+        .await
+        .unwrap();
+    assert_eq!(d.kind, Kind::Delta);
+    assert_eq!(
+        shown("a delta with a new page").await,
+        set(&[agenda, minutes, notice, card])
+    );
+
+    // A delta that takes off one of two pages showing a file: the file stays for the other;
+    // the sharing image only that page had goes.
+    m.act(&planning, "unpublish").await;
+    let d2 = p
+        .import(&m.export(Some(d.sequence), &key()).await.0)
+        .await
+        .unwrap();
+    assert_eq!(
+        shown("a delta that takes one of two pages off").await,
+        set(&[agenda, minutes, notice])
+    );
+
+    // A delta that takes off the last page showing a file, here two files at once.
+    m.act(&board, "unpublish").await;
+    let d3 = p
+        .import(&m.export(Some(d2.sequence), &key()).await.0)
+        .await
+        .unwrap();
+    assert_eq!(
+        shown("a delta that takes the last page off").await,
+        set(&[notice])
+    );
+    let public_db = p.db().await;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM published_media")
+        .fetch_one(&public_db)
+        .await
+        .unwrap();
+    public_db.close().await;
+    assert_eq!(rows, 1, "one file on one page");
+
+    // A full snapshot into the other database, with a page live again; then back to the
+    // database the deltas left, which is as they left it, and forward again.
+    m.act(&board, "publish").await;
+    let second = p.import(&m.export(None, &key()).await.0).await.unwrap();
+    assert_eq!(second.kind, Kind::Full);
+    assert_ne!(second.database, first.database);
+    assert!(second.sequence > d3.sequence);
+    assert_eq!(
+        shown("a second full import").await,
+        set(&[agenda, minutes, notice])
+    );
+    assert_eq!(
+        import::rollback(&p.target).await.unwrap().live,
+        first.database
+    );
+    let db = p.db().await;
+    let (read, kept) = crate::media::on_published_pages(&db).await;
+    db.close().await;
+    assert_eq!(kept, read, "rolled back");
+    assert_eq!(kept, set(&[notice]), "rolled back");
+    assert_eq!(
+        import::rollback(&p.target).await.unwrap().live,
+        second.database
+    );
+    assert_eq!(
+        shown("forward again").await,
+        set(&[agenda, minutes, notice])
+    );
+}
+
 #[tokio::test]
 async fn a_title_edited_on_the_public_side_is_drift() {
     let m = manage().await;

@@ -37,6 +37,10 @@ snapshots, one way (docs/public-edition-snapshots.md).
   - All of these answer GET and HEAD only, except `POST /mcp`. Anything else answers 404 or 405.
   - The API and MCP return what a visitor sees on the published pages: no drafts, revisions,
     authors or item ids.
+  - `…/media` and `list_media` list the files shown on published pages: a file that a live
+    page names by its id in its fields or sections, and a live page's sharing image. Which
+    files those are is kept as pages change (the `published_media` table), on the management
+    side and by every snapshot import, so the list reads it and not the pages.
   - MCP is stateless Streamable HTTP. It has no `Mcp-Session-Id` and four read tools: `search`,
     `get_page`, `list_sections` and `list_media`.
 - **No sessions, no cookies.** Nothing looks a session up or sets a cookie. Forms are left out of
@@ -180,6 +184,7 @@ BASELINE_BIND=0.0.0.0:8090 BASELINE_ORIGIN=https://www.example.gov \
   - the schema check refuses a mismatch;
   - the limits hold: per address and per /64, with least-recently-used forgetting, and a strict
     `X-Forwarded-For`;
+  - the media list is the files on published pages, however it is paged;
   - a cache miss and a redirect are served without writing;
   - addresses are the box's own.
 - **The dependencies and the binary** (`scripts/public-edition-deps.sh`, and

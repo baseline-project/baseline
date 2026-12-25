@@ -787,3 +787,162 @@ fn every_kind_of_file_says_what_it_is() {
         "&lt;b&gt;Fees&lt;/b&gt; &amp; &quot;fines&quot; (PDF, 2\u{a0}KB)"
     );
 }
+
+/// The files on published pages (`published_media`, which the public media list reads) follow
+/// every way a page changes: after each step they are the files a live page names in its
+/// published fields or sections, or has as its sharing image.
+#[tokio::test]
+async fn the_files_on_published_pages_follow_the_pages() {
+    let a = app().await;
+    let id_of = |v: &Value| Uuid::parse_str(v["id"].as_str().unwrap()).unwrap();
+    let agenda = id_of(&a.upload("agenda.pdf", &pdf("agenda", 30_000), "").await);
+    let minutes = id_of(&a.upload("minutes.pdf", &pdf("minutes", 30_000), "").await);
+    let photo = id_of(
+        &a.upload("hall.png", &png(40, 30), "The town hall's front door")
+            .await,
+    );
+    let card = id_of(
+        &a.upload("card.png", &png(60, 30), "The town seal on a blue card")
+            .await,
+    );
+    let unused = id_of(&a.upload("unused.pdf", &pdf("unused", 30_000), "").await);
+    // What is kept, checked against the pages themselves.
+    let shown = |why: &'static str| {
+        let db = a.db.clone();
+        async move {
+            let (read, kept) = crate::media::on_published_pages(&db).await;
+            assert_eq!(kept, read, "{why}");
+            kept
+        }
+    };
+    let set = |ids: &[Uuid]| {
+        let mut v = ids.to_vec();
+        v.sort();
+        v
+    };
+    assert_eq!(shown("nothing is published yet").await, set(&[]));
+
+    // A draft shows nothing; published, the page shows what it names: in a field, in a list
+    // of files, and by an id written into a section's text.
+    let draft = a
+        .ok(
+            "POST",
+            "/api/v1/content",
+            json!({"type": "meeting", "values": {"title": "Select Board", "agenda": agenda},
+                   "sections": [{"type": "page_head", "values": {}},
+                                {"type": "text", "values": {"body":
+                                    format!("<p>See <a href=\"#f-{photo}\">the photo</a>.</p>")}}]}),
+        )
+        .await;
+    let board = draft["id"].as_str().unwrap().to_owned();
+    assert_eq!(shown("a draft").await, set(&[]));
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{board}/transitions"),
+        json!({"action": "publish"}),
+    )
+    .await;
+    assert_eq!(shown("published").await, set(&[agenda, photo]));
+
+    // A new draft changes nothing until it is published; then the page shows the new files.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{board}/draft"),
+        json!({"values": {"title": "Select Board", "documents": [minutes, agenda]},
+               "sections": [{"type": "page_head", "values": {}}]}),
+    )
+    .await;
+    assert_eq!(shown("a newer draft").await, set(&[agenda, photo]));
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{board}/transitions"),
+        json!({"action": "publish"}),
+    )
+    .await;
+    assert_eq!(shown("published again").await, set(&[agenda, minutes]));
+
+    // A second page shows one of them too, and has a sharing image.
+    let (planning, _) = a.meeting("Planning Board", json!({"agenda": agenda})).await;
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/content/{planning}/settings"),
+        json!({"share_image": card}),
+    )
+    .await;
+    assert_eq!(
+        shown("a second page and its sharing image").await,
+        set(&[agenda, minutes, card])
+    );
+    let pages_of = |file: Uuid| {
+        let db = a.db.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM published_media WHERE media_id = $1")
+                .bind(file)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(pages_of(agenda).await, 2);
+
+    // The first page comes off the site: the file it shared stays, the one only it showed goes.
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{board}/transitions"),
+        json!({"action": "unpublish"}),
+    )
+    .await;
+    assert_eq!(shown("unpublished").await, set(&[agenda, card]));
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{board}/transitions"),
+        json!({"action": "publish"}),
+    )
+    .await;
+    assert_eq!(shown("live again").await, set(&[agenda, minutes, card]));
+
+    // The trash takes a page's files off, and restoring it brings them back.
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{planning}/trash"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(shown("in the trash").await, set(&[agenda, minutes]));
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{planning}/untrash"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(shown("restored").await, set(&[agenda, minutes, card]));
+
+    // No sharing image any more.
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/content/{planning}/settings"),
+        json!({"share_image": null}),
+    )
+    .await;
+    assert_eq!(shown("no sharing image").await, set(&[agenda, minutes]));
+
+    // A file deleted from the library is on no page, though the pages still hold its id.
+    a.ok(
+        "DELETE",
+        &format!("/api/v1/media/{agenda}?confirm=true"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(shown("a file deleted").await, set(&[minutes]));
+
+    // A page deleted for good takes its files off.
+    a.ok("POST", &format!("/api/v1/content/{board}/trash"), json!({}))
+        .await;
+    a.ok("DELETE", &format!("/api/v1/content/{board}"), json!({}))
+        .await;
+    assert_eq!(shown("a page deleted").await, set(&[]));
+    assert!(
+        !shown("the file no page used").await.contains(&unused),
+        "never shown"
+    );
+}

@@ -274,27 +274,47 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
 }
 
 /// Files shown on published pages, by id, after `cursor` (an id).
+///
+/// Which files those are is kept in `published_media` (migration 1140) as pages change: a
+/// live page that names the file's id in its fields or sections, or has it as its sharing
+/// image. The list walks that table's key from one file to the next, so a page of the list
+/// costs the same however many files and pages the site has, and however many pages show one
+/// file.
 pub async fn media(
     db: &PgPool,
     cursor: Option<Uuid>,
     limit: Option<i64>,
 ) -> Result<List<MediaView>> {
     let limit = clamp_limit(limit);
+    // The first file after the cursor (or the first of all), then the one after it, and so
+    // on: each step is one descent of the key.
+    let after = if cursor.is_some() {
+        "AND p.media_id > $2::uuid"
+    } else {
+        "AND $2::uuid IS NULL"
+    };
     let mut rows: Vec<MediaView> = timing::db(
-        sqlx::query_as(
-            "SELECT m.id, m.kind, m.mime, m.sha256, m.ext, m.width, m.height, m.alt_text,
+        sqlx::query_as(&format!(
+            "WITH RECURSIVE shown (id, n) AS (
+                 (SELECT p.media_id, 1
+                    FROM published_media p
+                   WHERE p.site_id = COALESCE($1::uuid, site_only()) {after}
+                   ORDER BY p.media_id LIMIT 1)
+                 UNION ALL
+                 SELECT (SELECT p.media_id
+                           FROM published_media p
+                          WHERE p.site_id = COALESCE($1::uuid, site_only())
+                            AND p.media_id > shown.id
+                          ORDER BY p.media_id LIMIT 1),
+                        shown.n + 1
+                   FROM shown
+                  WHERE shown.id IS NOT NULL AND shown.n < $3
+             )
+             SELECT m.id, m.kind, m.mime, m.sha256, m.ext, m.width, m.height, m.alt_text,
                     m.caption, m.credit, m.title, m.filename
-               FROM media m
-              WHERE m.site_id = COALESCE($1::uuid, site_only())
-                AND ($2::uuid IS NULL OR m.id > $2)
-                AND EXISTS (
-                    SELECT 1 FROM content_item i
-                      JOIN content_revision r ON r.id = i.published_revision_id
-                     WHERE i.site_id = m.site_id AND i.trashed_at IS NULL
-                       AND (i.share_image = m.id
-                            OR strpos(r.field_values::text || r.sections::text, m.id::text) > 0))
-              ORDER BY m.id LIMIT $3",
-        )
+               FROM shown JOIN media m ON m.id = shown.id
+              ORDER BY m.id"
+        ))
         .bind(crate::sites::current())
         .bind(cursor)
         .bind(limit + 1)

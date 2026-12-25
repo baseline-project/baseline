@@ -870,6 +870,288 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
     );
 }
 
+/// The media list is the files on published pages, whole and in order, however it is paged:
+/// a file a live page names in a field, in a list, inside a section or in the middle of other
+/// text, and a page's sharing image. Not a file only a draft, a page in the trash or a page
+/// that is not published names, one named in capitals, one that left the library, or one no
+/// page names. The API and the MCP tool give the same list.
+#[tokio::test]
+async fn the_media_list_is_the_files_on_published_pages() {
+    let (admin, url) = seeded().await;
+    // 140 files. Pages 1 to 120 each name their own file, one way or another; file 121 is on
+    // forty pages; 122 is a sharing image; the rest are on no live page.
+    let ids: Vec<uuid::Uuid> = (0..140).map(|_| uuid::Uuid::now_v7()).collect();
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by,
+                            alt_text, title)
+         SELECT f.id, s.id, CASE WHEN f.n % 3 = 0 THEN 'document' ELSE 'image' END,
+                'file-' || f.n || CASE WHEN f.n % 3 = 0 THEN '.pdf' ELSE '.png' END,
+                CASE WHEN f.n % 3 = 0 THEN 'application/pdf' ELSE 'image/png' END,
+                CASE WHEN f.n % 3 = 0 THEN 'pdf' ELSE 'png' END, 1000 + f.n,
+                encode(sha256(f.id::text::bytea), 'hex'), f.id,
+                CASE WHEN f.n % 3 = 0 THEN '' ELSE 'Picture ' || f.n END,
+                CASE WHEN f.n % 3 = 0 THEN 'Paper ' || f.n ELSE '' END
+           FROM site s, unnest($1::uuid[]) WITH ORDINALITY AS f(id, n)",
+    )
+    .bind(&ids)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let file = |n: usize| ids[n - 1];
+    // A page as the management side (or a snapshot of it) leaves one.
+    let page = |n: usize, fields: serde_json::Value, sections: serde_json::Value, state: &str| {
+        let (admin, state) = (admin.clone(), state.to_owned());
+        async move {
+            let (item, rev) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+            let mut tx = admin.begin().await.unwrap();
+            sqlx::query(
+                "INSERT INTO content_item (id, site_id, type, status, title, path,
+                        latest_revision_id, published_revision_id, published_at, trashed_at,
+                        revision_count, created_by, updated_by)
+                 SELECT $1, id, 'news', CASE WHEN $4 = 'draft' THEN 'draft' ELSE 'published' END,
+                        'Files ' || $3, '/files/' || $3, $2,
+                        CASE WHEN $4 = 'draft' THEN NULL ELSE $2 END,
+                        CASE WHEN $4 = 'draft' THEN NULL ELSE now() END,
+                        CASE WHEN $4 = 'trash' THEN now() END, 1, $1, $1 FROM site",
+            )
+            .bind(item)
+            .bind(rev)
+            .bind(n.to_string())
+            .bind(&state)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO content_revision (id, item_id, number, title, field_values, sections,
+                                               author_id)
+                 VALUES ($1, $2, 1, 'Files', $3, $4, $2)",
+            )
+            .bind(rev)
+            .bind(item)
+            .bind(fields)
+            .bind(sections)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            item
+        }
+    };
+    use serde_json::json;
+    for n in 1..=120 {
+        let id = file(n);
+        let (fields, sections) = match n % 5 {
+            0 => (json!({"title": "t", "image": id}), json!([])),
+            1 => (json!({"title": "t", "documents": [id]}), json!([])),
+            2 => (
+                json!({"title": "t"}),
+                json!([{"type": "image", "id": "s1", "values": {"image": id}}]),
+            ),
+            3 => (
+                json!({"title": "t", "body": format!("<p><a href=\"#f-{id}\">It</a>.</p>")}),
+                json!([]),
+            ),
+            _ => (
+                json!({"title": "t"}),
+                json!([{"type": "text", "values": {"body": format!("<p>section-{id}x</p>")}}]),
+            ),
+        };
+        page(n, fields, sections, "live").await;
+    }
+    for n in 200..240 {
+        page(
+            n,
+            json!({"title": "t", "image": file(121)}),
+            json!([]),
+            "live",
+        )
+        .await;
+    }
+    let shares = page(300, json!({"title": "t"}), json!([]), "live").await;
+    sqlx::query("UPDATE content_item SET share_image = $2 WHERE id = $1")
+        .bind(shares)
+        .bind(file(122))
+        .execute(&admin)
+        .await
+        .unwrap();
+    page(
+        301,
+        json!({"title": "t", "image": file(123)}),
+        json!([]),
+        "draft",
+    )
+    .await;
+    page(
+        302,
+        json!({"title": "t", "image": file(124)}),
+        json!([]),
+        "trash",
+    )
+    .await;
+    let draft = page(303, json!({"title": "t"}), json!([]), "draft").await;
+    sqlx::query("UPDATE content_item SET share_image = $2 WHERE id = $1")
+        .bind(draft)
+        .bind(file(125))
+        .execute(&admin)
+        .await
+        .unwrap();
+    page(
+        304,
+        json!({"title": "t", "image": file(126).to_string().to_uppercase()}),
+        json!([]),
+        "live",
+    )
+    .await;
+    page(
+        305,
+        json!({"title": "t", "image": file(127)}),
+        json!([]),
+        "live",
+    )
+    .await;
+    sqlx::query("DELETE FROM media WHERE id = $1")
+        .bind(file(127))
+        .execute(&admin)
+        .await
+        .unwrap();
+
+    let mut want: Vec<uuid::Uuid> = ids[..122].to_vec();
+    want.sort();
+    let (read, kept) = crate::media::on_published_pages(&admin).await;
+    assert_eq!(read, want, "what the pages themselves say");
+    assert_eq!(kept, want, "what is kept for the list");
+
+    let app = public_app(&url, limits::Limits::new(0, 0, 0, false)).await;
+    // Every way of paging gives the same list, in order, each file once.
+    for limit in [1, 7, 20, 50] {
+        let mut got: Vec<uuid::Uuid> = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let list = json_of(
+                send(
+                    &app,
+                    get(&format!(
+                        "/api/public/v1/media?limit={limit}&cursor={cursor}"
+                    )),
+                )
+                .await,
+            )
+            .await;
+            let items = list["items"].as_array().unwrap();
+            assert!(items.len() <= limit, "{limit}: {}", items.len());
+            got.extend(
+                items
+                    .iter()
+                    .map(|m| uuid::Uuid::parse_str(m["id"].as_str().unwrap()).unwrap()),
+            );
+            match list["next"].as_str() {
+                Some(next) => {
+                    assert_eq!(items.len(), limit, "a page with more after it is full");
+                    assert_eq!(next, got.last().unwrap().to_string());
+                    cursor = next.to_owned();
+                }
+                None => break,
+            }
+        }
+        assert_eq!(got, want, "limit {limit}");
+    }
+    // The default is 20 a page; a cursor that is no file's id starts after where it would be.
+    let first = json_of(send(&app, get("/api/public/v1/media")).await).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 20);
+    assert_eq!(first["next"], want[19].to_string());
+    let between = uuid::Uuid::from_u128(want[4].as_u128() + 1);
+    let list = json_of(
+        send(
+            &app,
+            get(&format!("/api/public/v1/media?limit=2&cursor={between}")),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(list["items"][0]["id"], want[5].to_string());
+    let last = json_of(
+        send(
+            &app,
+            get(&format!("/api/public/v1/media?cursor={}", want[121])),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(last, json!({"items": []}), "after the last file");
+    // What each file says is its own row's: a picture its alt text, a paper its title.
+    let one = |id: uuid::Uuid| {
+        let app = app.clone();
+        async move {
+            let just_before = uuid::Uuid::from_u128(id.as_u128() - 1);
+            let list = json_of(
+                send(
+                    &app,
+                    get(&format!(
+                        "/api/public/v1/media?limit=1&cursor={just_before}"
+                    )),
+                )
+                .await,
+            )
+            .await;
+            list["items"][0].clone()
+        }
+    };
+    let m = one(file(3)).await;
+    assert_eq!(m["id"], file(3).to_string());
+    assert_eq!(m["kind"], "document");
+    assert_eq!(m["title"], "Paper 3");
+    assert_eq!(
+        m["url"],
+        format!(
+            "/media/{}",
+            crate::media::keys::original(
+                &crate::snapshot::tables::hex(&<sha2::Sha256 as sha2::Digest>::digest(
+                    file(3).to_string().as_bytes()
+                )),
+                "pdf"
+            )
+        )
+    );
+    let m = one(file(1)).await;
+    assert_eq!(m["id"], file(1).to_string());
+    assert_eq!(m["kind"], "image");
+    assert_eq!(m["alt_text"], "Picture 1");
+    assert_eq!(m["title"], "");
+    // The MCP tool reads the same list.
+    let call = |args: serde_json::Value| {
+        mcp_post(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "list_media", "arguments": args}})
+            .to_string(),
+        )
+    };
+    for (query, args) in [
+        ("limit=50".to_owned(), json!({"limit": 50})),
+        (
+            format!("limit=3&cursor={}", want[118]),
+            json!({"limit": 3, "cursor": want[118].to_string()}),
+        ),
+    ] {
+        let api = json_of(send(&app, get(&format!("/api/public/v1/media?{query}"))).await).await;
+        let got = json_of(send(&app, call(args)).await).await;
+        assert_eq!(got["result"]["isError"], false, "{got}");
+        assert_eq!(got["result"]["structuredContent"], api, "{query}");
+    }
+    let last_three = json_of(
+        send(
+            &app,
+            get(&format!(
+                "/api/public/v1/media?limit=3&cursor={}",
+                want[118]
+            )),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(last_three["items"].as_array().unwrap().len(), 3);
+    assert!(last_three.get("next").is_none(), "{last_three}");
+}
+
 /// RT-PUB-3, RT-PUB-4: the role file makes a role that can only read, and the audit `check`
 /// runs finds anything more, from the catalogs.
 #[tokio::test]

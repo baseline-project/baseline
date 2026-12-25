@@ -1013,3 +1013,175 @@ async fn the_update_gives_every_file_that_is_not_a_picture_its_title() {
         .await;
     assert!(too_long.is_err());
 }
+
+/// A database from before `published_media`, brought up to date with no new import or save:
+/// the files its live pages show are there at once, and from then on they follow the pages.
+#[tokio::test]
+async fn the_update_finds_the_files_already_on_published_pages() {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::str::FromStr;
+    // A database of its own, at the schema before this update. Named as `db::test_database`
+    // names its own, so its sweep drops it too.
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set to run these tests");
+    let opts = PgConnectOptions::from_str(&url).unwrap();
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts.clone())
+        .await
+        .unwrap();
+    let name = format!(
+        "bl_test_{}_{}_p",
+        chrono::Utc::now().timestamp(),
+        Uuid::now_v7().simple()
+    );
+    sqlx::query(&format!("CREATE DATABASE \"{name}\""))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    let db = PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(opts.database(&name))
+        .await
+        .unwrap();
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations = before
+        .migrations
+        .iter()
+        .filter(|m| m.version < 1140)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    before.run(&db).await.unwrap();
+    let there: bool = sqlx::query_scalar("SELECT to_regclass('published_media') IS NOT NULL")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(!there, "the schema before this update has no such table");
+
+    let site = seed::ensure_site(&db).await.unwrap();
+    let files: Vec<Uuid> = (0..6).map(|_| Uuid::now_v7()).collect();
+    for (i, id) in files.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
+             VALUES ($1, $2, 'document', $3, 'application/pdf', 'pdf', 1000, $4, $1)",
+        )
+        .bind(id)
+        .bind(site)
+        .bind(format!("paper-{i}.pdf"))
+        .bind(format!("{:064x}", i + 1))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    // Pages as they were left: live ones naming a file in a field and in a section, one with
+    // a sharing image, one in the trash, and a draft.
+    let page = |n: usize, values: serde_json::Value, sections: serde_json::Value, state: &str| {
+        let (db, state) = (db.clone(), state.to_owned());
+        async move {
+            let (item, rev) = (Uuid::now_v7(), Uuid::now_v7());
+            let mut tx = db.begin().await.unwrap();
+            sqlx::query(
+                "INSERT INTO content_item (id, site_id, type, status, title, path,
+                        latest_revision_id, published_revision_id, published_at, trashed_at,
+                        revision_count, created_by, updated_by)
+                 VALUES ($1, $5, 'page', CASE WHEN $4 = 'draft' THEN 'draft' ELSE 'published' END,
+                        'Page ' || $3, '/page-' || $3, $2,
+                        CASE WHEN $4 = 'draft' THEN NULL ELSE $2 END,
+                        CASE WHEN $4 = 'draft' THEN NULL ELSE now() END,
+                        CASE WHEN $4 = 'trash' THEN now() END, 1, $1, $1)",
+            )
+            .bind(item)
+            .bind(rev)
+            .bind(n.to_string())
+            .bind(&state)
+            .bind(site)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO content_revision (id, item_id, number, title, field_values, sections,
+                                               author_id)
+                 VALUES ($1, $2, 1, 'Page', $3, $4, $2)",
+            )
+            .bind(rev)
+            .bind(item)
+            .bind(values)
+            .bind(sections)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            item
+        }
+    };
+    let first = page(
+        1,
+        json!({"title": "t", "paper": files[0]}),
+        json!([]),
+        "live",
+    )
+    .await;
+    page(
+        2,
+        json!({"title": "t"}),
+        json!([{"type": "text", "values": {"body": format!("<p>f-{}</p>", files[1])}},
+               {"type": "image", "values": {"image": files[0]}}]),
+        "live",
+    )
+    .await;
+    let sharing = page(3, json!({"title": "t"}), json!([]), "live").await;
+    sqlx::query("UPDATE content_item SET share_image = $2 WHERE id = $1")
+        .bind(sharing)
+        .bind(files[2])
+        .execute(&db)
+        .await
+        .unwrap();
+    page(
+        4,
+        json!({"title": "t", "paper": files[3]}),
+        json!([]),
+        "trash",
+    )
+    .await;
+    page(
+        5,
+        json!({"title": "t", "paper": files[4]}),
+        json!([]),
+        "draft",
+    )
+    .await;
+
+    // The update.
+    crate::db::migrate(&db).await.unwrap();
+    let mut want = files[..3].to_vec();
+    want.sort();
+    let (read, kept) = on_published_pages(&db).await;
+    assert_eq!(read, want);
+    assert_eq!(kept, want, "found by the update itself");
+    let pairs: i64 = sqlx::query_scalar("SELECT count(*) FROM published_media")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(pairs, 4, "the first file is on two pages");
+
+    // From then on a page that goes takes its files off, if no other page shows them.
+    sqlx::query("UPDATE content_item SET trashed_at = now() WHERE id = $1")
+        .bind(first)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (read, kept) = on_published_pages(&db).await;
+    assert_eq!(kept, read);
+    assert_eq!(kept, want, "the other page still shows the first file");
+    sqlx::query("UPDATE content_item SET published_revision_id = NULL WHERE id = $1")
+        .bind(sharing)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (read, kept) = on_published_pages(&db).await;
+    assert_eq!(kept, read);
+    let mut want = files[..2].to_vec();
+    want.sort();
+    assert_eq!(kept, want);
+}
