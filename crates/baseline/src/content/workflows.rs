@@ -291,36 +291,115 @@ pub async fn position(
         .fetch_all(&mut *conn),
     )
     .await?;
-    if let Some(first) = rows.first() {
-        let state = StateRef {
-            id: first.0,
-            name: first.1.clone(),
-        };
-        let moves = rows
-            .into_iter()
-            .filter_map(|(_, _, tid, tname, to, to_name, to_shape, roles, agents)| {
-                let to_shape = shape(&to_shape?);
-                Some(Move {
-                    id: Some(tid?),
-                    name: tname?,
-                    to,
-                    to_name: to_name?,
-                    status: to_shape,
-                    action: workflow::action_between(status, to_shape),
-                    roles,
-                    agents: agents.unwrap_or(true),
-                })
-            })
-            .collect();
-        return Ok(Position {
-            status,
-            state: Some(state),
-            moves,
+    if let Some(pos) = placed(status, rows) {
+        return Ok(pos);
+    }
+    stranded(conn, type_name, status).await
+}
+
+/// [`position`] for several items at once, in the order asked: `at` is each one's content type
+/// and `state_id`. One query for them all, however many (the review queue asks about every
+/// type and state it lists); one more for each that is stranded.
+pub async fn positions(
+    conn: &mut PgConnection,
+    status: Status,
+    at: &[(String, Option<Uuid>)],
+) -> Result<Vec<Position>> {
+    if at.is_empty() {
+        return Ok(Vec::new());
+    }
+    let types: Vec<&str> = at.iter().map(|a| a.0.as_str()).collect();
+    let states: Vec<Option<Uuid>> = at.iter().map(|a| a.1).collect();
+    let rows: Vec<(i64, PositionRow)> = crate::timing::db(
+        sqlx::query_as::<_, PlacedRow>(
+            // Materialized, so the function runs once for each item asked about.
+            "WITH k AS MATERIALIZED (
+                 SELECT u.ord, workflow_item_state(COALESCE($4::uuid, site_only()), u.type, $3, u.state) AS cur
+                   FROM unnest($1::text[], $2::uuid[]) WITH ORDINALITY AS u(type, state, ord))
+             SELECT k.ord, cur.id, cur.name, t.id, t.name, ts.id, ts.name, ts.shape, t.roles, t.agents
+               FROM k
+               JOIN workflow_state cur ON cur.id = k.cur
+               LEFT JOIN workflow_transition t ON t.from_state = cur.id
+               LEFT JOIN workflow_state ts ON ts.id = t.to_state
+              ORDER BY k.ord, t.position, ts.position",
+        )
+        .bind(&types)
+        .bind(&states)
+        .bind(status.as_str())
+        .bind(crate::sites::current())
+        .fetch_all(&mut *conn),
+    )
+    .await?
+    .into_iter()
+    .map(|r| (r.0, (r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9)))
+    .collect();
+    let mut by_ord: HashMap<i64, Vec<PositionRow>> = HashMap::new();
+    for (ord, row) in rows {
+        by_ord.entry(ord).or_default().push(row);
+    }
+    let mut out = Vec::with_capacity(at.len());
+    for (i, (type_name, _)) in at.iter().enumerate() {
+        // WITH ORDINALITY counts from one.
+        let found = by_ord
+            .remove(&(i as i64 + 1))
+            .and_then(|rows| placed(status, rows));
+        out.push(match found {
+            Some(pos) => pos,
+            None => stranded(conn, type_name, status).await?,
         });
     }
-    // Stranded: the type changed to a workflow with no state of this shape (or the state was
-    // removed). Offer the v1 moves into shapes the workflow has, and always back to draft, so
-    // nothing is ever stuck.
+    Ok(out)
+}
+
+/// [`PositionRow`] with the place it was asked for in front.
+type PlacedRow = (
+    i64,
+    Uuid,
+    String,
+    Option<Uuid>,
+    Option<String>,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
+    Option<Vec<Uuid>>,
+    Option<bool>,
+);
+
+/// The position the rows of one state and its moves describe; `None` when there are none (the
+/// workflow has no state of the item's shape).
+fn placed(status: Status, rows: Vec<PositionRow>) -> Option<Position> {
+    let first = rows.first()?;
+    let state = StateRef {
+        id: first.0,
+        name: first.1.clone(),
+    };
+    let moves = rows
+        .into_iter()
+        .filter_map(|(_, _, tid, tname, to, to_name, to_shape, roles, agents)| {
+            let to_shape = shape(&to_shape?);
+            Some(Move {
+                id: Some(tid?),
+                name: tname?,
+                to,
+                to_name: to_name?,
+                status: to_shape,
+                action: workflow::action_between(status, to_shape),
+                roles,
+                agents: agents.unwrap_or(true),
+            })
+        })
+        .collect();
+    Some(Position {
+        status,
+        state: Some(state),
+        moves,
+    })
+}
+
+/// Stranded: the type changed to a workflow with no state of this shape (or the state was
+/// removed). Offer the v1 moves into shapes the workflow has, and always back to draft, so
+/// nothing is ever stuck.
+async fn stranded(conn: &mut PgConnection, type_name: &str, status: Status) -> Result<Position> {
     let states: Vec<(Uuid, String, String)> = crate::timing::db(
         sqlx::query_as(
             "SELECT s.id, s.name, s.shape FROM content_type ct
@@ -426,43 +505,66 @@ pub fn move_permission(m: &Move) -> &'static str {
 /// `Ok` if `actor` may make `m`: the move's permission, then the workflow's roles or its
 /// agents setting.
 pub async fn check_move(conn: &mut PgConnection, actor: &Actor, m: &Move) -> Result<()> {
-    actor.require(move_permission(m))?;
-    if actor.is_system() || (m.roles.is_none() && m.agents) {
-        return Ok(());
-    }
-    let who: Option<(String, Vec<Uuid>)> = crate::timing::db(
-        sqlx::query_as(
-            "SELECT p.kind, ARRAY(SELECT role_id FROM principal_role
-                                   WHERE principal_id = p.id
-                                     AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only()))
-               FROM principal p WHERE p.id = $1",
+    Mover::default().check(conn, actor, m).await
+}
+
+/// [`check_move`] for someone asking about several moves (the review queue asks about every
+/// move out of every state it lists): the same check, with who they are read once, and only
+/// when a move's own rules need it.
+#[derive(Debug, Default)]
+pub struct Mover {
+    /// The actor's kind (`person` or `agent`) and the roles held on this site.
+    who: Option<(String, Vec<Uuid>)>,
+}
+
+impl Mover {
+    /// `Ok` if `actor` may make `m`: the move's permission, then the workflow's roles or its
+    /// agents setting. Ask about one actor only.
+    pub async fn check(&mut self, conn: &mut PgConnection, actor: &Actor, m: &Move) -> Result<()> {
+        actor.require(move_permission(m))?;
+        if actor.is_system() || (m.roles.is_none() && m.agents) {
+            return Ok(());
+        }
+        let (kind, held): &(String, Vec<Uuid>) = match self.who {
+            Some(ref who) => who,
+            None => {
+                let who: Option<(String, Vec<Uuid>)> = crate::timing::db(
+                    sqlx::query_as(
+                        "SELECT p.kind, ARRAY(SELECT role_id FROM principal_role
+                                               WHERE principal_id = p.id
+                                                 AND site_id IS NOT DISTINCT FROM COALESCE($2::uuid, site_only()))
+                           FROM principal p WHERE p.id = $1",
+                    )
+                    .bind(actor.id)
+                    .bind(crate::sites::current())
+                    .fetch_optional(conn),
+                )
+                .await?;
+                self.who
+                    .insert(who.unwrap_or_else(|| ("person".into(), Vec::new())))
+            }
+        };
+        let ok = if kind == "agent" {
+            m.agents
+        } else {
+            m.roles
+                .as_ref()
+                .is_none_or(|roles| roles.iter().any(|r| held.contains(r)))
+        };
+        if ok {
+            return Ok(());
+        }
+        Err(Problem::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            format!("Your role cannot make the move \u{201c}{}\u{201d}", m.name),
         )
-        .bind(actor.id)
-        .bind(crate::sites::current())
-        .fetch_optional(conn),
-    )
-    .await?;
-    let (kind, held) = who.unwrap_or_else(|| ("person".into(), Vec::new()));
-    let ok = if kind == "agent" {
-        m.agents
-    } else {
-        m.roles
-            .as_ref()
-            .is_none_or(|roles| roles.iter().any(|r| held.contains(r)))
-    };
-    if ok {
-        return Ok(());
+        .detail(if kind == "agent" {
+            "This workflow does not let agents make this move. Ask a person to make it, or ask a site administrator to tick Agents for it in Structure \u{203a} Workflows.".to_owned()
+        } else {
+            "This workflow lets other roles make this move. Ask a site administrator to tick your role for it in Structure \u{203a} Workflows.".to_owned()
+        }))
     }
-    Err(Problem::new(
-        StatusCode::FORBIDDEN,
-        "forbidden",
-        format!("Your role cannot make the move \u{201c}{}\u{201d}", m.name),
-    )
-    .detail(if kind == "agent" {
-        "This workflow does not let agents make this move. Ask a person to make it, or ask a site administrator to tick Agents for it in Structure \u{203a} Workflows.".to_owned()
-    } else {
-        "This workflow lets other roles make this move. Ask a site administrator to tick your role for it in Structure \u{203a} Workflows.".to_owned()
-    }))
 }
 
 // --- Changing workflows ----------------------------------------------------------------------
