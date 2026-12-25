@@ -16,6 +16,7 @@
 //! - `render`: rendered pages, dependency-based invalidation, the `EdgePurger` hook, and the
 //!   public page handler with its not-found page
 //! - `diff`: compare two revisions (C12)
+//! - `review`: the review queue (C14): what waits on whom, what was decided, what changed
 //! - `audit`: the append-only audit trail
 //! - `actor`: who is acting (placeholder until the auth work lands)
 //! - `languages`: the site's languages, fallbacks and what gets translated (T02)
@@ -36,6 +37,8 @@ pub mod path;
 pub mod plain;
 pub mod redirects;
 pub mod render;
+#[cfg(feature = "manage")]
+pub mod review;
 pub mod schema;
 pub mod seed;
 #[cfg(feature = "manage")]

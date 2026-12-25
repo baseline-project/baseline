@@ -34,16 +34,22 @@ impl Names {
     /// The name, or "A removed person" for a principal whose account is gone (as the audit
     /// log says it).
     pub fn name(&self, id: Uuid) -> String {
-        self.0
-            .get(&id)
-            .map(|(n, _)| n.clone())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "A removed person".into())
+        name_or_removed(self.0.get(&id).map_or("", |(n, _)| n.as_str()))
     }
 
     /// Whether the id is an agent (drawn with the bot icon).
     pub fn agent(&self, id: Uuid) -> bool {
         self.0.get(&id).is_some_and(|(_, a)| *a)
+    }
+}
+
+/// A name a page read for itself, as [`Names::name`] gives one: "A removed person" when there
+/// is none.
+pub fn name_or_removed(name: &str) -> String {
+    if name.is_empty() {
+        "A removed person".into()
+    } else {
+        name.to_owned()
     }
 }
 
