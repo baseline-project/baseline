@@ -164,7 +164,8 @@ pub enum AdminError {
     /// Signed out: 303 here.
     SignIn(String),
     /// Missing a permission: X03. `why` is the service's own reason when the permission alone
-    /// does not say it ("This page was live when it went to the trash, so …").
+    /// does not say it ("This page was live when it went to the trash, so restoring it needs
+    /// someone who can publish.").
     Forbidden {
         user: String,
         permission: String,
@@ -183,12 +184,16 @@ impl From<Problem> for AdminError {
                 .and_then(|(_, d)| d.split(' ').next())
                 .unwrap_or("")
                 .to_string();
-            let why = if detail.starts_with("This page ") {
-                detail.split_once(" Ask ").map_or(detail, |(why, _)| why)
-            } else {
-                ""
-            }
-            .to_string();
+            // The API names the permission in that sentence; a person reads who can.
+            let why = match detail.split_once("needs the ") {
+                Some((reason, _))
+                    if detail.starts_with("This page ")
+                        && permission == crate::permissions::CONTENT_PUBLISH =>
+                {
+                    format!("{reason}needs someone who can publish.")
+                }
+                _ => String::new(),
+            };
             return AdminError::Forbidden {
                 user: String::new(),
                 permission,

@@ -345,11 +345,13 @@ async fn the_trash_screen_offers_restore_to_those_who_may() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     for has in [
         "You cannot do this",
-        "This page was live when it went to the trash, so restoring it needs the content.publish permission.",
-        "<code>content.publish</code>",
+        "This page was live when it went to the trash, so restoring it needs someone who can publish. A site administrator can give you that under People › Roles.",
+        "<p class=\"help\">For the administrator: the permission is <code>content.publish</code>.</p>",
     ] {
         assert!(r.body.contains(has), "{has}: {}", r.body);
     }
+    // The permission's name is in that line alone.
+    assert_eq!(r.body.matches("content.publish").count(), 1, "{}", r.body);
     assert!(trashed(&a, &live).await);
     let r = a.form(EDITOR, &restore(&draft), "").await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
