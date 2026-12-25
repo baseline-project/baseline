@@ -22,7 +22,8 @@ It holds what visitors can see, and nothing else:
 - the site settings public pages read (`basics`, `text_formats`, `search`, `cache`,
   `extensions`, `translation`);
 - media rows and files that published content refers to (a file field's file included: the
-  public side draws the same link to it and serves it).
+  public side draws the same link to it and serves it). Of a file's words it holds the alt
+  text, caption and credit, and for some files the title: see [Media](#media).
 
 Of people it holds only a byline: for each person or agent credited on live content, their id
 and display name (`public_person`), so listings that show an author name them. It never holds
@@ -217,10 +218,21 @@ soon. With `BASELINE_MEDIA_PUBLIC_URL` (a CDN or bucket in front) the server is 
 the store's own access rules apply.
 
 Point `BASELINE_MEDIA_*` at the store the import writes, never at a copy of the management
-side's files. Snapshots carry no upload file names: a file is named by its id. The one
-exception is a name visitors read: a file that is not a picture, in a file field of a live page,
-is drawn as a link whose words are its name ([theme.md](theme.md#files)), so that file keeps
-its name. A picture never does, nor a file that pages only link to in their text.
+side's files.
+
+Snapshots carry no upload file names: every file is named by its id (`<id>.<ending>`), with no
+exception.
+
+A file's **title** is sent for a file that is not a picture when any row the snapshot sends
+names that file by its id, and for no other file. The title is the words a page shows as the
+link to the file ([theme.md](theme.md#files)): the file's Title in Media, or, when that has
+been emptied, the name worked out from its file name, which is what the link reads then.
+
+- "Any row" is wider than "a page that draws the link". A file field of a live page names its
+  file by id, so its title is sent whether or not the site's pages show that field; so does
+  any other row that is sent and holds the id.
+- A picture's title is never sent (it has none), and nor is the title of a file that pages
+  only link to in their text: such a link holds the file's address, not its id.
 
 ### Rollback
 

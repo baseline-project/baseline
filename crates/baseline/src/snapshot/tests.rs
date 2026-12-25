@@ -204,13 +204,15 @@ impl Manage {
         id
     }
 
-    /// A PDF in the library under `filename`, its file in the store.
+    /// A PDF in the library under `filename`, as an upload leaves it (its title worked out
+    /// from that name), its file in the store.
     async fn document(&self, filename: &str, bytes: &[u8]) -> (Uuid, String) {
         let sha = tables::hex(&<sha2::Sha256 as sha2::Digest>::digest(bytes));
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
-             VALUES ($1, $2, 'document', $3, 'application/pdf', 'pdf', $4, $5, $6)",
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by,
+                                title)
+             VALUES ($1, $2, 'document', $3, 'application/pdf', 'pdf', $4, $5, $6, $7)",
         )
         .bind(id)
         .bind(self.site)
@@ -218,6 +220,7 @@ impl Manage {
         .bind(bytes.len() as i64)
         .bind(&sha)
         .bind(self.editor)
+        .bind(crate::media::title_from_filename(filename))
         .execute(&self.db)
         .await
         .unwrap();
@@ -1642,12 +1645,13 @@ async fn full_imports_respect_readers_files_and_the_serving_role() {
     assert_same(&m, &p).await;
 }
 
-/// A file that is not a picture, in a field of a page, is a link by the file's name: the public
-/// side draws the same link, holds the file, and follows a new name. That name is the only
-/// upload name a snapshot carries (RT-PUB-12): a picture's, and that of a file pages only link
-/// to in their text, stay behind.
+/// A file that is not a picture, in a field of a page, is a link by the file's title: the
+/// public side draws the same link, holds the file, and follows a new title. No file's upload
+/// name crosses (RT-PUB-12), and a title crosses only for a file that is not a picture and
+/// that a row sent names by its id: a picture's, and that of a file pages only link to in
+/// their text, stay behind.
 #[tokio::test]
-async fn a_file_in_a_field_crosses_with_its_name_and_draws_the_same_link() {
+async fn a_file_in_a_field_crosses_with_its_title_and_draws_the_same_link() {
     let m = manage().await;
     let p = public().await;
     m.ok(
@@ -1658,22 +1662,46 @@ async fn a_file_in_a_field_crosses_with_its_name_and_draws_the_same_link() {
             "fields": [
                 {"name": "title", "label": "Title", "kind": "text", "required": true},
                 {"name": "agenda", "label": "Agenda", "kind": "media"},
+                {"name": "minutes", "label": "Minutes", "kind": "media"},
                 {"name": "photo", "label": "Photo", "kind": "media"}]})),
     )
     .await;
     let mut bytes = b"%PDF-1.7\n% the agenda\n".to_vec();
     bytes.resize(240_000, b' ');
-    let (agenda, agenda_key) = m.document("Select Board agenda, March 4.pdf", &bytes).await;
+    let (agenda, agenda_key) = m.document("sb-agenda-SECRETNAME-v7.pdf", &bytes).await;
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/media/{agenda}"),
+        Some(json!({"title": "Select Board agenda, March 4"})),
+    )
+    .await;
+    // Its title emptied: its link reads as the name worked out from its file name.
+    let (minutes, minutes_key) = m
+        .document("minutes-february.pdf", b"%PDF-1.7\n% the minutes\n")
+        .await;
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/media/{minutes}"),
+        Some(json!({"title": ""})),
+    )
+    .await;
+    // Only linked to in a page's text, by its address.
     let (budget, budget_key) = m
         .document("budget-INTERNAL-draft-3.pdf", b"%PDF-1.7\n% the budget\n")
         .await;
+    m.ok(
+        "PATCH",
+        &format!("/api/v1/media/{budget}"),
+        Some(json!({"title": "Budget WORKINGTITLE"})),
+    )
+    .await;
     let pic = m.picture(b"\x89PNG the town hall").await;
     let meeting = m
         .ok(
             "POST",
             "/api/v1/content",
             Some(json!({"type": "meeting", "path": "/meetings/select-board",
-                "values": {"title": "Select Board", "agenda": agenda, "photo": pic},
+                "values": {"title": "Select Board", "agenda": agenda, "minutes": minutes, "photo": pic},
                 "sections": [{"type": "page_head", "values": {}}, {"type": "text", "values": {
                     "body": format!("<p>Read <a href=\"/media/{budget_key}\">the budget</a>.</p>")}}]})),
         )
@@ -1681,35 +1709,49 @@ async fn a_file_in_a_field_crosses_with_its_name_and_draws_the_same_link() {
     m.act(meeting["id"].as_str().unwrap(), "publish").await;
 
     let (f1, m1) = m.export(None, &key()).await;
-    let rows = format::decode_rows(
-        &Opened::open(&f1)
+    let site_part = |file: &Path, manifest: &Manifest| -> (Vec<tables::Row>, String) {
+        let part = Opened::open(file)
             .unwrap()
-            .read(&m1, format::SITE_PART)
-            .unwrap(),
-    )
-    .unwrap();
-    let name_of = |id: Uuid| -> String {
+            .read(manifest, format::SITE_PART)
+            .unwrap();
+        (
+            format::decode_rows(&part).unwrap(),
+            String::from_utf8_lossy(&part).into_owned(),
+        )
+    };
+    let (rows, text) = site_part(&f1, &m1);
+    let sent = |rows: &[tables::Row], id: Uuid, field: &str| -> String {
         let row = rows
             .iter()
             .find(|r| r.table == "media" && r.key == id.to_string())
             .unwrap_or_else(|| panic!("no media row for {id}"));
-        serde_json::from_str::<Value>(&row.json).unwrap()["filename"]
+        serde_json::from_str::<Value>(&row.json).unwrap()[field]
             .as_str()
             .unwrap()
             .to_owned()
     };
-    // The file the page lists keeps its name; the others go by their ids.
-    assert_eq!(name_of(agenda), "Select Board agenda, March 4.pdf");
-    assert_eq!(name_of(budget), format!("{budget}.pdf"));
-    assert_eq!(name_of(pic), format!("{pic}.png"));
-    let site_part = String::from_utf8_lossy(
-        &Opened::open(&f1)
-            .unwrap()
-            .read(&m1, format::SITE_PART)
-            .unwrap(),
-    )
-    .into_owned();
-    assert!(!site_part.contains("INTERNAL") && !site_part.contains("harbour.png"));
+    // Every file goes by its id; none by the name it was uploaded under.
+    assert_eq!(sent(&rows, agenda, "filename"), format!("{agenda}.pdf"));
+    assert_eq!(sent(&rows, minutes, "filename"), format!("{minutes}.pdf"));
+    assert_eq!(sent(&rows, budget, "filename"), format!("{budget}.pdf"));
+    assert_eq!(sent(&rows, pic, "filename"), format!("{pic}.png"));
+    // The words visitors read are sent for the files a row names by id, and for no other.
+    assert_eq!(sent(&rows, agenda, "title"), "Select Board agenda, March 4");
+    assert_eq!(sent(&rows, minutes, "title"), "Minutes february");
+    assert_eq!(sent(&rows, budget, "title"), "");
+    assert_eq!(sent(&rows, pic, "title"), "");
+    for kept_back in [
+        "SECRETNAME",
+        "minutes-february",
+        "INTERNAL",
+        "WORKINGTITLE",
+        "harbour.png",
+    ] {
+        assert!(
+            !text.contains(kept_back),
+            "{kept_back} left the management side"
+        );
+    }
 
     p.import(&f1).await.unwrap();
     assert_same(&m, &p).await;
@@ -1718,32 +1760,61 @@ async fn a_file_in_a_field_crosses_with_its_name_and_draws_the_same_link() {
     );
     let (s, ours) = m.page("/meetings/select-board").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(ours.contains(&link), "{ours}");
     let (s, theirs) = p.page("/meetings/select-board").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(theirs.contains(&link), "{theirs}");
-    // Both files are in the public side's store, and its database refers to them, which is
-    // what lets the public edition serve them (`media::serve::referenced`).
+    for (side, html) in [("management", &ours), ("public", &theirs)] {
+        assert!(html.contains(&link), "{side}: {html}");
+        assert!(
+            html.contains(&format!(
+                "<a class=\"file\" href=\"/media/{minutes_key}\" data-media-id=\"{minutes}\">Minutes february (PDF, 23\u{a0}bytes)</a>"
+            )),
+            "{side}: {html}"
+        );
+    }
+    // The files are in the public side's store, and its database refers to them, which is
+    // what lets the public edition serve them (`media::serve::referenced`). What it holds of
+    // each: its id for a name, and the title only where a page draws it.
     let db = p.db().await;
-    for key in [&agenda_key, &budget_key] {
+    for key in [&agenda_key, &minutes_key, &budget_key] {
         assert!(p.store.exists(key).await.unwrap(), "{key}");
         assert!(
             crate::media::serve::referenced(&db, key).await.unwrap(),
             "{key}"
         );
     }
+    let held: Vec<(Uuid, String, String)> =
+        sqlx::query_as("SELECT id, filename, title FROM media ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let mut want = vec![
+        (
+            agenda,
+            format!("{agenda}.pdf"),
+            "Select Board agenda, March 4".to_owned(),
+        ),
+        (
+            minutes,
+            format!("{minutes}.pdf"),
+            "Minutes february".to_owned(),
+        ),
+        (budget, format!("{budget}.pdf"), String::new()),
+        (pic, format!("{pic}.png"), String::new()),
+    ];
+    want.sort();
+    assert_eq!(held, want);
     db.close().await;
 
-    // A new name reaches the public side with the next delta, and its page is drawn again.
+    // A new title reaches the public side with the next delta, and its page is drawn again.
     m.ok(
         "PATCH",
         &format!("/api/v1/media/{agenda}"),
-        Some(json!({"filename": "Agenda for March 4.pdf"})),
+        Some(json!({"title": "Agenda for March 4"})),
     )
     .await;
-    p.import(&m.export(Some(m1.sequence), &key()).await.0)
-        .await
-        .unwrap();
+    let (d, md) = m.export(Some(m1.sequence), &key()).await;
+    assert_eq!(md.kind, Kind::Delta);
+    p.import(&d).await.unwrap();
     assert_same(&m, &p).await;
     let (_, theirs) = p.page("/meetings/select-board").await;
     assert!(
@@ -1751,30 +1822,29 @@ async fn a_file_in_a_field_crosses_with_its_name_and_draws_the_same_link() {
         "{theirs}"
     );
 
-    // Taken off the page: the file and its name leave the public side.
+    // Taken off the page: the file and its title leave the public side.
     let id = meeting["id"].as_str().unwrap();
     m.ok(
         "PUT",
         &format!("/api/v1/content/{id}/draft"),
-        Some(json!({"values": {"title": "Select Board", "photo": pic},
+        Some(
+            json!({"values": {"title": "Select Board", "minutes": minutes, "photo": pic},
             "sections": [{"type": "page_head", "values": {}}, {"type": "text", "values": {
-                "body": "<p>The agenda is on its way.</p>"}}]})),
+                "body": "<p>The agenda is on its way.</p>"}}]}),
+        ),
     )
     .await;
     m.act(id, "publish").await;
     let (f3, m3) = m.export(None, &key()).await;
-    let site_part = String::from_utf8_lossy(
-        &Opened::open(&f3)
-            .unwrap()
-            .read(&m3, format::SITE_PART)
-            .unwrap(),
-    )
-    .into_owned();
-    assert!(!site_part.contains("Agenda for March 4"), "{site_part}");
+    let (_, text) = site_part(&f3, &m3);
+    assert!(!text.contains("Agenda for March 4"), "{text}");
     p.import(&f3).await.unwrap();
     assert_same(&m, &p).await;
     let (_, theirs) = p.page("/meetings/select-board").await;
-    assert!(!theirs.contains("class=\"file\""), "{theirs}");
+    assert!(
+        !theirs.contains("Agenda for March 4") && theirs.contains(">Minutes february (PDF,"),
+        "{theirs}"
+    );
     let db = p.db().await;
     assert!(
         !crate::media::serve::referenced(&db, &agenda_key)

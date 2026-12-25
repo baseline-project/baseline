@@ -275,13 +275,17 @@ pub static TABLES: &[Table] = &[
         export: "SELECT t.id::text, NULL::uuid,
                         (to_jsonb(t) || jsonb_build_object(
                             'usage_count', 0, 'upload_batch', NULL, 'derive_error', '',
-                            -- Not the name it was uploaded under (RT-PUB-12): its id. One
-                            -- kind of file keeps its name, because visitors read it: a file
-                            -- that is not a picture, named by its id in a page's field, is
-                            -- drawn as a link whose words are its name (media::html::file_link).
-                            'filename', CASE WHEN t.kind <> 'image' AND t.id = ANY ($2::uuid[])
-                                             THEN t.filename
-                                             ELSE t.id::text || '.' || t.ext END,
+                            -- Never the name it was uploaded under (RT-PUB-12): its id.
+                            'filename', t.id::text || '.' || t.ext,
+                            -- The words visitors read as the link to a file
+                            -- (media::html::file_link): the title of a file that is not a
+                            -- picture, when any row sent names the file by its id. Emptied,
+                            -- it is the name worked out from the file name, as the page
+                            -- draws it. No other file's title is sent.
+                            'title', CASE WHEN t.kind <> 'image' AND t.id = ANY ($2::uuid[])
+                                          THEN CASE WHEN t.title ~ '\\S' THEN t.title
+                                                    ELSE media_title_from_filename(t.filename) END
+                                          ELSE '' END,
                             'uploaded_by', '00000000-0000-0000-0000-000000000000'))::text
                    FROM media t WHERE t.site_id = $1 ORDER BY 1",
         stored: None,
@@ -757,7 +761,7 @@ async fn project_inner(
         by_table.push((t, rows));
     }
     // Media: only files something public refers to, by id or by content hash. A file a row
-    // names by its id may be one a page lists by name (see the table's export).
+    // names by its id may be one a page draws as a link, by its title (see the table's export).
     let mut refs = Refs::default();
     for (t, rows) in &by_table {
         if t.name != "media" {
