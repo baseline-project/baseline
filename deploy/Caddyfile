@@ -21,9 +21,10 @@
 	# answers that are already compressed alone.
 	encode zstd gzip
 
-	# Baseline sets none of these on its pages (it sends nosniff and a policy on uploaded
-	# files only). "?" fills a header in only when Baseline did not send it, so anything it
-	# starts sending later wins. The editor frames its own pages, hence SAMEORIGIN.
+	# Baseline sends these itself on every answer, along with a Content-Security-Policy
+	# (docs/security.md). "?" fills a header in only when it is missing, so Baseline's own
+	# always wins; these cover what Caddy answers itself, like the 403 above. The editor
+	# frames its own pages, hence SAMEORIGIN.
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		?X-Content-Type-Options nosniff
