@@ -310,13 +310,15 @@ pub fn is_phone(cell: &str) -> bool {
 }
 
 /// Plain text as it is drawn in a table's cell, in a page's details and in a listing's fields:
-/// a phone number and nothing else ([`is_phone`]) is a link to call it.
-pub fn text_or_phone(text: &str) -> String {
-    let words = escape(text);
+/// a phone number and nothing else ([`is_phone`]) is a link to call it, and an email address and
+/// nothing else a link to write to it (`html::email_link`).
+pub fn text_or_link(text: &str) -> String {
     if is_phone(text) {
-        format!("<a href=\"tel:{}\">{words}</a>", tel(text))
+        format!("<a href=\"tel:{}\">{}</a>", tel(text), escape(text))
+    } else if super::validate::valid_email(text) {
+        super::html::email_link(text)
     } else {
-        words
+        escape(text)
     }
 }
 
@@ -380,7 +382,7 @@ pub fn html(grid: &Grid, row_headers: bool) -> String {
                 Some(n) if !n.is_empty() => format!(" data-label=\"{}\"", escape(n)),
                 _ => String::new(),
             };
-            let (words, num) = (text_or_phone(cell), num[c]);
+            let (words, num) = (text_or_link(cell), num[c]);
             out.push_str(&if c == 0 && row_headers && !cell.is_empty() {
                 format!("<th scope=\"row\" role=\"rowheader\"{num}{label}>{words}</th>")
             } else {

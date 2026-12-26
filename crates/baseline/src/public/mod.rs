@@ -5,7 +5,7 @@
 //! cannot change it:
 //!
 //! - **Routes** ([`register`]): the public pages (`/`, `/{*path}`, which also answer
-//!   redirects and the not-found page), the sitemap and RSS feed, media files, the site's stylesheet and fonts, the site
+//!   redirects, calendar files (`content::ics`) and the not-found page), the sitemap and RSS feed, media files, the site's stylesheet and fonts, the site
 //!   search, health, the read-only content API ([`api`]) and the read-only MCP endpoint
 //!   ([`mcp`]). GET and HEAD only, except `POST /mcp` (JSON-RPC needs a body). Anything else
 //!   answers 404 or 405.
@@ -199,25 +199,27 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
     let r = crate::media::serve::routes(r);
     let r = crate::theme::stylesheet::file_routes(r);
     let r = crate::routes::feeds::routes(r);
-    let r = r.add(
-        Route {
-            path: "/search",
-            query: "q=permit",
-            templates: &["crates/baseline/templates/theme/default/page.html"],
-            ..Route::GET
-        },
-        get(crate::search::terms::page)
-            .layer(middleware::from_fn(crate::extensions::builtin::gate_search))
-            .layer(middleware::from_fn_with_state(
-                limits.shared.clone(),
-                limits::share,
-            ))
-            .layer(middleware::from_fn(limits::cap_query))
-            .layer(middleware::from_fn_with_state(
-                limits.search.clone(),
-                limits::rate,
-            )),
-    );
+    let r = r
+        .add(
+            Route {
+                path: "/search",
+                query: "q=permit",
+                templates: &["crates/baseline/templates/theme/default/page.html"],
+                ..Route::GET
+            },
+            get(crate::search::terms::page)
+                .layer(middleware::from_fn(crate::extensions::builtin::gate_search))
+                .layer(middleware::from_fn_with_state(
+                    limits.shared.clone(),
+                    limits::share,
+                ))
+                .layer(middleware::from_fn(limits::cap_query))
+                .layer(middleware::from_fn_with_state(
+                    limits.search.clone(),
+                    limits::rate,
+                )),
+        )
+        .sample(crate::search::terms::NARROWED);
     let r = api::routes(r, limits);
     let r = mcp::routes(r, limits);
     // The pages too: a page missing from the store is drawn on request (RT-PUB-11).
@@ -240,6 +242,7 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
         },
         get(crate::content::render::serve).layer(pages()),
     )
+    .drawn_on_request()
 }
 
 /// The route manifest, as `baseline-public routes` prints it.

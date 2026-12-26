@@ -2443,6 +2443,9 @@ async fn a_calendar_and_its_days_cross_in_every_kind_of_snapshot() {
         ))
     };
     assert!(shows("2027-01", "2027-01-11").await);
+    // Kept by this router, as the management side keeps it: the next import drops it.
+    let file = async || p.page("/meetings/select-board.ics").await.1;
+    assert!(file().await.contains("DTSTART:20270111T"));
     let db = p.db().await;
     let until: Option<bool> = sqlx::query_scalar(
         "SELECT fresh_until > now() FROM rendered_page WHERE path = '/calendar'",
@@ -2475,6 +2478,7 @@ async fn a_calendar_and_its_days_cross_in_every_kind_of_snapshot() {
         .unwrap();
     assert_same(&m, &p).await;
     assert!(shows("2027-01", "2027-01-25").await);
+    assert!(file().await.contains("DTSTART;VALUE=DATE:20270125"));
     assert!(!shows("2027-01", "2027-01-26").await && !shows("2027-01", "2027-01-11").await);
 
     // A delta with only the type: `posted` is its first date now.

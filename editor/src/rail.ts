@@ -33,18 +33,28 @@ function settingFields(id: string): Field[] {
   return fieldsOf(id).filter((f) => {
     if (inline.includes(f.name)) return false;
     if (type === "page_head") return false; // the item's other fields are page settings (C10)
-    if (type === "listing" && f.name === "display") return canBeCalendar(id);
+    if (type === "listing") return listingField(id, f.name);
     // Site-built sections: single text and formatted fields are edited on the page.
     if (!(type in INLINE) && !f.many && (f.kind === "text" || f.kind === "formatted")) return !wrapperOf(id)?.querySelector(`.field-${CSS.escape(f.name)}`);
     return true;
   });
 }
 
-/** Whether a Listing section lists one content type with a date field, so it can be a calendar. */
-function canBeCalendar(id: string): boolean {
+/** The one content type a Listing section lists: whether it has a date, and its fields with a set of values. */
+function listed(id: string) {
   const v = section(id)?.values ?? {};
   const named = String(v.listing ?? "").trim();
-  return named ? data.calendars.listings.includes(named) : data.calendars.types.includes(String(v.content_type ?? "").trim());
+  return data.listable.types[(named ? data.listable.listings[named] : String(v.content_type ?? "").trim()) ?? ""];
+}
+
+/** Whether a setting of a Listing section is a choice there is, for what it lists and how. */
+function listingField(id: string, name: string): boolean {
+  const of = listed(id);
+  const calendar = !!of?.calendar && section(id)?.values.display === "calendar";
+  if (name === "display") return !!of?.calendar;
+  if (name === "filter") return !!of?.filters.length && !calendar;
+  if (name === "first_only") return !calendar;
+  return true;
 }
 
 // --- Sections ---------------------------------------------------------------------------------
@@ -164,11 +174,13 @@ function drawSettings(id: string | null) {
 function setValue(id: string, name: string, v: unknown) {
   const vals = section(id)?.values;
   if (!vals) return;
-  const could = typeOf(id) === "listing" && canBeCalendar(id);
+  const names = () => settingFields(id).map((f) => f.name).join();
+  const had = names();
   if (v === "" || v === null || v === undefined || (Array.isArray(v) && !v.length)) delete vals[name];
   else vals[name] = v;
-  // Another listing: "Show as" comes or goes. The focus stays where the person left it.
-  if (typeOf(id) === "listing" && canBeCalendar(id) !== could) {
+  // What a Listing section lists and shows decides its other settings. When some come or go, the
+  // focus stays where the person left it.
+  if (typeOf(id) === "listing" && names() !== had) {
     requestAnimationFrame(() => {
       const at = document.activeElement?.id;
       drawSettings(id);
@@ -193,13 +205,15 @@ function control(id: string, f: Field): HTMLElement {
     el.addEventListener("change", () => setValue(id, f.name, type === "number" ? (el.value === "" ? null : Number(el.value)) : el.value.trim()));
     return el;
   };
-  switch (f.kind) {
+  // One of the listed type's own fields.
+  const by = typeOf(id) === "listing" && f.name === "filter";
+  switch (by ? "list" : f.kind) {
     case "list": {
       const sel = h(document, "select", { class: "sel", id: fid, "aria-describedby": described }) as HTMLSelectElement;
       // A listing left as it is shows as a list.
       const showAs = typeOf(id) === "listing" && f.name === "display";
       if (!f.required) sel.append(h(document, "option", { value: "" }, showAs ? "List" : "None"));
-      for (const [val, text] of (f.options ?? []).filter(([o]) => !showAs || o !== "list")) sel.append(h(document, "option", { value: val, selected: v === val }, text));
+      for (const [val, text] of (by ? (listed(id)?.filters ?? []) : (f.options ?? [])).filter(([o]) => !showAs || o !== "list")) sel.append(h(document, "option", { value: val, selected: v === val }, text));
       sel.addEventListener("change", () => setValue(id, f.name, sel.value));
       wrap.append(lbl, helpEl ?? "", sel);
       return wrap;

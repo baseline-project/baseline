@@ -79,5 +79,6 @@ manage = [
 dev-principal = []
 
 [dev-dependencies]
+icalendar = { version = "0.17", default-features = false, features = ["parser"] }
 rsa = { version = "0.9", features = ["sha2"] }
 tower = { workspace = true, features = ["util"] }

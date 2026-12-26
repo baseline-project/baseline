@@ -139,11 +139,60 @@ pub async fn invalidate(
         .execute(&mut *conn),
     )
     .await?;
+    // Calendar files are addresses of their own at the edge ([`super::ics`]).
+    let files: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM calendar_file
+              WHERE ($1::uuid IS NULL OR site_id = $1) AND dependencies && $2::text[]
+              RETURNING site_id, path",
+        )
+        .bind(site)
+        .bind(keys)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
     Ok(Purge(
         rows.into_iter()
+            .chain(files)
             .map(|(site_id, path)| PurgeTarget { site_id, path })
             .collect(),
     ))
+}
+
+/// Every stored page, not-found page and calendar file of `site`, or of every site: gone, to be
+/// drawn again. The number is of the pages alone.
+pub async fn forget_all(db: &sqlx::PgPool, site: Option<Uuid>) -> sqlx::Result<(Purge, usize)> {
+    let mut gone: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM rendered_page WHERE $1::uuid IS NULL OR site_id = $1
+             RETURNING site_id, path",
+        )
+        .bind(site)
+        .fetch_all(db),
+    )
+    .await?;
+    let pages = gone.len();
+    timing::db(
+        sqlx::query("DELETE FROM not_found_page WHERE $1::uuid IS NULL OR site_id = $1")
+            .bind(site)
+            .execute(db),
+    )
+    .await?;
+    let files: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM calendar_file WHERE $1::uuid IS NULL OR site_id = $1
+             RETURNING site_id, path",
+        )
+        .bind(site)
+        .fetch_all(db),
+    )
+    .await?;
+    gone.extend(files);
+    let targets = gone
+        .into_iter()
+        .map(|(site_id, path)| PurgeTarget { site_id, path })
+        .collect();
+    Ok((Purge(targets), pages))
 }
 
 /// After an item changes in a way visitors can see (publish, unpublish, archive, trash, new
@@ -274,12 +323,15 @@ pub(crate) async fn draw_for_visitor(
 }
 
 /// What part of a page's listings an address asks for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct View {
     /// `?page=2`: a later page of its lists.
     pub page: Option<u32>,
     /// `?month=2027-01`: that month of its calendars.
     pub month: Option<Month>,
+    /// `?type=public-hearing`: the items of its lists with that value
+    /// (`listings::filter`). Whether there is such a value is known when the list is drawn.
+    pub narrow: Option<String>,
 }
 
 impl View {
@@ -292,11 +344,18 @@ impl View {
                 .and_then(|n| n.parse().ok())
                 .filter(|n| (2..=10_000).contains(n)),
             month: Month::asked(query),
+            narrow: query
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("type="))
+                .filter(|v| crate::listings::filter::is_slug(v))
+                .map(str::to_owned),
         }
     }
 }
 
-/// A later page of a page's listings, or another month of its calendars ([`View`]): drawn on
+/// A later page of a page's listings, one kind of what they hold, or another month of its
+/// calendars ([`View`]): drawn on
 /// request, never stored, so the store keeps one copy per address.
 pub async fn render_item_page(
     conn: &mut PgConnection,
@@ -327,8 +386,8 @@ async fn render_item_inner(
             item_id,
             crate::theme::FIRST_PICTURE.scope(
                 std::cell::Cell::new(None),
-                calendar::DRAWING.scope(
-                    calendar::Drawing::new(view.month),
+                crate::listings::DRAWING.scope(
+                    crate::listings::Drawing::new(view.month, view.narrow),
                     render_item_body(conn, item_id, store, lang),
                 ),
             ),
@@ -607,7 +666,7 @@ async fn render_item_body(
             &mut deps,
         )
         .await?;
-        let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
+        let etag = etag_of(&html);
         let fresh_until = deps.contains(crate::listings::DAY_KEY).then(|| {
             calendar::next_midnight(calendar::now_or(row.now), &crate::fmt::tz(&row.time_zone))
         });
@@ -700,6 +759,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
+/// An `ETag` for what a page or a file says.
+pub(crate) fn etag_of(body: &str) -> String {
+    format!("\"{:016x}\"", fnv1a(body.as_bytes()))
+}
+
 fn str_of<'a>(values: &'a Map<String, Value>, k: &str) -> &'a str {
     values.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -717,7 +781,13 @@ fn link_html(v: &Value) -> String {
     } else {
         "#"
     };
-    format!("<a href=\"{}\">{}</a>", escape(href), escape(title))
+    let address = url.strip_prefix("mailto:").map(|a| a.split('?').next());
+    let words = if address == Some(Some(title)) {
+        super::html::email_words(title)
+    } else {
+        escape(title)
+    };
+    format!("<a href=\"{}\">{words}</a>", escape(href))
 }
 
 /// Whether a link's address is the page at `path` (on this site, written either way).
@@ -898,9 +968,9 @@ pub async fn render_section(
             let email = str_of(v, "email");
             if !email.is_empty() {
                 lines.push_str(&format!(
-                    "<li>{1}: <a href=\"mailto:{0}\">{0}</a></li>\n",
-                    escape(email),
-                    w.html(w.email, &page_lang)
+                    "<li>{}: {}</li>\n",
+                    w.html(w.email, &page_lang),
+                    super::html::email_link(email)
                 ));
             }
             let phone = str_of(v, "phone");
@@ -931,6 +1001,7 @@ pub async fn render_section(
                 site_id,
                 str_of(v, "listing"),
                 display,
+                str_of(v, "filter").trim(),
                 head,
                 &hid,
                 None,
@@ -1175,7 +1246,7 @@ async fn render_one(
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     Ok(match &f.kind {
-        FieldKind::Text { .. } => table::text_or_phone(v.as_str().unwrap_or("")),
+        FieldKind::Text { .. } => table::text_or_link(v.as_str().unwrap_or("")),
         FieldKind::Date { with_time } => date_html(v.as_str().unwrap_or(""), *with_time),
         FieldKind::FormattedText { .. } => {
             super::html::drawn(v.as_str().unwrap_or("")).into_owned()
@@ -1191,10 +1262,7 @@ async fn render_one(
         }
         .into(),
         FieldKind::Link => link_html(v),
-        FieldKind::Email => {
-            let e = escape(v.as_str().unwrap_or(""));
-            format!("<a href=\"mailto:{e}\">{e}</a>")
-        }
+        FieldKind::Email => super::html::email_link(v.as_str().unwrap_or("")),
         FieldKind::List { options } => {
             let s = v.as_str().unwrap_or("");
             escape(
@@ -1261,6 +1329,18 @@ fn capped(control: &str, secs: i64) -> String {
 fn page_response(html: String, etag: &str, left: Option<i64>, headers: &HeaderMap) -> Response {
     #[cfg(not(feature = "manage"))]
     let html = without_forms(html);
+    response(html, "text/html; charset=utf-8", etag, left, headers)
+}
+
+/// A stored page or file as a response: `304` when the caller has it, and the `Cache-Control`
+/// of the site's pages.
+pub(crate) fn response(
+    body: String,
+    content_type: &'static str,
+    etag: &str,
+    left: Option<i64>,
+    headers: &HeaderMap,
+) -> Response {
     let mut res = if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -1268,11 +1348,9 @@ fn page_response(html: String, etag: &str, left: Option<i64>, headers: &HeaderMa
     {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        let mut r = Response::new(Body::from(html));
-        r.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("text/html; charset=utf-8"),
-        );
+        let mut r = Response::new(Body::from(body));
+        r.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
         r
     };
     let h = res.headers_mut();
@@ -1482,7 +1560,7 @@ const REDIRECT_SQL: &str = "UPDATE redirect SET hits = hits + 1, last_hit_at = n
 const REDIRECT_SQL: &str =
     "SELECT to_path, status_code FROM redirect WHERE site_id = $1 AND from_path = $2";
 
-fn redirect(to: &str, code: i16) -> Response {
+pub(crate) fn redirect(to: &str, code: i16) -> Response {
     let status = if code == 302 {
         StatusCode::FOUND
     } else {
@@ -1493,6 +1571,35 @@ fn redirect(to: &str, code: i16) -> Response {
         r.headers_mut().insert(header::LOCATION, v);
     }
     r
+}
+
+impl crate::manifest::Routes {
+    /// Samples of what a visitor's address draws for the request and nothing stores, once
+    /// `/{*path}` ([`serve`]) is mounted: another month of a calendar, a list narrowed to one
+    /// value, a calendar's feed. The page is the reference seed's.
+    pub(crate) fn drawn_on_request(self) -> Self {
+        use crate::manifest::{Kind, Route};
+        const PAGE: Route = Route {
+            path: "/{*path}",
+            params: &[("path", "meetings")],
+            templates: &["crates/baseline/templates/theme/default/page.html"],
+            ..Route::GET
+        };
+        self.sample(Route {
+            query: "month=2027-06",
+            ..PAGE
+        })
+        .sample(Route {
+            query: "type=select-board",
+            ..PAGE
+        })
+        .sample(Route {
+            params: &[("path", "meetings/calendar.ics")],
+            kind: Kind::Text,
+            templates: &[],
+            ..PAGE
+        })
+    }
 }
 
 /// The public site: the router's fallback for anything no other route claims.
@@ -1514,6 +1621,11 @@ pub async fn serve(
     let view = View::asked(uri.query());
     // Extension code never runs while a visitor waits (`crate::extensions`).
     let res = crate::extensions::on_request_path(async {
+        if super::ics::is_file(uri.path())
+            && let Some(r) = super::ics::serve(&state, uri.path(), &headers).await?
+        {
+            return Ok(r);
+        }
         if view != View::default() {
             serve_listing_page(&state, uri.path(), view, &headers).await
         } else {
@@ -1750,7 +1862,21 @@ mod tests {
     fn an_address_asks_for_a_page_or_a_month() {
         let v = View::asked(Some("page=3&month=2027-01"));
         assert_eq!((v.page, v.month), (Some(3), Month::parse("2027-01")));
-        for plain in ["page=1", "page=0", "month=soon", "q=x", ""] {
+        let v = View::asked(Some("type=public-hearing&page=2"));
+        assert_eq!(
+            (v.page, v.narrow.as_deref()),
+            (Some(2), Some("public-hearing"))
+        );
+        for plain in [
+            "page=1",
+            "page=0",
+            "month=soon",
+            "q=x",
+            "",
+            "type=",
+            "type=%3Cb%3E",
+            "type=A",
+        ] {
             assert_eq!(View::asked(Some(plain)), View::default(), "{plain}");
         }
     }

@@ -295,7 +295,7 @@ fn check_one(path: &str, def: &FieldDef, v: &Value, errors: &mut Vec<FieldError>
     }
 }
 
-fn valid_email(s: &str) -> bool {
+pub(crate) fn valid_email(s: &str) -> bool {
     let Some((local, domain)) = s.rsplit_once('@') else {
         return false;
     };

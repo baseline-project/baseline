@@ -294,6 +294,14 @@ pub async fn forget_older_than(db: &PgPool, days: i64) -> sqlx::Result<u64> {
 
 // ---- The public search page ------------------------------------------------------------------
 
+/// A sample of the search asked for one type, sorted by date ([`Routes::sample`]).
+pub(crate) const NARROWED: Route = Route {
+    path: "/search",
+    query: "q=permit&type=news&sort=newest",
+    templates: &["crates/baseline/templates/theme/default/page.html"],
+    ..Route::GET
+};
+
 pub fn routes(r: Routes) -> Routes {
     r.add(
         Route {
@@ -308,6 +316,7 @@ pub fn routes(r: Routes) -> Routes {
             crate::extensions::builtin::gate_search,
         )),
     )
+    .sample(NARROWED)
 }
 
 #[derive(Deserialize, Default)]

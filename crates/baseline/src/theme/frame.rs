@@ -732,6 +732,7 @@ pub async fn view(
                     site,
                     &name,
                     crate::listings::Display::List,
+                    "",
                     &heading,
                     &hid,
                     None,

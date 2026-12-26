@@ -211,6 +211,32 @@ impl Routes {
         self
     }
 
+    /// Another sample request for a route that is mounted already, for the load test, axe and
+    /// Lighthouse: the same address asked another way does other work (`?month=` draws a page
+    /// that is not stored). Mounts nothing.
+    ///
+    /// Panics when no route has its method and path, or the sample is one there is.
+    pub fn sample(mut self, route: Route) -> Self {
+        let same: Vec<&Route> = self
+            .list
+            .iter()
+            .filter(|r| r.method == route.method && r.path == route.path)
+            .collect();
+        assert!(
+            !same.is_empty(),
+            "a sample for {:?} {}, which is not registered",
+            route.method,
+            route.path
+        );
+        let path = route.sample_path();
+        assert!(
+            same.iter().all(|r| r.sample_path() != path),
+            "the sample {path} is there twice"
+        );
+        self.list.push(route);
+        self
+    }
+
     pub fn list(&self) -> &[Route] {
         &self.list
     }
@@ -237,6 +263,15 @@ mod tests {
             ..Route::GET
         };
         assert_eq!(r.sample_path(), "/a/7/b/x/y?page=2");
+    }
+
+    #[test]
+    #[should_panic(expected = "which is not registered")]
+    fn a_sample_needs_its_route() {
+        let _ = Routes::new().sample(Route {
+            path: "/a",
+            ..Route::GET
+        });
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //!
 //! English-only heuristics: syllables are counted from vowel groups, and
 //! sentences end at `.`, `!` or `?` (not after common abbreviations or inside
-//! numbers) or at the end of a text block.
+//! numbers) or at the end of a text block. Email and web addresses are not
+//! counted: nobody reads them as words.
 
 /// Counts for a body of text.
 #[derive(Debug, Clone, Default)]
@@ -20,7 +21,7 @@ impl TextStats {
         for s in split_sentences(text) {
             let mut w = 0;
             for word in s.split_whitespace() {
-                if !word.chars().any(char::is_alphanumeric) {
+                if !word.chars().any(char::is_alphanumeric) || is_address(word) {
                     continue;
                 }
                 w += 1;
@@ -51,6 +52,17 @@ impl TextStats {
         v.truncate(n);
         v
     }
+}
+
+/// Whether a word is an email or web address, as it stands in a text: `(clerk@town.example),`,
+/// `https://town.example/permits`, `www.town.example`.
+fn is_address(word: &str) -> bool {
+    let bare = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+    word.contains('@')
+        || word.contains("://")
+        || bare
+            .get(..4)
+            .is_some_and(|w| w.eq_ignore_ascii_case("www."))
 }
 
 fn fk(words: usize, sentences: usize, syllables: usize) -> f32 {
@@ -210,6 +222,27 @@ mod tests {
                 "Yes."
             ]
         );
+    }
+
+    #[test]
+    fn addresses_are_not_words() {
+        let with = "Write to the clerk at administrator@cabotcove.example. The form is on \
+                    https://www.cabotcove.example/administration/applications today. \
+                    You can also look at (www.cabotcove.example), or WWW.cabotcove.example, too.";
+        let without = "Write to the clerk at . The form is on today. You can also look at or too.";
+        assert_eq!(flesch_kincaid_grade(with), flesch_kincaid_grade(without));
+        // Nothing but an address: no words, so no sentence and no grade.
+        assert_eq!(
+            flesch_kincaid_grade("administrator@cabotcove.example"),
+            None
+        );
+        assert_eq!(flesch_kincaid_grade("Www.cabotcove.example."), None);
+        let mut s = TextStats::default();
+        s.add_block("clerk@cabotcove.example");
+        s.add_block("Call the clerk.");
+        assert_eq!((s.words, s.sentences.len()), (3, 1));
+        // A word with a dot, or a name that starts with w, still counts.
+        assert!(flesch_kincaid_grade("é www wwwé.x").is_some());
     }
 
     #[test]

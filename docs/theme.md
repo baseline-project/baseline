@@ -234,6 +234,7 @@ background and a color.
 | `header.page-head` | The `<h1>` and `div.summary` |
 | `div.text` | Formatted text: `p`, `h2` to `h4`, `ul`, `ol`, `blockquote`, `strong`, `em`, `a`, `br` |
 | `p.link-alone` | In formatted text anywhere, a paragraph that is one link and nothing else: a place for a button. The link may be bold (`<strong>`) |
+| `<wbr>@` | An email address that is a link's words (a contact, a field, a table's cell, formatted text) may break before its `@`: `town.clerk<wbr>@town.example`. The link's address, copied text and what is stored have no break |
 | `section.steps` | Numbered steps: `<h2>`, `ol` › `li`. A step with a title starts with it: `strong.step-title`, a space, then its text |
 | `figure.image` | A picture: `<picture>` or `<img>` with its width and height, and `<figcaption>`. The page's first one loads at once (`fetchpriority="high"`), the rest lazily. On the home page that first one is the hero: its `sizes` is `100vw`, so give it the window's width. If the file chosen for the section is not a picture, the figure holds an `a.file` link to it in the picture's place |
 | `aside.callout`, `.callout-notice`, `.callout-warning`, `.callout-good_news` | A callout. `p.tone` holds "Warning" or "Good news" |
@@ -242,7 +243,7 @@ background and a color.
 | `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
 | `details.disclosure` | A fold-out: its line in `<summary>`, its text in `div.text`. It has `open` when the page loads with it open. Leave the text to the browser to hide, so find in page can open it |
 | `section.search-section` › `form.search-box` | A search box, with an optional `<h2>`. See [Search](#search) |
-| `section.details` | The item's other fields, as a `<dl>`: at the end of the page, or where a Details section puts them, there with that section's `<h2>` if it has a heading. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields |
+| `section.details` | The item's other fields, as a `<dl>`: at the end of the page, or where a Details section puts them, there with that section's `<h2>` if it has a heading. A text field that is a phone number and nothing else is a `tel:` link, and one that is an email address a `mailto:` link, here and in a listing's fields. For a type that keeps a time (a meeting, not a notice), a `<p>` with `a.cal-add` follows the list |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
 | `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
 | `ul.files` › `li` | Several files in one field: one `a.file` in each `li` |
@@ -284,8 +285,8 @@ its first cell:
   them up. One cell with a word in it, or a range, and the column has no class.
 - With **The first column names each row** off, the first cell of a row is a `<td>`.
 - A column or row left without a name has an empty `<td>` where its heading would be.
-- A cell that is a phone number and nothing else is a `tel:` link. Everything else in a cell is
-  text.
+- A cell that is a phone number and nothing else is a `tel:` link, and one that is an email
+  address and nothing else a `mailto:` link. Everything else in a cell is text.
 - `div.table-wrap` is the table's box: for a border with round corners, or to let a wide table
   scroll sideways. Stack the rows rather than scroll where you can: not every browser lets a
   keyboard into a box that scrolls.
@@ -337,12 +338,28 @@ Several files in one field are a list. One file is the link alone, with no list 
 | Selector | What |
 |---|---|
 | `section.listing` | A listing, with its `<h2>`. A listing of one content type also has `listing-<type>`, the type named as on `<body>` (`listing-news`, `listing-event`); one of every type has none |
+| `nav.listing-filter` | Links that narrow the list to one value of a field, [below](#narrowing-a-list) |
 | `ul.listing-items` › `li` | One page in it |
 | `p.listing-title` | Its title, a link. When another row of the listing has the same title and the listing shows a date, the link ends with its date in `.sr-only` ("Select Board, January 11, 2027"), and with its time when the date is the same too |
 | `p.listing-meta` | Date, type or author, with ` · ` between |
 | `div.listing-summary` | Its summary |
 | `dl.listing-fields` | Other fields the listing shows. A date is in parts, [below](#dates) |
 | `nav.pager` | "Page 2 of 5" in a `<p>`, then `ul` › `li` › Previous and Next (`a[rel="prev"]`, `a[rel="next"]`). The search page's pager is the same. A Listing section set to **Show only the first items** has none, and shows the listing's first page whatever `?page=` says |
+
+#### Narrowing a list
+
+**Let visitors narrow it by**, in a Listing section's settings (`"filter": "notice_type"` in the
+API), names one field of the listing's content type whose values come from a set: options, or
+terms. Between the heading and the list there is then a link for each value that a published
+item has.
+
+```html
+<nav class="listing-filter" aria-labelledby="s-1-filter"><p id="s-1-filter">Notice type</p><ul><li><a href="/notices" aria-current="true">All</a></li><li><a href="/notices?type=public-hearing">Public hearing</a></li></ul></nav>
+```
+
+The one chosen has `aria-current="true"`, and the pager keeps the choice. With fewer than two
+values there is nothing to choose and no `nav`. A value nobody has shows the whole list. It is
+for a whole list: not for a calendar, nor for one that shows only its first items.
 
 #### Dates
 
@@ -407,6 +424,13 @@ drawn as a list.
   as one with no time does.
 - **The listing's rules hold**: a listing of what is "today or later" is empty before today. Its
   sort, its fields and its number per page are for lists.
+- **Every item with a date has a calendar file** at its address with `.ics` after it
+  (`/meetings/select-board-9.ics`), and the calendar a feed under its page's address
+  (`/meetings/calendar.ics`; a second calendar on the page has its listing's name in it,
+  `calendar-library-events.ics`). They hold what visitors see: published items, from two years
+  back to two years ahead in a feed. An item whose time cannot be read is on its whole day, with
+  the words in its description. When a page moves, the old address of its file leads to the new
+  one.
 - **Previous and Next** lead two years back and two years ahead. An address further out still
   answers, and tells search engines not to index it.
 - **It turns over by itself** at the site's midnight, and is drawn again when an item of its

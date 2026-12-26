@@ -28,6 +28,7 @@ snapshots, one way (docs/public-edition-snapshots.md).
   |---|---|
   | `/`, any page's address | the page; redirects; the not-found page |
   | `/search?q=&type=` | the site search |
+  | `/meetings/board.ics`, `/meetings/calendar.ics` | calendar files: a page's own, and the feed of the calendar on a page |
   | `/sitemap.xml`, `/rss.xml` | the sitemap and the feed of the newest pages |
   | `/media/…`, `/site-theme/…` | files, and the site's stylesheet and fonts |
   | `/healthz`, `/healthz.json` | health |
@@ -63,7 +64,9 @@ snapshots, one way (docs/public-edition-snapshots.md).
   side.
 - **Limits, with no sign-in in front.**
   - Per client address (IPv4, or IPv6 /64), per minute: search 30, the API 120, MCP 60, pages
-    600. Over that it answers `429` with `Retry-After`.
+    600. Over that it answers `429` with `Retry-After`. A page counts the same however it is
+    asked for: a later page of a list (`?page=`), one kind of its items (`?type=`), a month of a
+    calendar (`?month=`) and a calendar file.
   - Queries over 200 characters are refused.
   - Lists return at most 50 items a page.
   - An MCP request body is at most 64 KiB and has 10 seconds to arrive (`408` past that).

@@ -9,6 +9,8 @@
 //! - content type `meeting` with a `meeting_date` date field, 12 meetings around today
 //!   (`id sitebuild_meeting 0..`, 8 of them today or later) and the listing
 //!   `upcoming_meetings` ("Meeting date is today or later", soonest first)
+//! - `/meetings` (`id sitebuild_page 5`): every meeting as a calendar, and as a list that
+//!   visitors can narrow by board (`?type=select-board`)
 //!
 //! Items get topics from the content seeder (`topics` in their field values, `id term n`); this
 //! seeder adds the `topics` field to Page and News and fills `content_item_term` from it.
@@ -255,7 +257,13 @@ impl Seeder for SiteBuild {
                 {"kind": "text", "name": "title", "label": "Title", "required": true, "max_length": 80},
                 {"kind": "formatted_text", "name": "summary", "label": "Summary", "max_length": 300},
                 {"kind": "date", "name": "meeting_date", "label": "Meeting date", "required": true},
-                {"kind": "text", "name": "place", "label": "Place", "max_length": 120}
+                {"kind": "text", "name": "time", "label": "Time", "max_length": 60},
+                {"kind": "text", "name": "place", "label": "Place", "max_length": 120},
+                {"kind": "list", "name": "board", "label": "Board", "options": [
+                    {"value": "select_board", "label": "Select Board"},
+                    {"value": "planning_board", "label": "Planning Board"},
+                    {"value": "board_of_health", "label": "Board of Health"},
+                    {"value": "conservation_commission", "label": "Conservation Commission"}]}
             ]))
             .execute(&mut *tx)
             .await?;
@@ -304,6 +312,8 @@ impl Seeder for SiteBuild {
                 .bind(id)
                 .bind(&title)
                 .bind(json!({"title": title, "meeting_date": day.format("%Y-%m-%d").to_string(), "place": place,
+                             "time": if k % 2 == 0 { "6 p.m." } else { "5:30 p.m." },
+                             "board": board.to_lowercase().replace(' ', "_"),
                              "summary": format!("<p>The {board} meets in public. Agendas are posted two days before.</p>")}))
                 .bind(editor)
                 .bind(at)
@@ -447,6 +457,15 @@ impl Seeder for SiteBuild {
                     "f:meeting_date",
                     10,
                     json!(["title", "f:meeting_date", "f:place"]),
+                ),
+                (
+                    "meetings",
+                    "Meetings",
+                    Some("meeting"),
+                    json!({}),
+                    "f:meeting_date:desc",
+                    10,
+                    json!(["title", "f:meeting_date", "f:time", "f:place"]),
                 ),
                 (
                     "recent_changes",
@@ -611,6 +630,14 @@ fn pages(cx: &SeedCx) -> Vec<Page> {
                            "summary": "<p>Pickup days, what goes in which bin, and the transfer station.</p>"}),
             sections: json!([head(4),
                 {"id": s(4, 1), "type": "text", "values": {"body": "<p>Trash and recycling are picked up once a week. Put your bins out by 7 in the morning.</p>"}}]),
+        },
+        Page {
+            title: "Meetings",
+            path: "/meetings",
+            values: json!({"title": "Meetings", "summary": "<p>When and where the town's boards meet.</p>"}),
+            sections: json!([head(5),
+                {"id": s(5, 1), "type": "listing", "values": {"listing": "meetings", "display": "calendar"}},
+                {"id": s(5, 2), "type": "listing", "values": {"heading": "All meetings", "listing": "meetings", "filter": "board"}}]),
         },
     ]
 }

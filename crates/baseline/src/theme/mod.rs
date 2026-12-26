@@ -194,7 +194,7 @@ pub fn fingerprint_key() -> String {
 }
 
 /// Drops stored pages built with another version of the theme, and not-found pages
-/// (`content::render`) drawn with one. Run once at start-up.
+/// (`content::render`) and calendar files (`content::ics`) drawn with one. Run once at start-up.
 pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
     let n = sqlx::query("DELETE FROM rendered_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
         .bind(fingerprint_key())
@@ -202,6 +202,10 @@ pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
         .await?
         .rows_affected();
     sqlx::query("DELETE FROM not_found_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
+        .bind(fingerprint_key())
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM calendar_file WHERE NOT (dependencies @> ARRAY[$1]::text[])")
         .bind(fingerprint_key())
         .execute(db)
         .await?;
@@ -511,7 +515,7 @@ pub fn draw(
         _ => &[],
     };
     let (w, _) = words::current();
-    let month = crate::listings::calendar::other_month();
+    let month = crate::listings::other_month();
     let page = DefaultPage {
         w,
         w_lang: w.attr(parts.lang),
@@ -534,9 +538,12 @@ pub fn draw(
         canonical: if parts.not_found {
             String::new()
         } else {
-            // A later page of its lists and another month of its calendars are pages of their
-            // own.
+            // A later page of its lists, one kind of what they hold and another month of its
+            // calendars are pages of their own.
             let mut query = Vec::new();
+            if let Some(kind) = crate::listings::narrowed_to() {
+                query.push(format!("type={kind}"));
+            }
             if listing_page() > 1 {
                 query.push(format!("page={}", listing_page()));
             }

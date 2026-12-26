@@ -9,12 +9,15 @@
 //! public content API, which know the section and not its item: they say which item it is with
 //! [`Details::scope`].
 
+use super::dates::{self, DateFields};
 use super::error::Result;
 use super::html::escape;
 use super::render::{heading_lang, render_value};
 use super::schema::{ContentType, FieldDef, FieldKind, RefTarget};
 use super::validate::Section;
+use crate::listings::calendar;
 use crate::theme::words;
+use crate::timing;
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
 use std::collections::{BTreeSet, HashSet};
@@ -130,8 +133,49 @@ impl Details {
         Ok(dl)
     }
 
-    /// The list in its section: `open` is what names it, and its heading if it has one.
-    fn wrap(&self, open: (String, String), dl: &str) -> String {
+    /// "Add to calendar", under the list: for what happens at a time (a meeting, and not a
+    /// notice with the day it was posted). A link to the page's own address with `.ics` after it
+    /// ([`super::ics`]), named by the page's title and the day.
+    async fn add_to_calendar(
+        &self,
+        conn: &mut PgConnection,
+        deps: &mut BTreeSet<String>,
+    ) -> Result<String> {
+        let Some(fields) = dates::of(&self.ct.fields).filter(DateFields::keeps_time) else {
+            return Ok(String::new());
+        };
+        let row: Option<(String, String)> = timing::db(
+            sqlx::query_as(
+                "SELECT i.path, s.time_zone FROM content_item i JOIN site s ON s.id = i.site_id
+                  WHERE i.id = $1",
+            )
+            .bind(self.item)
+            .fetch_optional(conn),
+        )
+        .await?;
+        let Some((path, zone)) = row else {
+            return Ok(String::new());
+        };
+        let Some(when) = fields.read(&self.values, &crate::fmt::tz(&zone)) else {
+            return Ok(String::new());
+        };
+        // Another time zone can be another day.
+        deps.insert(calendar::SITE_KEY.to_owned());
+        let path = crate::theme::page_lang().map_or(path.clone(), |p| p.localize(&path));
+        let title = self.values.get("title").and_then(Value::as_str);
+        let (w, lang) = words::current();
+        let day = w.month_day(when.day);
+        let a = calendar::add_link(&path, title.unwrap_or(""), &day, w, &lang);
+        Ok(if a.is_empty() {
+            a
+        } else {
+            format!("<p>{a}</p>\n")
+        })
+    }
+
+    /// The list in its section, with `add` under it: `open` is what names it, and its heading if
+    /// it has one.
+    fn wrap(&self, open: (String, String), dl: &str, add: &str) -> String {
         if dl.is_empty() {
             return String::new();
         }
@@ -141,7 +185,9 @@ impl Details {
             .names_lang
             .as_ref()
             .map_or(String::new(), |l| format!(" lang=\"{l}\""));
-        format!("<section class=\"details\"{named}>\n{h2}<dl{dl_lang}>\n{dl}</dl>\n</section>\n")
+        format!(
+            "<section class=\"details\"{named}>\n{h2}<dl{dl_lang}>\n{dl}</dl>\n{add}</section>\n"
+        )
     }
 
     /// Named by the theme's word, with no heading.
@@ -166,6 +212,7 @@ impl Details {
             return Ok(String::new());
         }
         let dl = self.list(conn, site, deps).await?;
+        let add = self.add_to_calendar(conn, deps).await?;
         let open = match s.values.get("heading").and_then(Value::as_str) {
             Some(h) if !h.trim().is_empty() => {
                 let lang = match &self.names_lang {
@@ -176,7 +223,7 @@ impl Details {
             }
             _ => Details::unheaded(),
         };
-        Ok(self.wrap(open, &dl))
+        Ok(self.wrap(open, &dl, &add))
     }
 
     /// At the end of a page: the list, unless a Details section had it.
@@ -190,7 +237,8 @@ impl Details {
             return Ok(String::new());
         }
         let dl = self.list(conn, site, deps).await?;
-        Ok(self.wrap(Details::unheaded(), &dl))
+        let add = self.add_to_calendar(conn, deps).await?;
+        Ok(self.wrap(Details::unheaded(), &dl, &add))
     }
 }
 

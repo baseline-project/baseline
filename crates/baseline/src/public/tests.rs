@@ -2206,3 +2206,181 @@ async fn the_parts_of_a_page_are_drawn_here_too() {
         .replace("\\n", "\n");
     assert_eq!(api.matches(details).count(), 1, "{api}");
 }
+
+/// Calendar files here too, drawn for each request and never kept; and only of what is live.
+#[tokio::test]
+async fn calendar_files_are_drawn_and_not_kept() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    for (path, title, day) in [
+        ("/meetings/board", "Select Board", "2027-01-11"),
+        ("/meetings/undated", "Undated", ""),
+    ] {
+        let mut values = serde_json::json!({"title": title, "time": "6 p.m."});
+        if !day.is_empty() {
+            values["meeting_date"] = day.into();
+        }
+        put_live(&admin, "meeting", path, values, serde_json::json!([])).await;
+    }
+    put_live(
+        &admin,
+        "page",
+        "/calendar",
+        serde_json::json!({"title": "Calendar"}),
+        serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "listing",
+            "values": {"content_type": "meeting", "display": "calendar"}}]),
+    )
+    .await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    for path in ["/meetings/board.ics", "/calendar/calendar.ics"] {
+        let body = text_at(&app, now, path).await;
+        assert!(
+            body.contains("DTSTART:20270111T230000Z\r\nSUMMARY:Select Board\r\n"),
+            "{body}"
+        );
+        // At this box's address, not the management side's.
+        assert!(
+            body.contains(&format!("URL:{ORIGIN}/meetings/board\r\n")),
+            "{body}"
+        );
+        assert_eq!(body.matches("BEGIN:VEVENT").count(), 1);
+    }
+    let res = send(&app, get("/meetings/board.ics")).await;
+    assert_eq!(
+        res.headers()["content-type"],
+        "text/calendar; charset=utf-8"
+    );
+    let etag = res.headers()["etag"].clone();
+    let again = Request::get("/meetings/board.ics")
+        .header("if-none-match", etag)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&app, again).await.status(), 304);
+    for path in [
+        "/meetings/undated.ics",
+        "/about.ics",
+        "/meetings/calendar.ics",
+    ] {
+        assert_eq!(send(&app, get(path)).await.status(), 404, "{path}");
+    }
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM calendar_file")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+/// A list narrowed by a field of its type: drawn for the request, with the stored page as it was.
+#[tokio::test]
+async fn a_narrowed_list_is_drawn_and_not_kept() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    sqlx::query("UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'meeting'")
+        .bind(serde_json::json!([{"name": "board", "label": "Board", "kind": "list", "options": [
+            {"value": "sb", "label": "Select Board"}, {"value": "pb", "label": "Planning Board"}]}]))
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO listing (id, site_id, machine_name, label, content_type, fields)
+         SELECT gen_random_uuid(), id, 'meetings', 'Meetings', 'meeting', '[\"title\"]' FROM site",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    for (n, board) in ["sb", "pb", "sb"].iter().enumerate() {
+        put_live(
+            &admin,
+            "meeting",
+            &format!("/meetings/{n}"),
+            serde_json::json!({"title": format!("Meeting {n}"), "board": board}),
+            serde_json::json!([]),
+        )
+        .await;
+    }
+    let page = put_live(
+        &admin,
+        "page",
+        "/meetings",
+        serde_json::json!({"title": "Meetings"}),
+        serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "listing",
+            "values": {"listing": "meetings", "filter": "board"}}]),
+    )
+    .await;
+    let mut c = admin.acquire().await.unwrap();
+    crate::content::render::render_item(&mut c, page)
+        .await
+        .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    let some = text_at(&app, now, "/meetings?type=select-board").await;
+    assert!(
+        some.contains(">Meeting 0</a>")
+            && some.contains(">Meeting 2</a>")
+            && !some.contains(">Meeting 1</a>"),
+        "{some}"
+    );
+    let whole = text_at(&app, now, "/meetings").await;
+    assert!(
+        (0..3).all(|n| whole.contains(&format!(">Meeting {n}</a>"))),
+        "{whole}"
+    );
+    assert!(whole.contains("<a href=\"/meetings?type=planning-board\">Planning Board</a>"));
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM rendered_page WHERE path LIKE '%meetings%'")
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(kept, 1);
+}
+
+/// An email address may break before its `@` on a page; who reads the page as data gets it whole.
+#[tokio::test]
+async fn the_api_and_mcp_give_an_email_address_in_one_piece() {
+    let (admin, url) = seeded().await;
+    let page = put_live(
+        &admin,
+        "page",
+        "/clerk",
+        serde_json::json!({"title": "Clerk"}),
+        serde_json::json!([
+            {"id": uuid::Uuid::now_v7(), "type": "contact",
+             "values": {"name": "Clerk", "email": "town.clerk@town.example"}},
+            {"id": uuid::Uuid::now_v7(), "type": "text",
+             "values": {"body": "<p><a href=\"mailto:town.clerk@town.example\">town.clerk@town.example</a></p>"}}]),
+    )
+    .await;
+    let mut c = admin.acquire().await.unwrap();
+    crate::content::render::render_item(&mut c, page)
+        .await
+        .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    let drawn = text_at(&app, now, "/clerk").await;
+    assert_eq!(
+        drawn.matches(">town.clerk<wbr>@town.example</a>").count(),
+        2,
+        "{drawn}"
+    );
+    for uri in ["page", "sections"] {
+        let got = text_at(&app, now, &format!("{}/{uri}?path=/clerk", api::PREFIX)).await;
+        assert_eq!(
+            got.matches(">town.clerk@town.example</a>").count(),
+            2,
+            "{got}"
+        );
+        assert!(!got.contains("wbr"), "{got}");
+    }
+    let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "get_page", "arguments": {"path": "/clerk"}}});
+    let res = send(&app, mcp_post(&call.to_string())).await;
+    let body = axum::body::to_bytes(res.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    let got = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        got.contains("town.clerk@town.example") && !got.contains("wbr"),
+        "{got}"
+    );
+}

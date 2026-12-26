@@ -48,7 +48,7 @@ use crate::content::validate::Section;
 use crate::content::workflow::Action;
 use crate::content::{Problem, suggestions, table, types};
 use crate::fmt;
-use crate::listings::calendar::{Calendars, calendars_sql};
+use crate::listings::calendar::{Listable, listable_sql};
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
 use crate::permissions as perm;
 use askama::Template;
@@ -632,8 +632,8 @@ struct Data {
     sections: Vec<Section>,
     types: HashMap<String, TypeOut>,
     allowed: Vec<String>,
-    /// What a Listing section can show as a calendar.
-    calendars: Calendars,
+    /// What a Listing section can show, and how.
+    listable: Listable,
     suggestions: Vec<SuggestionOut>,
     checks: ChecksOut,
     presence: Vec<presence::Other>,
@@ -804,7 +804,7 @@ struct Loaded {
     working: Option<session::WorkingCopy>,
     others: Vec<presence::Other>,
     activity: Vec<Act>,
-    calendars: Calendars,
+    listable: Listable,
 }
 
 /// A principal's name and whether it is an agent, for a column `col`.
@@ -865,7 +865,7 @@ const LOAD_SQL: &str = concat!(
          SELECT a.action, a.at, ", who!("a.actor_id"), "
            FROM audit_event a WHERE a.target_type = 'content_item' AND a.target_id = $1::text
           ORDER BY a.at DESC LIMIT 4) x) AS activity,
-      ", calendars_sql!("(SELECT site_id FROM i)"), " AS calendars"
+      ", listable_sql!("(SELECT site_id FROM i)"), " AS listable"
 );
 
 async fn load(
@@ -896,7 +896,7 @@ async fn load(
             .fetch_one(&s.db),
     )
     .await?;
-    let (item, site, ct, sts, pending, working, others, activity, calendars) = row;
+    let (item, site, ct, sts, pending, working, others, activity, listable) = row;
     let item: ItemLite =
         serde_json::from_value(item.ok_or_else(|| Problem::not_found("Content item"))?)?;
     let site: SiteLite = serde_json::from_value(site.ok_or_else(|| {
@@ -922,7 +922,7 @@ async fn load(
         working: working.map(serde_json::from_value).transpose()?,
         others: serde_json::from_value(list(others))?,
         activity: serde_json::from_value(list(activity))?,
-        calendars: calendars
+        listable: listable
             .map(serde_json::from_value)
             .transpose()?
             .unwrap_or_default(),
@@ -1315,7 +1315,7 @@ pub async fn page(
             )))
             .collect(),
         allowed: allowed(&l.ct, &l.sts),
-        calendars: l.calendars.clone(),
+        listable: l.listable.clone(),
         suggestions: sugg,
         presence: l.others.clone(),
         me: Me {
