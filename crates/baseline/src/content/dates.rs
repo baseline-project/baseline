@@ -417,6 +417,7 @@ pub fn read_time(words: &str, day: NaiveDate, zone: &TimeZone) -> Option<Span> {
     let s: String = words
         .to_lowercase()
         .chars()
+        .filter(|c| !crate::fmt::is_unseen(*c))
         .map(|c| match c {
             '\u{a0}' | '\u{202f}' | '\u{2009}' => ' ',
             '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
@@ -551,6 +552,19 @@ mod tests {
         ] {
             assert_eq!(at(words), Some((start, None)), "{words}");
         }
+    }
+
+    #[test]
+    fn characters_nobody_sees_do_not_hide_a_time() {
+        let nine_to_one = Some((hm(9, 0), Some(hm(13, 0))));
+        for words in [
+            "9\u{a0}a.m.–\u{2060}1\u{a0}p.m.",
+            "\u{feff}9 a.m.\u{2060}–\u{2060}1 p.m.\u{200b}",
+            "9 a.\u{ad}m. to\u{200b} 1\u{202f}p.m.",
+        ] {
+            assert_eq!(at(words), nine_to_one, "{words:?}");
+        }
+        assert_eq!(at("\u{2060}"), None);
     }
 
     #[test]

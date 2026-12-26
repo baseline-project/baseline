@@ -287,6 +287,7 @@ its first cell:
 - A column or row left without a name has an empty `<td>` where its heading would be.
 - A cell that is a phone number and nothing else is a `tel:` link, and one that is an email
   address and nothing else a `mailto:` link. Everything else in a cell is text.
+- A no-break space inside a cell stays, so `7:15 a.m.` can be kept on one line.
 - `div.table-wrap` is the table's box: for a border with round corners, or to let a wide table
   scroll sideways. Stack the rows rather than scroll where you can: not every browser lets a
   keyboard into a box that scrolls.

@@ -117,19 +117,30 @@ fn quoted_cell(s: &str) -> Option<(String, &str)> {
         }
         let cell = &s[..q];
         return ((after.is_empty() || after.starts_with(['\t', '\n'])) && cell.contains('\n'))
-            .then(|| {
-                let words: Vec<&str> = cell.split_whitespace().collect();
-                (words.join(" ").replace("\"\"", "\""), after)
-            });
+            .then(|| (one_line(cell).replace("\"\"", "\""), after));
     }
+}
+
+/// A no-break space, wide or narrow, or a word joiner: what keeps "7:15 a.m." on one line.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{a0}' | '\u{202f}' | '\u{2060}')
+}
+
+/// A cell's text on one line, with one space between its words and none at its ends. A no-break
+/// space somebody put between two words stays.
+fn one_line(cell: &str) -> String {
+    cell.split(|c: char| c.is_whitespace() && !is_joiner(c))
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_matches(|c: char| c.is_whitespace() || is_joiner(c))
+        .to_owned()
 }
 
 /// One line's cells, each with its spaces tidied.
 fn cells(line: &str) -> Vec<String> {
     let by = if line.contains('\t') { '\t' } else { '|' };
-    line.split(by)
-        .map(|c| c.split_whitespace().collect::<Vec<_>>().join(" "))
-        .collect()
+    line.split(by).map(one_line).collect()
 }
 
 /// The line under a Markdown table's column names: `---|:---:`.
@@ -281,10 +292,9 @@ pub fn tel(phone: &str) -> String {
 /// account numbers do.
 pub fn is_phone(cell: &str) -> bool {
     let cell = cell.trim();
-    if !cell
-        .chars()
-        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | ' ' | '(' | ')'))
-    {
+    if !cell.chars().all(|c| {
+        c.is_ascii_digit() || is_joiner(c) || matches!(c, '+' | '-' | '.' | ' ' | '(' | ')')
+    }) {
         return false;
     }
     let abroad = cell.starts_with('+');
@@ -432,6 +442,46 @@ mod tests {
         let mut e = Vec::new();
         check("sections[0].values", &values, &mut e, mode);
         e.into_iter().map(|e| (e.path, e.code, e.message)).collect()
+    }
+
+    #[test]
+    fn a_no_break_space_stays_inside_a_cell() {
+        let read = |s: &str| read(Some(&json!(s))).0;
+        // Spaces and tabs around it are tidied, and none is left at a cell's ends.
+        assert_eq!(
+            read(
+                "Leaves |  Boat \u{a0}\n 7:15\u{a0}a.m.  |\u{a0} the   Swift\u{202f}II\u{2060}\n\u{a0} | \u{202f}"
+            ),
+            [
+                ["Leaves", "Boat"],
+                ["7:15\u{a0}a.m.", "the Swift\u{202f}II"]
+            ]
+        );
+        // In a spreadsheet's cell of two lines, too.
+        assert_eq!(
+            read("Leaves\tBoat\n\"7:15\u{a0}a.m.\n or  later\"\tSwift"),
+            [["Leaves", "Boat"], ["7:15\u{a0}a.m. or later", "Swift"]]
+        );
+        // Stored as read, and drawn as stored.
+        let grid = Grid(read(
+            "Leaves | Call\n7:15\u{a0}a.m. | 207\u{a0}555\u{a0}0146",
+        ));
+        assert_eq!(
+            to_lines(&grid)[1],
+            "7:15\u{a0}a.m. | 207\u{a0}555\u{a0}0146"
+        );
+        let html = html(&grid, false);
+        assert!(html.contains(">7:15\u{a0}a.m.</td>"), "{html}");
+        assert!(
+            html.contains("<a href=\"tel:2075550146\">207\u{a0}555\u{a0}0146</a>"),
+            "{html}"
+        );
+        // An amount is a number with a no-break space at its end, as with any space.
+        let html = super::html(
+            &Grid(read("Item | Fee\nTag | $75\u{a0}\nMooring | $1,250")),
+            false,
+        );
+        assert_eq!(html.matches("class=\"num\"").count(), 3, "{html}");
     }
 
     #[test]

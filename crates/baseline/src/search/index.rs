@@ -49,7 +49,8 @@ pub fn handlers(h: Handlers) -> Handlers {
 }
 
 /// The visible words of a revision's values: every string, tags stripped, uuids and
-/// addresses left out.
+/// addresses left out, and so are characters nobody sees, which would make another word of one
+/// they are in.
 pub fn words(v: &Value, out: &mut String) {
     match v {
         Value::String(s) => {
@@ -92,7 +93,7 @@ fn strip_tags(s: &str, out: &mut String) {
                 in_tag = false;
                 out.push(' ');
             }
-            _ if !in_tag => out.push(c),
+            _ if !in_tag && !crate::fmt::is_unseen(c) => out.push(c),
             _ => {}
         }
     }
@@ -116,6 +117,12 @@ fn body(fields: &Value, sections: &Value) -> String {
     words(fields, &mut out);
     words(sections, &mut out);
     out
+}
+
+/// A revision's title and [`body`], as they are indexed.
+fn doc(title: &str, fields: &Value, sections: &Value) -> (String, String) {
+    let title = title.chars().filter(|c| !crate::fmt::is_unseen(*c));
+    (title.collect(), body(fields, sections))
 }
 
 /// An item to index: which of its two documents is out of date, and the revisions to read. The
@@ -232,14 +239,14 @@ async fn index(
         for row in rows {
             let before = latest.ids.len() + live.ids.len();
             let of_latest = match (row.title, row.fields, row.sections) {
-                (Some(t), Some(f), Some(s)) => Some((t, body(&f, &s))),
+                (Some(t), Some(f), Some(s)) => Some(doc(&t, &f, &s)),
                 _ => None,
             };
             if row.stale_live
                 && let Some(rev) = row.live_revision
             {
                 let of_live = match (row.live_title, row.live_fields, row.live_sections) {
-                    (Some(t), Some(f), Some(s)) => Some((t, body(&f, &s))),
+                    (Some(t), Some(f), Some(s)) => Some(doc(&t, &f, &s)),
                     _ if rev == row.latest_revision => of_latest.clone(),
                     _ => None,
                 };

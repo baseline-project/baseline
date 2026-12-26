@@ -605,3 +605,34 @@ async fn results_can_be_sorted_by_date() {
     let last = a.finds("q=mooring&sort=newest&page=11").await;
     assert_eq!(results(&last).len(), 4, "{last}");
 }
+
+/// Pasted text can hold characters nobody sees. A word is found with one of them in it or beside
+/// it, in a title or in the text, and so is a search that has one.
+#[tokio::test]
+async fn a_word_with_a_character_nobody_sees_is_found() {
+    let a = town().await;
+    for (n, c) in ["\u{2060}", "\u{200b}", "\u{feff}", "\u{ad}"]
+        .iter()
+        .enumerate()
+    {
+        a.publish(
+            "page",
+            &format!("/inside-{n}"),
+            json!({"title": format!("Break{c}water {n}")}),
+            json!([{"type": "text", "values": {"body": format!("<p>The light{c}house and {c}pilots{c}.</p>")}}]),
+        )
+        .await;
+    }
+    a.index().await;
+    for word in [
+        "breakwater",
+        "lighthouse",
+        "pilots",
+        "pilot",
+        "light\u{2060}house",
+        "\u{feff}breakwater\u{200b}",
+    ] {
+        let html = a.finds(&format!("q={word}")).await;
+        assert_eq!(results(&html).len(), 4, "{word:?}: {html}");
+    }
+}
