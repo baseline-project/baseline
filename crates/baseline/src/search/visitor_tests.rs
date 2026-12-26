@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 impl App {
     /// The index job's turn.
-    async fn index(&self) {
-        crate::search::sync(&self.db).await.unwrap();
+    async fn index(&self) -> i64 {
+        crate::search::sync(&self.db).await.unwrap()
     }
 
     /// The search page.
@@ -635,4 +635,40 @@ async fn a_word_with_a_character_nobody_sees_is_found() {
         let html = a.finds(&format!("q={word}")).await;
         assert_eq!(results(&html).len(), 4, "{word:?}: {html}");
     }
+}
+
+/// A release before the type was kept beside the words writes a page without it. The next index
+/// run puts it there, and nothing else has to change for that.
+#[tokio::test]
+async fn a_page_indexed_without_its_type_gets_it() {
+    let a = town().await;
+    a.publish(
+        "page",
+        "/ferry",
+        json!({"title": "Ferry times", "summary": "<p>Boats leave hourly.</p>"}),
+        json!([]),
+    )
+    .await;
+    a.index().await;
+    let kinds = async || -> Vec<String> {
+        sqlx::query_scalar("SELECT type FROM search_published")
+            .fetch_all(&a.db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(kinds().await, ["page"]);
+    // As release db90193 writes it.
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE was AS SELECT * FROM search_published;
+         DELETE FROM search_published;
+         INSERT INTO search_published (item_id, site_id, revision_id, title, body)
+         SELECT item_id, site_id, revision_id, title, body FROM was;",
+    )
+    .execute(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(a.index().await, 1);
+    assert_eq!(kinds().await, ["page"]);
+    assert_eq!(results(&a.finds("q=ferry&type=page").await).len(), 1);
+    assert_eq!(a.index().await, 0, "and then there is nothing to do");
 }
