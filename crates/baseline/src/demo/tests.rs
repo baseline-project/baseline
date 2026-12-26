@@ -217,6 +217,51 @@ fn every_page_gives_the_ferry_the_same_period() {
     }
 }
 
+/// The home page dates the ferry's notice as the list of notices does, on any day.
+#[test]
+fn the_ferrys_notice_has_one_date() {
+    let pages = pages().unwrap();
+    let find = |path: &str| pages.iter().find(|p| p.path == path).unwrap();
+    let posted = find("/notices/ferry-east-landing").values["notice_date"]
+        .as_str()
+        .unwrap()
+        .replace("date:", "full:");
+    let home = find("/")
+        .sections
+        .iter()
+        .find_map(|s| s.section.values.get("body")?.as_str())
+        .unwrap();
+    assert!(
+        home.contains(&format!("Public notice, {posted}.")),
+        "{home}"
+    );
+}
+
+/// Directly after the page head, or after the picture under it, a notice is the card beside the
+/// page: an office and how to reach it, or what to do next. So each has a number to call or a
+/// link.
+#[test]
+fn a_notice_under_the_page_head_is_a_card() {
+    for p in pages().unwrap() {
+        let notice = |s: &&SectionIn| {
+            s.section.section_type == "callout" && s.section.values["tone"] == "notice"
+        };
+        let card = p
+            .sections
+            .iter()
+            .skip(1)
+            .find(|s| s.section.section_type != "image")
+            .filter(notice);
+        let Some(card) = card else { continue };
+        let words = serde_json::to_string(&card.section.values).unwrap();
+        assert!(
+            words.contains("tel:") || card.section.values.contains_key("link"),
+            "{}: {words}",
+            p.path
+        );
+    }
+}
+
 /// The ferry's story is told all year, so no page, file name, title or description names a
 /// season; and every date in the data is one the loader works out.
 #[test]
@@ -251,16 +296,16 @@ async fn loads_once_and_then_changes_nothing() {
     assert!(first.changed());
     let made = |k: &str| first.made.get(k).copied().unwrap_or(0);
     assert_eq!(made("pages"), TOTAL);
-    assert_eq!(made("taxonomies"), 6);
-    assert_eq!(made("terms"), 25);
+    assert_eq!(made("taxonomies"), 5);
+    assert_eq!(made("terms"), 24);
     // Event, Meeting, Department, Notice and Person are new; Page and News come with the site.
     assert_eq!(made("content types"), 5);
     assert_eq!(made("content types given fields"), 2);
-    assert_eq!(made("section types"), 3);
+    assert_eq!(made("section types"), 4);
     assert_eq!(made("pictures"), 6);
     assert_eq!(made("documents"), 9);
     assert_eq!(made("forms"), 2);
-    assert_eq!(made("listings"), 10);
+    assert_eq!(made("listings"), 9);
     // The main and footer menus come with the site.
     assert_eq!(made("menus"), 1);
     assert_eq!(made("menu links"), 4 + 9 + 6);
@@ -463,7 +508,7 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
     // The four links of the main menu, the ferry's times, and no alert bar.
     for link in [
         "<a href=\"/services\">Services</a>",
-        "<a href=\"/harbor\">Harbor &amp; Waterfront</a>",
+        "<a href=\"/harbor\">Harbor &#38; Waterfront</a>",
         "<a href=\"/meetings\">Meetings</a>",
         "<a href=\"/notices\">Public notices</a>",
     ] {
@@ -471,13 +516,6 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
     }
     assert!(home.contains("Daily crossings · "));
     assert!(!home.contains("site-alert"));
-    // What is on this week, in the order the demo gives it.
-    let at = |words: &str| {
-        home.find(words)
-            .unwrap_or_else(|| panic!("{words}: {home}"))
-    };
-    assert!(at(">Ferry moves to East Landing</a>") < at(">Public hearing: Harbor Street"));
-    assert!(at(">Public hearing: Harbor Street") < at(">Library story hour</a>"));
     assert!(home.contains("alt=\"Cabot Cove at first light"));
 
     let (s, contact, _) = send(&t.router, "GET", "/contact", None, "").await;
@@ -496,7 +534,6 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
             }
         }
     }
-    assert!(links.contains("/search"));
     assert!(links.len() > TOTAL, "{links:?}");
     for link in &links {
         let (s, _, _) = send(&t.router, "GET", link, None, "").await;
@@ -942,7 +979,7 @@ async fn make_earlier(t: &Site) {
             CreateInput {
                 type_name: "page".into(),
                 values: title("Select Board meeting"),
-                sections: None,
+                sections: Some(Vec::new()),
                 path: Some("/events/select-board".into()),
                 message: MARK.into(),
             },

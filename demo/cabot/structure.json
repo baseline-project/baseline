@@ -39,12 +39,6 @@
       "label": "Boards",
       "description": "The board a meeting or a member belongs to",
       "terms": ["Select Board", "Planning Board", "Harbor Committee", "School Committee", "Town Meeting"]
-    },
-    {
-      "machine_name": "home_page",
-      "label": "Home page",
-      "description": "Where a page is shown on the home page",
-      "terms": ["This week"]
     }
   ],
   "content_types": [
@@ -137,14 +131,6 @@
           "kind": "reference",
           "target": "term",
           "vocabularies": ["event_categories"]
-        },
-        {
-          "name": "show_on",
-          "label": "Show on the home page",
-          "kind": "reference",
-          "target": "term",
-          "vocabularies": ["home_page"],
-          "help": "This week: in the home page's list of what is happening."
         }
       ],
       "default_sections": [
@@ -208,7 +194,7 @@
           "name": "phone",
           "label": "Phone",
           "kind": "link",
-          "help": "The address is tel: and the number, like tel:+12075550120. The words are the number."
+          "help": "The address is tel: and the number, like tel:2075550120. The words are the number."
         },
         {"name": "email", "label": "Email", "kind": "email"},
         {"name": "location", "label": "Address", "kind": "text", "max_length": 120},
@@ -257,14 +243,6 @@
           "kind": "reference",
           "target": "term",
           "vocabularies": ["notice_types"]
-        },
-        {
-          "name": "show_on",
-          "label": "Show on the home page",
-          "kind": "reference",
-          "target": "term",
-          "vocabularies": ["home_page"],
-          "help": "This week: in the home page's list of what is happening."
         }
       ],
       "default_sections": [
@@ -303,6 +281,17 @@
     }
   ],
   "section_types": [
+    {
+      "machine_name": "action",
+      "label": "Action",
+      "description": "The one thing to do next: a link drawn as a button, and a line about it",
+      "icon": "mouse-pointer-click",
+      "allowed_everywhere": true,
+      "fields": [
+        {"name": "link", "label": "Link", "kind": "link", "required": true},
+        {"name": "note", "label": "Note", "kind": "formatted_text", "max_length": 300}
+      ]
+    },
     {
       "machine_name": "agenda_item",
       "label": "Agenda item",
@@ -470,19 +459,6 @@
   ],
   "listings": [
     {
-      "machine_name": "this_week",
-      "label": "This week in Cabot Cove",
-      "content_type": null,
-      "filters": {
-        "rules": [
-          {"kind": "term", "term": "term:home_page/This week"}
-        ]
-      },
-      "sort": "oldest",
-      "per_page": 5,
-      "fields": ["title", "summary"]
-    },
-    {
       "machine_name": "next_meetings",
       "label": "Next meetings",
       "content_type": "meeting",
@@ -521,7 +497,7 @@
     },
     {
       "machine_name": "events",
-      "label": "Community calendar",
+      "label": "Events",
       "content_type": "event",
       "filters": {
         "rules": [
@@ -552,7 +528,7 @@
       "content_type": "department",
       "sort": "title",
       "per_page": 20,
-      "fields": ["title", "summary", "f:phone", "f:email", "f:location", "f:hours"]
+      "fields": ["title", "summary", "f:phone", "f:location", "f:hours"]
     },
     {
       "machine_name": "planning_board_members",
@@ -570,7 +546,7 @@
     {
       "machine_name": "all_pages",
       "label": "Every page",
-      "content_type": null,
+      "content_type": "page",
       "sort": "title",
       "per_page": 100,
       "fields": ["title"]
@@ -595,8 +571,8 @@
         {"label": "Department directory", "path": "/departments"},
         {"label": "Contact the town", "path": "/contact"},
         {"label": "Public safety", "path": "/public-safety"},
-        {"label": "Community", "path": "/community"},
-        {"label": "Community calendar", "path": "/events"},
+        {"label": "Around town", "path": "/community"},
+        {"label": "Events calendar", "path": "/events"},
         {"label": "Town news", "path": "/news"},
         {"label": "Visit Cabot Cove", "path": "/visit"},
         {"label": "Accessibility and credits", "path": "/accessibility"}
@@ -626,8 +602,8 @@
     "footer": [
       {"kind": "text", "heading": "Cabot Cove", "body": "<p>Town of Cabot Cove, Maine</p>"},
       {"kind": "text", "heading": "Town Hall", "body": "<p>12 Harbor Street</p><p>Monday–Thursday, 8&nbsp;a.m.–4&nbsp;p.m.</p>"},
-      {"kind": "text", "heading": "Town Clerk", "body": "<p><a href=\"tel:+12075550120\">207-555-0120</a></p>"},
-      {"kind": "text", "heading": "Harbor Office", "body": "<p>2 Wharf Lane</p><p><a href=\"tel:+12075550146\">207-555-0146</a></p>"},
+      {"kind": "text", "heading": "Town Clerk", "body": "<p><a href=\"tel:2075550120\">207-555-0120</a></p>"},
+      {"kind": "text", "heading": "Harbor Office", "body": "<p>2 Wharf Lane</p><p><a href=\"tel:2075550146\">207-555-0146</a></p>"},
       {"kind": "menu", "menu": "footer", "heading": "More from the town"},
       {"kind": "text", "body": "<p>Cabot Cove is a fictional town running on Baseline by Rudder.</p>"}
     ]
