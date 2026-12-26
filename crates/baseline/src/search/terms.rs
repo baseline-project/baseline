@@ -13,9 +13,11 @@ use super::visitors::{self, DOCUMENT, Found, TypeCount, VisitorQuery};
 use crate::AppState;
 use crate::content::dates::{self, When};
 use crate::content::html::escape;
+use crate::content::languages::SITE_LANG;
 use crate::content::schema::FieldDef;
 use crate::listings::calendar;
 use crate::manifest::{Route, Routes};
+use crate::theme::PageLangCtx;
 use crate::theme::words::{self, Words};
 use crate::timing;
 use axum::{
@@ -377,33 +379,57 @@ pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response
     }
 }
 
+/// A site as its search page needs it: id, name, address, time zone.
+type Site = (Uuid, String, String, String);
+
 async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
+    // One connection for the whole page, frame and all (`visitors`).
+    let mut c = s.db.acquire().await?;
+    let row: Option<(Uuid, String, String, String, String)> = match crate::sites::id(&mut *c).await
+    {
+        Ok(id) => {
+            timing::db(
+                sqlx::query_as(&format!(
+                    "SELECT s.id, s.name, s.origin, s.time_zone, {SITE_LANG}
+                       FROM site s WHERE s.id = $1"
+                ))
+                .bind(id)
+                .fetch_optional(&mut *c),
+            )
+            .await?
+        }
+        Err(_) => None,
+    };
+    // Before install there is no site to ask.
+    let lang = row.as_ref().map_or("en", |r| r.4.as_str()).to_owned();
+    let site =
+        row.map(|(id, name, origin, zone, _)| (id, name, crate::sites::shown_origin(origin), zone));
+    // All of it in the site's language: the search, the links under it and the frame.
+    crate::theme::PAGE_LANG
+        .scope(PageLangCtx::site(&lang), draw(s, f, &mut c, site, &lang))
+        .await
+}
+
+async fn draw(
+    // For the count of the terms, which the public edition does not keep.
+    #[cfg_attr(not(feature = "manage"), allow(unused_variables))] s: &AppState,
+    f: &PageQ,
+    c: &mut PgConnection,
+    site: Option<Site>,
+    lang: &str,
+) -> anyhow::Result<String> {
     let q = super::clean(&f.q);
     let page = f.page.unwrap_or(1).clamp(1, 50);
     let asked = super::clean_type(f.type_name.as_deref());
     let newest = f.sort.as_deref() == Some(NEWEST);
-    let lang = crate::content::languages::default_cached();
-    let w = words::for_lang(&lang);
-    // One connection for the whole page, frame and all (`visitors`).
-    let mut c = s.db.acquire().await?;
-    let site_id = crate::sites::id(&mut *c).await;
-    let site: Option<(Uuid, String, String, String)> = match &site_id {
-        Ok(id) => timing::db(
-            sqlx::query_as("SELECT id, name, origin, time_zone FROM site WHERE id = $1")
-                .bind(id)
-                .fetch_optional(&mut *c),
-        )
-        .await?
-        .map(|(id, name, origin, zone)| (id, name, crate::sites::shown_origin(origin), zone)),
-        Err(_) => None,
-    };
+    let w = words::for_lang(lang);
     // A type the site does not have narrows nothing.
     let only = match (&site, &asked) {
         (_, None) | (None, _) => None,
-        (Some(site), Some(t)) => type_label(&mut c, site.0, t).await?,
+        (Some(site), Some(t)) => type_label(c, site.0, t).await?,
     };
     let found = visitors::search(
-        &mut c,
+        c,
         &VisitorQuery {
             q: &q,
             type_name: only.as_ref().map(|t| t.type_name.as_str()),
@@ -418,14 +444,14 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     // The public edition counts nothing (its database is read-only). Narrowing a search to one
     // type, or sorting it, is the same search.
     #[cfg(feature = "manage")]
-    if let (false, 1, false, Ok(site), None) = (q.is_empty(), page, newest, &site_id, &only) {
-        record(&s.db, *site, &q, found.total);
+    if let (false, 1, false, Some(site), None) = (q.is_empty(), page, newest, &site, &only) {
+        record(&s.db, site.0, &q, found.total);
     }
     let mut deps = BTreeSet::new();
     let v = View {
         w,
-        lang: &lang,
-        attr: w.attr(&lang),
+        lang,
+        attr: w.attr(lang),
         q: &q,
         q_enc: crate::content::html::enc(&q),
         only: only.as_ref(),
@@ -441,7 +467,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         }
         if found.hits.is_empty() {
             let popular = match &site {
-                Some(site) => crate::theme::popular::html(&mut c, site.0, &mut deps)
+                Some(site) => crate::theme::popular::html(c, site.0, &mut deps)
                     .await
                     .map_err(|p| anyhow::anyhow!("{}", p.title))?,
                 None => String::new(),
@@ -449,7 +475,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
             body.push_str(&v.help(&popular));
         } else {
             let zone = crate::fmt::tz(site.as_ref().map_or("UTC", |s| s.3.as_str()));
-            let whens = whens(&mut c, site.as_ref().map(|s| s.0), &found.hits, &zone).await?;
+            let whens = whens(c, site.as_ref().map(|s| s.0), &found.hits, &zone).await?;
             body.push_str(&v.results(&found.hits, &whens));
         }
         body.push_str(&v.pager(found.total));
@@ -466,12 +492,12 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         ));
     };
     crate::theme::render_page(
-        &mut c,
+        c,
         &crate::theme::PageParts {
             site_id: site.0,
             site_name: &site.1,
             origin: &site.2,
-            lang: &lang,
+            lang,
             type_name: crate::theme::SEARCH_TYPE,
             title: &title,
             description: w.search_this_site,

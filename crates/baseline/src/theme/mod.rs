@@ -101,6 +101,17 @@ pub struct PageLangCtx {
 }
 
 impl PageLangCtx {
+    /// For what a site draws at an address of its own, not a page's (its search page), and in
+    /// parts (its API): all in its default language, `code`.
+    pub fn site(code: &str) -> std::sync::Arc<PageLangCtx> {
+        std::sync::Arc::new(PageLangCtx {
+            lang: code.to_owned(),
+            chain: Vec::new(),
+            default: code.to_owned(),
+            prefix: None,
+        })
+    }
+
     /// A site address as this page links to it: `/services` → `/es/services`.
     pub fn localize(&self, path: &str) -> String {
         match &self.prefix {

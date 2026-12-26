@@ -5,6 +5,8 @@
 use super::limits::MAX_LIMIT;
 use crate::content::details::{self, Details};
 use crate::content::error::Result;
+use crate::content::languages::SITE_LANG;
+use crate::theme::PageLangCtx;
 use crate::timing;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -180,6 +182,8 @@ struct Live {
     fields: Value,
     sections: Value,
     published_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The site's language, which the page is in.
+    lang: String,
 }
 
 async fn live(conn: &mut PgConnection, path: &str) -> Result<Option<Live>> {
@@ -190,8 +194,9 @@ async fn live(conn: &mut PgConnection, path: &str) -> Result<Option<Live>> {
     Ok(timing::db(
         sqlx::query_as(&format!(
             "SELECT i.id, i.site_id, i.path, r.title, i.type AS type_name,
-                    r.field_values AS fields, r.sections, i.published_at
+                    r.field_values AS fields, r.sections, i.published_at, {SITE_LANG}
                FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
+               JOIN site s ON s.id = i.site_id
               WHERE {LIVE} AND i.path = $2"
         ))
         .bind(crate::sites::current())
@@ -265,8 +270,15 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
     let Some(p) = live(&mut conn, path).await? else {
         return Ok(None);
     };
+    // The words around an editor's are in the language of the page.
+    let lang = PageLangCtx::site(&p.lang);
+    let out = crate::theme::PAGE_LANG.scope(lang, drawn(&mut conn, p));
+    Ok(Some(out.await?))
+}
+
+async fn drawn(conn: &mut PgConnection, p: Live) -> Result<Vec<SectionView>> {
     let list: Vec<crate::content::validate::Section> = serde_json::from_value(p.sections)?;
-    let types = crate::content::types::section_types(&mut conn).await?;
+    let types = crate::content::types::section_types(&mut *conn).await?;
     let mut out = Vec::new();
     let mut deps = BTreeSet::new();
     // The page's own fields, for the first Details section it has.
@@ -280,14 +292,14 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
         };
         let html = if details::is_details(&s.section_type, &st.fields) {
             if own.is_none() {
-                let ct = crate::content::types::content_type(&mut conn, &p.type_name).await?;
+                let ct = crate::content::types::content_type(&mut *conn, &p.type_name).await?;
                 let values = serde_json::from_value(p.fields.clone()).unwrap_or_default();
                 own = ct.map(|ct| Details::new(p.id, ct, values));
             }
             match &own {
                 Some(d) => {
                     crate::extensions::on_request_path(
-                        d.section(&mut conn, p.site_id, s, &mut deps),
+                        d.section(&mut *conn, p.site_id, s, &mut deps),
                     )
                     .await?
                 }
@@ -297,7 +309,7 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
             crate::extensions::on_request_path(crate::theme::CURRENT_ITEM.scope(
                 p.id,
                 crate::content::render::render_section(
-                    &mut conn, p.site_id, s, &st.fields, &mut deps,
+                    &mut *conn, p.site_id, s, &st.fields, &mut deps,
                 ),
             ))
             .await?
@@ -314,7 +326,7 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
             html: as_data(html),
         });
     }
-    Ok(Some(out))
+    Ok(out)
 }
 
 /// Files shown on published pages, by id, after `cursor` (an id).
@@ -409,12 +421,17 @@ pub async fn search(
         },
     )
     .await?;
-    // The site's clock, for a date with a time.
-    let zone: Option<String> = if found.hits.iter().any(|h| h.date.is_some()) {
+    // The site's clock, for a date with a time, and its language, for our word for a file.
+    let site: Option<(String, String)> = if found
+        .hits
+        .iter()
+        .any(|h| h.date.is_some() || h.type_label.is_empty())
+    {
         timing::db(
-            sqlx::query_scalar(
-                "SELECT time_zone FROM site WHERE id = COALESCE($1::uuid, site_only())",
-            )
+            sqlx::query_as(&format!(
+                "SELECT s.time_zone, {SITE_LANG}
+                   FROM site s WHERE s.id = COALESCE($1::uuid, site_only())"
+            ))
             .bind(crate::sites::current())
             .fetch_optional(&mut *conn),
         )
@@ -422,7 +439,9 @@ pub async fn search(
     } else {
         None
     };
-    let zone = crate::fmt::tz(zone.as_deref().unwrap_or("UTC"));
+    let (zone, lang) = site.unwrap_or_else(|| ("UTC".into(), "en".into()));
+    let zone = crate::fmt::tz(&zone);
+    let document = crate::theme::words::for_lang(&lang).document;
     Ok((
         found
             .hits
@@ -435,9 +454,7 @@ pub async fn search(
                     .and_then(|d| crate::content::dates::day_of(d, &zone))
                     .map(|(d, _)| d),
                 type_label: if h.type_label.is_empty() {
-                    crate::theme::words::for_lang(&crate::content::languages::default_cached())
-                        .document
-                        .to_owned()
+                    document.to_owned()
                 } else {
                     h.type_label
                 },

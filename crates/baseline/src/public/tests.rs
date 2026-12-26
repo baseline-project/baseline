@@ -2471,3 +2471,85 @@ async fn a_nul_in_an_address_is_not_an_error() {
         assert_eq!(res.status(), 200, "{call}");
     }
 }
+
+/// The API's words are in the language of the site it answers for, whatever languages this
+/// server read last.
+#[tokio::test]
+async fn the_api_is_in_its_sites_language() {
+    let mut sites = Vec::new();
+    for lang in ["en", "es"] {
+        let (admin, url) = seeded().await;
+        if lang == "es" {
+            sqlx::raw_sql(
+                "DELETE FROM site_language;
+                 INSERT INTO site_language (site_id, code, name, native_name, is_default, live)
+                 SELECT id, 'es', 'Spanish', 'Español', true, true FROM site;",
+            )
+            .execute(&admin)
+            .await
+            .unwrap();
+        }
+        put_live(
+            &admin,
+            "page",
+            "/clerk",
+            serde_json::json!({"title": "Clerk"}),
+            serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "contact",
+                "values": {"name": "Clerk", "phone": "207-555-0146"}}]),
+        )
+        .await;
+        sqlx::raw_sql(
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by, title)
+             SELECT gen_random_uuid(), id, 'document', 'ferry.pdf', 'application/pdf', 'pdf', 9,
+                    repeat('ab', 32), gen_random_uuid(), 'Ferry timetable' FROM site;
+             INSERT INTO published_media (site_id, media_id, item_id)
+             SELECT m.site_id, m.id, i.id FROM media m, content_item i WHERE i.path = '/clerk';
+             INSERT INTO search_published (item_id, site_id, revision_id, title, body, type)
+             SELECT id, site_id, published_revision_id, title, 'Clerk', type
+               FROM content_item WHERE path = '/clerk'
+             ON CONFLICT DO NOTHING;",
+        )
+        .execute(&admin)
+        .await
+        .unwrap();
+        sites.push((lang, admin, url));
+    }
+    for (mine, other) in [(0, 1), (1, 0)] {
+        let (lang, _, url) = &sites[mine];
+        let app = public_app(url, limits::Limits::default()).await;
+        // The other site's languages are read last.
+        let mut c = sites[other].1.acquire().await.unwrap();
+        let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+        let w = crate::theme::words::for_lang(lang);
+        for (uri, part) in [
+            (
+                "search?q=ferry&type=document",
+                format!("\"type_label\":\"{}\"", w.document),
+            ),
+            (
+                "sections?path=/clerk",
+                format!("<span class=\\\"contact-label\\\">{}:</span>", w.phone),
+            ),
+            ("sections?path=/clerk", format!(">{}</h2>", w.contact)),
+        ] {
+            crate::content::languages::load(&mut c, site).await.unwrap();
+            let got = text_at(
+                &app,
+                "2027-01-04T17:00:00Z",
+                &format!("{}/{uri}", api::PREFIX),
+            )
+            .await;
+            assert!(got.contains(&part), "{lang} {uri}: {part}\n{got}");
+        }
+        // The search page of this edition, too.
+        crate::content::languages::load(&mut c, site).await.unwrap();
+        let html = text_at(&app, "2027-01-04T17:00:00Z", "/search?q=ferry").await;
+        assert!(
+            html.contains(&format!("<h1>{}</h1>", w.search_heading)),
+            "{lang}: {html}"
+        );
+    }
+}

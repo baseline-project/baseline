@@ -32,6 +32,8 @@
 //! while they are of its current published revision.
 pub mod index;
 #[cfg(all(test, feature = "manage"))]
+mod language_tests;
+#[cfg(all(test, feature = "manage"))]
 mod site_tests;
 pub mod terms;
 #[cfg(all(test, feature = "manage"))]

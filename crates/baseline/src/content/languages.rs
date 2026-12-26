@@ -175,8 +175,14 @@ fn english() -> Language {
 
 static DEFAULT: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
 
-/// The default language's code as last read on this server ("en" before any read): for the
-/// editor's accessibility check, which has no connection to ask with.
+/// A site's default language, beside whatever else is asked of its row (`s`): SQL for the
+/// column `lang`. No query of its own.
+pub const SITE_LANG: &str = "coalesce((SELECT l.code FROM site_language l
+                                        WHERE l.site_id = s.id AND l.is_default), 'en') AS lang";
+
+/// The default language's code as last read on this server, for any of its sites ("en" before
+/// any read): for the editor's accessibility check, which has no connection to ask with. Not
+/// for what visitors get: that is drawn in `theme::PAGE_LANG`, with its site's own.
 pub fn default_cached() -> String {
     DEFAULT
         .read()
