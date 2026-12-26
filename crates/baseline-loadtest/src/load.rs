@@ -8,6 +8,8 @@ use anyhow::Context;
 use bytes::Bytes;
 use http_body_util::Full;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// One entry of `baseline routes` (see `baseline::manifest::Route`).
@@ -218,6 +220,19 @@ async fn mint_scim_token(database_url: &str) -> anyhow::Result<String> {
 /// How long one request may take before it counts as an error (the budget is 15ms).
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 
+/// A p99 over fewer answers than this is only the slowest one or two of them. A route that
+/// has not given this many in its measured time (a big download) is measured for longer…
+const ENOUGH: usize = 300;
+/// …by at most this much.
+const LONGER: Duration = Duration::from_secs(20);
+
+/// Whether a worker sends another request: until `end`, and past it while the route has given
+/// some answers but fewer than [`ENOUGH`], for [`LONGER`] at most. One that has given none by
+/// `end` fails as it is; more time would not change that.
+fn keep_going(now: Instant, end: Instant, answers: usize) -> bool {
+    now < end || ((1..ENOUGH).contains(&answers) && now < end + LONGER)
+}
+
 struct Sample {
     client_us: u32,
     app_us: u32,
@@ -273,6 +288,7 @@ async fn worker(
     credential: Option<(&'static str, String)>,
     measure_from: Instant,
     end: Instant,
+    answers: Arc<AtomicUsize>,
 ) -> WorkerOut {
     let mut out = WorkerOut::default();
     let body = Bytes::from(
@@ -287,7 +303,7 @@ async fn worker(
         out.first_error.get_or_insert(msg);
     };
     let mut conn = None;
-    while Instant::now() < end {
+    while keep_going(Instant::now(), end, answers.load(Ordering::Relaxed)) {
         if conn.is_none() {
             match Conn::open(&authority).await {
                 Ok(c) => conn = Some(c),
@@ -341,6 +357,7 @@ async fn worker(
                     continue;
                 }
                 if measured {
+                    answers.fetch_add(1, Ordering::Relaxed);
                     out.samples.push(Sample {
                         client_us: a.elapsed.as_micros().min(u32::MAX as u128) as u32,
                         app_us: us(t.app),
@@ -414,6 +431,7 @@ pub async fn drive(authority: &str, route: &RouteSpec, opts: &Options) -> RouteR
     };
     let measure_from = Instant::now() + opts.warmup;
     let end = measure_from + opts.duration;
+    let answers = Arc::new(AtomicUsize::new(0));
     let tasks: Vec<_> = (0..opts.concurrency)
         .map(|_| {
             tokio::spawn(worker(
@@ -422,6 +440,7 @@ pub async fn drive(authority: &str, route: &RouteSpec, opts: &Options) -> RouteR
                 credential.clone(),
                 measure_from,
                 end,
+                answers.clone(),
             ))
         })
         .collect();
@@ -443,7 +462,8 @@ pub async fn drive(authority: &str, route: &RouteSpec, opts: &Options) -> RouteR
         }
     }
     result.requests = samples.len();
-    result.rps = (samples.len() as f64 / opts.duration.as_secs_f64()).round();
+    let measured = measure_from.elapsed().max(opts.duration);
+    result.rps = (samples.len() as f64 / measured.as_secs_f64()).round();
     let col = |f: fn(&Sample) -> u32| summarise(&mut samples.iter().map(f).collect::<Vec<_>>());
     result.client_ms = col(|s| s.client_us);
     result.server_ms = col(|s| s.app_us);
@@ -524,4 +544,23 @@ pub fn table(report: &Report) -> String {
         if report.pass { "PASS" } else { "FAIL" }
     );
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_route_is_measured_until_it_has_enough_answers() {
+        let end = Instant::now() + Duration::from_secs(60);
+        let before = end - Duration::from_millis(1);
+        let after = end + Duration::from_millis(1);
+        // In its measured time a route always goes on.
+        assert!(keep_going(before, end, 0) && keep_going(before, end, 50_000));
+        // Past it, only one with some answers and too few of them.
+        assert!(keep_going(after, end, 1) && keep_going(after, end, ENOUGH - 1));
+        assert!(!keep_going(after, end, ENOUGH) && !keep_going(after, end, 0));
+        // And not for ever.
+        assert!(!keep_going(end + LONGER, end, 1));
+    }
 }

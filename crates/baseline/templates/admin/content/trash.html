@@ -19,7 +19,7 @@
 {% call ui::thead_close() %}
 {%- for r in rows %}
   <tr>
-    <td class="cell-main">{% call ui::row_title(r.title) %}<span class="row-sub tr-kind">{{ r.kind }}<span class="hide-d tr-who-m">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 16, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 16, "2") }}{% endif %}{{ r.who }}</span></span></td>
+    <td class="cell-main">{% call ui::row_title(r.title) %}<span class="row-sub tr-kind">{{ r.kind }}<span class="hide-d tr-who-m">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 16, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 16, "2") }}{% endif %}{{ r.who }}</span></span>{% if !r.locked.is_empty() %}<span class="row-sub">It was {{ r.locked }}: only people who can publish can restore it.</span>{% endif %}</td>
     <td class="hide-m"><span class="tr-who">{% if r.agent %}{{ baseline_ui::icon_stroke("bot", 18, "2") }}{% else %}{{ baseline_ui::icon_stroke("user", 18, "2") }}{% endif %}{{ r.who }}</span></td>
     <td class="hide-m">{{ r.deleted }}</td>
     <td class="hide-m">{{ r.left }}</td>

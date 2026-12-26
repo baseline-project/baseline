@@ -13,6 +13,9 @@
 //! through `menus::place_page`, as `PUT /api/v1/content/{id}/menu-link` does, and needs
 //! `structure.change`; without it the panel only says where the page is. A draft page's link
 //! waits: pages showing the menu are rebuilt when the page goes live (`menus::item_changed`).
+//!
+//! Removing one of the addresses that redirect here needs `structure.change` too, as on the
+//! Structure screen (`content::redirects`); without it they are listed with no Remove.
 
 use super::form::Posted;
 use super::{AdminResult, Editor, fmt, page_with, see_other, site};
@@ -38,6 +41,7 @@ pub struct ParentGroup {
 pub struct OldAddress {
     pub path: String,
     pub since: String,
+    /// Where Remove posts; the button is drawn only with `old_can`.
     pub remove: String,
 }
 
@@ -54,7 +58,12 @@ struct SettingsPage {
     path: String,
     path_error: String,
     old: Vec<OldAddress>,
+    /// They may remove redirects (`structure.change`).
+    old_can: bool,
     actions: Vec<Choice>,
+    /// What taking the live page off the site does to the newer version over it; empty when
+    /// there is none, or they may not.
+    status_help: String,
     status_error: String,
     publish_on: String,
     times: Vec<Choice>,
@@ -117,17 +126,25 @@ pub(crate) fn time_choices(current: &str) -> Vec<Choice> {
 
 const NEED_TIME: &str = "Choose a time as well as the day.";
 
-fn action_label(a: Action) -> Option<&'static str> {
-    Some(match a {
-        Action::Submit => "In review: send for review",
-        Action::Return => "Draft: return to the author",
-        Action::Publish => "Published: publish now",
-        Action::Unpublish => "Draft: unpublish",
-        Action::Archive => "Archived: take off the site",
-        Action::Unarchive => "Draft: unarchive",
-        Action::Unschedule => "Draft: cancel the schedule",
-        Action::Schedule => return None,
-    })
+/// `status` is the item's own. Unpublishing a page with a newer version over it leaves that
+/// one in its state, so it is named by what it does.
+fn action_label(a: Action, status: &str) -> Option<String> {
+    Some(
+        match a {
+            Action::Unpublish if status != "published" => {
+                return Some("Take it off the site".into());
+            }
+            Action::Submit => "In review: send for review",
+            Action::Return => "Draft: return to the author",
+            Action::Publish => "Published: publish now",
+            Action::Unpublish => "Draft: unpublish",
+            Action::Archive => "Archived: take off the site",
+            Action::Unarchive => "Draft: unarchive",
+            Action::Unschedule => "Draft: cancel the schedule",
+            Action::Schedule => return None,
+        }
+        .to_owned(),
+    )
 }
 
 fn parse_action(s: &str) -> Option<Action> {
@@ -220,13 +237,41 @@ async fn draw(
         .unwrap_or(160);
     let mut actions = vec![Choice::new(
         "",
-        &format!("{}: keep as it is", fmt::status_label(&item.status)),
+        &format!(
+            "{}: keep as it is",
+            fmt::live_label(
+                &item.status,
+                item.published_revision.is_some(),
+                item.scheduled.as_ref().map(|sc| sc.publish_at),
+                now,
+            )
+            .unwrap_or_else(|| fmt::status_label(&item.status).to_owned())
+        ),
         "",
         p.action.is_empty(),
     )];
-    actions.extend(item.allowed_actions.iter().filter_map(|a| {
-        action_label(*a).map(|l| Choice::new(a.as_str(), l, "", p.action == a.as_str()))
+    let offered: Vec<Action> = item
+        .allowed_actions
+        .iter()
+        .copied()
+        .filter(|a| me.can(crate::content::actor::action_permission(*a)))
+        .collect();
+    actions.extend(offered.iter().filter_map(|a| {
+        action_label(*a, &item.status)
+            .map(|l| Choice::new(a.as_str(), &l, "", p.action == a.as_str()))
     }));
+    let status_help = if offered.contains(&Action::Unpublish) && item.status != "published" {
+        format!(
+            "Visitors see the published version. Taking it off the site keeps {}.",
+            if item.scheduled.is_some() {
+                "the scheduled update"
+            } else {
+                "your draft"
+            }
+        )
+    } else {
+        String::new()
+    };
     // Dates are typed and shown in the site's time zone.
     let zone = fmt::tz(&site.time_zone);
     let zone_words = fmt::tz_words(&site.time_zone);
@@ -483,7 +528,9 @@ async fn draw(
                 remove: format!("/admin/content/{}/redirects/{}/remove", item.id, r.id),
             })
             .collect(),
+        old_can: me.can(crate::permissions::STRUCTURE_CHANGE),
         actions,
+        status_help,
         status_error: err("status"),
         publish_on: date,
         times,
@@ -596,6 +643,9 @@ pub async fn save(
     let mut c = s.db.acquire().await?;
     let mut item = super::get_here(&mut c, &me.actor, id).await?;
     drop(c);
+    // "Unpublish on" as the form showed it: sent back unchanged, it asks for nothing, also
+    // when the status change below clears it.
+    let unpublish_was = item.unpublish_at;
     let mut p = Posting {
         // Typed in a wrapping box: line breaks and spaces are never part of an address.
         path: Some(f.str("path").split_whitespace().collect()),
@@ -763,7 +813,7 @@ pub async fn save(
             .ok_or("Enter the date as year-month-day.")
     };
     match wanted_un {
-        Ok(at) if at != item.unpublish_at => timing.unpublish_at = Some(at),
+        Ok(at) if at != unpublish_was => timing.unpublish_at = Some(at),
         Ok(_) => {}
         Err(m) => p.errors.push(("unpublish_at", m.into())),
     }
@@ -856,7 +906,7 @@ pub async fn remove_redirect(
     me: Editor,
     Path((id, rid)): Path<(Uuid, Uuid)>,
 ) -> AdminResult<Response> {
-    me.need(crate::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::STRUCTURE_CHANGE)?;
     super::on_this_site(&s.db, id).await?;
     super::redirect_on_this_site(&s.db, rid).await?;
     redirects::delete(&s.db, &me.actor, rid).await?;

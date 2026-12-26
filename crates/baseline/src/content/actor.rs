@@ -10,10 +10,11 @@
 //! | Permission | Allows |
 //! |---|---|
 //! | `content.view` | lists, items, revisions, compare, the trash, suggestions, redirects |
-//! | `content.edit` | create, save, restore a revision, trash and untrash, submit, unarchive, suggestions, redirects; the address, title for search and sharing image of a page that is not live |
+//! | `content.edit` | create, save, restore a revision, submit, unarchive, suggestions; trash, untrash, the address, title for search and sharing image of a page that is not live |
 //! | `content.review` | return from review |
-//! | `content.publish` | publish, schedule, unschedule, unpublish, archive, "Unpublish on"; the address, title for search and sharing image of a live or scheduled page |
+//! | `content.publish` | publish, schedule, unschedule, unpublish, archive, "Unpublish on"; with `content.edit`, trash, untrash, the address, title for search and sharing image of a live or scheduled page |
 //! | `content.delete` | delete for good |
+//! | `structure.change` | add, change and remove redirects (one made by an address change is part of that change) |
 //!
 //! In tests, and with the `dev-principal` feature only, an
 //! `x-baseline-principal: <uuid>` header is accepted instead, with every
@@ -113,18 +114,17 @@ pub fn forbidden(permission: &str) -> Problem {
     ))
 }
 
-/// `403 forbidden` for changing a live page's own settings (`what`: "address", "title for
-/// search") without `content.publish`: visitors would see the change at once
-/// (`items::ItemRow::publisher_only`).
-pub fn forbidden_live(live: super::items::Live, what: &str) -> Problem {
+/// `403 forbidden` for changing what visitors see of a live page (`doing`: "changing its
+/// address", "moving it to the trash") without `content.publish`; `live` is how it is live
+/// (`items::Live::words`). See `items::ItemRow::publisher_only`.
+pub fn forbidden_live(live: &str, doing: &str) -> Problem {
     Problem::new(
         StatusCode::FORBIDDEN,
         "forbidden",
         "You do not have permission to do this",
     )
     .detail(format!(
-        "This page {}, so changing its {what} needs the {} permission. Ask a site administrator to add it to one of your roles.",
-        live.words(),
+        "This page {live}, so {doing} needs the {} permission. Ask a site administrator to add it to one of your roles.",
         perm::CONTENT_PUBLISH
     ))
 }

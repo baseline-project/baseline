@@ -14,13 +14,14 @@ pub const SETTINGS_CHANGE: &str = "settings.change";
 pub const AGENTS_REVIEW: &str = "agents.review";
 /// See content, its revisions, the trash and redirects.
 pub const CONTENT_VIEW: &str = "content.view";
-/// Create and change content, send it for review, move it to and from the trash. A page's
-/// address, title for search and sharing image too, until it is live or scheduled.
+/// Create and change content, send it for review. Move it to and from the trash, and change a
+/// page's address, title for search and sharing image, until it is live or scheduled.
 pub const CONTENT_EDIT: &str = "content.edit";
 /// Send content back to its author from review.
 pub const CONTENT_REVIEW: &str = "content.review";
-/// Publish, schedule, unpublish and archive; change the address, title for search or sharing
-/// image of a page that is live or scheduled (visitors see those at once).
+/// Publish, schedule, unpublish and archive. For a page that is live or scheduled, also needed
+/// to move it to or from the trash and to change its address, title for search or sharing
+/// image (visitors see those at once).
 pub const CONTENT_PUBLISH: &str = "content.publish";
 /// Delete for good from the trash.
 pub const CONTENT_DELETE: &str = "content.delete";
@@ -59,7 +60,7 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     (
         "Content",
         CONTENT_PUBLISH,
-        "Publish, schedule, unpublish and archive, and change a live page's address, title for search and sharing image",
+        "Publish, schedule, unpublish and archive, and delete, restore or change the address, title for search or sharing image of a live page",
     ),
     ("Content", CONTENT_DELETE, "Delete content for good"),
     ("Media", MEDIA_VIEW, "See the media library"),
@@ -84,7 +85,7 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     (
         "Structure",
         STRUCTURE_CHANGE,
-        "Change content types, sections, taxonomies, menus, listings, the page frame and addresses",
+        "Change content types, sections, taxonomies, menus, listings, the page frame, addresses and redirects",
     ),
     ("Settings", AUDIT_VIEW, "See the audit log"),
     (

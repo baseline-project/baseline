@@ -21,9 +21,12 @@
     {%- if old.is_empty() %}
     <p class="help">None. When you change the address, the old one stays here and sends visitors on.</p>
     {%- else %}
+    {%- if !old_can %}
+    <p class="help">Only people who can change redirects can remove these.</p>
+    {%- endif %}
     <ul class="st-old">
       {%- for o in old %}
-      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span><button class="btn btn-s btn-outline btn-danger st-remove" type="submit" formaction="{{ o.remove }}" formmethod="post"><span class="btn-label">Remove<span class="sr-only"> {{ o.path }}</span></span></button></li>
+      <li><span><span class="mono">{{ o.path }}</span><span class="help">{{ o.since }}</span></span>{% if old_can %}<button class="btn btn-s btn-outline btn-danger st-remove" type="submit" formaction="{{ o.remove }}" formmethod="post"><span class="btn-label">Remove<span class="sr-only"> {{ o.path }}</span></span></button>{% endif %}</li>
       {%- endfor %}
     </ul>
     {%- endif %}
@@ -31,8 +34,8 @@
   <section class="panel" aria-labelledby="st-pub">
     <h2 class="panel-title" id="st-pub">Publishing</h2>
     <div class="fld">
-      <label class="lbl" for="st-status"><span class="lbl-text">Status</span></label>
-      <select class="sel" id="st-status" name="status"{% if !status_error.is_empty() %} aria-invalid="true" aria-describedby="st-status-error"{% endif %}>
+      <label class="lbl" for="st-status"><span class="lbl-text">Status</span>{% if !status_help.is_empty() %}<span class="help" id="st-status-help">{{ status_help }}</span>{% endif %}</label>
+      <select class="sel" id="st-status" name="status"{% if !status_error.is_empty() %} aria-invalid="true"{% endif %}{% if !status_help.is_empty() || !status_error.is_empty() %} aria-describedby="{% if !status_help.is_empty() %}st-status-help{% endif %}{% if !status_help.is_empty() && !status_error.is_empty() %} {% endif %}{% if !status_error.is_empty() %}st-status-error{% endif %}"{% endif %}>
         {%- for o in actions %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor -%}
       </select>
       {%- if !status_error.is_empty() %}<p class="fld-error" id="st-status-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ status_error }}</p>{% endif %}

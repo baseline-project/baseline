@@ -324,7 +324,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.transition",
         title: "Move through the workflow",
-        description: "Moves an item through its content type's workflow: an action (submit for review, return, schedule with publish_at, publish, unpublish, archive, unarchive), or `to`, a state id from the item's `moves` in `content.get`. The workflow decides which moves exist and which roles, and whether agents, may make them.",
+        description: "Moves an item through its content type's workflow: an action (submit for review, return, schedule with publish_at, publish, unpublish, archive, unarchive), or `to`, a state id from the item's `moves` in `content.get`. unpublish takes the live page off the site; a newer draft over it, or one in review or scheduled, stays as it is. The workflow decides which moves exist and which roles, and whether agents, may make them.",
         path: "/api/v1/content/{id}/transitions",
         permission: Some(PUBLISH),
         classify: Some(classify_transition),
@@ -398,7 +398,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.trash",
         title: "Move to the trash",
-        description: "Takes an item off the site and puts it in the trash, where it can be restored.",
+        description: "Takes an item off the site and puts it in the trash, where it can be restored. Needs content.publish when the item is live or scheduled: it leaves the site at once.",
         path: "/api/v1/content/{id}/trash",
         permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),
@@ -407,7 +407,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.untrash",
         title: "Restore from the trash",
-        description: "Brings an item back from the trash as it was.",
+        description: "Brings an item back from the trash as it was. Needs content.publish when it was live or scheduled: it is back on the site at once. One whose scheduled time passed in the trash comes back as a draft, with its schedule cleared.",
         path: "/api/v1/content/{id}/untrash",
         permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),
@@ -510,9 +510,9 @@ pub const OPS: &[Op] = &[
     Op {
         name: "redirects.create",
         title: "Add a redirect",
-        description: "Sends visitors from an old address to a page on this site or a full https:// address.",
+        description: "Sends visitors from an old address to a page on this site or a full https:// address. Changing a page's address makes its redirect by itself.",
         path: "/api/v1/redirects",
-        permission: Some(EDIT),
+        permission: Some(STRUCTURE),
         input: || {
             obj(
                 json!({
@@ -531,7 +531,7 @@ pub const OPS: &[Op] = &[
         description: "Removes a redirect.",
         method: Method::Delete,
         path: "/api/v1/redirects/{id}",
-        permission: Some(EDIT),
+        permission: Some(STRUCTURE),
         input: || obj(json!({"id": uuid("The redirect's id")}), &["id"]),
         ..Op::write(Effect::Delete, "delete")
     },

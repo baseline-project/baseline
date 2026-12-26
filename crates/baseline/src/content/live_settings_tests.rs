@@ -17,30 +17,30 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 /// May create and change content, not publish it.
-const EDITOR: &str = "content.view,content.edit";
-const PUBLISHER: &str = "content.view,content.edit,content.publish";
+pub(super) const EDITOR: &str = "content.view,content.edit";
+pub(super) const PUBLISHER: &str = "content.view,content.edit,content.publish";
 
-struct App {
-    router: Router,
-    db: PgPool,
+pub(super) struct App {
+    pub(super) router: Router,
+    pub(super) db: PgPool,
     /// The person the limited calls are made as.
-    who: Uuid,
+    pub(super) who: Uuid,
 }
 
-struct Res {
-    status: StatusCode,
-    location: String,
-    content_type: String,
-    body: String,
+pub(super) struct Res {
+    pub(super) status: StatusCode,
+    pub(super) location: String,
+    pub(super) content_type: String,
+    pub(super) body: String,
 }
 
 impl Res {
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or(Value::Null)
     }
 }
 
-async fn app() -> App {
+pub(super) async fn app() -> App {
     let db = crate::db::test_database().await;
     seed::ensure_site(&db).await.unwrap();
     let state = AppState {
@@ -63,7 +63,7 @@ async fn app() -> App {
 impl App {
     /// `perms`: the caller's permissions (comma separated); `None` is a visitor, with no
     /// principal at all.
-    async fn send(
+    pub(super) async fn send(
         &self,
         perms: Option<&str>,
         method: &str,
@@ -112,7 +112,13 @@ impl App {
         }
     }
 
-    async fn api(&self, perms: &str, method: &str, uri: &str, body: Option<Value>) -> Res {
+    pub(super) async fn api(
+        &self,
+        perms: &str,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> Res {
         self.send(
             Some(perms),
             method,
@@ -123,7 +129,7 @@ impl App {
     }
 
     /// As someone with every permission; the call must succeed.
-    async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+    pub(super) async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
         let r = self.api("*", method, uri, body).await;
         assert!(
             r.status.is_success(),
@@ -134,11 +140,11 @@ impl App {
         r.json()
     }
 
-    async fn get(&self, perms: &str, uri: &str) -> Res {
+    pub(super) async fn get(&self, perms: &str, uri: &str) -> Res {
         self.send(Some(perms), "GET", uri, None).await
     }
 
-    async fn form(&self, perms: &str, uri: &str, form: &str) -> Res {
+    pub(super) async fn form(&self, perms: &str, uri: &str, form: &str) -> Res {
         self.send(
             Some(perms),
             "POST",
@@ -149,11 +155,11 @@ impl App {
     }
 
     /// A public page, as a visitor.
-    async fn visit(&self, path: &str) -> Res {
+    pub(super) async fn visit(&self, path: &str) -> Res {
         self.send(None, "GET", path, None).await
     }
 
-    async fn draft(&self, title: &str, path: &str) -> String {
+    pub(super) async fn draft(&self, title: &str, path: &str) -> String {
         let item = self
             .ok(
                 "POST",
@@ -167,7 +173,7 @@ impl App {
         item["id"].as_str().unwrap().to_owned()
     }
 
-    async fn published(&self, title: &str, path: &str) -> String {
+    pub(super) async fn published(&self, title: &str, path: &str) -> String {
         let id = self.draft(title, path).await;
         self.ok(
             "POST",
@@ -206,7 +212,7 @@ impl App {
         .unwrap()
     }
 
-    async fn count(&self, sql: &str) -> i64 {
+    pub(super) async fn count(&self, sql: &str) -> i64 {
         sqlx::query_scalar(sql).fetch_one(&self.db).await.unwrap()
     }
 }
@@ -223,7 +229,7 @@ fn refused(r: &Res, what: &str) {
 }
 
 /// The value of the form's hidden `base` field.
-fn base_of(html: &str) -> String {
+pub(super) fn base_of(html: &str) -> String {
     let at = html.find("name=\"base\" value=\"").expect("the base field") + 19;
     html[at..at + 36].to_owned()
 }
@@ -702,12 +708,12 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
     assert_eq!(dialog.status, StatusCode::OK);
     assert!(
         dialog.body.contains(
-            "1 of these is live or scheduled and will stay where it is: moving it needs someone who can publish."
+            "Permit fees is live and stays where it is: moving it needs someone who can publish."
         ),
         "{}",
         dialog.body
     );
-    assert!(dialog.body.contains("/services/hours"));
+    assert!(dialog.body.contains("/services/hours") && dialog.body.contains("Move them under"));
     assert!(!dialog.body.contains("/services/permit-fees"));
     let publisher = a
         .get(
@@ -715,7 +721,7 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
             &format!("/admin/content?confirm=move&ids={live}&ids={draft}&parent=%2Fservices"),
         )
         .await;
-    assert!(!publisher.body.contains("will stay where"));
+    assert!(!publisher.body.contains("where it is:"));
     assert!(publisher.body.contains("/services/permit-fees"));
     // Only live pages chosen: nothing to confirm.
     let only = a
@@ -726,7 +732,7 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
         .await;
     assert!(
         only.body
-            .contains("This page is live or scheduled and will stay where it is"),
+            .contains("Permit fees is live and stays where it is"),
         "{}",
         only.body
     );
@@ -764,17 +770,45 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
         )
         .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
-    assert_eq!(r.location, "/admin/content?done=move&ok=1&failed=0&live=1");
+    assert_eq!(
+        r.location,
+        format!("/admin/content?done=move&ok=1&failed=0&live=1&stayed={live}")
+    );
     let list = a.get(EDITOR, &r.location).await;
     assert!(
         list.body.contains(
-            "Moved 1 item. 1 item is live or scheduled and stayed where it is: moving it needs someone who can publish."
+            "Moved 1 item. Permit fees stayed where it is: moving it needs someone who can publish."
         ),
         "{}",
         list.body
     );
     assert_eq!(a.stored(&live).await.0, "/news/permit-fees");
     assert_eq!(a.stored(&draft).await.0, "/board/hours");
+
+    // Several that stay are named, each with how it is live.
+    let due = a.draft("Budget hearing", "/news/budget").await;
+    let at = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{due}/transitions"),
+        Some(json!({"action": "schedule", "publish_at": at})),
+    )
+    .await;
+    let dialog = a
+        .get(
+            EDITOR,
+            &format!(
+                "/admin/content?confirm=move&ids={live}&ids={due}&ids={draft}&parent=%2Fservices"
+            ),
+        )
+        .await;
+    for has in [
+        "These 2 stay where they are, because moving them needs someone who can publish:",
+        "<li>Budget hearing (scheduled)</li>",
+        "<li>Permit fees (live)</li>",
+    ] {
+        assert!(dialog.body.contains(has), "{has}: {}", dialog.body);
+    }
 
     // Someone who may publish moves both, and the old address sends visitors on.
     let r = a
@@ -861,12 +895,11 @@ async fn scheduled_pages_and_trashed_live_pages_count_as_live() {
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 
-    // A live page in the trash: an editor may put it there and bring it back, not move it
-    // in between.
+    // A live page in the trash still counts as live.
     let live = a.published("Leaf pickup", "/leaves").await;
     let r = a
         .api(
-            EDITOR,
+            PUBLISHER,
             "POST",
             &format!("/api/v1/content/{live}/trash"),
             None,

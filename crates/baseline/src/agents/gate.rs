@@ -346,11 +346,16 @@ async fn run(
             .await;
     }
     // The operation's permission, then the one the page it touches adds: a live page's
-    // address, title for search and sharing image are `content.publish`'s to change
-    // (`content::page`). A move of several pages is left to the service, which moves the ones
-    // it may and reports the rest.
+    // address, title for search and sharing image, and moving it to or from the trash, are
+    // `content.publish`'s (`content::page`). A move of several pages is left to the service,
+    // which moves the ones it may and reports the rest.
     let mut needed = class.permission.filter(|p| !principal.can(p));
-    if needed.is_none() && matches!(op.name, "content.path.set" | "content.settings.set") {
+    if needed.is_none()
+        && matches!(
+            op.name,
+            "content.path.set" | "content.settings.set" | "content.trash" | "content.untrash"
+        )
+    {
         needed = crate::content::page::live_change_permission(&app.db, op.name, &args)
             .await
             .ok()

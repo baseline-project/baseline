@@ -16,7 +16,7 @@ use super::{AdminResult, Editor, fmt, get_here, render_page, see_other, shell, s
 use crate::AppState;
 use crate::content::items::{self, ItemView, TransitionInput};
 use crate::content::review::{self, PAGE_SIZE, Queue, Show};
-use crate::content::workflow::Status;
+use crate::content::workflow::{Action, Status};
 use crate::content::workflows::{Move, Mover};
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
@@ -91,9 +91,10 @@ fn key(m: &Move) -> String {
 }
 
 /// Whether the queue offers the move: every one but those that need more than a click to make
-/// (a schedule needs its date, which the editor asks for).
+/// (a schedule needs its date, which the editor asks for), and taking down the live page under
+/// the revision in review, which decides nothing about the review (page settings offers it).
 fn offered(m: &Move) -> bool {
-    m.status != Status::Scheduled && !key(m).is_empty()
+    m.status != Status::Scheduled && m.action != Some(Action::Unpublish) && !key(m).is_empty()
 }
 
 /// A move that takes the item off the site, or out of the way: asked about first, and red.

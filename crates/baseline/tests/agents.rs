@@ -1667,3 +1667,292 @@ async fn approving_a_change_to_a_live_page_needs_content_publish() {
     assert_eq!(done["status"], "approved", "{done:#}");
     assert_eq!(app.settings_of(&live).await.0, "/elsewhere");
 }
+
+/// Trashing and restoring a live page need `content.publish` from agents too: they are told
+/// which permission is missing before a request is filed, and approving one needs it as well.
+#[tokio::test]
+async fn trashing_and_restoring_a_live_page_need_content_publish_from_agents() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    let live = app.page_at("Winter parking", "/winter", true).await;
+    let gone = app.page_at("Summer parking", "/summer", true).await;
+    app.admin_ok(Method::POST, &format!("/api/v1/content/{gone}/trash"), None)
+        .await;
+    let draft = app.page_at("Spring cleanup", "/spring", false).await;
+    let visit = async |path: &str| {
+        app.raw(Method::GET, path, Who::Nobody, None, &[])
+            .await
+            .status
+    };
+
+    // `draft`: what visitors would see goes to a person. Refused all the same, not filed.
+    for policy in ["act_alone", "draft"] {
+        let (_, token) = app
+            .agent(
+                &format!("Writer {policy}"),
+                &["content.view", "content.edit"],
+                policy,
+            )
+            .await;
+        for (tool, id) in [("content.trash", &live), ("content.untrash", &gone)] {
+            let r = app.tool(&token, tool, json!({"id": id})).await;
+            assert!(err(&r).contains("content.publish"), "{tool}: {r:#}");
+            assert_eq!(
+                r["structuredContent"]["error"]["code"], "missing_permission",
+                "{tool}"
+            );
+        }
+        let r = app
+            .send(
+                Method::POST,
+                &format!("/api/v1/content/{live}/trash"),
+                Who::Token(&token),
+                None,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+        assert_eq!(r.body["error"]["code"], "missing_permission");
+    }
+    let filed: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_approval")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(filed, 0);
+    assert_eq!(visit("/winter").await, StatusCode::OK);
+    assert_eq!(visit("/summer").await, StatusCode::NOT_FOUND);
+
+    // An item nobody has published is theirs.
+    let (_, token) = app
+        .agent("Tidier", &["content.view", "content.edit"], "act_alone")
+        .await;
+    for tool in ["content.trash", "content.untrash"] {
+        let r = app.tool(&token, tool, json!({"id": draft})).await;
+        assert_eq!(ok(&r)["id"], draft.as_str(), "{tool}");
+    }
+
+    // An agent whose role may publish, and whose policy asks a person first.
+    let (_, token) = app.agent("Clerk", EDITOR, "draft").await;
+    let r = app.tool(&token, "content.trash", json!({"id": live})).await;
+    let asked = ok(&r)["approval"]["id"].as_str().unwrap().to_owned();
+    let approve = format!("/api/v1/agents/approvals/{asked}/approve");
+    let reviewer = app
+        .person("Rae", &["agents.review", "content.view", "content.edit"])
+        .await;
+    let r = app
+        .send(Method::POST, &approve, Who::Person(&reviewer), None)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+    assert!(r.body.to_string().contains("content.publish"));
+    assert_eq!(visit("/winter").await, StatusCode::OK);
+    let publisher = app
+        .person(
+            "Pat",
+            &[
+                "agents.review",
+                "content.view",
+                "content.edit",
+                "content.publish",
+            ],
+        )
+        .await;
+    let r = app
+        .send(Method::POST, &approve, Who::Person(&publisher), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:#}", r.body);
+    assert_eq!(r.body["status"], "approved", "{:#}", r.body);
+    assert_eq!(visit("/winter").await, StatusCode::NOT_FOUND);
+}
+
+/// Redirects are `structure.change`'s for agents, over MCP and plain HTTP, and to approve. The
+/// one an address change makes is part of the change.
+#[tokio::test]
+async fn changing_redirects_needs_structure_change_from_agents() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    let live = app.page_at("Winter parking", "/winter", true).await;
+    let made = app
+        .admin_ok(
+            Method::POST,
+            "/api/v1/redirects",
+            Some(json!({"from_path": "/snow", "to_path": "/winter"})),
+        )
+        .await;
+    let made = made["id"].as_str().unwrap().to_owned();
+    // Where an address leads, for a visitor.
+    let leads = async |path: &str| {
+        let r = app.raw(Method::GET, path, Who::Nobody, None, &[]).await;
+        r.headers
+            .get(header::LOCATION)
+            .map(|l| l.to_str().unwrap().to_owned())
+    };
+
+    let (_, token) = app.agent("Clerk", EDITOR, "act_alone").await;
+    for to in ["/winter", "https://parking.example/apply"] {
+        for (tool, args) in [
+            (
+                "redirects.create",
+                json!({"from_path": "/ice", "to_path": to}),
+            ),
+            (
+                "redirects.update",
+                json!({"id": made, "from_path": "/snow", "to_path": to}),
+            ),
+            ("redirects.delete", json!({"id": made})),
+        ] {
+            let r = app.tool(&token, tool, args).await;
+            assert!(err(&r).contains("structure.change"), "{tool}: {r:#}");
+            assert_eq!(
+                r["structuredContent"]["error"]["code"], "missing_permission",
+                "{tool}"
+            );
+        }
+        let r = app
+            .send(
+                Method::POST,
+                "/api/v1/redirects",
+                Who::Token(&token),
+                Some(json!({"from_path": "/ice", "to_path": to})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+    }
+    assert_eq!(leads("/ice").await, None);
+    assert_eq!(leads("/snow").await.as_deref(), Some("/winter"));
+    // Reading them is not a change.
+    let r = app.tool(&token, "redirects.list", json!({})).await;
+    assert_eq!(ok(&r)["items"][0]["id"], made.as_str());
+    // The page moves, and both addresses lead to where it is now.
+    let r = app
+        .tool(
+            &token,
+            "content.path.set",
+            json!({"id": live, "path": "/parking"}),
+        )
+        .await;
+    assert_eq!(ok(&r)["path"], "/parking");
+    for old in ["/winter", "/snow"] {
+        assert_eq!(leads(old).await.as_deref(), Some("/parking"), "{old}");
+    }
+
+    // An agent that may, whose policy asks a person first: one who may too.
+    let builder = &["content.view", "structure.change"];
+    let (_, token) = app.agent("Builder", builder, "draft").await;
+    let r = app
+        .tool(
+            &token,
+            "redirects.create",
+            json!({"from_path": "/ice", "to_path": "/parking"}),
+        )
+        .await;
+    let asked = ok(&r)["approval"]["id"].as_str().unwrap().to_owned();
+    let approve = format!("/api/v1/agents/approvals/{asked}/approve");
+    let publisher = app
+        .person(
+            "Rae",
+            &[
+                "agents.review",
+                "content.view",
+                "content.edit",
+                "content.publish",
+            ],
+        )
+        .await;
+    let r = app
+        .send(Method::POST, &approve, Who::Person(&publisher), None)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+    assert!(r.body.to_string().contains("structure.change"));
+    assert_eq!(leads("/ice").await, None);
+    let done = app.admin_ok(Method::POST, &approve, None).await;
+    assert_eq!(done["status"], "approved", "{done:#}");
+    assert_eq!(leads("/ice").await.as_deref(), Some("/parking"));
+}
+
+/// Unpublishing a live page with a newer draft, from agents: `content.publish`, the workflow's
+/// word on agents, and a person's approval when the policy asks for one. The draft stays.
+#[tokio::test]
+async fn unpublishing_under_a_draft_from_agents() {
+    let db = baseline::db::test_database().await;
+    let app = app(db).await;
+    let id = app.page_at("Winter parking", "/winter", true).await;
+    let mut draft = page_input("Winter parking 2027");
+    draft.as_object_mut().unwrap().remove("type");
+    app.admin_ok(
+        Method::PUT,
+        &format!("/api/v1/content/{id}/draft"),
+        Some(draft),
+    )
+    .await;
+    let visit = async || {
+        app.raw(Method::GET, "/winter", Who::Nobody, None, &[])
+            .await
+            .status
+    };
+    let args = json!({"id": id, "action": "unpublish"});
+
+    let (_, token) = app
+        .agent("Writer", &["content.view", "content.edit"], "act_alone")
+        .await;
+    let r = app.tool(&token, "content.transition", args.clone()).await;
+    assert!(err(&r).contains("content.publish"), "{r:#}");
+    assert_eq!(visit().await, StatusCode::OK);
+
+    // One that may, with a person asked first: the request says what stays.
+    let (_, token) = app.agent("Clerk", EDITOR, "draft").await;
+    let r = app.tool(&token, "content.get", json!({"id": id})).await;
+    assert!(
+        ok(&r)["allowed_actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("unpublish")),
+        "{r:#}"
+    );
+    let r = app.tool(&token, "content.transition", args.clone()).await;
+    let asked = ok(&r)["approval"].clone();
+    assert_eq!(
+        asked["summary"], "Page, live as revision 1; revision 2 stays as it is",
+        "{asked:#}"
+    );
+    let approve = format!(
+        "/api/v1/agents/approvals/{}/approve",
+        asked["id"].as_str().unwrap()
+    );
+    let editor = app
+        .person("Rae", &["agents.review", "content.view", "content.edit"])
+        .await;
+    let r = app
+        .send(Method::POST, &approve, Who::Person(&editor), None)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:#}", r.body);
+    assert_eq!(visit().await, StatusCode::OK);
+    let done = app.admin_ok(Method::POST, &approve, None).await;
+    assert_eq!(done["status"], "approved", "{done:#}");
+    assert_eq!(visit().await, StatusCode::NOT_FOUND);
+    let item = app
+        .admin_ok(Method::GET, &format!("/api/v1/content/{id}"), None)
+        .await;
+    assert_eq!(item["status"], "draft");
+    assert_eq!(item["latest_revision"]["title"], "Winter parking 2027");
+
+    // A workflow that does not let agents unpublish means this too.
+    app.admin_ok(
+        Method::POST,
+        &format!("/api/v1/content/{id}/transitions"),
+        Some(json!({"action": "publish"})),
+    )
+    .await;
+    app.admin_ok(
+        Method::PUT,
+        &format!("/api/v1/content/{id}/draft"),
+        Some(json!({"values": {"title": "Winter parking 2028"}, "sections": []})),
+    )
+    .await;
+    sqlx::query("UPDATE workflow_transition SET agents = false WHERE name = 'Unpublish'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let (_, token) = app.agent("Night clerk", EDITOR, "act_alone").await;
+    let r = app.tool(&token, "content.transition", args).await;
+    assert!(err(&r).contains("does not let agents"), "{r:#}");
+    assert_eq!(visit().await, StatusCode::OK);
+}

@@ -21,6 +21,9 @@ pub struct TrashRow {
     pub deleted: String,
     pub left: String,
     pub left_lower: String,
+    /// "live" or "scheduled" when it was and this person may not publish: restoring it is not
+    /// theirs (`content::items::untrash`), and the row says so. Empty otherwise.
+    pub locked: String,
     pub actions: Vec<ActionItem>,
 }
 
@@ -87,7 +90,14 @@ pub async fn page(
             } else {
                 format!("Deleted for good in {}", fmt::count(days, "day", "days"))
             };
+            let was = r.live.as_deref().unwrap_or("");
+            let locked = !was.is_empty() && !me.can(crate::permissions::CONTENT_PUBLISH);
             TrashRow {
+                locked: if locked && me.can(crate::permissions::CONTENT_EDIT) {
+                    was.to_owned()
+                } else {
+                    String::new()
+                },
                 title: title_of(&r.title),
                 kind: labels
                     .get(r.type_name.as_str())
@@ -99,7 +109,7 @@ pub async fn page(
                 left_lower: lower_first(&left),
                 actions: {
                     let mut a = Vec::new();
-                    if me.can(crate::permissions::CONTENT_EDIT) {
+                    if me.can(crate::permissions::CONTENT_EDIT) && !locked {
                         a.push(ActionItem::post(
                             "Restore",
                             "undo-2",
@@ -123,6 +133,10 @@ pub async fn page(
         .collect();
     let notice = match get("done") {
         Some("restore") => "Restored. It is back in the content list where it was.",
+        Some("restore-late") => {
+            "Restored as a draft. Its time to go live passed while it was in the trash, so its \
+             schedule was cleared. Set a new time in page settings."
+        }
         Some("delete") => "Deleted for good.",
         _ => "",
     }
@@ -142,10 +156,19 @@ pub async fn restore(
     Path(id): Path<Uuid>,
 ) -> AdminResult<Response> {
     me.need(crate::permissions::CONTENT_EDIT)?;
-    super::on_this_site(&s.db, id).await?;
-    let (_, purge) = items::untrash(&s.db, &me.actor, id).await?;
+    // Another site's item is a missing one here (`items::view`).
+    let was = {
+        let mut c = s.db.acquire().await?;
+        items::view(&mut c, id).await?
+    };
+    let (now, purge) = items::untrash(&s.db, &me.actor, id).await?;
     purge.send();
-    Ok(see_other("/admin/content/trash?done=restore"))
+    let done = if was.scheduled.is_some() && now.scheduled.is_none() {
+        "restore-late"
+    } else {
+        "restore"
+    };
+    Ok(see_other(&format!("/admin/content/trash?done={done}")))
 }
 
 pub async fn delete(

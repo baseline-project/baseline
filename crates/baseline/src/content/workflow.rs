@@ -15,6 +15,11 @@
 //! `scheduled` items back to `draft` (visitors keep seeing the published revision), while
 //! `in_review` stays in review. Archived items must be unarchived before editing.
 //!
+//! An item whose published revision has a newer one over it (a draft, one in review or one
+//! scheduled) can be unpublished too. The table is about the item's own state, which that does
+//! not change: it takes down the page visitors see and leaves the newer revision where it is
+//! (`content::workflows::with_live_page`).
+//!
 //! These five statuses are the *shapes* custom workflows build on (`content::workflows`): a
 //! workflow's states each have one, and a move between two states is the action that goes
 //! between their shapes. Visitors see an item only in the `published` shape.
