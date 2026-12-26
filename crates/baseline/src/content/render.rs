@@ -1629,11 +1629,12 @@ pub async fn serve(
         {
             return Ok(r);
         }
-        if view != View::default() {
-            serve_listing_page(&state, uri.path(), view, &headers).await
-        } else {
-            serve_inner(&state, uri.path(), &headers).await
+        if view != View::default()
+            && let Some(r) = serve_listing_page(&state, uri.path(), view, &headers).await?
+        {
+            return Ok(r);
         }
+        serve_inner(&state, uri.path(), &headers).await
     })
     .await;
     match res {
@@ -1650,12 +1651,14 @@ pub async fn serve(
     }
 }
 
+/// The page at an address, drawn as `view` asks. `None` when there is none to draw: the address
+/// alone says what is there then (a redirect, another form of it, nothing).
 async fn serve_listing_page(
     state: &AppState,
     req_path: &str,
     view: View,
     headers: &HeaderMap,
-) -> Result<Response> {
+) -> Result<Option<Response>> {
     let mut conn = state.db.acquire().await?;
     let site = super::items::current_site(&mut conn).await?;
     let langs = super::languages::load(&mut conn, site).await?;
@@ -1677,10 +1680,9 @@ async fn serve_listing_page(
     if let Some(id) = item
         && let Some(p) = render_item_page(&mut conn, id, view, lang.as_deref()).await?
     {
-        return Ok(drawn_response(p, headers));
+        return Ok(Some(drawn_response(p, headers)));
     }
-    drop(conn);
-    Ok(not_found_page(state, site, lang.as_deref()).await)
+    Ok(None)
 }
 
 async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> Result<Response> {

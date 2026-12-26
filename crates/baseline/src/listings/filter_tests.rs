@@ -490,3 +490,73 @@ async fn the_values_come_with_how_many_items_have_them() {
         assert!(html.contains(pages), "{path}: {html}");
     }
 }
+
+/// An address with nothing to draw at it leads where it leads without `?page=`, `?month=` or
+/// `?type=`: an old address, one with a slash at its end, one of a page not translated.
+#[tokio::test]
+async fn a_view_of_an_address_with_no_page_goes_where_the_address_goes() {
+    let a = notices().await;
+    a.publish(
+        "page",
+        "/notices",
+        json!({"title": "Notices"}),
+        section(json!({"listing": "notices", "filter": "notice_type"})),
+    )
+    .await;
+    a.ok(
+        "POST",
+        "/api/v1/languages",
+        json!({"code": "es", "live": true}),
+    )
+    .await;
+    a.ok(
+        "POST",
+        "/api/v1/redirects",
+        json!({"from_path": "/legal-notices", "to_path": "/notices", "status_code": 301}),
+    )
+    .await;
+    let mut wrong = Vec::new();
+    // A page that is not translated is shown in the default language, is not there, or leads to
+    // the home page, as the site chose.
+    for missing in ["notice", "not_found", "home"] {
+        // What was drawn under the last choice.
+        sqlx::query("DELETE FROM rendered_page")
+            .execute(&a.db)
+            .await
+            .unwrap();
+        let mut c = a.db.acquire().await.unwrap();
+        let set: crate::content::languages::Settings =
+            serde_json::from_value(json!({"missing": missing})).unwrap();
+        crate::settings::store::put(&mut *c, &set, uuid::Uuid::nil())
+            .await
+            .unwrap();
+        for path in [
+            "/legal-notices",
+            "/notices/",
+            "/es/legal-notices",
+            "/es/notices/",
+            "/es/notices",
+            "/nowhere",
+            "/es/nowhere",
+        ] {
+            let plain = a.page(path).await;
+            for view in ["page=2", "month=2027-01", "type=public-hearing"] {
+                let asked = a.page(&format!("{path}?{view}")).await;
+                let at =
+                    |r: &super::calendar_tests::Res| (r.status, r.headers.get("location").cloned());
+                if at(&asked) != at(&plain) {
+                    wrong.push(format!(
+                        "{missing}: {path}?{view}: {:?}, not {:?}",
+                        at(&asked),
+                        at(&plain)
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(
+        a.page("/legal-notices?type=closure").await.headers["location"],
+        "/notices"
+    );
+}
