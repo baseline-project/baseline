@@ -143,8 +143,6 @@ fn hrefs(html: &str) -> impl Iterator<Item = &str> {
     html.split("href=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
-        // TODO(calendar files): these answer once town-calendar's last part is in.
-        .filter(|h| !h.ends_with(".ics"))
 }
 
 #[test]
@@ -723,6 +721,12 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
         let (s, _, _) = send(&t.router, "GET", link, None, "").await;
         assert_eq!(s, StatusCode::OK, "{link}");
     }
+    // Public notices can be narrowed to one kind.
+    assert!(links.contains("/notices?type=road-work"));
+    let (s, roads, _) = send(&t.router, "GET", "/notices?type=road-work", None, "").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(roads.contains("Quarry Road weight posting"), "{roads}");
+    assert!(!roads.contains("Special Town Meeting warrant"), "{roads}");
     let (s, found, _) = send(&t.router, "GET", "/search?q=mooring", None, "").await;
     assert_eq!(s, StatusCode::OK);
     for page in [
@@ -796,6 +800,28 @@ async fn times_stay_on_one_line_and_are_still_read() {
         assert!(
             found.contains(&format!("href=\"{page}\"")),
             "{words}: {found}"
+        );
+    }
+    // And the calendar's files have the times the pages show. This site's clock is UTC.
+    for (path, line, at) in [
+        ("/meetings/select-board", "DTSTART", "20270111T180000Z"),
+        (
+            "/meetings/planning-board-next",
+            "DTSTART",
+            "20270114T183000Z",
+        ),
+        ("/meetings/harbor-committee", "DTSTART", "20270107T173000Z"),
+        (
+            "/meetings/special-town-meeting",
+            "DTSTART",
+            "20270119T190000Z",
+        ),
+    ] {
+        let ics = get(&format!("{path}.ics")).await;
+        assert!(
+            ics.lines()
+                .any(|l| l.starts_with(line) && l.trim_end().ends_with(at)),
+            "{path}: {ics}"
         );
     }
 }

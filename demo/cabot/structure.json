@@ -413,7 +413,7 @@
     {"key": "draft_articles", "file": "annual-meeting-draft-articles.pdf", "title": "Annual meeting draft articles"},
     {"key": "mooring_checklist", "file": "mooring-checklist.pdf", "title": "Mooring application checklist"},
     {"key": "mooring_map", "file": "harbor-mooring-map.pdf", "title": "Harbor mooring map"},
-    {"key": "harbor_ordinance", "file": "harbor-ordinance.pdf", "title": "Harbor ordinance"},
+    {"key": "harbor_ordinance", "file": "harbor-ordinance.pdf", "title": "Harbor and mooring ordinance"},
     {"key": "land_use_ordinance", "file": "land-use-ordinance.pdf", "title": "Land-use ordinance"},
     {"key": "planning_agenda", "file": "planning-board-agenda.pdf", "title": "{{day:planning_board#0}} Planning Board agenda"},
     {"key": "planning_last_agenda", "file": "planning-board-last-agenda.pdf", "title": "{{day:planning_board#-1}} Planning Board agenda"},

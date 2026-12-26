@@ -215,7 +215,8 @@
         "type": "listing",
         "values": {
           "heading": "Latest notices",
-          "listing": "notices"
+          "listing": "notices",
+          "filter": "notice_type"
         }
       }
     ]
@@ -576,11 +577,7 @@
         "type": "card",
         "values": {
           "heading": "Harbor Office",
-          "body": "<p>2 Wharf Lane<br>Cabot Cove, Maine</p><p>Monday–Friday<br>7 a.m.–3 p.m.</p><p><a href=\"tel:2075550146\">207-555-0146</a></p><h3>Permits and forms</h3><p><a href=\"/services/mooring-permit\">Apply for a mooring permit</a></p><p><a href=\"/services/launch-sticker\">Get a launch sticker</a></p>",
-          "link": {
-            "url": "/services/harbormaster",
-            "title": "Contact the harbormaster"
-          }
+          "body": "<p>2 Wharf Lane<br>Cabot Cove, Maine</p><p>Monday–Friday<br>7 a.m.–3 p.m.</p><p><a href=\"tel:2075550146\">207-555-0146</a></p><h3>Permits and forms</h3><p><a href=\"/services/mooring-permit\">Apply for a mooring permit</a></p><p><a href=\"/services/launch-sticker\">Get a launch sticker</a></p><p><a href=\"/services/harbormaster\">Contact the harbormaster</a></p>"
         }
       },
       {
@@ -3535,11 +3532,7 @@
         "type": "card",
         "values": {
           "heading": "Watch online",
-          "body": "<p>Cabot Cove TV carries the meeting on channel 1301. The livestream opens at 5:50 p.m. Remote viewers can send written comments to the clerk before the meeting.</p><p><a href=\"/meetings/watch\">Watch on Cabot Cove TV online</a></p><p><a href=\"/meetings\">Meetings calendar</a></p>",
-          "link": {
-            "url": "/notices/harbor-street-sidewalks",
-            "title": "Harbor Street hearing notice"
-          }
+          "body": "<p>Cabot Cove TV carries the meeting on channel 1301. The livestream opens at 5:50 p.m. Remote viewers can send written comments to the clerk before the meeting.</p><p><a href=\"/meetings/watch\">Watch on Cabot Cove TV online</a></p><p><a href=\"/meetings\">Meetings calendar</a></p><p><a href=\"/notices/harbor-street-sidewalks\">Harbor Street hearing notice</a></p>"
         }
       },
       {
