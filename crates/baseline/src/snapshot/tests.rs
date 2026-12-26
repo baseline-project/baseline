@@ -1362,6 +1362,47 @@ async fn drift_is_found_and_a_delta_onto_drift_is_refused() {
     assert_same(&m, &p).await;
 }
 
+/// The header is drawn on the public side as on the management side: unchanged for a stylesheet
+/// from before the menu button, in stored pages and drawn ones, and with one for a stylesheet
+/// that has a rule for it, in a delta too.
+#[tokio::test]
+async fn the_header_follows_the_stylesheet_on_the_public_side() {
+    use crate::theme::phone_menu_tests::{
+        NEWER, OLDER, before, header_of, put_stylesheet, seed_header, with_button,
+    };
+    let m = manage().await;
+    let p = public().await;
+    let name = seed_header(&m.db, m.site).await;
+    m.publish("About", "/about", "<p>A harbour town.</p>").await;
+    // As an earlier build kept it, then the upgrade.
+    put_stylesheet(&m.db, m.site, OLDER, false).await;
+    crate::db::migrate(&m.db).await.unwrap();
+    let mut since = None;
+    for (sheet, want) in [
+        (OLDER, before(&name)),
+        (NEWER, with_button(&name)),
+        (OLDER, before(&name)),
+    ] {
+        put_stylesheet(&m.db, m.site, sheet, true).await;
+        let (file, manifest) = m.export(since, &key()).await;
+        since = Some(manifest.sequence);
+        p.import(&file).await.unwrap();
+        assert_same(&m, &p).await;
+        for path in ["/about", "/nothing-here"] {
+            let (_, html) = p.page(path).await;
+            assert_eq!(header_of(&html), want, "{path}");
+        }
+        let db = p.db().await;
+        let stored: String =
+            sqlx::query_scalar("SELECT html FROM rendered_page WHERE path = '/about'")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(header_of(&stored), want, "the page the import kept");
+        db.close().await;
+    }
+}
+
 #[tokio::test]
 async fn full_delta_delta_full_ends_where_the_management_site_is() {
     let m = manage().await;

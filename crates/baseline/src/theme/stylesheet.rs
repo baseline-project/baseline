@@ -15,6 +15,10 @@
 //!   as the bundle changes or is removed.
 //! - **Checked** before it is kept ([`set`], [`css`]): sizes, woff2 by its first bytes, and a
 //!   stylesheet that cannot make a browser fetch anything but the bundle itself.
+//! - **Asks for a menu button** when a rule in it names the class `head-menus`
+//!   ([`css::HEAD_MENUS`]): the header's menus then sit in a popover on phones
+//!   (`super::frame`). Read when the bundle is set and kept with it (`phone_menu`), and once for
+//!   one kept by an earlier build ([`read_kept`]).
 //! - **Drawn** by the theme: [`super::frame::view`] reads the bundle's hash with the page
 //!   frame (one query, as before) and the template links it. Every stored page carries
 //!   [`KEY`]; setting, replacing or removing the bundle drops them all, and each is drawn
@@ -233,6 +237,26 @@ pub fn hash_of(css: &str, fonts: &[(String, Bytes)]) -> String {
     crate::media::store::hex(&h.finalize()[..16])
 }
 
+/// Reads the stylesheets kept before Baseline looked for a menu button in them (migration
+/// 1202). Run with the migrations: a stylesheet without the rule keeps the header it was
+/// written for.
+pub async fn read_kept(db: &sqlx::PgPool) -> anyhow::Result<()> {
+    let kept: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT site_id, css FROM site_stylesheet WHERE phone_menu IS NULL")
+            .fetch_all(db)
+            .await?;
+    for (site, css) in kept {
+        sqlx::query(
+            "UPDATE site_stylesheet SET phone_menu = $2 WHERE site_id = $1 AND phone_menu IS NULL",
+        )
+        .bind(site)
+        .bind(css::has_head_menus(&css))
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
 fn hash_ok(hash: &str) -> bool {
     hash.len() == 32
         && hash
@@ -443,9 +467,13 @@ pub async fn set(
     // The stylesheet against the fonts named with it (a font whose file was refused above is
     // still one it may name: its own problem is listed once).
     let mut preload = Vec::new();
+    let mut phone_menu = false;
     if !errors.iter().any(|e| e.path == "css") {
         match css::check(&css, &named) {
-            Ok(found) => preload = found.preload,
+            Ok(found) => {
+                preload = found.preload;
+                phone_menu = found.head_menus;
+            }
             Err(refused) => errors.extend(refused.into_iter().map(|r| {
                 let message = r.to_string();
                 err("css", r.code, message)
@@ -468,17 +496,19 @@ pub async fn set(
 
     timing::db(
         sqlx::query(
-            "INSERT INTO site_stylesheet (site_id, hash, css, preload, updated_by)
-             VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO site_stylesheet (site_id, hash, css, preload, updated_by, phone_menu)
+             VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (site_id) DO UPDATE SET
                 hash = excluded.hash, css = excluded.css, preload = excluded.preload,
-                updated_by = excluded.updated_by, updated_at = now()",
+                updated_by = excluded.updated_by, updated_at = now(),
+                phone_menu = excluded.phone_menu",
         )
         .bind(site)
         .bind(&hash)
         .bind(&css)
         .bind(&preload)
         .bind(actor.id)
+        .bind(phone_menu)
         .execute(&mut *conn),
     )
     .await?;

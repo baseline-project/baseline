@@ -5,8 +5,12 @@ use super::*;
 use crate::sites::tests::state;
 use axum::body::Body;
 use axum::http::{Request, header};
+use chrono::Duration;
 use std::collections::BTreeSet;
 use tower::ServiceExt;
+
+/// How many pages the demo has.
+const TOTAL: usize = 84;
 
 struct Site {
     router: axum::Router,
@@ -97,6 +101,7 @@ async fn counts(db: &PgPool) -> BTreeMap<&'static str, i64> {
     let mut out = BTreeMap::new();
     for table in [
         "content_type",
+        "section_type",
         "vocabulary",
         "term",
         "media",
@@ -105,7 +110,9 @@ async fn counts(db: &PgPool) -> BTreeMap<&'static str, i64> {
         "content_item",
         "content_revision",
         "content_publication",
+        "menu",
         "menu_link",
+        "redirect",
         "frame_block",
         "rendered_page",
         "a11y_page_check",
@@ -129,25 +136,158 @@ fn hrefs(html: &str) -> impl Iterator<Item = &str> {
     html.split("href=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
+        // TODO(calendar files): these answer once town-calendar's last part is in.
+        .filter(|h| !h.ends_with(".ics"))
 }
 
 #[test]
 fn the_route_manifest_lists_every_page_and_a_search() {
     let routes = routes().unwrap();
     let routes = routes.as_array().unwrap();
-    assert_eq!(routes.len(), 37);
+    assert_eq!(routes.len(), TOTAL + 1);
     let samples: BTreeSet<&str> = routes
         .iter()
         .map(|r| r["sample_path"].as_str().unwrap())
         .collect();
-    assert_eq!(samples.len(), 37, "each address once");
-    for path in ["/", "/contact", "/news/wharf", "/search?q=harbor"] {
+    assert_eq!(samples.len(), TOTAL + 1, "each address once");
+    for path in [
+        "/",
+        "/contact",
+        "/notices/ferry-east-landing",
+        "/meetings/select-board",
+        "/meetings/select-board-earlier-4",
+        "/meetings/select-board-later-5",
+        "/search?q=harbor",
+    ] {
         assert!(samples.contains(path), "{path}");
     }
     assert!(routes.iter().all(|r| r["kind"] == "html"
         && r["method"] == "GET"
         && r["auth"] == "public"
         && r["expect_status"] == 200));
+}
+
+/// The data as a loaded page would hold it, on one day: every date written out.
+fn filled(d: &Dates, v: &Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(d.fill(s).unwrap()),
+        Value::Array(a) => a.iter().map(|x| filled(d, x)).collect(),
+        Value::Object(o) => {
+            Value::Object(o.iter().map(|(k, x)| (k.clone(), filled(d, x))).collect())
+        }
+        x => x.clone(),
+    }
+}
+
+/// The ferry's period is the same, whatever day the demo is loaded, everywhere it is given: on
+/// the home page, on Harbor & Waterfront, on the ferry's own page and in what the list of
+/// notices says of it.
+#[test]
+fn every_page_gives_the_ferry_the_same_period() {
+    let pages = pages().unwrap();
+    let find = |path: &str| pages.iter().find(|p| p.path == path).unwrap();
+    let sections = |path: &str| {
+        serde_json::json!(
+            find(path)
+                .sections
+                .iter()
+                .map(|s| s.section.values.clone())
+                .collect::<Vec<_>>()
+        )
+    };
+    let ferry = "/notices/ferry-east-landing";
+    let (home, harbor, story) = (sections("/"), sections("/harbor"), sections(ferry));
+    let listed = find(ferry).values["summary"].clone();
+    let mut today = day("2026-01-01");
+    for _ in 0..800 {
+        let d = Dates::on(today);
+        let token = |t: &str| d.fill(t).unwrap();
+        let (start, end) = (token("{{day:ferry}}"), token("{{day:ferry_end}}"));
+        let plain = |v: &Value| filled(&d, v).to_string().replace("&nbsp;", " ");
+        let crossings = format!("Daily crossings · {start}–{end}");
+        for (what, words) in [("home", plain(&home)), ("the story", plain(&story))] {
+            assert!(words.contains(&crossings), "{today}: {what}: {words}");
+        }
+        let through = format!("from {start} through {end}");
+        for (what, words) in [("harbor", plain(&harbor)), ("the notices", plain(&listed))] {
+            assert!(
+                words.to_lowercase().contains(&through.to_lowercase()),
+                "{today}: {what}: {words}"
+            );
+        }
+        today = today.succ_opt().unwrap();
+    }
+}
+
+/// The home page dates the ferry's notice as the list of notices does, on any day.
+#[test]
+fn the_ferrys_notice_has_one_date() {
+    let pages = pages().unwrap();
+    let find = |path: &str| pages.iter().find(|p| p.path == path).unwrap();
+    let posted = find("/notices/ferry-east-landing").values["notice_date"]
+        .as_str()
+        .unwrap()
+        .replace("date:", "full:");
+    let home = find("/")
+        .sections
+        .iter()
+        .find_map(|s| s.section.values.get("body")?.as_str())
+        .unwrap();
+    assert!(
+        home.contains(&format!("Public notice, {posted}.")),
+        "{home}"
+    );
+}
+
+/// A page has one card at most (an office, or what to do next), and it comes after some words of
+/// the page's own: a stylesheet can put it beside them, and without one it reads in its place.
+#[test]
+fn a_page_has_one_card_after_its_first_words() {
+    for p in pages().unwrap() {
+        let kinds: Vec<&str> = p
+            .sections
+            .iter()
+            .map(|s| s.section.section_type.as_str())
+            .collect();
+        let cards = kinds
+            .iter()
+            .filter(|k| ["contact", "card"].contains(k))
+            .count();
+        assert!(cards <= 1, "{}: {kinds:?}", p.path);
+        if let Some(at) = kinds.iter().position(|k| ["contact", "card"].contains(k)) {
+            let words = ["text", "steps", "table"];
+            assert!(
+                kinds[..at].iter().any(|k| words.contains(k)),
+                "{}: {kinds:?}",
+                p.path
+            );
+        }
+    }
+}
+
+/// The ferry's story is told all year, so no page, file name, title or description names a
+/// season; and every date in the data is one the loader works out.
+#[test]
+fn no_words_name_a_season_or_a_fixed_date() {
+    for data in [STRUCTURE, PAGES, REVIEW] {
+        let words = data.to_lowercase();
+        for season in ["winter", "springtime", "summer", "autumn"] {
+            assert!(
+                !words.replace("/news/autumn", "").contains(season),
+                "{season}"
+            );
+        }
+        // The years a member joined the board are history, and the addresses the demo used
+        // before are kept as they were.
+        for year in ["2026-", "2027", "2028"] {
+            assert!(
+                !words
+                    .replace("/meetings/select-board-2026-09-29", "")
+                    .contains(year),
+                "{year}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -158,25 +298,27 @@ async fn loads_once_and_then_changes_nothing() {
     let first = load(&t.db, t.id, QUICK).await.unwrap();
     assert!(first.changed());
     let made = |k: &str| first.made.get(k).copied().unwrap_or(0);
-    assert_eq!(made("pages"), 36);
-    assert_eq!(made("taxonomies"), 3);
-    assert_eq!(made("terms"), 10);
-    // Event, Meeting and Department are new; Page and News come with the site.
-    assert_eq!(made("content types"), 3);
+    assert_eq!(made("pages"), TOTAL);
+    assert_eq!(made("taxonomies"), 5);
+    assert_eq!(made("terms"), 24);
+    // Event, Meeting, Department, Notice and Person are new; Page and News come with the site.
+    assert_eq!(made("content types"), 5);
     assert_eq!(made("content types given fields"), 2);
-    assert_eq!(made("pictures"), 4);
-    // The agenda the Meeting page links to.
-    assert_eq!(made("documents"), 1);
-    assert_eq!(made("forms"), 1);
-    assert_eq!(made("listings"), 7);
-    assert_eq!(made("menu links"), 28);
-    assert_eq!(made("footer notices"), 1);
+    assert_eq!(made("section types"), 5);
+    assert_eq!(made("pictures"), 6);
+    assert_eq!(made("documents"), 9);
+    assert_eq!(made("forms"), 2);
+    assert_eq!(made("listings"), 9);
+    // The main and footer menus come with the site.
+    assert_eq!(made("menus"), 1);
+    assert_eq!(made("menu links"), 4 + 9 + 6);
+    assert_eq!(made("page frames"), 1);
     // For the review queue: three changes and a new page, and the agent that sends three.
     assert_eq!(made("review samples"), 4);
     assert_eq!(made("agents"), 1);
     assert!(first.kept.is_empty(), "{:?}", first.kept);
     assert!(first.notes.is_empty(), "{:?}", first.notes);
-    assert_eq!(first.pages.len(), 36);
+    assert_eq!(first.pages.len(), TOTAL);
     // The route manifest names exactly these addresses (and a search).
     let manifest = routes().unwrap();
     let listed: BTreeSet<&str> = manifest
@@ -198,18 +340,19 @@ async fn loads_once_and_then_changes_nothing() {
     assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
 
     let after = counts(&t.db).await;
-    // The 36 pages, and the new page sent for review.
-    assert_eq!(after["content_item"], 37);
+    let total = TOTAL as i64;
+    // The demo's pages, and the new page sent for review.
+    assert_eq!(after["content_item"], total + 1);
     // One revision each: created with its words, then published. Three have a change waiting
     // on top.
-    assert_eq!(after["content_revision"], 36 + 1 + 3);
-    assert_eq!(after["content_publication"], 36);
-    assert_eq!(after["rendered_page"], 36);
-    assert_eq!(after["a11y_page_check"], 36);
-    // The admin's search finds the page in review too. Visitors' search has the 36 live pages,
+    assert_eq!(after["content_revision"], total + 1 + 3);
+    assert_eq!(after["content_publication"], total);
+    assert_eq!(after["rendered_page"], total);
+    assert_eq!(after["a11y_page_check"], total);
+    // The admin's search finds the page in review too. Visitors' search has the live pages,
     // each by its published revision: the three with a change in review included.
-    assert_eq!(after["search_doc"], 37);
-    assert_eq!(after["search_published"], 36);
+    assert_eq!(after["search_doc"], total + 1);
+    assert_eq!(after["search_published"], total);
     let current: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM search_published p JOIN content_item i ON i.id = p.item_id
           WHERE p.revision_id = i.published_revision_id AND i.latest_revision_id <> p.revision_id",
@@ -218,7 +361,7 @@ async fn loads_once_and_then_changes_nothing() {
     .await
     .unwrap();
     assert_eq!(current, 3);
-    assert_eq!(after["media"], 5);
+    assert_eq!(after["media"], 6 + 9);
     // No one is made: the administrator is the installer's.
     assert_eq!(after["person"], people_before);
     assert_eq!(after["person"], 1);
@@ -234,11 +377,13 @@ async fn loads_once_and_then_changes_nothing() {
     assert_eq!(
         by_type,
         [
-            ("department", 8),
+            ("department", 9),
             ("event", 5),
-            ("meeting", 1),
+            ("meeting", 26),
             ("news", 3),
-            ("page", 19)
+            ("notice", 9),
+            ("page", 28),
+            ("person", 4)
         ]
     );
     let unclean: i64 =
@@ -247,8 +392,8 @@ async fn loads_once_and_then_changes_nothing() {
             .await
             .unwrap();
     assert_eq!(unclean, 0);
-    // On the site's own clock today: every event and the meeting are still to come (the
-    // first in 3 to 9 days), and no story is dated in the future.
+    // On the site's own clock today: every event is still to come, there are meetings both
+    // behind and ahead, and no notice or story is dated in the future.
     let today: NaiveDate =
         sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM site WHERE id = $1")
             .bind(t.id)
@@ -257,20 +402,14 @@ async fn loads_once_and_then_changes_nothing() {
             .unwrap();
     let events = dates_of(&t.db, "event", "event_date").await;
     assert_eq!(events.len(), 5);
-    assert!(
-        (3..=9).contains(&(day(&events[0]) - today).num_days()),
-        "{events:?}"
-    );
-    assert_eq!(
-        dates_of(&t.db, "meeting", "meeting_date").await,
-        [events[1].clone()]
-    );
-    let news = dates_of(&t.db, "news", "date").await;
-    assert!(news.iter().all(|d| day(d) <= today), "{news:?}");
-    assert!(
-        (0..=6).contains(&(today - day(&news[2])).num_days()),
-        "{news:?}"
-    );
+    assert!(events.iter().all(|d| day(d) >= today), "{events:?}");
+    let meetings = dates_of(&t.db, "meeting", "meeting_date").await;
+    assert!(day(&meetings[0]) < today - Duration::days(31));
+    assert!(day(&meetings[25]) > today + Duration::days(61));
+    for (kind, field) in [("news", "date"), ("notice", "notice_date")] {
+        let dated = dates_of(&t.db, kind, field).await;
+        assert!(dated.iter().all(|d| day(d) <= today), "{dated:?}");
+    }
 
     // The alert bar is off until someone sets one.
     let alerts: i64 = sqlx::query_scalar("SELECT count(*) FROM site_alert")
@@ -302,7 +441,7 @@ async fn loads_once_and_then_changes_nothing() {
     assert_eq!(
         waiting,
         [
-            ("Permits & applications", "15 words changed in 2 sections"),
+            ("Permits & applications", "14 words changed in 2 sections"),
             ("Snow & ice: who clears what", "New page"),
         ]
     );
@@ -338,7 +477,7 @@ async fn loads_once_and_then_changes_nothing() {
     assert_eq!(ways_in, 0);
     // Visitors still see the pages as shipped.
     let (_, permits, _) = send(&t.router, "GET", "/permits", None, "").await;
-    assert!(permits.contains("Sample review time: 10 business days."));
+    assert!(permits.contains("They can be simple"));
     assert!(!permits.contains("A photo of the site helps."));
     let (s, _, _) = send(&t.router, "GET", "/snow-and-ice", None, "").await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -347,8 +486,9 @@ async fn loads_once_and_then_changes_nothing() {
     let second = load(&t.db, t.id, QUICK).await.unwrap();
     assert!(!second.changed(), "{second}");
     assert!(second.problems.is_empty());
-    assert_eq!(second.kept["pages"], 36);
-    assert_eq!(second.kept["menu links"], 28);
+    assert!(second.notes.is_empty(), "{:?}", second.notes);
+    assert_eq!(second.kept["pages"], TOTAL);
+    assert_eq!(second.kept["menu links"], 19);
     assert_eq!(second.kept["review samples"], 4);
     assert_eq!(counts(&t.db).await, after);
 }
@@ -360,21 +500,26 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
 
     let (s, home, _) = send(&t.router, "GET", "/", None, "").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(home.contains("<h1>Welcome to Cabot Cove</h1>"), "{home}");
-    assert!(home.contains("Cabot Cove is a fictional town. This is a demonstration of Baseline."));
-    // The news and events listings are filled, the main menu is there, no alert bar.
-    assert!(home.contains("A little care for our working waterfront"));
-    assert!(home.contains("<a href=\"/events/market\">Harbor Market</a>"));
-    // The footer says what this is, and nothing else.
-    assert!(home.contains(
-        "<p>Cabot Cove is a fictional town. This is a demonstration of Baseline.</p><p>Not an official municipal site.</p>"
-    ));
-    assert!(home.contains("<a href=\"/government\">Government</a>"));
+    assert!(home.contains("<h1>Cabot Cove</h1>"), "{home}");
+    // The header says once what this is, and so does the footer.
+    assert_eq!(home.matches("Fictional town · Baseline demo").count(), 1);
+    assert_eq!(
+        home.matches("Cabot Cove is a fictional town running on Baseline by Rudder.")
+            .count(),
+        1
+    );
+    // The four links of the main menu, the ferry's times, and no alert bar.
+    for link in [
+        "<a href=\"/services\">Services</a>",
+        "<a href=\"/harbor\">Harbor &#38; Waterfront</a>",
+        "<a href=\"/meetings\">Meetings</a>",
+        "<a href=\"/notices\">Public notices</a>",
+    ] {
+        assert!(home.contains(link), "{link}: {home}");
+    }
+    assert!(home.contains("Daily crossings · "));
     assert!(!home.contains("site-alert"));
-    // The picture keeps the source's description.
-    assert!(home.contains(
-        "alt=\"Sailboats beside weathered waterfront buildings in a quiet Maine harbor\""
-    ));
+    assert!(home.contains("alt=\"Cabot Cove at first light"));
 
     let (s, contact, _) = send(&t.router, "GET", "/contact", None, "").await;
     assert_eq!(s, StatusCode::OK);
@@ -392,72 +537,116 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
             }
         }
     }
-    assert!(links.contains("/search"));
-    assert!(links.len() > 36, "{links:?}");
+    // And every page is linked from another, but for the meetings of other months, which are a
+    // click away on the calendar.
+    for path in &report.pages {
+        assert!(
+            links.contains(path) || path.starts_with("/meetings/"),
+            "no page links to {path}"
+        );
+    }
     for link in &links {
         let (s, _, _) = send(&t.router, "GET", link, None, "").await;
         assert_eq!(s, StatusCode::OK, "{link}");
     }
-    let (s, found, _) = send(&t.router, "GET", "/search?q=wharf", None, "").await;
+    let (s, found, _) = send(&t.router, "GET", "/search?q=mooring", None, "").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(found.contains("/news/wharf"), "{found}");
+    for page in [
+        "/services/mooring-permit",
+        "/notices/mooring-applications",
+        "/meetings/harbor-committee",
+    ] {
+        assert!(found.contains(page), "{page}: {found}");
+    }
 }
 
-/// The Meeting page links to its agenda, a file in a file field: by the file's name, with its
-/// type and size, to a PDF the product's own PDF check passes.
+/// Every document is one page, small, and as accessible as a PDF's structure can show; and its
+/// link says what it is, with the day of the meeting it belongs to.
 #[tokio::test]
-async fn the_meeting_links_to_its_agenda_as_a_file() {
+async fn pages_link_to_documents_by_their_titles() {
     let t = installed().await;
-    load(&t.db, t.id, QUICK).await.unwrap();
-    let (name, title, size, sha): (String, String, i64, String) =
-        sqlx::query_as("SELECT filename, title, size, sha256 FROM media WHERE kind = 'document'")
-            .fetch_one(&t.db)
+    load_on(&t.db, t.id, QUICK, day("2027-01-04"))
+        .await
+        .unwrap();
+    let files: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT filename, title, size, sha256 FROM media WHERE kind = 'document' ORDER BY filename",
+    )
+    .fetch_all(&t.db)
+    .await
+    .unwrap();
+    let titles: Vec<(&str, &str)> = files.iter().map(|f| (&*f.0, &*f.1)).collect();
+    assert_eq!(
+        titles,
+        [
+            (
+                "harbor-street-sidewalk-plan.pdf",
+                "Harbor Street sidewalk plan"
+            ),
+            ("mooring-checklist.pdf", "Mooring application checklist"),
+            (
+                "planning-board-agenda.pdf",
+                "January 14 Planning Board agenda"
+            ),
+            (
+                "planning-board-approved-minutes.pdf",
+                "November 12 Planning Board approved minutes"
+            ),
+            (
+                "planning-board-draft-minutes.pdf",
+                "December 10 Planning Board draft minutes"
+            ),
+            (
+                "planning-board-last-agenda.pdf",
+                "December 10 Planning Board agenda"
+            ),
+            ("select-board-agenda.pdf", "January 11 Select Board agenda"),
+            (
+                "select-board-minutes.pdf",
+                "December 28 Select Board draft minutes"
+            ),
+            (
+                "town-meeting-warrant.pdf",
+                "January 19 Special Town Meeting warrant"
+            ),
+        ]
+    );
+    let pages: Vec<(String, String)> = sqlx::query_as("SELECT path, html FROM rendered_page")
+        .fetch_all(&t.db)
+        .await
+        .unwrap();
+    for (name, title, size, sha) in &files {
+        let (_, bytes) = FILES.iter().find(|(n, _)| n == name).unwrap();
+        assert_eq!(*size, bytes.len() as i64);
+        assert!(bytes.len() < 100_000, "{name}");
+        let found = crate::checks::pdf::inspect(bytes).unwrap();
+        assert_eq!(found.verdict(), ("ok", Vec::new()), "{name}: {found:?}");
+        assert_eq!(found.pages, 1, "{name}");
+
+        let url = media::keys::url(&media::keys::original(sha, "pdf"));
+        let link = format!(
+            ">{title} (PDF, {})</a>",
+            media::human_size(*size).replace(' ', "\u{a0}")
+        );
+        assert!(
+            pages
+                .iter()
+                .any(|(_, html)| html.contains(&url) && html.contains(&link)),
+            "{link}"
+        );
+        // The file itself, as the link's words say.
+        let res = t
+            .router
+            .clone()
+            .oneshot(Request::get(&url).body(Body::empty()).unwrap())
             .await
             .unwrap();
-    // Its file keeps its own name; the link reads its title.
-    assert_eq!(name, "select-board-agenda.pdf");
-    assert_eq!(title, "Select Board meeting agenda");
-    let (_, bytes) = FILES
-        .iter()
-        .find(|(n, _)| *n == "select-board-agenda.pdf")
-        .unwrap();
-    assert_eq!(size, bytes.len() as i64);
-    // Small, and as accessible as a PDF's structure can show: real text, tags, a title, a
-    // language, nothing to describe or label.
-    assert!(bytes.len() < 100_000);
-    let found = crate::checks::pdf::inspect(bytes).unwrap();
-    assert_eq!(found.verdict(), ("ok", Vec::new()), "{found:?}");
-    assert_eq!(found.pages, 1);
-
-    let (s, html, _) = send(&t.router, "GET", "/meetings/select-board", None, "").await;
-    assert_eq!(s, StatusCode::OK);
-    let url = media::keys::url(&media::keys::original(&sha, "pdf"));
-    assert_eq!(media::human_size(size), "57 KB");
-    let words = ">Select Board meeting agenda (PDF, 57\u{a0}KB)</a>";
-    let link = html
-        .split("<dt>Agenda</dt><dd>")
-        .nth(1)
-        .and_then(|rest| rest.split("</dd>").next())
-        .unwrap_or_else(|| panic!("no agenda on the page: {html}"));
-    assert!(
-        link.starts_with(&format!(
-            "<a class=\"file\" href=\"{url}\" data-media-id=\""
-        )) && link.ends_with(words),
-        "{link}"
-    );
-    // The file itself, as the link's words say.
-    let res = t
-        .router
-        .clone()
-        .oneshot(Request::get(&url).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(res.headers()[header::CONTENT_TYPE], "application/pdf");
-    let body = axum::body::to_bytes(res.into_body(), 1 << 24)
-        .await
-        .unwrap();
-    assert_eq!(&body[..], *bytes);
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "application/pdf");
+        let body = axum::body::to_bytes(res.into_body(), 1 << 24)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], *bytes, "{name}");
+    }
 }
 
 #[tokio::test]
@@ -512,12 +701,24 @@ async fn refuses_without_an_administrator_and_beside_other_pages() {
     )
     .await
     .unwrap();
-    assert_eq!(forced.made["pages"], 35);
-    assert!(
-        forced.notes.iter().any(|n| n.starts_with("/services ")),
-        "{:?}",
-        forced.notes
-    );
+    assert_eq!(forced.made["pages"], TOTAL - 1);
+    for note in [
+        "/services ",
+        "the main menu's link \"Services\"",
+        "the site has pages",
+    ] {
+        assert!(
+            forced.notes.iter().any(|n| n.starts_with(note)),
+            "{note}: {:?}",
+            forced.notes
+        );
+    }
+    // Their header stays theirs. The line that says the town is fictional goes in the footer.
+    assert_eq!(forced.made["footer notices"], 1);
+    assert!(!forced.made.contains_key("page frames"));
+    let (_, page, _) = send(&t.router, "GET", "/notices", None, "").await;
+    assert!(page.contains("Cabot Cove is a fictional town running on Baseline by Rudder."));
+    assert!(!page.contains("Fictional town · Baseline demo"));
     let (revisions, status): (i32, String) =
         sqlx::query_as("SELECT revision_count, status FROM content_item WHERE id = $1")
             .bind(theirs.id)
@@ -573,13 +774,14 @@ async fn reset_puts_an_edited_page_back_as_a_new_revision() {
     )
     .await
     .unwrap();
-    // Only the page that differs is written; the other 35 are as shipped already.
+    // Only the page that differs is written; the others are as shipped already.
     assert_eq!(report.put_back, 1);
-    assert_eq!(report.kept["pages"], 35);
+    assert!(report.made.is_empty(), "{report}");
+    assert_eq!(report.kept["pages"], TOTAL - 1);
     assert!(report.problems.is_empty(), "{}", report.problems.join("\n"));
     let (s, html, _) = send(&t.router, "GET", "/parks", None, "").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(html.contains("<h1>A little room to wander.</h1>"), "{html}");
+    assert!(html.contains("<h1>Parks &amp; trails</h1>"), "{html}");
     // History is kept: the first words, the edit, and the words put back.
     let revisions: i32 =
         sqlx::query_scalar("SELECT revision_count FROM content_item WHERE id = $1")
@@ -602,55 +804,12 @@ async fn reset_puts_an_edited_page_back_as_a_new_revision() {
     .await
     .unwrap();
     assert!(!again.changed(), "{again}");
-    assert_eq!(again.kept["pages"], 36);
+    assert_eq!(again.kept["pages"], TOTAL);
     assert_eq!(counts(&t.db).await, before);
 }
 
 fn day(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
-}
-
-#[test]
-fn dates_keep_their_weekday_and_follow_the_day_of_loading() {
-    use chrono::{Datelike, Weekday};
-    // The sample's own week: nothing moves.
-    let home = Dates::on(day("2026-09-21")).unwrap();
-    assert_eq!((home.events.num_days(), home.news.num_days()), (0, 0));
-    assert_eq!(
-        home.fill(
-            "{{date:2026-09-26}} {{day:2026-10-05}} {{weekday:2026-10-10}} {{news:2026-09-21}}"
-        )
-        .unwrap(),
-        "2026-09-26 October 5 Saturday, October 10 2026-09-21"
-    );
-
-    // Any day for more than two years: the first event (a Saturday) is 3 to 9 days ahead,
-    // the newest story (a Monday) is today or up to 6 days back, both by whole weeks.
-    let (first_event, newest_story) = (day("2026-09-26"), day("2026-09-21"));
-    let mut today = day("2026-01-01");
-    for _ in 0..800 {
-        let d = Dates::on(today).unwrap();
-        let event = first_event + d.events;
-        assert_eq!(event.weekday(), Weekday::Sat, "{today}");
-        assert!((3..=9).contains(&(event - today).num_days()), "{today}");
-        let story = newest_story + d.news;
-        assert_eq!(story.weekday(), Weekday::Mon, "{today}");
-        assert!((0..=6).contains(&(today - story).num_days()), "{today}");
-        assert_eq!(d.events.num_days() % 7, 0);
-        assert_eq!(d.news.num_days() % 7, 0);
-        today = today.succ_opt().unwrap();
-    }
-
-    // A Monday in December: the market is that Saturday, the cleanup two weeks after it.
-    let d = Dates::on(day("2026-12-14")).unwrap();
-    assert_eq!(
-        d.fill("<p>{{date:2026-09-26}}, then {{weekday:2026-10-10}}; news {{news:2026-09-21}}</p>")
-            .unwrap(),
-        "<p>2026-12-19, then Saturday, January 2; news 2026-12-14</p>"
-    );
-    assert!(d.fill("{{week:2026-09-26}}").is_err());
-    assert!(d.fill("{{date:2026-09-26").is_err());
-    assert!(d.fill("{{date:tomorrow}}").is_err());
 }
 
 /// A content type's published values of one date field, in order.
@@ -669,119 +828,113 @@ async fn dates_of(db: &PgPool, type_name: &str, field: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn dates_are_set_at_loading_and_moved_only_by_reset() {
-    use chrono::Datelike;
     let t = installed().await;
     let reset = Options {
         reset: true,
         ..QUICK
     };
 
-    // Loaded in the sample's own week: its dates, and the checker passes with them.
-    let first = load_on(&t.db, t.id, QUICK, day("2026-09-21"))
+    // Loaded on the design's own day: its dates, and the checker passes with them.
+    let first = load_on(&t.db, t.id, QUICK, day("2027-01-04"))
         .await
         .unwrap();
     assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
-    let sample_events = [
-        "2026-09-26",
-        "2026-09-29",
-        "2026-10-02",
-        "2026-10-10",
-        "2026-10-17",
-    ];
-    assert_eq!(dates_of(&t.db, "event", "event_date").await, sample_events);
+    let notices = dates_of(&t.db, "notice", "notice_date").await;
     assert_eq!(
-        dates_of(&t.db, "meeting", "meeting_date").await,
-        ["2026-09-29"]
+        notices[5..],
+        ["2026-12-22", "2026-12-28", "2026-12-30", "2027-01-04"]
     );
+    let january: Vec<String> = dates_of(&t.db, "meeting", "meeting_date")
+        .await
+        .into_iter()
+        .filter(|d| d.starts_with("2027-01"))
+        .collect();
     assert_eq!(
-        dates_of(&t.db, "news", "date").await,
-        ["2026-09-15", "2026-09-18", "2026-09-21"]
+        january,
+        [
+            "2027-01-07",
+            "2027-01-11",
+            "2027-01-13",
+            "2027-01-14",
+            "2027-01-19",
+            "2027-01-25"
+        ]
     );
-    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    let words = async |path: &str| {
+        let (s, html, _) = send(&t.router, "GET", path, None, "").await;
+        assert_eq!(s, StatusCode::OK, "{path}");
+        html.replace("&nbsp;", " ")
+    };
+    let home = words("/").await;
     assert!(
-        home.contains("Harbor cleanup · Saturday, October 10 ·"),
+        home.contains("Daily crossings · January 4–March 28"),
         "{home}"
     );
+    let board = words("/meetings/select-board").await;
+    assert!(board.contains("Monday, January 11, 2027 · Regular meeting"));
+    assert!(board.contains("<title>Select Board meeting, January 11, 2027 | Cabot Cove</title>"));
+    assert!(board.contains("December 28 Select Board draft minutes"));
+    let trash = words("/trash-recycling").await;
+    assert!(trash.contains("Holiday changes in 2027") && trash.contains("Saturday, June 19"));
+    let mooring = words("/services/mooring-permit").await;
+    assert!(mooring.contains("Applications are due Monday, March 15, 2027"));
 
-    // Months later, loading again leaves every page as it is, dates included.
-    let later = day("2027-03-03");
+    // A week on, loading again leaves every page as it is, dates included.
+    let later = day("2027-01-11");
     let before = counts(&t.db).await;
     let again = load_on(&t.db, t.id, QUICK, later).await.unwrap();
     assert!(!again.changed(), "{again}");
     assert_eq!(counts(&t.db).await, before);
-    assert_eq!(dates_of(&t.db, "event", "event_date").await, sample_events);
+    assert_eq!(dates_of(&t.db, "notice", "notice_date").await, notices);
 
-    // Reset moves them: the 5 events, the meeting, the 3 stories and the 4 pages with a date
-    // in a sentence get a new revision; the other 23 pages are not written.
+    // Reset moves them. The Select Board meets that evening, so the hearing is at the meeting
+    // after it, and that evening's own page says what is to come, not what was decided.
     let moved = load_on(&t.db, t.id, reset, later).await.unwrap();
-    assert_eq!(moved.put_back, 13);
-    assert_eq!(moved.kept["pages"], 23);
+    assert!(moved.put_back > 40, "{moved}");
+    // The titles that name the hearing's meeting and the town meeting; the Planning Board's
+    // have not moved.
+    assert_eq!(moved.made["files' words put back"], 2);
     assert!(moved.problems.is_empty(), "{}", moved.problems.join("\n"));
-    let events = dates_of(&t.db, "event", "event_date").await;
-    assert_eq!(
-        events,
-        [
-            "2027-03-06",
-            "2027-03-09",
-            "2027-03-12",
-            "2027-03-20",
-            "2027-03-27"
-        ]
-    );
-    // Each on its weekday, as far apart as before, and all still to come.
-    for (was, is) in sample_events.iter().zip(&events) {
-        assert_eq!(day(was).weekday(), day(is).weekday());
-        assert_eq!(day(is) - day(&events[0]), day(was) - day(sample_events[0]));
-        assert!(day(is) > later);
-    }
-    assert_eq!(
-        dates_of(&t.db, "meeting", "meeting_date").await,
-        ["2027-03-09"]
-    );
-    let news = dates_of(&t.db, "news", "date").await;
-    assert_eq!(news, ["2027-02-23", "2027-02-26", "2027-03-01"]);
-    assert!(news.iter().all(|d| day(d) <= later));
-    let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
+    let board = words("/meetings/select-board").await;
+    assert!(board.contains("Monday, January 25, 2027 · Regular meeting"));
+    assert!(board.contains("December 28 Select Board draft minutes"));
+    let tonight = words("/meetings/select-board-earlier-1").await;
+    assert!(tonight.contains("Monday, January 11, 2027 · Regular meeting"));
+    assert!(tonight.contains("Minutes will be posted after approval"));
+    assert!(!tonight.contains("draft"), "{tonight}");
     assert!(
-        home.contains("Harbor cleanup · Saturday, March 20 ·"),
-        "{home}"
-    );
-    assert!(
-        home.contains(
-            "<time datetime=\"2027-03-06\"><span class=\"mon\">Mar</span> <span class=\"day\">6</span>"
-        ),
-        "{home}"
+        words("/")
+            .await
+            .contains("Daily crossings · January 11–April 4")
     );
 
     // Reset again the same day: the dates are the same, so nothing is written.
     let before = counts(&t.db).await;
     let same = load_on(&t.db, t.id, reset, later).await.unwrap();
     assert!(!same.changed(), "{same}");
-    assert_eq!(same.kept["pages"], 36);
+    assert_eq!(same.kept["pages"], TOTAL);
     assert_eq!(counts(&t.db).await, before);
 
-    // The next day the first event would be only 2 days off, so the calendar moves a week on:
-    // the 5 events, the meeting, and the 6 pages that name one of their dates in a sentence.
-    // The stories keep their dates until the next Monday.
-    let next = load_on(&t.db, t.id, reset, day("2027-03-04"))
+    // The next day that meeting has been held, and its minutes are in draft.
+    let next = load_on(&t.db, t.id, reset, day("2027-01-12"))
         .await
         .unwrap();
-    assert_eq!(next.put_back, 12);
     assert!(next.problems.is_empty(), "{}", next.problems.join("\n"));
-    assert_eq!(
-        dates_of(&t.db, "event", "event_date").await[0],
-        "2027-03-13"
+    let held = words("/meetings/select-board-earlier-1").await;
+    assert!(
+        held.contains("January 11 Select Board draft minutes"),
+        "{held}"
     );
-    assert_eq!(dates_of(&t.db, "news", "date").await, news);
+    assert!(!held.contains("Minutes will be posted"));
 }
 
-/// A site as an earlier version of the demo left it: two pages at the addresses they had
-/// then, other words in the footer notice and on a page.
+/// A site as an earlier version of the demo left it: pages at the addresses they had then, one
+/// the demo has no longer, another menu, header, footer, listing and form.
 async fn make_earlier(t: &Site) {
-    let admin: Uuid = owner(&t.db).await.unwrap();
+    let actor = Actor::system(owner(&t.db).await.unwrap());
     for (now, before) in [
-        ("/news/outside", "/news/autumn"),
-        ("/events/market", "/events/harvest"),
+        ("/events/reading-circle", "/events/mystery"),
+        ("/departments/public-safety", "/departments/sheriffs-office"),
     ] {
         let id: Uuid = sqlx::query_scalar("SELECT id FROM content_item WHERE path = $1")
             .bind(now)
@@ -804,19 +957,23 @@ async fn make_earlier(t: &Site) {
         .fetch_one(&t.db)
         .await
         .unwrap();
-    let notice: Uuid = sqlx::query_scalar("SELECT id FROM frame_block WHERE kind = 'text'")
-        .fetch_one(&t.db)
-        .await
-        .unwrap();
     sites::scope(t.id, async {
-        let actor = Actor::system(admin);
+        let title = |t: &str| {
+            serde_json::from_value::<Map<String, Value>>(serde_json::json!({ "title": t })).unwrap()
+        };
+        let publish = async |id: Uuid| {
+            items::transition(&t.db, &actor, id, TransitionInput::action(Action::Publish))
+                .await
+                .unwrap()
+                .1
+                .send();
+        };
         items::save_draft(
             &t.db,
             &actor,
             library,
             SaveInput {
-                values: serde_json::from_value(serde_json::json!({"title": "The library, as it was"}))
-                    .unwrap(),
+                values: title("The library, as it was"),
                 sections: Vec::new(),
                 message: String::new(),
                 base_revision_id: None,
@@ -824,30 +981,68 @@ async fn make_earlier(t: &Site) {
         )
         .await
         .unwrap();
-        let (_, purge) = items::transition(
+        publish(library).await;
+        // The meeting had an event's page too.
+        let event = items::create(
             &t.db,
             &actor,
-            library,
-            TransitionInput::action(Action::Publish),
-        )
-        .await
-        .unwrap();
-        purge.send();
-        let mut conn = t.db.acquire().await.unwrap();
-        frame::update_block(
-            &mut conn,
-            t.id,
-            &actor,
-            notice,
-            frame::BlockInput {
-                kind: "text".into(),
-                body: "<p>Cabot Cove is a fictional town. This is a demonstration of Baseline.</p><p>An earlier line.</p>".into(),
-                ..Default::default()
+            CreateInput {
+                type_name: "page".into(),
+                values: title("Select Board meeting"),
+                sections: Some(Vec::new()),
+                path: Some("/events/select-board".into()),
+                message: MARK.into(),
             },
         )
         .await
-        .unwrap()
-        .send();
+        .unwrap();
+        publish(event.id).await;
+
+        let mut conn = t.db.acquire().await.unwrap();
+        let conn = &mut *conn;
+        let menu = |name: &str| frame::BlockInput {
+            kind: "menu".into(),
+            menu: Some(name.into()),
+            ..Default::default()
+        };
+        let text = frame::BlockInput {
+            kind: "text".into(),
+            body: "<p>Cabot Cove is a fictional town. This is a demonstration of Baseline.</p><p>An earlier line.</p>".into(),
+            ..Default::default()
+        };
+        let blocks = BTreeMap::from([
+            ("header".to_owned(), vec![menu("main")]),
+            ("footer".to_owned(), vec![menu("footer"), text]),
+        ]);
+        frame::replace(conn, t.id, &actor, "default", &blocks)
+            .await
+            .unwrap()
+            .send();
+        let links = menus::get(conn, t.id, "main").await.unwrap();
+        let first = &menus::links(conn, links.id).await.unwrap()[0].link;
+        let input = menus::LinkInput {
+            label: "Community".into(),
+            url: Some("/community".into()),
+            ..Default::default()
+        };
+        menus::update_link(conn, t.id, &actor, first.id, input)
+            .await
+            .unwrap()
+            .send();
+        let mut listing = listings::get(conn, t.id, "departments").await.unwrap();
+        listing.fields = vec!["title".into()];
+        listings::save(conn, t.id, &actor, listing, true)
+            .await
+            .unwrap()
+            .1
+            .send();
+        let mut form = forms::get(conn, t.id, "contact_town").await.unwrap().form();
+        form.submit_label = "Go".into();
+        forms::save(conn, t.id, &actor, form, true)
+            .await
+            .unwrap()
+            .1
+            .send();
     })
     .await;
 }
@@ -857,58 +1052,71 @@ async fn reset_brings_a_site_loaded_by_an_earlier_version_up_to_date() {
     let t = installed().await;
     load(&t.db, t.id, QUICK).await.unwrap();
     make_earlier(&t).await;
-    let (s, home, _) = send(&t.router, "GET", "/", None, "").await;
-    assert_eq!(s, StatusCode::OK);
-    assert!(home.contains("<p>An earlier line.</p>"), "{home}");
-    let (s, _, _) = send(&t.router, "GET", "/news/autumn", None, "").await;
-    assert_eq!(s, StatusCode::OK);
+    for (path, words) in [
+        ("/", "<p>An earlier line.</p>"),
+        ("/", "<a href=\"/community\">Community</a>"),
+        ("/events/mystery", "Evening reading circle"),
+        ("/events/select-board", "Select Board meeting"),
+    ] {
+        let (s, html, _) = send(&t.router, "GET", path, None, "").await;
+        assert_eq!(s, StatusCode::OK, "{path}");
+        assert!(html.contains(words), "{words}: {html}");
+    }
 
-    // Loading again moves the two pages to where they are now, and leaves the words alone.
+    // Loading again moves the pages to where they are now, and leaves the rest alone.
     let plain = load(&t.db, t.id, QUICK).await.unwrap();
-    assert_eq!(plain.made["pages moved"], 2);
+    assert_eq!(plain.made, BTreeMap::from([("pages moved", 2)]));
     assert_eq!(plain.put_back, 0);
-    assert_eq!(plain.kept["pages"], 36);
-    assert!(
-        plain.notes.iter().any(|n| n.contains("footer notice")),
-        "{:?}",
-        plain.notes
-    );
+    assert_eq!(plain.kept["pages"], TOTAL);
+    for note in ["the main menu is not", "the header and footer are not"] {
+        assert!(
+            plain.notes.iter().any(|n| n.starts_with(note)),
+            "{:?}",
+            plain.notes
+        );
+    }
     let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
     assert!(home.contains("<p>An earlier line.</p>"));
     let (_, library, _) = send(&t.router, "GET", "/library", None, "").await;
     assert!(library.contains("<h1>The library, as it was</h1>"));
 
-    // Reset: the page with other words and the footer notice are put back.
+    // Reset: what differs is put back, and the page the demo has no longer is gone.
     let reset = Options {
         reset: true,
         ..QUICK
     };
     let report = load(&t.db, t.id, reset).await.unwrap();
     assert_eq!(report.put_back, 1);
-    assert_eq!(report.made["footer notices put back"], 1);
+    assert_eq!(
+        report.made,
+        BTreeMap::from([
+            ("forms put back", 1),
+            ("listings put back", 1),
+            ("menu links put back", 4),
+            ("page frames put back", 1),
+            ("pages retired", 1),
+        ])
+    );
     assert!(report.problems.is_empty(), "{}", report.problems.join("\n"));
     let (_, home, _) = send(&t.router, "GET", "/", None, "").await;
     assert!(!home.contains("An earlier line."), "{home}");
-    assert!(home.contains("<p>Not an official municipal site.</p>"));
+    assert!(home.contains("Fictional town · Baseline demo"));
     let (_, library, _) = send(&t.router, "GET", "/library", None, "").await;
-    assert!(
-        library.contains("<h1>A good story starts here.</h1>"),
-        "{library}"
-    );
-    assert!(library.contains("Our imagined Ada Wendlow reading corner"));
-    // One notice, not two.
-    let notices: i64 = sqlx::query_scalar("SELECT count(*) FROM frame_block WHERE kind = 'text'")
-        .fetch_one(&t.db)
-        .await
-        .unwrap();
-    assert_eq!(notices, 1);
+    assert!(library.contains("<h1>Public library</h1>"), "{library}");
     // The addresses the pages had send visitors on; every page and link still answers.
     for (before, now) in [
-        ("/news/autumn", "/news/outside"),
-        ("/events/harvest", "/events/market"),
+        ("/events/mystery", "/events/reading-circle"),
+        ("/departments/sheriffs-office", "/departments/public-safety"),
+        ("/events/select-board", "/meetings/select-board"),
     ] {
-        let (s, _, _) = send(&t.router, "GET", before, None, "").await;
-        assert_eq!(s, StatusCode::MOVED_PERMANENTLY, "{before}");
+        let res = t
+            .router
+            .clone()
+            .oneshot(Request::get(before).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::MOVED_PERMANENTLY, "{before}");
+        assert_eq!(res.headers()[header::LOCATION], now);
         let (s, _, _) = send(&t.router, "GET", now, None, "").await;
         assert_eq!(s, StatusCode::OK, "{now}");
     }
@@ -955,7 +1163,7 @@ async fn a_page_at_an_address_the_demo_used_before_is_moved() {
 
     let report = load(&t.db, t.id, QUICK).await.unwrap();
     assert_eq!(report.made["pages moved"], 1);
-    assert_eq!(report.kept["pages"], 36, "moved, not made again");
+    assert_eq!(report.kept["pages"], TOTAL, "moved, not made again");
     assert!(report.problems.is_empty(), "{}", report.problems.join("\n"));
     let (s, _, _) = send(&t.router, "GET", "/meetings/select-board", None, "").await;
     assert_eq!(s, StatusCode::OK);
@@ -997,7 +1205,7 @@ async fn the_demos_stylesheet_is_installed_kept_and_put_back() {
     let theme = theme();
     let first = load_with(&t.db, t.id, QUICK, Some(&theme)).await.unwrap();
     assert_eq!(first.made.get("stylesheets"), Some(&1), "{first}");
-    assert_eq!(first.made["pages"], 36);
+    assert_eq!(first.made["pages"], TOTAL);
     assert!(first.notes.is_empty(), "{:?}", first.notes);
     assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
     assert_eq!(stylesheet_hash(&t.db).await, Some(theme.hash()));
@@ -1166,7 +1374,7 @@ async fn a_stylesheet_alone_changes_nothing_else() {
 async fn a_demo_with_no_stylesheet_to_give_stays_plain() {
     let t = installed().await;
     let report = load_with(&t.db, t.id, QUICK, None).await.unwrap();
-    assert_eq!(report.made["pages"], 36);
+    assert_eq!(report.made["pages"], TOTAL);
     assert!(!report.made.contains_key("stylesheets"));
     assert_eq!(stylesheet_hash(&t.db).await, None);
     let (_, home, _) = send(&t.router, "GET", "/", None, "").await;

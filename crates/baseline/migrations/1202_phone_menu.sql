@@ -1,0 +1,11 @@
+-- The header's menu button on phones (`theme::frame`). Owned by `theme::stylesheet`.
+-- Range 1200–1219.
+--
+-- With a menu button the header's menus sit in a popover, which browsers keep closed until a
+-- stylesheet shows it. So a site gets one only when its stylesheet has a rule for it (the class
+-- `head-menus`); with any other stylesheet its header stays as it was. Whether it has is read
+-- from the stylesheet when it is set, and kept here so drawing a page only looks it up.
+--
+-- NULL: a stylesheet kept before this column. The server reads those as soon as it has made
+-- this change (`db::migrate`), since only it can tell a rule from a comment.
+ALTER TABLE site_stylesheet ADD COLUMN phone_menu boolean;

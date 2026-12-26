@@ -13,6 +13,7 @@ pub async fn migrate(db: &PgPool) -> anyhow::Result<()> {
     // the earlier build starts against the tables the later one left (docs/upgrade.md).
     migrator.set_ignore_missing(true);
     migrator.run(db).await?;
+    crate::theme::stylesheet::read_kept(db).await?;
     Ok(())
 }
 

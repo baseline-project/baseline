@@ -1,6 +1,6 @@
 //! The page frame (S13): what sits around every page of a template. A frame has three regions
 //! (header, side, footer); each holds an ordered list of blocks, and a block is a menu, some
-//! text or a listing. The default frame is used by every content type that no other frame
+//! text, a listing or, in the header, a search box. The default frame is used by every content type that no other frame
 //! claims.
 //!
 //! Every page depends on `frame:<machine name>`; changing a frame's blocks invalidates exactly
@@ -73,6 +73,7 @@ impl Block {
             }
             "listing" if !self.heading.is_empty() => self.heading.clone(),
             "listing" => self.listing_label.clone().unwrap_or_default(),
+            "search" => "Search box".into(),
             _ if !self.heading.is_empty() => self.heading.clone(),
             _ => "Text".into(),
         }
@@ -89,6 +90,18 @@ impl Block {
                 "Shows the {} listing",
                 self.listing_label.clone().unwrap_or_default()
             ),
+            "search" => {
+                let label = if self.heading.is_empty() {
+                    "Search this site"
+                } else {
+                    &self.heading
+                };
+                if self.body.is_empty() {
+                    label.to_owned()
+                } else {
+                    format!("{label} · {}", self.body)
+                }
+            }
             _ => {
                 // One block per line, joined with a dot so lines don't run together.
                 let text = crate::content::html::check(&self.body)
@@ -117,9 +130,10 @@ impl Block {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct BlockInput {
     pub kind: String,
+    /// Shown above the block; for a `search` block, the search box's label.
     #[serde(default)]
     pub heading: String,
-    /// Formatted text, for `text` blocks.
+    /// Formatted text, for `text` blocks; plain text, the hint, for a `search` block.
     #[serde(default)]
     pub body: String,
     /// A menu's machine name, for `menu` blocks.
@@ -128,6 +142,16 @@ pub struct BlockInput {
     /// A listing's machine name, for `listing` blocks.
     #[serde(default)]
     pub listing: Option<String>,
+}
+
+impl BlockInput {
+    /// The words to keep in `body`: only a text or a search block has any.
+    fn stored_body(&self) -> &str {
+        match self.kind.as_str() {
+            "text" | "search" => self.body.trim(),
+            _ => "",
+        }
+    }
 }
 
 const FRAME_COLUMNS: &str = "id, machine_name, label, content_types, is_default";
@@ -157,13 +181,14 @@ pub async fn get(conn: &mut PgConnection, site: Uuid, name: &str) -> Result<Fram
 }
 
 /// The frame a content type's pages use (the one that names the type, else the default), and
-/// what the site's own stylesheet is linked as, if it has one (`super::stylesheet`). Both in
-/// one query: a page with a stylesheet costs no more to draw than one without.
+/// what the site's own stylesheet is linked as, if it has one (`super::stylesheet`), with
+/// whether it styles a menu button. All in one query: a page with a stylesheet costs no more to
+/// draw than one without.
 pub async fn frame_for(
     conn: &mut PgConnection,
     site: Uuid,
     type_name: &str,
-) -> Result<(Option<Frame>, Option<Link>)> {
+) -> Result<(Option<Frame>, Option<Link>, bool)> {
     type Row = (
         Option<Uuid>,
         Option<String>,
@@ -172,10 +197,12 @@ pub async fn frame_for(
         Option<bool>,
         Option<String>,
         Option<Vec<String>>,
+        bool,
     );
-    let (id, machine_name, label, content_types, is_default, hash, preload): Row = timing::db(
+    let (id, machine_name, label, content_types, is_default, hash, preload, phone_menu): Row = timing::db(
         sqlx::query_as(
-            "SELECT f.id, f.machine_name, f.label, f.content_types, f.is_default, s.hash, s.preload
+            "SELECT f.id, f.machine_name, f.label, f.content_types, f.is_default, s.hash, s.preload,
+                    coalesce(s.phone_menu, false)
                FROM (SELECT $1::uuid AS site_id) here
                LEFT JOIN LATERAL (
                     SELECT id, machine_name, label, content_types, is_default FROM page_frame
@@ -201,7 +228,7 @@ pub async fn frame_for(
         _ => None,
     };
     let link = hash.map(|h| Link::new(&h, &preload.unwrap_or_default()));
-    Ok((frame, link))
+    Ok((frame, link, phone_menu))
 }
 
 pub async fn blocks(conn: &mut PgConnection, frame: Uuid) -> Result<Vec<Block>> {
@@ -314,7 +341,25 @@ async fn resolve(
             crate::content::html::check(&b.body).map_err(|m| bad("body", &m))?;
             Ok((None, None))
         }
-        _ => Err(bad("kind", "A block is a menu, text or a listing.")),
+        "search" => {
+            if region != "header" {
+                return Err(bad("region", "A search box goes in the header."));
+            }
+            // Plain text on one line, unlike a text block's.
+            let hint = b.body.trim();
+            if hint.chars().count() > super::search_box::HINT_MAX || hint.contains(char::is_control)
+            {
+                return Err(bad(
+                    "body",
+                    "Keep the hint to one line of 200 characters or fewer.",
+                ));
+            }
+            Ok((None, None))
+        }
+        _ => Err(bad(
+            "kind",
+            "A block is a menu, text, a listing or, in the header, a search box.",
+        )),
     }
 }
 
@@ -368,7 +413,7 @@ pub async fn add_block(
         .bind(region)
         .bind(&b.kind)
         .bind(b.heading.trim())
-        .bind(if b.kind == "text" { b.body.trim() } else { "" })
+        .bind(b.stored_body())
         .bind(menu)
         .bind(listing)
         .execute(&mut *conn),
@@ -413,7 +458,7 @@ pub async fn update_block(
         .bind(id)
         .bind(&b.kind)
         .bind(b.heading.trim())
-        .bind(if b.kind == "text" { b.body.trim() } else { "" })
+        .bind(b.stored_body())
         .bind(menu)
         .bind(listing)
         .execute(&mut *conn),
@@ -529,7 +574,7 @@ pub async fn replace(
             .bind(weight)
             .bind(&b.kind)
             .bind(b.heading.trim())
-            .bind(if b.kind == "text" { b.body.trim() } else { "" })
+            .bind(b.stored_body())
             .bind(menu)
             .bind(listing)
             .execute(&mut *conn),
@@ -549,7 +594,7 @@ pub struct BlockView {
     pub heading: String,
     /// The heading's id (for `aria-labelledby`).
     pub heading_id: String,
-    /// Text and listings: safe HTML.
+    /// Text, listings and search boxes: safe HTML.
     pub html: String,
     pub nav: Option<Nav>,
     /// The navigation's accessible name, unique on the page.
@@ -563,6 +608,15 @@ pub struct FrameView {
     pub footer: Vec<BlockView>,
     /// The site's own stylesheet, for the page's `<head>`; `None` when it has none.
     pub stylesheet: Option<Link>,
+    /// That stylesheet has a rule for `.head-menus`: the header gets a menu button.
+    pub phone_menu: bool,
+}
+
+/// Some of the header's blocks, in order: as they are, or in the box the menu button opens.
+#[derive(Clone, Debug)]
+pub struct HeadPart<'a> {
+    pub menus: bool,
+    pub blocks: Vec<&'a BlockView>,
 }
 
 impl FrameView {
@@ -570,6 +624,27 @@ impl FrameView {
     /// follow it).
     pub fn main_nav(&self) -> Option<&Nav> {
         self.header.iter().find_map(|b| b.nav.as_ref())
+    }
+
+    /// The header's blocks as the theme draws them. With a menu button, every menu and search
+    /// box goes in the one box it opens, where the first of them was; text stays where it is.
+    /// Without one (no stylesheet, a stylesheet with no rule for the box, or no menu to put in
+    /// it) they are drawn in place, one after another.
+    pub fn head(&self) -> Vec<HeadPart<'_>> {
+        let part = |menus, blocks| HeadPart { menus, blocks };
+        let all: Vec<&BlockView> = self.header.iter().collect();
+        if !self.phone_menu || self.main_nav().is_none() {
+            return vec![part(false, all)];
+        }
+        let inside = |b: &BlockView| b.nav.is_some() || b.kind == "search";
+        let at = all.iter().position(|b| inside(b)).unwrap_or(0);
+        let (before, after) = all.split_at(at);
+        let (menus, rest) = after.iter().copied().partition(|b| inside(b));
+        vec![
+            part(false, before.to_vec()),
+            part(true, menus),
+            part(false, rest),
+        ]
     }
 }
 
@@ -594,10 +669,11 @@ pub async fn view(
     path: &str,
     deps: &mut BTreeSet<String>,
 ) -> Result<FrameView> {
-    let (frame, stylesheet) = frame_for(conn, site, type_name).await?;
+    let (frame, stylesheet, phone_menu) = frame_for(conn, site, type_name).await?;
     deps.insert(super::stylesheet::KEY.to_owned());
     let mut out = FrameView {
         stylesheet,
+        phone_menu,
         ..FrameView::default()
     };
     let Some(f) = frame else {
@@ -664,8 +740,26 @@ pub async fn view(
                 .await?;
                 v.heading = String::new(); // drawn inside the listing's own markup
             }
+            "search" => {
+                // The site wrote the label and hint in its default language.
+                let lang = super::page_lang()
+                    .filter(|p| p.lang != p.default)
+                    .map_or(String::new(), |p| p.default.clone());
+                v.kind = "search";
+                v.html = super::search_box::html(
+                    &format!("q-{}", &id.simple().to_string()[20..]),
+                    &heading,
+                    &body,
+                    &lang,
+                    deps,
+                );
+                if v.html.is_empty() {
+                    continue; // Search is off
+                }
+                v.heading = String::new(); // the box's label
+            }
             _ => {
-                v.html = body;
+                v.html = crate::content::html::drawn(&body).into_owned();
             }
         }
         match region.as_str() {

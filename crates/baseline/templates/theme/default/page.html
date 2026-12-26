@@ -1,5 +1,22 @@
 {#- The default public theme: the frame around every page. Raw HTML: no stylesheet of its own, no script.
     A site with its own stylesheet (crate::theme::stylesheet) gets it linked in the head. See crate::theme. -#}
+{#- One block of the header. -#}
+{%- macro head_block(b) %}
+    {%- if let Some(nav) = b.nav %}
+    <nav class="head-nav" aria-label="{{ b.nav_label }}">
+      <ul>
+        {%- for l in nav.links %}
+        <li><a href="{{ l.href }}"{% if !l.lang.is_empty() %} lang="{{ l.lang }}"{% endif %}{% if l.current %} aria-current="page"{% else if l.active || l.above %} aria-current="true"{% endif %}>{{ l.label }}</a></li>
+        {%- endfor %}
+      </ul>
+    </nav>
+    {%- else if b.kind == "search" %}
+    <div class="head-search">
+{{ b.html|safe }}</div>
+    {%- else %}
+    <div class="head-block"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{% if !b.heading.is_empty() %}<p class="block-title">{{ b.heading }}</p>{% endif %}{{ b.html|safe }}</div>
+    {%- endif %}
+{%- endmacro -%}
 <!doctype html>
 <html lang="{{ lang }}">
 <head>
@@ -57,17 +74,16 @@
 <header class="site-head">
   <div class="wrap head-row">
     <a class="site-name" href="/"{% if home %} aria-current="page"{% endif %}>{{ site_name }}</a>
-    {%- for b in frame.header %}
-    {%- if let Some(nav) = b.nav %}
-    <nav class="head-nav" aria-label="{{ b.nav_label }}">
-      <ul>
-        {%- for l in nav.links %}
-        <li><a href="{{ l.href }}"{% if !l.lang.is_empty() %} lang="{{ l.lang }}"{% endif %}{% if l.current %} aria-current="page"{% else if l.active %} aria-current="true"{% endif %}>{{ l.label }}</a></li>
-        {%- endfor %}
-      </ul>
-    </nav>
+    {%- for p in frame.head() %}
+    {%- if p.menus %}
+    {#- A menu button for phones, only when the site's stylesheet has a rule for .head-menus (docs/theme.md).
+        The browser opens and closes the popover: no script. One that knows no popovers shows it. #}
+    <button type="button" class="menu-button" popovertarget="site-menu"{{ w_lang|safe }}>{{ w.menu }}</button>
+    <div class="head-menus" id="site-menu" popover>
+    {%- for b in p.blocks %}{% call head_block(b) %}{% endfor %}
+    <button type="button" class="menu-close" popovertarget="site-menu" popovertargetaction="hide"{{ w_lang|safe }}>{{ w.close }}</button></div>
     {%- else %}
-    <div class="head-block"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{% if !b.heading.is_empty() %}<p class="block-title">{{ b.heading }}</p>{% endif %}{{ b.html|safe }}</div>
+    {%- for b in p.blocks %}{% call head_block(b) %}{% endfor %}
     {%- endif %}
     {%- endfor %}
     {%- if !alternates.is_empty() %}

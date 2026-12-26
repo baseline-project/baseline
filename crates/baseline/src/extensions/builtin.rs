@@ -7,7 +7,7 @@
 //! | Module | Off |
 //! |---|---|
 //! | `forms` | Form sections draw nothing and form posts answer 404 (the forms and answers stay) |
-//! | `search` | The public `/search` page answers 404 |
+//! | `search` | The public `/search` page answers 404, and search boxes draw nothing |
 //! | `redirects` | Old addresses are no longer sent on (the redirects stay, to turn on again) |
 //! | `link_checker` | The nightly link check does not run |
 //! | `import` | Content › Import and its API answer 404 |
@@ -27,7 +27,7 @@ pub struct Builtin {
     pub adds: &'static [(&'static str, &'static str, &'static str)],
     /// E02 "What it can access": (Lucide icon, words).
     pub access: &'static [(&'static str, &'static str)],
-    /// Page keys to drop when it is turned on or off (its section type).
+    /// Page keys to drop when it is turned on or off (its section type, its search boxes).
     pub keys: &'static [&'static str],
 }
 
@@ -67,12 +67,20 @@ pub const BUILTINS: &[Builtin] = &[
         title: "Search",
         description: "Site search with suggestions and result ranking.",
         icon: "search",
-        adds: &[("A page for visitors: ", "/search", "/search")],
+        adds: &[
+            ("A page for visitors: ", "/search", "/search"),
+            ("One section: ", "Search box", ""),
+            (
+                "A block for the header: ",
+                "Structure › Page frame",
+                "/admin/structure/page-frame?region=header",
+            ),
+        ],
         access: &[
             ("eye", "Reads every published page"),
             ("shield-check", "Sends no data off the site"),
         ],
-        keys: &[],
+        keys: &[crate::theme::search_box::KEY],
     },
     Builtin {
         name: REDIRECTS,

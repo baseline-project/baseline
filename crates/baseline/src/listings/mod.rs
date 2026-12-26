@@ -1322,7 +1322,7 @@ fn formatted(v: Option<&Value>) -> Cell {
         .unwrap_or_default();
     Cell {
         text,
-        html: crate::content::html::trusted(html).into_owned(),
+        html: crate::content::html::drawn(html).into_owned(),
     }
 }
 
@@ -1410,6 +1410,10 @@ fn field_cell(
         .map(|(d, _)| date_parts(d))
         .collect::<Vec<_>>()
         .join(", "),
+        // A number to call is a link, as in the item's own details.
+        FieldKind::Text { .. } if crate::content::table::is_phone(&text) => {
+            crate::content::table::text_or_phone(&text)
+        }
         _ => String::new(),
     };
     Cell { text, html }

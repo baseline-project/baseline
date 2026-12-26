@@ -167,6 +167,8 @@ the page's title is the only `<h1>`.
 | `a.site-name` | The site's name, linking home |
 | `nav.head-nav` | A menu in the header: `ul` › `li` › `a` |
 | `div.head-block`, `p.block-title` | A text block in the header, and its heading |
+| `button.menu-button`, `div.head-menus`, `button.menu-close` | A menu button on phones, when the stylesheet asks for one. See [A menu button on phones](#a-menu-button-on-phones) |
+| `div.head-search` › `form.search-box` | A search box in the header. See [Search](#search) |
 | `nav.lang-switch` | The languages this page is in |
 | `nav.section-nav` › `div.wrap` | The links under the current top-level link |
 | `div.wrap.page`, `.has-side` | Holds `main` and, when the frame has side blocks, `aside.side` |
@@ -181,22 +183,109 @@ the page's title is the only `<h1>`.
 The link for the page being read has `aria-current="page"`; in the header menu, the link
 above it has `aria-current="true"`. Style those, there is no class.
 
+A page that is not in the menu belongs to the nearest page above it, by address, that is:
+`/meetings/select-board` to the link to `/meetings`. That link has `aria-current="true"`, and the
+breadcrumbs go through it: Home, Meetings, Select Board. The links under the current top-level
+link (`nav.section-nav`) show only on pages the menu holds.
+
+### A menu button on phones
+
+**To get a menu button on phones, style `.head-menus`.** The header then holds a button, and a
+box with every menu and search box of the header in it, which the button opens and closes:
+
+```html
+<button type="button" class="menu-button" popovertarget="site-menu">Menu</button>
+<div class="head-menus" id="site-menu" popover>
+<nav class="head-nav" aria-label="Main menu">…</nav>
+<div class="head-search">…</div>
+<button type="button" class="menu-close" popovertarget="site-menu" popovertargetaction="hide">Close</button></div>
+```
+
+A browser keeps that box closed until the button opens it or the stylesheet shows it, so a
+stylesheet needs these rules to have the menu in place on wide screens:
+
+```css
+@media (width >= 48rem) {
+  .menu-button, .menu-close { display: none }
+  .head-menus {
+    display: flex; position: static; width: auto; height: auto; margin: 0; padding: 0;
+    border: 0; overflow: visible; background: none; color: inherit;
+  }
+}
+/* A browser that knows no popovers shows the links as they are: the buttons do nothing. */
+@supports not selector(:popover-open) { .menu-button, .menu-close { display: none } }
+```
+
+On a phone, `.head-menus` is drawn over the page: give it a place (`inset`, `width`), a
+background and a color.
+
+- **A stylesheet with no rule for `.head-menus` keeps the header without a button**, and so does
+  a site with no stylesheet. Uploading a stylesheet that has one, or no longer has one, changes
+  the header of every page. What counts is the class in a rule's selector, not a comment.
+- There is no script in it. The browser opens the box, closes it on Escape, on Close and on a
+  tap outside, puts the focus back on the button, and tells a screen reader whether it is open.
+- Text blocks and the languages stay outside the box, where they were. A header with no menu has
+  no button.
+
 ### A page's content
 
 | Selector | What |
 |---|---|
 | `header.page-head` | The `<h1>` and `div.summary` |
 | `div.text` | Formatted text: `p`, `h2` to `h4`, `ul`, `ol`, `blockquote`, `strong`, `em`, `a`, `br` |
-| `section.steps` | Numbered steps: `<h2>`, `ol` › `li` |
+| `p.link-alone` | In formatted text anywhere, a paragraph that is one link and nothing else: a place for a button. The link may be bold (`<strong>`) |
+| `section.steps` | Numbered steps: `<h2>`, `ol` › `li`. A step with a title starts with it: `strong.step-title`, a space, then its text |
 | `figure.image` | A picture: `<picture>` or `<img>` with its width and height, and `<figcaption>`. The page's first one loads at once (`fetchpriority="high"`), the rest lazily. On the home page that first one is the hero: its `sizes` is `100vw`, so give it the window's width. If the file chosen for the section is not a picture, the figure holds an `a.file` link to it in the picture's place |
 | `aside.callout`, `.callout-notice`, `.callout-warning`, `.callout-good_news` | A callout. `p.tone` holds "Warning" or "Good news" |
-| `section.contact` | A person or office: name in `<strong>`, then a `ul` of email, phone and hours |
+| `section.contact` | A person or office: its `<h2>` ("Contact" unless it has a heading of its own), the name in `<strong>`, then a `ul` of address (`li.contact-address`, a `<br>` between its lines), email, phone and hours |
 | `nav.related-links` | A short list of links |
-| `section.details` | The item's other fields, as a `<dl>` |
+| `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
+| `details.disclosure` | A fold-out: its line in `<summary>`, its text in `div.text`. It has `open` when the page loads with it open. Leave the text to the browser to hide, so find in page can open it |
+| `section.search-section` › `form.search-box` | A search box, with an optional `<h2>`. See [Search](#search) |
+| `section.details` | The item's other fields, as a `<dl>`. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
 | `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
 | `ul.files` › `li` | Several files in one field: one `a.file` in each `li` |
 | `div.section-<extension>-<type>` | A section drawn by an extension |
+
+### Tables
+
+A Table section draws one table, with the column names in `<thead>` and a name for each row in
+its first cell:
+
+```html
+<section class="table-section" aria-labelledby="s-0193a…">
+<h2 id="s-0193a…">Fees</h2>
+<p class="table-intro">Due when a mooring is assigned.</p>
+<div class="table-wrap"><table role="table">
+<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader">Amount</th></tr></thead>
+<tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader" data-label="Item">Annual permit</th><td role="cell" data-label="Amount">$75</td></tr></tbody>
+</table></div>
+<div class="table-note"><p class="link-alone"><a href="/harbor/fees">Every harbor fee</a></p></div>
+</section>
+```
+
+- **`data-label`** is the cell's column name. On a narrow screen a stylesheet can stack each row
+  and show the name beside its value:
+
+  ```css
+  @media (width < 48rem) {
+    .table-section thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+    .table-section tr, .table-section th, .table-section td { display: block }
+    .table-section td::before { content: attr(data-label) ": " / "" }
+  }
+  ```
+
+- **The roles are written out** because a browser may stop reading an element as part of its
+  table once `display` changes. Keep the column names in the page (clip them, as above, never
+  `display: none`), so a screen reader still says them.
+- With **The first column names each row** off, the first cell of a row is a `<td>`.
+- A column or row left without a name has an empty `<td>` where its heading would be.
+- A cell that is a phone number and nothing else is a `tel:` link. Everything else in a cell is
+  text.
+- `div.table-wrap` is the table's box: for a border with round corners, or to let a wide table
+  scroll sideways. Stack the rows rather than scroll where you can: not every browser lets a
+  keyboard into a box that scrolls.
 
 ### Files
 
@@ -336,9 +425,25 @@ drawn as a list.
 
 ### Search
 
+The search box, wherever it is: a section of a page, in the header, on the not-found page.
+
+```html
+<form class="search-box" role="search" action="/search" method="get">
+<label for="q-0193a…">Search services and information</label>
+<p class="hint" id="q-0193a…-hint">For example: mooring permit</p>
+<div class="search-row"><input id="q-0193a…" name="q" type="search" aria-describedby="q-0193a…-hint" maxlength="200"><button type="submit">Search</button></div>
+</form>
+```
+
+A section wraps it in `section.search-section`, the header in `div.head-search`. The hint is left
+out when there is none. Each input has an id of its own, so style the classes. While Search is
+turned off (Extend › Extensions) none is drawn.
+
+The search page:
+
 | Selector | What |
 |---|---|
-| `form.site-search` | The search form: a `<label>`, `input#site-search-q`, a `<button>` |
+| `form.site-search` | The search page's own form: a `<label>`, `input#site-search-q`, a `<button>` |
 | `p.site-search-count` | "4 results for …" |
 | `nav.search-types` | The types found, each a link that keeps only its results: a `<p>` ("Show"), then `ul` › `li` › `a`, its number in `span.n`. "All" is first, and the one chosen has `aria-current="true"`. It is there when there is more than one type |
 | `nav.search-sort` | The order of the results: a `<p>` ("Sort by"), then `ul` › `li` › `a`, "Best match" and "Newest first", with `aria-current="true"` on the one they are in. It is there when a result has a date; results without one come last |

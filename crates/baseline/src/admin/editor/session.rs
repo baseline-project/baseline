@@ -13,6 +13,7 @@
 
 use crate::content::items::{self, ItemView, SaveInput as DraftInput};
 use crate::content::schema::{ContentType, FieldDef, FieldKind, SectionType};
+use crate::content::table;
 use crate::content::validate::{self, Section, SectionInput};
 use crate::content::{Actor, Problem, types};
 use crate::permissions as perm;
@@ -158,7 +159,17 @@ pub fn clean(
     clean_values(&ct.fields, values);
     for s in sections.iter_mut() {
         if let Some(st) = sts.get(&s.section_type) {
+            // A table's rows are left as they are: its cells are text and drawn as text, and
+            // tidying a line would join the cells its tabs keep apart.
+            let rows = if table::is_table(&s.section_type, &st.fields) {
+                s.values.remove(table::ROWS)
+            } else {
+                None
+            };
             clean_values(&st.fields, &mut s.values);
+            if let Some(rows) = rows {
+                s.values.insert(table::ROWS.to_owned(), rows);
+            }
         }
     }
 }

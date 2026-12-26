@@ -146,6 +146,14 @@ export function plainText(el: Element): string {
   return (clone.textContent || "").replace(/\s+/g, " ").trim();
 }
 
+/** Plain text with its line breaks (a step's title and what follows it, an address). */
+export function plainLines(el: Element): string {
+  const clone = el.cloneNode(true) as Element;
+  clone.querySelectorAll("ins[data-bl-track], bl-ui").forEach((n) => n.remove());
+  clone.querySelectorAll("br").forEach((n) => n.replaceWith("\n"));
+  return (clone.textContent || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+}
+
 /** Plain text as paragraphs for formatted text typed in a box (blank line between). */
 export function paragraphs(text: string): string {
   return text
