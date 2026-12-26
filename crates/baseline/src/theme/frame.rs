@@ -759,6 +759,8 @@ pub async fn view(
                 }
                 v.heading = String::new(); // the box's label
             }
+            // As the site wrote it: a stylesheet made for the header has no other markup in it.
+            _ if region == "header" => v.html = body,
             _ => {
                 v.html = crate::content::html::drawn(&body).into_owned();
             }

@@ -187,7 +187,8 @@ pub async fn sync(db: &PgPool) -> sqlx::Result<i64> {
     done
 }
 
-/// Indexes the items whose latest or published revision is not the indexed one. Sets
+/// Indexes the items whose latest or published revision is not the indexed one, or whose type is
+/// not beside their published words (an earlier release writes none). Sets
 /// `titles_changed` when a title in the index is new or different.
 async fn index(
     db: &PgPool,
@@ -213,7 +214,8 @@ async fn index(
                     SELECT (d.item_id IS NULL OR d.revision_id <> i.latest_revision_id
                             OR d.published <> (i.published_revision_id IS NOT NULL)) AS latest,
                            (i.published_revision_id IS NOT NULL
-                            AND (p.item_id IS NULL OR p.revision_id <> i.published_revision_id)) AS live
+                            AND (p.item_id IS NULL OR p.revision_id <> i.published_revision_id
+                                 OR p.type <> i.type)) AS live
                     ) stale
                LEFT JOIN content_revision r ON r.id = i.latest_revision_id
                     AND (stale.latest OR (stale.live AND i.published_revision_id = i.latest_revision_id))

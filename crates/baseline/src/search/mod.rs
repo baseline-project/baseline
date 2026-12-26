@@ -145,10 +145,21 @@ fn like(q: &str) -> String {
     s
 }
 
-/// Normalises what was typed: trimmed, at most 100 characters, none that cannot be seen.
+/// Normalises what was typed: trimmed, at most 100 characters, none that cannot be seen or that
+/// no text in the database can hold (NUL).
 pub fn clean(q: &str) -> String {
-    let q: String = q.chars().filter(|c| !crate::fmt::is_unseen(*c)).collect();
+    let q: String = q
+        .chars()
+        .filter(|c| *c != '\0' && !crate::fmt::is_unseen(*c))
+        .collect();
     q.trim().chars().take(100).collect()
+}
+
+/// The type a search is asked for, trimmed and with no NUL; `None` for an empty one.
+pub fn clean_type(t: Option<&str>) -> Option<String> {
+    let t = t?.replace('\0', "");
+    let t = t.trim();
+    (!t.is_empty()).then(|| t.to_owned())
 }
 
 /// Lower-case words of `s` (letters and digits).
@@ -220,6 +231,11 @@ pub async fn content(db: &PgPool, cq: &ContentQuery<'_>) -> sqlx::Result<(Vec<Co
         return Ok((Vec::new(), 0));
     }
     let mut conn = db.acquire().await?;
+    let type_name = clean_type(cq.type_name);
+    let cq = &ContentQuery {
+        type_name: type_name.as_deref(),
+        ..*cq
+    };
     if cq.published_only {
         return published(&mut conn, cq).await;
     }

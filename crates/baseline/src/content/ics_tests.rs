@@ -550,3 +550,24 @@ async fn a_time_and_words_with_characters_nobody_sees() {
     assert_eq!(of(e, "LOCATION"), "Town Hall");
     assert_eq!(of(e, "DESCRIPTION"), "Boats from 9 a.m.–1 p.m.");
 }
+
+/// A start of the server empties the kept files: a release that does not know them may have
+/// run in between, and have unpublished what one shows.
+#[tokio::test]
+async fn no_file_is_kept_over_a_start() {
+    let a = town().await;
+    a.meeting("Select Board", "2027-01-11", "6 p.m.").await;
+    a.calendar("/calendar", "meetings").await;
+    for path in ["/meetings/select-board.ics", "/calendar/calendar.ics"] {
+        assert_eq!(a.file_at(JAN_4, path).await.len(), 1);
+        assert!(a.kept(path).await);
+    }
+    // As a release without calendar files unpublishes: the item, and nothing about a file.
+    sqlx::query("UPDATE content_item SET published_revision_id = NULL, status = 'draft' WHERE type = 'meeting'")
+        .execute(&a.db)
+        .await
+        .unwrap();
+    crate::theme::forget_stale_pages(&a.db).await.unwrap();
+    a.missing("/meetings/select-board.ics").await;
+    assert!(!a.kept("/calendar/calendar.ics").await);
+}

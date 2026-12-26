@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 impl App {
     /// The index job's turn.
-    async fn index(&self) {
-        crate::search::sync(&self.db).await.unwrap();
+    async fn index(&self) -> i64 {
+        crate::search::sync(&self.db).await.unwrap()
     }
 
     /// The search page.
@@ -634,5 +634,81 @@ async fn a_word_with_a_character_nobody_sees_is_found() {
     ] {
         let html = a.finds(&format!("q={word}")).await;
         assert_eq!(results(&html).len(), 4, "{word:?}: {html}");
+    }
+}
+
+/// A release before the type was kept beside the words writes a page without it. The next index
+/// run puts it there, and nothing else has to change for that.
+#[tokio::test]
+async fn a_page_indexed_without_its_type_gets_it() {
+    let a = town().await;
+    a.publish(
+        "page",
+        "/ferry",
+        json!({"title": "Ferry times", "summary": "<p>Boats leave hourly.</p>"}),
+        json!([]),
+    )
+    .await;
+    a.index().await;
+    let kinds = async || -> Vec<String> {
+        sqlx::query_scalar("SELECT type FROM search_published")
+            .fetch_all(&a.db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(kinds().await, ["page"]);
+    // As release db90193 writes it.
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE was AS SELECT * FROM search_published;
+         DELETE FROM search_published;
+         INSERT INTO search_published (item_id, site_id, revision_id, title, body)
+         SELECT item_id, site_id, revision_id, title, body FROM was;",
+    )
+    .execute(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(a.index().await, 1);
+    assert_eq!(kinds().await, ["page"]);
+    assert_eq!(results(&a.finds("q=ferry&type=page").await).len(), 1);
+    assert_eq!(a.index().await, 0, "and then there is nothing to do");
+}
+
+/// A NUL character, which no text in the database can hold, is left out of what is asked.
+#[tokio::test]
+async fn a_nul_in_a_search_is_left_out() {
+    let a = town().await;
+    a.publish("page", "/ferry", json!({"title": "Ferry times"}), json!([]))
+        .await;
+    a.index().await;
+    for q in [
+        "q=%00",
+        "q=x&type=%00",
+        "q=fer%00ry",
+        "q=ferry&type=pa%00ge",
+        "q=ferry&sort=%00",
+        "q=ferry&type=page&sort=newest%00",
+    ] {
+        let html = a.finds(q).await;
+        assert_eq!(
+            results(&html).len(),
+            usize::from(q.contains("fer")),
+            "{q}: {html}"
+        );
+    }
+    // The other addresses that are read for something to draw.
+    a.calendar("/calendar", "meetings").await;
+    for (path, status) in [
+        ("/calendar?month=%00", 200),
+        ("/calendar?month=2027-01%00", 200),
+        ("/calendar?type=%00", 200),
+        ("/calendar?type=a%00", 200),
+        ("/calendar?page=%00", 200),
+        ("/calendar/calendar.ics%00", 404),
+        ("/calendar/%00.ics", 404),
+        ("/%00.ics", 404),
+        ("/calendar/calendar-%00.ics", 404),
+        ("/%00", 404),
+    ] {
+        assert_eq!(a.page(path).await.status, status, "{path}");
     }
 }

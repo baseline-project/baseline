@@ -978,3 +978,65 @@ async fn a_list_can_show_its_first_items_alone() {
     assert_eq!(body.matches("class=\"pager\"").count(), 1);
     assert!(body.contains(">Meeting 1</a>") && body.contains(">Meeting 3</a>"));
 }
+
+/// A list that shows a day by the site's clock is drawn again when the clock changes; one that
+/// shows no day is not.
+#[tokio::test]
+async fn a_list_with_a_day_on_it_follows_the_sites_clock() {
+    let a = town().await;
+    a.ok(
+        "POST",
+        "/api/v1/content-types",
+        json!({"machine_name": "event", "label": "Event", "url_pattern": "/events/{title}", "fields": [
+            {"name": "title", "label": "Title", "kind": "text", "required": true},
+            {"name": "starts", "label": "Starts", "kind": "date", "with_time": true}]}),
+    )
+    .await;
+    a.publish(
+        "event",
+        "/events/fair",
+        json!({"title": "Fair", "starts": "2027-01-11T23:30:00-05:00"}),
+        json!([]),
+    )
+    .await;
+    for (name, fields) in [
+        ("Starts", json!(["title", "f:starts"])),
+        ("Posted", json!(["title", "published"])),
+        ("Titles", json!(["title"])),
+    ] {
+        // Meetings have a day and no time by the clock.
+        let ty = if name == "Titles" { "meeting" } else { "event" };
+        a.ok(
+            "POST",
+            "/api/v1/listings",
+            json!({"label": name, "content_type": ty, "fields": fields}),
+        )
+        .await;
+        let name = name.to_lowercase();
+        a.publish(
+            "page",
+            &format!("/{name}"),
+            json!({"title": "Events"}),
+            json!([{"type": "listing", "values": {"listing": name}}]),
+        )
+        .await;
+        a.page(&format!("/{name}")).await;
+    }
+    let depends = async |path: &str| -> bool {
+        sqlx::query_scalar(
+            "SELECT dependencies @> ARRAY['site:basics'] FROM rendered_page WHERE path = $1",
+        )
+        .bind(path)
+        .fetch_one(&a.db)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        (
+            depends("/starts").await,
+            depends("/posted").await,
+            depends("/titles").await
+        ),
+        (true, true, false)
+    );
+}

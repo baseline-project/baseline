@@ -794,6 +794,10 @@ pub struct Results {
     /// Terms whose names the rows show (a page showing them depends on each).
     #[serde(skip)]
     pub term_ids: Vec<Uuid>,
+    /// It can show a day by the site's clock: when an item was published or changed, or a date
+    /// with a time.
+    #[serde(skip)]
+    pub by_clock: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -1282,11 +1286,20 @@ async fn rows_to_results(
             }
         }
     }
+    let timed = |(name, (_, fields)): (&String, &(String, Vec<FieldDef>))| {
+        l.content_type.as_ref().is_none_or(|t| t == name)
+            && fields
+                .iter()
+                .any(|f| matches!(f.kind, FieldKind::Date { with_time: true }))
+    };
+    let by_clock =
+        l.fields.iter().any(|f| f == "published" || f == "updated") || types.iter().any(timed);
     Ok(Results {
         columns,
         rows: out,
         total,
         term_ids,
+        by_clock,
     })
 }
 
@@ -1601,6 +1614,9 @@ pub async fn public_html(
     let offset = (page - 1) * per;
     let res = run_counted(conn, site, &l, Status::Published, per, offset, total).await?;
     deps.extend(res.term_ids.iter().map(|t| format!("term:{t}")));
+    if res.by_clock {
+        deps.insert(calendar::SITE_KEY.to_owned());
+    }
     let mut html = list_html(&res, heading, heading_id, l.content_type.as_deref());
     if let Some(f) = &filter {
         // Between the heading and the list.

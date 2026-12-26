@@ -193,8 +193,9 @@ pub fn fingerprint_key() -> String {
     format!("theme:{}", *FINGERPRINT)
 }
 
-/// Drops stored pages built with another version of the theme, and not-found pages
-/// (`content::render`) and calendar files (`content::ics`) drawn with one. Run once at start-up.
+/// Drops stored pages built with another version of the theme, not-found pages
+/// (`content::render`) drawn with one, and every kept calendar file (`content::ics`): a release
+/// that has none may have published in between. Run once at start-up.
 pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
     let n = sqlx::query("DELETE FROM rendered_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
         .bind(fingerprint_key())
@@ -205,10 +206,7 @@ pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
         .bind(fingerprint_key())
         .execute(db)
         .await?;
-    sqlx::query("DELETE FROM calendar_file WHERE NOT (dependencies @> ARRAY[$1]::text[])")
-        .bind(fingerprint_key())
-        .execute(db)
-        .await?;
+    sqlx::query("DELETE FROM calendar_file").execute(db).await?;
     if n > 0 {
         tracing::info!(pages = n, "theme: dropped pages built with an older theme");
     }
