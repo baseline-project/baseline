@@ -754,12 +754,7 @@ async fn times_stay_on_one_line_and_are_still_read() {
     let mut ranges = 0;
     for (path, html) in &pages {
         // What visitors see: the description for search engines is plain words.
-        // A table's cells are tidied when the page is saved, no-break spaces included.
-        let mut html = html[html.find("<body").unwrap()..].to_owned();
-        while let Some(from) = html.find("<table") {
-            let to = html.find("</table>").unwrap() + "</table>".len();
-            html.replace_range(from..to, "");
-        }
+        let html = &html[html.find("<body").unwrap()..];
         for time in [" a.m.", " p.m."] {
             for (at, _) in html.match_indices(time) {
                 let before: String = html[..at].chars().rev().take(12).collect();
@@ -816,6 +811,9 @@ async fn times_stay_on_one_line_and_are_still_read() {
             "DTSTART",
             "20270119T190000Z",
         ),
+        ("/events/market", "DTSTART", "20270109T090000Z"),
+        // The end of a range is the end of the event.
+        ("/events/market", "DTEND", "20270109T130000Z"),
     ] {
         let ics = get(&format!("{path}.ics")).await;
         assert!(
