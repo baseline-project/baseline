@@ -3,9 +3,8 @@
 use crate::listings::calendar_tests::{App, town};
 use serde_json::{Value, json};
 
-/// An address as a link, and as words.
+/// An address as it is drawn.
 const LINK: &str = "<a href=\"mailto:town.clerk@town.example\">town.clerk<wbr>@town.example</a>";
-const WORDS: &str = "town.clerk<wbr>@town.example";
 const PLAIN: &str = "town.clerk@town.example";
 
 /// A town with offices, one of them the clerk's, and a page about them: a listing, a table, a
@@ -80,12 +79,12 @@ async fn an_address_may_break_before_its_at_wherever_it_is_drawn() {
     let list = between(&page, "<ul class=\"listing-items\">", "</ul>");
     assert!(list.contains(&format!("<p>Write to {LINK}.</p>")), "{list}");
     assert_eq!(
-        list.matches(&format!("<dd>{WORDS}</dd>")).count(),
+        list.matches(&format!("<dd>{LINK}</dd>")).count(),
         2,
         "{list}"
     );
     let table = between(&page, "<tbody", "</tbody>");
-    assert!(table.contains(&format!(">{WORDS}</td>")), "{table}");
+    assert!(table.contains(&format!(">{LINK}</td>")), "{table}");
     // Not an address and nothing else: as written.
     assert!(table.contains(&format!(">ask {PLAIN}</td>")), "{table}");
     assert!(page.contains(&format!("<li>Email: {LINK}</li>")), "{page}");
@@ -103,8 +102,11 @@ async fn an_address_may_break_before_its_at_wherever_it_is_drawn() {
     // The office's own page: its details.
     let office = a.page("/offices/clerk").await.body;
     let details = between(&office, "<dl", "</dl>");
-    assert!(details.contains(&format!("<dd>{LINK}</dd>")), "{details}");
-    assert!(details.contains(&format!("<dd>{WORDS}</dd>")), "{details}");
+    assert_eq!(
+        details.matches(&format!("<dd>{LINK}</dd>")).count(),
+        2,
+        "{details}"
+    );
 }
 
 #[tokio::test]

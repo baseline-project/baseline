@@ -226,7 +226,7 @@ pub fn drawn(input: &str) -> std::borrow::Cow<'_, str> {
 /// An email address as the words of a page: escaped, with a `<wbr>` before its `@`, so one that
 /// is too long for a narrow screen breaks there and not inside a name. Whoever copies it gets
 /// the plain address.
-pub fn email_words(address: &str) -> String {
+pub(super) fn email_words(address: &str) -> String {
     match address.rsplit_once('@') {
         Some((name, host)) => format!("{}<wbr>@{}", escape(name), escape(host)),
         None => escape(address),

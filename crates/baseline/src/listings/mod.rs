@@ -1432,11 +1432,11 @@ fn field_cell(
         FieldKind::Email => each
             .into_iter()
             .filter_map(Value::as_str)
-            .map(crate::content::html::email_words)
+            .map(crate::content::html::email_link)
             .collect::<Vec<_>>()
             .join(", "),
-        // A number to call is a link, as in the item's own details.
-        FieldKind::Text { .. } => crate::content::table::text_or_phone(&text),
+        // A number to call and an address to write to are links, as in the item's own details.
+        FieldKind::Text { .. } => crate::content::table::text_or_link(&text),
         _ => String::new(),
     };
     Cell { text, html }

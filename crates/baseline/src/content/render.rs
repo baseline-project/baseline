@@ -1246,7 +1246,7 @@ async fn render_one(
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     Ok(match &f.kind {
-        FieldKind::Text { .. } => table::text_or_phone(v.as_str().unwrap_or("")),
+        FieldKind::Text { .. } => table::text_or_link(v.as_str().unwrap_or("")),
         FieldKind::Date { with_time } => date_html(v.as_str().unwrap_or(""), *with_time),
         FieldKind::FormattedText { .. } => {
             super::html::drawn(v.as_str().unwrap_or("")).into_owned()
