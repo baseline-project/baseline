@@ -33,6 +33,8 @@ pub mod audit;
 pub mod dates;
 pub mod details;
 pub mod diff;
+#[cfg(all(test, feature = "manage"))]
+mod email_tests;
 pub mod error;
 pub mod fields;
 pub mod html;

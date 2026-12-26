@@ -2334,3 +2334,53 @@ async fn a_narrowed_list_is_drawn_and_not_kept() {
             .unwrap();
     assert_eq!(kept, 1);
 }
+
+/// An email address may break before its `@` on a page; who reads the page as data gets it whole.
+#[tokio::test]
+async fn the_api_and_mcp_give_an_email_address_in_one_piece() {
+    let (admin, url) = seeded().await;
+    let page = put_live(
+        &admin,
+        "page",
+        "/clerk",
+        serde_json::json!({"title": "Clerk"}),
+        serde_json::json!([
+            {"id": uuid::Uuid::now_v7(), "type": "contact",
+             "values": {"name": "Clerk", "email": "town.clerk@town.example"}},
+            {"id": uuid::Uuid::now_v7(), "type": "text",
+             "values": {"body": "<p><a href=\"mailto:town.clerk@town.example\">town.clerk@town.example</a></p>"}}]),
+    )
+    .await;
+    let mut c = admin.acquire().await.unwrap();
+    crate::content::render::render_item(&mut c, page)
+        .await
+        .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    let drawn = text_at(&app, now, "/clerk").await;
+    assert_eq!(
+        drawn.matches(">town.clerk<wbr>@town.example</a>").count(),
+        2,
+        "{drawn}"
+    );
+    for uri in ["page", "sections"] {
+        let got = text_at(&app, now, &format!("{}/{uri}?path=/clerk", api::PREFIX)).await;
+        assert_eq!(
+            got.matches(">town.clerk@town.example</a>").count(),
+            2,
+            "{got}"
+        );
+        assert!(!got.contains("wbr"), "{got}");
+    }
+    let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "get_page", "arguments": {"path": "/clerk"}}});
+    let res = send(&app, mcp_post(&call.to_string())).await;
+    let body = axum::body::to_bytes(res.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    let got = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        got.contains("town.clerk@town.example") && !got.contains("wbr"),
+        "{got}"
+    );
+}

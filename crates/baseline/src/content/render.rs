@@ -781,7 +781,13 @@ fn link_html(v: &Value) -> String {
     } else {
         "#"
     };
-    format!("<a href=\"{}\">{}</a>", escape(href), escape(title))
+    let address = url.strip_prefix("mailto:").map(|a| a.split('?').next());
+    let words = if address == Some(Some(title)) {
+        super::html::email_words(title)
+    } else {
+        escape(title)
+    };
+    format!("<a href=\"{}\">{words}</a>", escape(href))
 }
 
 /// Whether a link's address is the page at `path` (on this site, written either way).
@@ -962,9 +968,9 @@ pub async fn render_section(
             let email = str_of(v, "email");
             if !email.is_empty() {
                 lines.push_str(&format!(
-                    "<li>{1}: <a href=\"mailto:{0}\">{0}</a></li>\n",
-                    escape(email),
-                    w.html(w.email, &page_lang)
+                    "<li>{}: {}</li>\n",
+                    w.html(w.email, &page_lang),
+                    super::html::email_link(email)
                 ));
             }
             let phone = str_of(v, "phone");
@@ -1256,10 +1262,7 @@ async fn render_one(
         }
         .into(),
         FieldKind::Link => link_html(v),
-        FieldKind::Email => {
-            let e = escape(v.as_str().unwrap_or(""));
-            format!("<a href=\"mailto:{e}\">{e}</a>")
-        }
+        FieldKind::Email => super::html::email_link(v.as_str().unwrap_or("")),
         FieldKind::List { options } => {
             let s = v.as_str().unwrap_or("");
             escape(

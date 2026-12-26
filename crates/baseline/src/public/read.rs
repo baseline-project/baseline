@@ -113,6 +113,11 @@ pub fn clamp_limit(limit: Option<i64>) -> i64 {
     limit.unwrap_or(20).clamp(1, MAX_LIMIT)
 }
 
+/// Drawn HTML as the API and MCP give it: no forms, and email addresses in one piece.
+fn as_data(html: String) -> String {
+    crate::content::html::without_email_breaks(crate::content::render::without_forms(html))
+}
+
 /// Plain words of formatted text.
 fn plain(html: &str) -> String {
     crate::content::html::check(html)
@@ -232,7 +237,7 @@ pub async fn page(db: &PgPool, path: &str) -> Result<Option<Page>> {
         .map(|r| r.html)
         .unwrap_or_default(),
     };
-    let body = crate::content::render::without_forms(main_of(&html).to_owned());
+    let body = as_data(main_of(&html).to_owned());
     Ok(Some(Page {
         text: plain(&body),
         html: body,
@@ -301,7 +306,7 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
         out.push(SectionView {
             section_type: s.section_type.clone(),
             heading,
-            html: crate::content::render::without_forms(html),
+            html: as_data(html),
         });
     }
     Ok(Some(out))

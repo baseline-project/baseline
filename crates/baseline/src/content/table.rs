@@ -310,13 +310,15 @@ pub fn is_phone(cell: &str) -> bool {
 }
 
 /// Plain text as it is drawn in a table's cell, in a page's details and in a listing's fields:
-/// a phone number and nothing else ([`is_phone`]) is a link to call it.
+/// a phone number and nothing else ([`is_phone`]) is a link to call it, and an email address and
+/// nothing else may break before its `@` (`html::email_words`).
 pub fn text_or_phone(text: &str) -> String {
-    let words = escape(text);
     if is_phone(text) {
-        format!("<a href=\"tel:{}\">{words}</a>", tel(text))
+        format!("<a href=\"tel:{}\">{}</a>", tel(text), escape(text))
+    } else if super::validate::valid_email(text) {
+        super::html::email_words(text)
     } else {
-        words
+        escape(text)
     }
 }
 

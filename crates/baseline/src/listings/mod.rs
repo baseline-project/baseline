@@ -1418,20 +1418,25 @@ fn field_cell(
             .join(", "),
         x => one(x),
     };
+    let each = match v {
+        Value::Array(a) => a.iter().collect(),
+        x => vec![x],
+    };
     let html = match &f.kind {
-        FieldKind::Date { .. } => match v {
-            Value::Array(a) => a.iter().collect(),
-            x => vec![x],
-        }
-        .into_iter()
-        .filter_map(day)
-        .map(|(d, _)| date_parts(d))
-        .collect::<Vec<_>>()
-        .join(", "),
+        FieldKind::Date { .. } => each
+            .into_iter()
+            .filter_map(day)
+            .map(|(d, _)| date_parts(d))
+            .collect::<Vec<_>>()
+            .join(", "),
+        FieldKind::Email => each
+            .into_iter()
+            .filter_map(Value::as_str)
+            .map(crate::content::html::email_words)
+            .collect::<Vec<_>>()
+            .join(", "),
         // A number to call is a link, as in the item's own details.
-        FieldKind::Text { .. } if crate::content::table::is_phone(&text) => {
-            crate::content::table::text_or_phone(&text)
-        }
+        FieldKind::Text { .. } => crate::content::table::text_or_phone(&text),
         _ => String::new(),
     };
     Cell { text, html }
