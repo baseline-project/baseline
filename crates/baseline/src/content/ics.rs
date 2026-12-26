@@ -68,10 +68,24 @@ impl Writer {
         self.out.push_str("\r\n");
     }
 
-    /// A property whose value is text.
+    /// A property whose value is text. Some calendar apps draw a box for a no-break space or for
+    /// a character that is not to be seen: the first is a plain space here, the others are left
+    /// out.
     fn text(&mut self, name: &str, value: &str) {
+        let value: String = value
+            .replace("\r\n", "\n")
+            .chars()
+            .filter(|c| !crate::fmt::is_unseen(*c))
+            .map(|c| {
+                if matches!(c, '\u{a0}' | '\u{202f}') {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect();
         let mut v = String::with_capacity(value.len() + 8);
-        for c in value.trim().replace("\r\n", "\n").chars() {
+        for c in value.trim().chars() {
             match c {
                 '\\' | ';' | ',' => {
                     v.push('\\');
@@ -650,6 +664,16 @@ mod tests {
             w.out,
             "SUMMARY:One\\nATTENDEE:mailto:x@y.example\\nTwo three\\\\\r\n"
         );
+    }
+
+    #[test]
+    fn text_has_no_character_an_app_would_draw_as_a_box() {
+        let mut w = Writer { out: String::new() };
+        w.text(
+            "LOCATION",
+            "\u{feff}\u{a0}Town\u{a0}Hall,\u{202f}room\u{2060} 2\u{200b}, Har\u{ad}bor Street\u{2060}\u{a0}",
+        );
+        assert_eq!(w.out, "LOCATION:Town Hall\\, room 2\\, Harbor Street\r\n");
     }
 
     #[test]

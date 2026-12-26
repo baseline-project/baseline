@@ -145,8 +145,9 @@ fn like(q: &str) -> String {
     s
 }
 
-/// Normalises what was typed: trimmed, at most 100 characters.
+/// Normalises what was typed: trimmed, at most 100 characters, none that cannot be seen.
 pub fn clean(q: &str) -> String {
+    let q: String = q.chars().filter(|c| !crate::fmt::is_unseen(*c)).collect();
     q.trim().chars().take(100).collect()
 }
 

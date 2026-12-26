@@ -26,7 +26,7 @@ export function tableNote(rows: unknown): string {
 /** A spreadsheet's cell with a line break in it is copied in quotes: put on one line, as the
  *  server would. */
 const oneLine = (text: string) =>
-  text.replace(/(^|[\t\n])"((?:[^"\t]|"")*\n(?:[^"\t]|"")*)"(?=[\t\n]|$)/g, (_, b, cell) => b + cell.replace(/""/g, '"').replace(/\s+/g, " "));
+  text.replace(/(^|[\t\n])"((?:[^"\t]|"")*\n(?:[^"\t]|"")*)"(?=[\t\n]|$)/g, (_, b, cell) => b + cell.replace(/""/g, '"').replace(/[^\S\u00a0\u202f]+/g, " "));
 
 /** The text as the lines a save sends. Nothing is trimmed: a line may start with a tab. */
 export function lines(text: string): string[] {

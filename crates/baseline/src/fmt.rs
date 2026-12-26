@@ -178,6 +178,13 @@ pub fn status_label(status: &str) -> &'static str {
 }
 
 /// The site's time zone (UTC if the name is unknown).
+/// A character nobody sees that pasted text can hold, inside a word or beside one: a word
+/// joiner, a zero-width space or no-break space, a soft hyphen. It is left out wherever words
+/// are read by a program: a time, a search, a calendar file.
+pub fn is_unseen(c: char) -> bool {
+    matches!(c, '\u{2060}' | '\u{200b}' | '\u{feff}' | '\u{ad}')
+}
+
 pub fn tz(name: &str) -> jiff::tz::TimeZone {
     jiff::tz::TimeZone::get(name).unwrap_or(jiff::tz::TimeZone::UTC)
 }

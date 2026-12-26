@@ -530,3 +530,23 @@ async fn an_old_address_leads_to_the_new_one() {
         a.file_at(JAN_4, to).await;
     }
 }
+
+#[tokio::test]
+async fn a_time_and_words_with_characters_nobody_sees() {
+    let a = town().await;
+    a.publish(
+        "meeting",
+        "/meetings/fair",
+        json!({"title": "Har\u{ad}bor\u{a0}fair", "meeting_date": "2027-01-11",
+               "time": "9\u{a0}a.m.–\u{2060}1\u{a0}p.m.", "place": "Town\u{a0}Hall\u{200b}",
+               "summary": "<p>Boats from 9\u{a0}a.m.–\u{2060}1\u{a0}p.m.</p>"}),
+        json!([]),
+    )
+    .await;
+    let e = &a.file("/meetings/fair.ics").await[0];
+    assert_eq!(of(e, "DTSTART"), "20270111T140000Z");
+    assert_eq!(of(e, "DTEND"), "20270111T180000Z");
+    assert_eq!(of(e, "SUMMARY"), "Harbor fair");
+    assert_eq!(of(e, "LOCATION"), "Town Hall");
+    assert_eq!(of(e, "DESCRIPTION"), "Boats from 9 a.m.–1 p.m.");
+}
