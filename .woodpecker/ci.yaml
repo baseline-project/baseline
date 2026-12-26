@@ -18,8 +18,10 @@ services:
     image: postgres:17
     # Every test makes a database of its own, over 400 in a run, and Postgres keeps statistics
     # on every table of each in shared memory. A container has 64 MB of that, which they fill;
-    # this sets memory aside for it at the start instead.
-    entrypoint: ["docker-entrypoint.sh", "postgres", "-c", "min_dynamic_shared_memory=512MB"]
+    # this sets memory aside for it at the start instead. Each test also has a pool of up to ten
+    # connections, or two or three pools, and eight run side by side: more than the 100
+    # connections Postgres allows by default.
+    entrypoint: ["docker-entrypoint.sh", "postgres", "-c", "min_dynamic_shared_memory=512MB", "-c", "max_connections=400"]
     environment:
       POSTGRES_USER: baseline
       POSTGRES_PASSWORD: baseline
