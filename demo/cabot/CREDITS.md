@@ -14,14 +14,16 @@ began as the Cabot Cove sample site written for the earlier Baseline.
 
 ## Generated pictures
 
-Three pictures in `media/` were made with an image generator for this demo in December 2026.
+Five pictures in `media/` were made with an image generator for this demo in December 2026.
 They show no real place, boat or person.
 
 | File | Shows | On |
 |---|---|---|
-| `morning-harbor.jpg` | The harbor at first light, with the town hall and the ferry | The home page |
+| `morning-harbor.jpg` | The harbor at first light, with the town hall and the ferry | The home page, Visit Cabot Cove and the mooring permit |
 | `ferry-float.jpg` | The ferry tied to timber pilings | Harbor & Waterfront |
 | `east-landing.jpg` | The ramp and float at East Landing, with the ferry | "Ferry moves to East Landing" |
+| `harbor-street-sidewalk.jpg` | The sidewalk on Harbor Street, looking toward Wharf Lane | The hearing's notice |
+| `quarry-road-station.jpg` | The transfer station's shed and containers | Trash & recycling |
 
 ## Photographs
 
@@ -43,15 +45,17 @@ demo's own page at `/accessibility`.
 
 ## Documents
 
-The nine PDFs in `media/` are as invented as the rest, and their words are this repository's
-(GPL-2.0-or-later): the Select Board's agenda and draft minutes, the Harbor Street sidewalk
-plan, the Special Town Meeting warrant, the mooring application checklist, and the Planning
-Board's agendas and minutes. None has a date in it, because a file cannot follow the day the
-demo is loaded; the title each has in the media library does.
+The PDFs in `media/` are as invented as the rest, and their words are this repository's
+(GPL-2.0-or-later): the Select Board's agenda packet and draft minutes, the Planning Board's
+agendas and minutes, the Harbor Street sidewalk plan, the Special Town Meeting warrant, the
+annual meeting's draft articles, the mooring application checklist, the harbor mooring map, and
+the harbor and mooring and land-use ordinances. The map is a drawing, not a chart. None has a
+date in it, because a file cannot follow the day the demo is loaded; the title each has in the
+media library does.
 
-They were made on 2026-12-25: the words as an HTML page, printed to PDF by Chrome 159 (which
-tags it: headings, paragraphs, lists and a table), then given a metadata stream with a title, a
-language and the PDF/UA mark. veraPDF 1.30 finds each compliant with PDF/UA-1
+They were made on 2026-12-25 and 26: the words as an HTML page, printed to PDF by Chrome 159
+(which tags it: headings, paragraphs, lists and a table), then given a metadata stream with a
+title, a language and the PDF/UA mark. veraPDF 1.30 finds each compliant with PDF/UA-1
 (`verapdf --flavour ua1`), and Baseline's own PDF check passes them. Their type is Schibsted
 Grotesk, the admin's own font, embedded as a subset; the font is under the SIL Open Font
 License (`crates/baseline-ui/assets/fonts/OFL-SchibstedGrotesk.txt`).

@@ -1,9 +1,9 @@
 # The demo site: Cabot Cove
 
 Cabot Cove is a fictional town. `baseline demo load` fills a new, empty site with its pages
-so there is something real to look at, edit and break: a town's services, its harbor and ferry,
-a calendar of meetings with an agenda for each, public notices, a department directory, forms,
-pictures, documents to download, and 84 published pages.
+so there is something real to look at, edit and break: a page for each of a town's 32 services,
+its harbor and ferry, a calendar of meetings with their agendas, public notices, a department
+directory, forms, pictures, documents to download, and 115 published pages.
 
 Everything in it is invented: every address, office, schedule and event, and every person. It
 is not the site of any real town. Every public page says so twice, quietly: at the top
@@ -28,8 +28,8 @@ Baseline by Rudder"). Its two forms say that they submit and approve nothing.
    ```
 
    ```text
-   made: 1 agents, 5 content types, 2 content types given fields, 9 documents, 2 forms, 9 listings, 19 menu links, 1 menus, 1 page frames, 84 pages, 6 pictures, 4 review samples, 5 section types, 5 taxonomies, 24 terms
-   published pages: 84
+   made: 1 agents, 6 content types, 2 content types given fields, 13 documents, 2 forms, 14 listings, 14 menu links, 1 menus, 1 page frames, 115 pages, 8 pictures, 4 review samples, 5 section types, 6 taxonomies, 28 terms
+   published pages: 115
    accessibility: no problems
    ```
 
@@ -84,17 +84,17 @@ index up to date.
 
 | | |
 |---|---|
-| Content types | **Meeting** (date, time, place, board, agenda as a file), **Notice** (the day it was posted, type), **Department** (phone, email, address, hours, a reference to its services page), **Person** (role, term, board) and **Event** (date, time, place, category) are new. **Page** gets a Topics field; **News** gets a Date and a Category. |
-| Section types | Five made on the site: **Action** (a link drawn as a button, with a line about it), **Card** (a few words beside the page, with a link), **Agenda item** (item, note, files), **Documents** and **Meeting files**. |
-| Pages | 84, all published: 28 pages, 26 meetings, 9 notices, 9 departments, 5 events, 4 members of the Planning Board, 3 news stories. |
-| Taxonomies | Topics, News categories, Event categories, Notice types and Boards. |
-| Listings | `next_meetings` (the next three, on the home page), `meetings` (the calendar on `/meetings`), `notices`, `departments`, `planning_board_members`, `events`, `library_events`, `news`, `all_pages`. |
-| Forms | `contact_town` on `/contact` and `mooring_application` on `/services/mooring-permit/application`. Answers are kept for 7 days and emailed to no one. The pages say so and ask for made-up details. |
-| Menus | Main menu: 4 links. Footer menu: 9. `popular`: 6, for the not-found page and a search that finds nothing. |
+| Content types | **Service** (topic), **Meeting** (date, time, place, board), **Notice** (the day it was posted, type), **Department** (head, phone, email, address, hours, a reference to its services page), **Person** (role, term, board) and **Event** (date, time, place, category) are new. **Page** gets a Topics field; **News** gets a Date and a Category. |
+| Section types | Five made on the site: **Action** (a link drawn as a button, with a line about it), **Card** (a few words beside the page, with a picture and a link), **Agenda item** (item, note, files), **Documents** and **Meeting files**. |
+| Pages | 115, all published: 32 services, 26 meetings, 21 pages, 12 notices, 12 departments, 5 events, 4 members of the Planning Board, 3 news stories. |
+| Taxonomies | Topics, Service topics, News categories, Event categories, Notice types and Boards. |
+| Listings | `next_meetings` (the next three, on the home page), `meetings` (the calendar on `/meetings`), `notices` (ten to a page, with a filter by type), `departments`, `planning_board_members`, `events`, `library_events`, `news`, and one for each group of services on `/services` (`services_bills`, `services_harbor`, `services_around`, `services_government`, `services_building`, `services_roads`). |
+| Forms | `contact_town` on `/contact` and `mooring_application` on `/services/mooring-permit/application`. Answers are kept for 7 days and emailed to no one. The pages say so before the first question, and ask for made-up details. |
+| Menus | Main menu: 4 links. Footer menu: 4. `popular`: 6, for the not-found page and a search that finds nothing. |
 | Page frame | The header (two lines of text, the main menu, search) and the footer (three offices, the footer menu, the line that says the town is fictional). |
-| Pictures | 6, each with a description (alt text) and a credit. Three are generated, three are photographs of real places ([CREDITS.md](../demo/cabot/CREDITS.md)). |
-| Documents | 9 PDFs: agendas, minutes, the sidewalk plan, the town meeting's warrant and the mooring checklist. Pages link to each by its title in Media, with its type and size ([theme.md](theme.md#files)). Each is tagged, with a title and a language, and passes Reports › PDFs. |
-| Sections used | Page head, Text, Image, Steps, Callout, Contact, Table, Fold-out, Search box, Listing (as a list and as a calendar), Form, Related links, and the five above. |
+| Pictures | 8, each with a description (alt text) and a credit. Five are generated, three are photographs of real places ([CREDITS.md](../demo/cabot/CREDITS.md)). |
+| Documents | 13 PDFs: the Select Board's agenda packet and draft minutes, the Planning Board's agendas and minutes, the sidewalk plan, the town meeting's warrant, the annual meeting's draft articles, the mooring checklist and map, and two ordinances. Pages link to each by its title in Media, with its type and size ([theme.md](theme.md#files)). Each is tagged, with a title and a language, and passes Reports › PDFs. |
+| Sections used | Page head, Text, Image, Steps, Callout, Contact, Table, Fold-out, Details, Search box, Listing (as a list, narrowed by a field, and as a calendar), Form, Related links, and the five above. |
 
 Not in it: the alert bar (off until someone sets one), a second language, redirects on a new
 site, and people who can sign in other than the administrator.
@@ -102,8 +102,15 @@ site, and people who can sign in other than the administrator.
 **One story runs through it.** The float at Fisherman's Wharf is being repaired, so the Spruce
 Island ferry boards at East Landing: the home page, Harbor & Waterfront, a notice and a news
 story say so, with the same dates. The Select Board hears comments on the Harbor Street sidewalk
-plan at its next regular meeting: the notice, the agenda and the plan itself go with it. A week
-later a Special Town Meeting votes on the articles in the warrant, which pay for both.
+plan at its next regular meeting: the notice, the agenda and the plan itself go with it, and the
+work would be paid for from the capital improvement budget. A week later a Special Town Meeting
+votes on three articles: a moderator, the money to repair the float, and the turning circle at
+East Landing.
+
+**A fact is the same wherever it is given.** An office's head, telephone number, address and
+hours are the same in the directory, on its page and on every page that says to call it; a
+board's day, time and place are the same in its rule, on the calendar and on each meeting; a price
+is the same on every page that gives it. The tests compare the pages.
 
 **A page's Contact section, or its Card**, is meant to stand beside the page: the office to call,
 or what to do next. It comes after the page's first words, so it reads in its place without a
@@ -116,10 +123,10 @@ So that Content › Review queue is not empty, the loader sends four things for 
 
 | | Sent by | |
 |---|---|---|
-| A change to **Permits & applications** | Permit desk agent | Waiting. Two sections changed. |
+| A change to **Apply for a building permit** | Permit desk agent | Waiting. Two sections changed. |
 | A change to **Trash & recycling** | the administrator | Waiting. It is the administrator's own request, so it is under "Waiting on others" for them. |
 | A new page, **Snow & ice: who clears what** | Permit desk agent | Waiting. Never published, so visitors do not see it. |
-| A change to **Bills & payments** | Permit desk agent | Sent back by the administrator ("Request changes"), so there is a decision under "Recently decided". |
+| A change to **Pay a bill** | Permit desk agent | Sent back by the administrator ("Request changes"), so there is a decision under "Recently decided". |
 
 - **Visitors see none of it.** The three pages stay live as shipped; the changes are newer
   revisions waiting on top. The new page is not published.
@@ -149,8 +156,9 @@ Settings › Site basics), and nothing on a page says "today". The rules are in
   after the hearing.
 - **The ferry's move** began on the last Monday and runs for twelve weeks. Its notice is dated 13
   days before.
-- **Other notices** are dated in the weeks before, none in the future. Road work is on the next
-  Tuesday.
+- **Other notices** are dated in the weeks before, none in the future. The lane restriction on
+  Harbor Street is on the next Tuesday. Work on the sidewalks would start on the first May 1 that
+  is two months or more after the hearing.
 - **Events:** story hour is the next Thursday, the Harbor Market the first Saturday 3 to 9 days
   off, and the others follow it.
 - **Once a year:** mooring applications are due on the next March 15, terms on the Planning Board
@@ -169,6 +177,10 @@ same day it changes nothing the second time. To keep a long-lived demo current, 
 week, or every night. Remember that it also puts back every demo page someone has edited.
 
 No page names a season, so each reads right whichever month the dates land in.
+
+**A time stays on one line.** The data is typed plainly ("8 a.m.–3 p.m."). As it is stored, a
+no-break space goes before "a.m." and "p.m." and an invisible word joiner after the dash of a
+range, so neither is split at the end of a line.
 
 ## Its stylesheet
 
@@ -241,7 +253,7 @@ node tools/lhci/lhci.mjs --base-url http://localhost:8090 --manifest target/demo
 baseline-loadtest run --base-url http://localhost:8090 --manifest target/demo-routes.json
 ```
 
-`baseline demo routes` prints the demo's 84 addresses and one search as a route manifest (the
+`baseline demo routes` prints the demo's 115 addresses and one search as a route manifest (the
 shape `baseline routes` prints; see [performance.md](performance.md)), so the gates treat them
 like any registered page of the public theme.
 
@@ -251,7 +263,7 @@ every address on the site that any page links to, the two refusals, `--reset` (o
 differs, nothing the second time; a site left by an earlier version of the demo is brought up to
 date), that every PDF passes the PDF check, and the dates: each rule over 800 days of loading,
 the design's own dates on January 4, 2027, and that every page that gives the ferry's period
-gives the same one.
+gives the same one. They read the calendar files of the meetings too.
 
 ## Change it
 
@@ -262,7 +274,7 @@ The data is in `demo/cabot/`, read at build time:
   which is what the link to it reads), forms and listings (the same shapes as their APIs), menus,
   and the page frame.
 - `pages.json`: each page's type, address, field values and sections, in the order they are
-  made. The shape is the content API's (`POST /api/v1/content`), with three additions below.
+  made. The shape is the content API's (`POST /api/v1/content`), with the additions below.
 - `review.json`: what is sent for review.
 - `media/`: the pictures and documents, with where each came from in `CREDITS.md`. A new file
   also needs a line in `FILES` in `crates/baseline/src/demo.rs`. **To change a picture**, change
@@ -281,6 +293,7 @@ earlier in the file).
 | `{{day:ferry}}–{{day:ferry_end}}` | January 4–March 28 |
 | `{{full:ferry-13}}` | December 22, 2026 |
 | `{{long:planning_board#0}}` | Thursday, January 14, 2027 |
+| `{{short:select_board#0}}` | Mon, Jan 11, 2027 |
 | `{{year:moorings}}` | 2027 |
 
 `#n` counts a board's meetings from the next one (`#-1` is the last), and `+n` or `-n` adds days.
@@ -315,5 +328,6 @@ the rest: the same addresses, hours and telephone numbers.
 - Its fictional people were replaced by others, and it names no real person.
 - Two of its photographs were left out because their origin could not be confirmed
   (`demo/cabot/CREDITS.md`).
-- Addresses that changed on the way are under `moved`, and the one page that went is under
-  `retired`.
+- Addresses that changed on the way are under `moved`, and pages that went are under `retired`,
+  each with the page that answers for it: bills, permits, and trash and recycling are services
+  now.
