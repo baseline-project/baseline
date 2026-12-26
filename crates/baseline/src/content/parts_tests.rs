@@ -236,7 +236,7 @@ async fn a_table_in_the_inline_editor() {
     let html = saved["html"][sid.as_str().unwrap()].as_str().unwrap();
     assert!(
         html.contains(
-            "data-label=\"Length\">&lt;20 ft</th><td role=\"cell\" data-label=\"Fee\">$75</td>"
+            "data-label=\"Length\">&lt;20 ft</th><td role=\"cell\" class=\"num\" data-label=\"Fee\">$75</td>"
         ),
         "{html}"
     );

@@ -258,8 +258,8 @@ its first cell:
 <h2 id="s-0193a…">Fees</h2>
 <p class="table-intro">Due when a mooring is assigned.</p>
 <div class="table-wrap"><table role="table">
-<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader">Amount</th></tr></thead>
-<tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader" data-label="Item">Annual permit</th><td role="cell" data-label="Amount">$75</td></tr></tbody>
+<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader" class="num">Amount</th></tr></thead>
+<tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader" data-label="Item">Annual permit</th><td role="cell" class="num" data-label="Amount">$75</td></tr></tbody>
 </table></div>
 <div class="table-note"><p class="link-alone"><a href="/harbor/fees">Every harbor fee</a></p></div>
 </section>
@@ -279,6 +279,9 @@ its first cell:
 - **The roles are written out** because a browser may stop reading an element as part of its
   table once `display` changes. Keep the column names in the page (clip them, as above, never
   `display: none`), so a screen reader still says them.
+- **`.num`** is on the heading and the cells of a column in which every filled cell is a number or
+  an amount, like `$75`, `1,250` or `12.5%`: `.table-section .num { text-align: right }` lines
+  them up. One cell with a word in it, or a range, and the column has no class.
 - With **The first column names each row** off, the first cell of a row is a `<td>`.
 - A column or row left without a name has an empty `<td>` where its heading would be.
 - A cell that is a phone number and nothing else is a `tel:` link. Everything else in a cell is
