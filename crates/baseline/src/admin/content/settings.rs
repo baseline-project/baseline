@@ -5,7 +5,7 @@
 //!
 //! On a live or scheduled page the address, the title for search and the sharing image need
 //! `content.publish` (visitors see them at once; `content::items::ItemRow::publisher_only`).
-//! Without it they are shown read-only with a line saying why, and are not part of the form;
+//! Without it they are shown as plain text with a line saying why, and are not part of the form;
 //! the service refuses them anyway, and that refusal is drawn beside the field.
 //!
 //! The Menu panel ("Show in menu") puts a link to the page in a menu (S10's menus), under a

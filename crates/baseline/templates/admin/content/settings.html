@@ -13,8 +13,13 @@
   <section class="panel" aria-labelledby="st-addr">
     <h2 class="panel-title" id="st-addr">Address</h2>
     <div class="fld">
-      <label class="lbl" for="st-path"><span class="lbl-text">This page's address</span><span class="help" id="st-path-help">Visitors type this after {{ host }}. {% if live_lock.is_empty() %}Use lower case letters, numbers and hyphens.{% else %}{{ live_lock }}{% endif %}</span></label>
-      <textarea class="area area-fit inp-mono" id="st-path"{% if live_lock.is_empty() %} name="path"{% else %} readonly{% endif %} rows="1" spellcheck="false" aria-describedby="st-path-help{% if !path_error.is_empty() %} st-path-error{% endif %}"{% if !path_error.is_empty() %} aria-invalid="true"{% endif %}>{{ path }}</textarea>
+      {%- if live_lock.is_empty() %}
+      <label class="lbl" for="st-path"><span class="lbl-text">This page's address</span><span class="help" id="st-path-help">Visitors type this after {{ host }}. Use lower case letters, numbers and hyphens.</span></label>
+      <textarea class="area area-fit inp-mono" id="st-path" name="path" rows="1" spellcheck="false" aria-describedby="st-path-help{% if !path_error.is_empty() %} st-path-error{% endif %}"{% if !path_error.is_empty() %} aria-invalid="true"{% endif %}>{{ path }}</textarea>
+      {%- else %}
+      <p class="lbl"><span class="lbl-text">This page's address</span><span class="help">Visitors type this after {{ host }}. {{ live_lock }}</span></p>
+      <p class="mono rail-path" id="st-path" tabindex="-1">{{ path }}</p>
+      {%- endif %}
       {%- if !path_error.is_empty() %}<p class="fld-error" id="st-path-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ path_error }}</p>{% endif %}
     </div>
     <h3 class="st-h3">Addresses that used to point here</h3>
@@ -71,8 +76,13 @@
   <section class="panel" aria-labelledby="st-search">
     <h2 class="panel-title" id="st-search">Search and sharing</h2>
     <div class="fld">
+      {%- if live_lock.is_empty() %}
       <label class="lbl" for="st-search-title"><span class="lbl-text">Title for search</span><span class="help" id="st-search-title-help">{{ search_title_help }}</span></label>
-      <input class="inp" id="st-search-title"{% if live_lock.is_empty() %} name="search_title"{% else %} readonly{% endif %} type="text" value="{{ search_title }}" aria-describedby="st-search-title-help{% if !search_title_error.is_empty() %} st-search-title-error{% endif %}"{% if !search_title_error.is_empty() %} aria-invalid="true"{% endif %}>
+      <input class="inp" id="st-search-title" name="search_title" type="text" value="{{ search_title }}" aria-describedby="st-search-title-help{% if !search_title_error.is_empty() %} st-search-title-error{% endif %}"{% if !search_title_error.is_empty() %} aria-invalid="true"{% endif %}>
+      {%- else %}
+      <p class="lbl"><span class="lbl-text">Title for search</span><span class="help">{{ search_title_help }}</span></p>
+      <p id="st-search-title" tabindex="-1">{% if search_title.is_empty() %}Not set: the title and the site's name are used.{% else %}{{ search_title }}{% endif %}</p>
+      {%- endif %}
       {%- if !search_title_error.is_empty() %}<p class="fld-error" id="st-search-title-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ search_title_error }}</p>{% endif %}
     </div>
     {%- if has_summary %}

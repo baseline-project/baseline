@@ -575,21 +575,13 @@ async fn the_settings_form_shows_a_live_pages_fields_read_only() {
             page.body
         );
     }
-    assert!(
-        page.body.contains(
-            "<textarea class=\"area area-fit inp-mono\" id=\"st-path\" readonly rows=\"1\""
-        ),
-        "{}",
-        page.body
-    );
-    assert!(page.body.contains(">/winter</textarea>"));
-    assert!(
-        page.body.contains(
-            "<input class=\"inp\" id=\"st-search-title\" readonly type=\"text\" value=\"Winter parking rules\""
-        ),
-        "{}",
-        page.body
-    );
+    // As text, not in a box: a long one is read whole.
+    const PATH: &str = "<p class=\"mono rail-path\" id=\"st-path\" tabindex=\"-1\">/winter</p>";
+    const TITLE: &str = "<p id=\"st-search-title\" tabindex=\"-1\">Winter parking rules</p>";
+    for has in [PATH, TITLE] {
+        assert!(page.body.contains(has), "{has}: {}", page.body);
+    }
+    assert!(!page.body.contains(" readonly"), "{}", page.body);
     assert!(
         page.body.contains("harbour.jpg"),
         "the image is still shown"
@@ -597,17 +589,17 @@ async fn the_settings_form_shows_a_live_pages_fields_read_only() {
     assert!(!page.body.contains("Change image") && !page.body.contains("Choose image"));
     assert!(!page.body.contains("media=none"), "no Remove link");
     assert_eq!(page.body.matches(HINT).count(), 3, "{}", page.body);
-    // Each hint is the field's own description, so a screen reader says it with the field.
-    assert!(
-        page.body.contains(&format!(
-            "id=\"st-path-help\">Visitors type this after portalder.gov. {HINT}</span>"
-        )),
-        "{}",
-        page.body
-    );
-    assert!(page.body.contains(&format!(
-        "id=\"st-search-title-help\">Shown as the link in search results. {HINT}</span>"
-    )));
+    // Each hint is with its label.
+    for hint in [
+        format!(
+            "This page's address</span><span class=\"help\">Visitors type this after portalder.gov. {HINT}</span>"
+        ),
+        format!(
+            "Title for search</span><span class=\"help\">Shown as the link in search results. {HINT}</span>"
+        ),
+    ] {
+        assert!(page.body.contains(&hint), "{hint}: {}", page.body);
+    }
     // What they may change is still theirs: the description, the status they may ask for.
     assert!(page.body.contains("name=\"summary\"") && page.body.contains("name=\"status\""));
 
@@ -659,8 +651,8 @@ async fn the_settings_form_shows_a_live_pages_fields_read_only() {
             r.body
         );
     }
-    assert!(r.body.contains(">/winter</textarea>") && !r.body.contains("/elsewhere"));
-    assert!(r.body.contains("value=\"Winter parking rules\"") && !r.body.contains("Anything"));
+    assert!(r.body.contains(PATH) && !r.body.contains("/elsewhere"));
+    assert!(r.body.contains(TITLE) && !r.body.contains("Anything"));
     assert_eq!(
         a.stored(&id).await,
         ("/winter".into(), "Winter parking rules".into(), Some(pic))
