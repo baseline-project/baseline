@@ -44,6 +44,8 @@
 //! (`routes::feeds`).
 //! 1060–1079 search (`search`): the index visitors' search reads, built from published
 //! revisions only.
+//! 1080–1099 listings (`listings`): the published title on the item, which a public listing
+//! sorted by title orders by.
 //!
 //! **Editions.** The `manage` feature (on by default) is everything above: the `baseline`
 //! binary. Without it the library is the read-only public edition (`baseline-public`,

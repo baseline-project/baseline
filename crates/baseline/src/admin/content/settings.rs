@@ -3,11 +3,19 @@
 //! description and the sharing image (chosen with the media picker, M06). The page's own
 //! settings go through `content::page`, as the API's do.
 //!
+//! On a live or scheduled page the address, the title for search and the sharing image need
+//! `content.publish` (visitors see them at once; `content::items::ItemRow::publisher_only`).
+//! Without it they are shown read-only with a line saying why, and are not part of the form;
+//! the service refuses them anyway, and that refusal is drawn beside the field.
+//!
 //! The Menu panel ("Show in menu") puts a link to the page in a menu (S10's menus), under a
 //! top-level link or at the top, with the words visitors read; unticking takes it out. It goes
 //! through `menus::place_page`, as `PUT /api/v1/content/{id}/menu-link` does, and needs
 //! `structure.change`; without it the panel only says where the page is. A draft page's link
 //! waits: pages showing the menu are rebuilt when the page goes live (`menus::item_changed`).
+//!
+//! Removing one of the addresses that redirect here needs `structure.change` too, as on the
+//! Structure screen (`content::redirects`); without it they are listed with no Remove.
 
 use super::form::Posted;
 use super::{AdminResult, Editor, fmt, page_with, see_other, site};
@@ -33,6 +41,7 @@ pub struct ParentGroup {
 pub struct OldAddress {
     pub path: String,
     pub since: String,
+    /// Where Remove posts; the button is drawn only with `old_can`.
     pub remove: String,
 }
 
@@ -49,7 +58,12 @@ struct SettingsPage {
     path: String,
     path_error: String,
     old: Vec<OldAddress>,
+    /// They may remove redirects (`structure.change`).
+    old_can: bool,
     actions: Vec<Choice>,
+    /// What taking the live page off the site does to the newer version over it; empty when
+    /// there is none, or they may not.
+    status_help: String,
     status_error: String,
     publish_on: String,
     times: Vec<Choice>,
@@ -74,6 +88,9 @@ struct SettingsPage {
     summary_error: String,
     notice: String,
     errors: baseline_ui::FormErrors,
+    /// Why the address, title for search and sharing image cannot be changed here ("Only
+    /// people who can publish …"); empty when this person may change them.
+    live_lock: &'static str,
     /// The Menu panel: there are menus, and whether this person may change them.
     has_menus: bool,
     menu_can: bool,
@@ -109,17 +126,25 @@ pub(crate) fn time_choices(current: &str) -> Vec<Choice> {
 
 const NEED_TIME: &str = "Choose a time as well as the day.";
 
-fn action_label(a: Action) -> Option<&'static str> {
-    Some(match a {
-        Action::Submit => "In review: send for review",
-        Action::Return => "Draft: return to the author",
-        Action::Publish => "Published: publish now",
-        Action::Unpublish => "Draft: unpublish",
-        Action::Archive => "Archived: take off the site",
-        Action::Unarchive => "Draft: unarchive",
-        Action::Unschedule => "Draft: cancel the schedule",
-        Action::Schedule => return None,
-    })
+/// `status` is the item's own. Unpublishing a page with a newer version over it leaves that
+/// one in its state, so it is named by what it does.
+fn action_label(a: Action, status: &str) -> Option<String> {
+    Some(
+        match a {
+            Action::Unpublish if status != "published" => {
+                return Some("Take it off the site".into());
+            }
+            Action::Submit => "In review: send for review",
+            Action::Return => "Draft: return to the author",
+            Action::Publish => "Published: publish now",
+            Action::Unpublish => "Draft: unpublish",
+            Action::Archive => "Archived: take off the site",
+            Action::Unarchive => "Draft: unarchive",
+            Action::Unschedule => "Draft: cancel the schedule",
+            Action::Schedule => return None,
+        }
+        .to_owned(),
+    )
 }
 
 fn parse_action(s: &str) -> Option<Action> {
@@ -149,6 +174,22 @@ fn menu_words(label: &str) -> String {
     let l = label.trim();
     let l = l.strip_suffix(" menu").unwrap_or(l);
     format!("the {l} menu")
+}
+
+/// Why this person cannot change the page's address, title for search or sharing image:
+/// empty when they can (the page is not live or scheduled, or they may publish).
+fn live_lock(me: &Editor, item: &ItemView) -> &'static str {
+    use crate::content::items::Live;
+    if me.can(crate::permissions::CONTENT_PUBLISH) {
+        return "";
+    }
+    match item.live() {
+        Some(Live::Published) => "Only people who can publish can change this on a live page.",
+        Some(Live::Scheduled) => {
+            "Only people who can publish can change this on a page that is scheduled to go live."
+        }
+        None => "",
+    }
 }
 
 async fn draw(
@@ -196,13 +237,41 @@ async fn draw(
         .unwrap_or(160);
     let mut actions = vec![Choice::new(
         "",
-        &format!("{}: keep as it is", fmt::status_label(&item.status)),
+        &format!(
+            "{}: keep as it is",
+            fmt::live_label(
+                &item.status,
+                item.published_revision.is_some(),
+                item.scheduled.as_ref().map(|sc| sc.publish_at),
+                now,
+            )
+            .unwrap_or_else(|| fmt::status_label(&item.status).to_owned())
+        ),
         "",
         p.action.is_empty(),
     )];
-    actions.extend(item.allowed_actions.iter().filter_map(|a| {
-        action_label(*a).map(|l| Choice::new(a.as_str(), l, "", p.action == a.as_str()))
+    let offered: Vec<Action> = item
+        .allowed_actions
+        .iter()
+        .copied()
+        .filter(|a| me.can(crate::content::actor::action_permission(*a)))
+        .collect();
+    actions.extend(offered.iter().filter_map(|a| {
+        action_label(*a, &item.status)
+            .map(|l| Choice::new(a.as_str(), &l, "", p.action == a.as_str()))
     }));
+    let status_help = if offered.contains(&Action::Unpublish) && item.status != "published" {
+        format!(
+            "Visitors see the published version. Taking it off the site keeps {}.",
+            if item.scheduled.is_some() {
+                "the scheduled update"
+            } else {
+                "your draft"
+            }
+        )
+    } else {
+        String::new()
+    };
     // Dates are typed and shown in the site's time zone.
     let zone = fmt::tz(&site.time_zone);
     let zone_words = fmt::tz_words(&site.time_zone);
@@ -249,13 +318,19 @@ async fn draw(
         un_time
     };
     let unpublish_times = time_choices(&un_time);
+    // A live page's own settings, for someone who may not publish: what is stored, whatever
+    // was posted or picked.
+    let live_lock = live_lock(me, item);
+    let locked = !live_lock.is_empty();
     let search_title = p
         .search_title
         .clone()
+        .filter(|_| !locked)
         .unwrap_or_else(|| item.search_title.clone());
     let share_image = p
         .share_image
         .clone()
+        .filter(|_| !locked)
         .unwrap_or_else(|| item.share_image.map(|m| m.to_string()).unwrap_or_default());
     let (share_thumb, share_name) = match Uuid::parse_str(&share_image) {
         Ok(id) => {
@@ -396,14 +471,24 @@ async fn draw(
         unpublish_on: un_date,
         unpublish_times,
         unpublish_error: err("unpublish_at"),
-        search_title_help: format!(
-            "Shown as the link in search results. {} of {} characters. Leave empty to use the title and the site's name.",
-            search_title.chars().count(),
-            crate::content::page::SEARCH_TITLE_MAX
-        ),
+        search_title_help: if locked {
+            format!("Shown as the link in search results. {live_lock}")
+        } else {
+            format!(
+                "Shown as the link in search results. {} of {} characters. Leave empty to use the title and the site's name.",
+                search_title.chars().count(),
+                crate::content::page::SEARCH_TITLE_MAX
+            )
+        },
         search_title,
         search_title_error: err("search_title"),
-        share_note: if p.share_image.as_deref() == Some("") && item.share_image.is_some() {
+        share_note: if locked {
+            if share_image.is_empty() {
+                format!("None chosen: the site's sharing image is used. {live_lock}")
+            } else {
+                live_lock.to_owned()
+            }
+        } else if p.share_image.as_deref() == Some("") && item.share_image.is_some() {
             "Removed. Save settings to use the site's sharing image.".into()
         } else if p.share_image.as_deref().is_some_and(|m| !m.is_empty()) && p.errors.is_empty() {
             "Chosen. Save settings to use it.".into()
@@ -427,8 +512,13 @@ async fn draw(
         host: site.host.clone(),
         status: fmt::status_kind(&item.status),
         status_label: fmt::status_label(&item.status),
-        path: p.path.clone().unwrap_or_else(|| item.path.clone()),
+        path: p
+            .path
+            .clone()
+            .filter(|_| !locked)
+            .unwrap_or_else(|| item.path.clone()),
         path_error: err("path"),
+        live_lock,
         old: old
             .items
             .iter()
@@ -438,7 +528,9 @@ async fn draw(
                 remove: format!("/admin/content/{}/redirects/{}/remove", item.id, r.id),
             })
             .collect(),
+        old_can: me.can(crate::permissions::STRUCTURE_CHANGE),
         actions,
+        status_help,
         status_error: err("status"),
         publish_on: date,
         times,
@@ -551,6 +643,9 @@ pub async fn save(
     let mut c = s.db.acquire().await?;
     let mut item = super::get_here(&mut c, &me.actor, id).await?;
     drop(c);
+    // "Unpublish on" as the form showed it: sent back unchanged, it asks for nothing, also
+    // when the status change below clears it.
+    let unpublish_was = item.unpublish_at;
     let mut p = Posting {
         // Typed in a wrapping box: line breaks and spaces are never part of an address.
         path: Some(f.str("path").split_whitespace().collect()),
@@ -697,8 +792,11 @@ pub async fn save(
         }
     }
 
-    // 4. The page's own settings: "Unpublish on", title for search, sharing image.
-    let mut input = crate::content::page::SettingsInput::default();
+    // 4. The page's own settings: "Unpublish on", then the title for search and the sharing
+    //    image. Two calls: each needs its own permission (the second one `content.publish`
+    //    on a live page), and one being refused does not hold the other back.
+    use crate::content::page::SettingsInput;
+    let (mut timing, mut shown) = (SettingsInput::default(), SettingsInput::default());
     let wanted_un = if p.unpublish_date.is_empty() {
         Ok(None)
     } else if p.unpublish_time.is_empty() {
@@ -715,22 +813,34 @@ pub async fn save(
             .ok_or("Enter the date as year-month-day.")
     };
     match wanted_un {
-        Ok(at) if at != item.unpublish_at => input.unpublish_at = Some(at),
+        Ok(at) if at != unpublish_was => timing.unpublish_at = Some(at),
         Ok(_) => {}
         Err(m) => p.errors.push(("unpublish_at", m.into())),
     }
     if let Some(t) = &p.search_title
         && t.split_whitespace().collect::<Vec<_>>().join(" ") != item.search_title
     {
-        input.search_title = Some(t.clone());
+        shown.search_title = Some(t.clone());
     }
     if let Some(img) = &p.share_image {
         let wanted = Uuid::parse_str(img).ok();
         if wanted != item.share_image {
-            input.share_image = Some(wanted);
+            shown.share_image = Some(wanted);
         }
     }
-    if input.unpublish_at.is_some() || input.search_title.is_some() || input.share_image.is_some() {
+    for input in [timing, shown] {
+        // The fields this call is about, for a refusal that names none.
+        let sent: Vec<&'static str> = [
+            input.unpublish_at.is_some().then_some("unpublish_at"),
+            input.search_title.is_some().then_some("search_title"),
+            input.share_image.is_some().then_some("share_image"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if sent.is_empty() {
+            continue;
+        }
         match crate::content::page::update(&s.db, &me.actor, id, input).await {
             Ok((v, purge)) => {
                 purge.send();
@@ -746,14 +856,11 @@ pub async fn save(
                     p.errors.push((key, fe.message.clone()));
                 }
             }
-            Err(e) => {
-                let key = if e.status == StatusCode::FORBIDDEN {
-                    "unpublish_at"
-                } else {
-                    "share_image"
-                };
-                p.errors.push((key, first_error(&e)));
+            Err(e) if e.status == StatusCode::FORBIDDEN => {
+                let why = first_error(&e);
+                p.errors.extend(sent.into_iter().map(|k| (k, why.clone())));
             }
+            Err(e) => p.errors.push((sent[sent.len() - 1], first_error(&e))),
         }
     }
 
@@ -799,7 +906,7 @@ pub async fn remove_redirect(
     me: Editor,
     Path((id, rid)): Path<(Uuid, Uuid)>,
 ) -> AdminResult<Response> {
-    me.need(crate::permissions::CONTENT_EDIT)?;
+    me.need(crate::permissions::STRUCTURE_CHANGE)?;
     super::on_this_site(&s.db, id).await?;
     super::redirect_on_this_site(&s.db, rid).await?;
     redirects::delete(&s.db, &me.actor, rid).await?;

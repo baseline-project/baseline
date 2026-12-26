@@ -169,66 +169,77 @@ fn due_in(
     }
 }
 
-/// Enqueues every due task (one server does each, by row lock). Returns the jobs enqueued.
+/// Enqueues every due task (one server does each, by row lock). Returns the jobs enqueued. A
+/// task that cannot be enqueued is tried at the next tick, and the others are not held up.
 pub async fn tick(db: &PgPool) -> sqlx::Result<Vec<&'static str>> {
     let mut out = Vec::new();
     for t in TASKS {
-        let mut tx = db.begin().await?;
-        // A nightly task first waits for its night; a repeating one runs now.
-        let first = match t.when {
-            When::Daily(..) => "now()",
-            When::Every(_) => "'-infinity'::timestamptz",
-        };
-        sqlx::query(&format!(
-            "INSERT INTO ops_schedule (task, last_run_at) VALUES ($1, {first})
-             ON CONFLICT (task) DO NOTHING"
-        ))
-        .bind(t.name)
-        .execute(&mut *tx)
-        .await?;
-        let locked: bool =
-            sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtext('ops_schedule:' || $1))")
-                .bind(t.name)
-                .fetch_one(&mut *tx)
-                .await?;
-        if !locked {
-            continue;
+        match tick_task(db, t).await {
+            Ok(true) => out.push(t.job),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, task = t.name, "checks: could not queue a task"),
         }
-        let last: Option<DateTime<Utc>> = sqlx::query_scalar(
-            "SELECT NULLIF(last_run_at, '-infinity') FROM ops_schedule WHERE task = $1",
-        )
-        .bind(t.name)
-        .fetch_one(&mut *tx)
-        .await?;
-        if due(t.when, last, Utc::now()) {
-            let sites: Vec<Option<uuid::Uuid>> = if t.per_site {
-                sqlx::query_scalar("SELECT id FROM site ORDER BY created_at, id")
-                    .fetch_all(&mut *tx)
-                    .await?
-                    .into_iter()
-                    .map(Some)
-                    .collect()
-            } else {
-                vec![None]
-            };
-            for site in sites {
-                jobs::enqueue(
-                    &mut *tx,
-                    Job::new(t.job, serde_json::json!({}))
-                        .dedupe(t.job)
-                        .site(site),
-                )
-                .await?;
-            }
-            sqlx::query("UPDATE ops_schedule SET last_run_at = now() WHERE task = $1")
-                .bind(t.name)
-                .execute(&mut *tx)
-                .await?;
-            out.push(t.job);
-        }
-        tx.commit().await?;
     }
     Ok(out)
+}
+
+/// Enqueues `t` if it is due (and no other server is at it).
+async fn tick_task(db: &PgPool, t: &Task) -> sqlx::Result<bool> {
+    let mut tx = db.begin().await?;
+    // A nightly task first waits for its night; a repeating one runs now.
+    let first = match t.when {
+        When::Daily(..) => "now()",
+        When::Every(_) => "'-infinity'::timestamptz",
+    };
+    sqlx::query(&format!(
+        "INSERT INTO ops_schedule (task, last_run_at) VALUES ($1, {first})
+         ON CONFLICT (task) DO NOTHING"
+    ))
+    .bind(t.name)
+    .execute(&mut *tx)
+    .await?;
+    let locked: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtext('ops_schedule:' || $1))")
+            .bind(t.name)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !locked {
+        return Ok(false);
+    }
+    let last: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT NULLIF(last_run_at, '-infinity') FROM ops_schedule WHERE task = $1",
+    )
+    .bind(t.name)
+    .fetch_one(&mut *tx)
+    .await?;
+    let due = due(t.when, last, Utc::now());
+    if due {
+        let sites: Vec<Option<uuid::Uuid>> = if t.per_site {
+            sqlx::query_scalar("SELECT id FROM site ORDER BY created_at, id")
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .map(Some)
+                .collect()
+        } else {
+            vec![None]
+        };
+        for site in sites {
+            jobs::enqueue(
+                &mut *tx,
+                Job::new(t.job, serde_json::json!({}))
+                    .dedupe(t.job)
+                    .site(site),
+            )
+            .await?;
+        }
+        sqlx::query("UPDATE ops_schedule SET last_run_at = now() WHERE task = $1")
+            .bind(t.name)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(due)
 }
 
 /// The job handlers for everything here, plus search and notifications.

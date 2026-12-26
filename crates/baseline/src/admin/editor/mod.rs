@@ -604,6 +604,7 @@ fn activity_words(action: &str) -> &'static str {
         "content.return" => "sent it back from review",
         "content.publish" => "published it",
         "content.schedule" => "scheduled it",
+        crate::content::items::SCHEDULE_FAILED => "could not publish it on time",
         "content.unpublish" => "unpublished it",
         "content.archive" => "archived it",
         "content.change_path" => "changed its address",
@@ -1163,7 +1164,12 @@ pub async fn page(
         .activity
         .iter()
         .map(|a| ActivityOut {
-            who: a.by_name.clone(),
+            // Kept under the person who scheduled it, who did nothing wrong.
+            who: if a.action == crate::content::items::SCHEDULE_FAILED {
+                "The scheduler".into()
+            } else {
+                a.by_name.clone()
+            },
             agent: a.agent,
             what: activity_words(&a.action).into(),
             when: fmt::ago(a.at, now),
@@ -1179,6 +1185,14 @@ pub async fn page(
             "Visitors see revision {p}. Your changes are saved as revision {next_revision}."
         ),
         None => format!("Not published yet. Your changes are saved as revision {next_revision}."),
+    };
+    let status_note = match l.item.status.as_str() {
+        "draft" | "in_review" => {
+            let mut c = s.db.acquire().await?;
+            let missed = items::missed_note(&mut c, id).await?;
+            format!("{missed} {status_note}").trim_start().to_owned()
+        }
+        _ => status_note,
     };
     let rail_sections: Vec<RailSection> = {
         let mut out = Vec::new();

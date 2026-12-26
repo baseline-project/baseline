@@ -171,6 +171,20 @@ async fn preview(db: &PgPool, op: &Op, args: &Map<String, Value>) -> Preview {
             )
             .await
         }
+        // Takes the live page down: nothing of a newer draft goes anywhere.
+        "content.transition" if args.get("action").and_then(Value::as_str) == Some("unpublish") => {
+            if let Some(r) = item
+                .published_revision
+                .as_ref()
+                .filter(|r| r.id != latest.id)
+            {
+                p.summary = format!(
+                    "{}, live as revision {}; revision {} stays as it is",
+                    info.type_label, r.number, latest.number
+                );
+            }
+            None
+        }
         "content.transition" => match &item.published_revision {
             Some(r) if r.id != latest.id => {
                 match items::revision_by_number(&mut conn, id, r.number).await {
@@ -597,8 +611,19 @@ pub async fn approve(
             format!("{operation} no longer exists, so this cannot be approved. Decline it."),
         )
     })?;
-    let class = op.class(args.as_object().unwrap_or(&Map::new()));
+    let no_args = Map::new();
+    let args = args.as_object().unwrap_or(&no_args);
+    let class = op.class(args);
     if let Some(p) = class.permission {
+        me.require(p)?;
+    }
+    // And what the pages it touches add: moving a live page, changing its title for search or
+    // sharing image, or putting it in the trash or taking it out, is `content.publish`'s to
+    // approve (`content::page`).
+    if let Some(p) = crate::content::page::live_change_permission(&app.db, op.name, args)
+        .await
+        .map_err(ApiError::internal)?
+    {
         me.require(p)?;
     }
     let (principal, agent, active) = tokens::load_agent(&app.db, agent_id)

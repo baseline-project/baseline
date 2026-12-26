@@ -1469,6 +1469,28 @@ pub(crate) async fn unhold(
     site: Uuid,
     name: &str,
 ) -> Result<Purge, ApiError> {
+    // One whose time to go live passed meanwhile comes back as a draft, as from the trash.
+    let late: Vec<Uuid> = timing::db(
+        sqlx::query_scalar(
+            "SELECT id FROM content_item
+              WHERE site_id = $1 AND held_by_extension = $2 AND status = 'scheduled'
+                AND publish_at <= now()",
+        )
+        .bind(site)
+        .bind(name)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
+    for id in late {
+        use crate::content::items;
+        let why = "Its extension was off the site when its time came.";
+        crate::sites::scope(site, async {
+            let item = items::lock(&mut *conn, id).await?;
+            items::missed_schedule(&mut *conn, &item, why).await
+        })
+        .await
+        .map_err(api)?;
+    }
     let back: Vec<(Uuid, String)> = timing::db(
         sqlx::query_as(
             "UPDATE content_item SET trashed_at = NULL, trashed_by = NULL, held_by_extension = NULL
@@ -1494,7 +1516,6 @@ pub(crate) async fn unhold(
 /// held items (and any of its types' items left in the trash), its content types and listings,
 /// its store, jobs and fragments. The `extensions.sweep` task, hourly.
 pub async fn sweep(db: &PgPool) -> anyhow::Result<usize> {
-    type Due = (Uuid, String, Option<Uuid>, Option<Uuid>, Value);
     let due: Vec<Due> = sqlx::query_as(
         "SELECT site_id, name, removed_by, installed_by, manifest FROM extension
           WHERE removed_at < now() - make_interval(days => $1::int)
@@ -1503,94 +1524,107 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<usize> {
     .bind(HOLD_DAYS as i32)
     .fetch_all(db)
     .await?;
-    let n = due.len();
-    for (site, name, removed_by, installed_by, manifest) in due {
-        let by = removed_by.or(installed_by).unwrap_or(Uuid::nil());
-        let m: Option<Manifest> = serde_json::from_value(manifest).ok();
-        let types: Vec<String> = m
-            .as_ref()
-            .map(|m| {
-                m.content_types
-                    .iter()
-                    .map(|t| m.content_type(&t.name))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let items: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM content_item WHERE site_id = $1 AND type = ANY ($2)
-                AND trashed_at IS NOT NULL",
-        )
-        .bind(site)
-        .bind(&types)
-        .fetch_all(db)
-        .await?;
-        for id in items {
-            crate::sites::scope(
-                site,
-                crate::content::items::delete_for_good(db, &crate::content::Actor::system(by), id),
-            )
-            .await
-            .map_err(|p| anyhow::anyhow!("{}", p.title))?
-            .send();
-        }
-        let left: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM content_item WHERE site_id = $1 AND type = ANY ($2)",
-        )
-        .bind(site)
-        .bind(&types)
-        .fetch_one(db)
-        .await?;
-        if left > 0 {
-            // Someone took an item out of the hold by hand; keep the types it needs.
-            tracing::warn!(%site, name, left, "extensions: removed extension still has items");
-            continue;
-        }
-        let mut tx = db.begin().await?;
-        for q in [
-            "DELETE FROM listing WHERE site_id = $1 AND extension = $2",
-            "DELETE FROM content_type WHERE site_id = $1 AND extension = $2",
-            "DELETE FROM extension_fragment WHERE site_id = $1 AND extension = $2",
-        ] {
-            sqlx::query(q)
-                .bind(site)
-                .bind(&name)
-                .execute(&mut *tx)
-                .await?;
-        }
-        let sha: Option<String> = sqlx::query_scalar(
-            "DELETE FROM extension WHERE site_id = $1 AND name = $2 RETURNING package_sha256",
-        )
-        .bind(site)
-        .bind(&name)
-        .fetch_optional(&mut *tx)
-        .await?;
-        // Gone for good: its permissions come off every role (unless another site has it).
-        let keys: Vec<String> = m
-            .as_ref()
-            .map(|m| {
-                m.permissions
-                    .iter()
-                    .map(|p| m.permission_key(&p.name))
-                    .collect()
-            })
-            .unwrap_or_default();
-        pages::drop_ticks(&mut tx, &keys).await?;
-        crate::auth::audit::record(
-            &mut *tx,
-            by,
-            "extension.delete",
-            "extension",
-            &name,
-            Some(json!({"after_days": HOLD_DAYS})),
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("{}", e.message))?;
-        tx.commit().await?;
-        if let Some(sha) = sha {
-            forget_if_unused(db, &sha).await;
+    let mut n = 0;
+    for ext in due {
+        let (site, name) = (ext.0, ext.1.clone());
+        // One that cannot go yet is tried again at the next sweep, and holds up no other.
+        match sweep_one(db, ext).await {
+            Ok(()) => n += 1,
+            Err(e) => tracing::warn!(error = %e, %site, name, "extensions: not deleted for good"),
         }
     }
     Ok(n)
+}
+
+type Due = (Uuid, String, Option<Uuid>, Option<Uuid>, Value);
+
+async fn sweep_one(db: &PgPool, ext: Due) -> anyhow::Result<()> {
+    let (site, name, removed_by, installed_by, manifest) = ext;
+    let by = removed_by.or(installed_by).unwrap_or(Uuid::nil());
+    let m: Option<Manifest> = serde_json::from_value(manifest).ok();
+    let types: Vec<String> = m
+        .as_ref()
+        .map(|m| {
+            m.content_types
+                .iter()
+                .map(|t| m.content_type(&t.name))
+                .collect()
+        })
+        .unwrap_or_default();
+    let items: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM content_item WHERE site_id = $1 AND type = ANY ($2)
+                AND trashed_at IS NOT NULL",
+    )
+    .bind(site)
+    .bind(&types)
+    .fetch_all(db)
+    .await?;
+    for id in items {
+        crate::sites::scope(
+            site,
+            crate::content::items::delete_for_good(db, &crate::content::Actor::system(by), id),
+        )
+        .await
+        .map_err(|p| anyhow::anyhow!("{}", p.title))?
+        .send();
+    }
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM content_item WHERE site_id = $1 AND type = ANY ($2)",
+    )
+    .bind(site)
+    .bind(&types)
+    .fetch_one(db)
+    .await?;
+    if left > 0 {
+        // Someone took an item out of the hold by hand; keep the types it needs.
+        tracing::warn!(%site, name, left, "extensions: removed extension still has items");
+        return Ok(());
+    }
+    let mut tx = db.begin().await?;
+    for q in [
+        "DELETE FROM listing WHERE site_id = $1 AND extension = $2",
+        "DELETE FROM content_type WHERE site_id = $1 AND extension = $2",
+        "DELETE FROM extension_fragment WHERE site_id = $1 AND extension = $2",
+    ] {
+        sqlx::query(q)
+            .bind(site)
+            .bind(&name)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let sha: Option<String> = sqlx::query_scalar(
+        "DELETE FROM extension WHERE site_id = $1 AND name = $2 RETURNING package_sha256",
+    )
+    .bind(site)
+    .bind(&name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    // Gone for good: its permissions come off every role (unless another site has it).
+    let keys: Vec<String> = m
+        .as_ref()
+        .map(|m| {
+            m.permissions
+                .iter()
+                .map(|p| m.permission_key(&p.name))
+                .collect()
+        })
+        .unwrap_or_default();
+    pages::drop_ticks(&mut tx, &keys).await?;
+    crate::auth::audit::record(
+        &mut *tx,
+        by,
+        "extension.delete",
+        "extension",
+        &name,
+        Some(json!({"after_days": HOLD_DAYS})),
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    tx.commit().await?;
+    if let Some(sha) = sha {
+        forget_if_unused(db, &sha).await;
+    }
+    Ok(())
 }
 
 /// Drops a compiled component from memory once no extension on any site uses it.

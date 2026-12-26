@@ -1244,6 +1244,284 @@ async fn a_public_listing_is_dated_by_what_is_live_not_by_a_draft() {
     assert!(!drawn.body.contains("rewritten") && !drawn.body.contains("Newer notice"));
 }
 
+/// A public listing sorted by title follows the titles visitors read. A draft saved with a new
+/// title moves nothing; publishing it does; a page taken off the site leaves the list. The
+/// order comes from `content_item.published_title` (update 1080), which the database keeps
+/// with the published revision.
+#[tokio::test]
+async fn a_public_listing_sorted_by_title_follows_what_is_live() {
+    let db = crate::db::test_database().await;
+    let a = app(db).await;
+    for (label, sort) in [("By title", "title"), ("By title backwards", "title_desc")] {
+        a.ok(
+            "POST",
+            "/api/v1/listings",
+            Some(json!({"label": label, "content_type": "news", "sort": sort,
+                        "per_page": 10, "fields": ["title"]})),
+        )
+        .await;
+    }
+    let summary = json!({"summary": "<p>A notice.</p>"});
+    let apple = a
+        .publish("news", "Apple notice", "/apple", summary.clone(), json!([]))
+        .await;
+    let mango = a
+        .publish("news", "Mango notice", "/mango", summary.clone(), json!([]))
+        .await;
+    let zebra = a
+        .publish("news", "Zebra notice", "/zebra", summary.clone(), json!([]))
+        .await;
+    a.publish(
+        "page",
+        "Lists",
+        "/lists",
+        json!({}),
+        json!([{"type": "listing", "values": {"heading": "By title", "listing": "by_title"}}]),
+    )
+    .await;
+    async fn titles(a: &App, listing: &str) -> Vec<String> {
+        let r = a
+            .ok("GET", &format!("/api/v1/listings/{listing}/results"), None)
+            .await;
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    }
+    /// The order the page shows the titles in.
+    async fn drawn(a: &App) -> Vec<String> {
+        let body = a.page("/lists").await.body;
+        let mut found: Vec<(usize, &str)> = [
+            "Apple notice",
+            "Mango notice",
+            "Zebra notice",
+            "Zucchini notice",
+        ]
+        .into_iter()
+        .filter_map(|t| body.find(&format!(">{t}</a>")).map(|at| (at, t)))
+        .collect();
+        found.sort();
+        found.into_iter().map(|(_, t)| t.to_owned()).collect()
+    }
+    async fn stored(a: &App, id: &str) -> (String, Option<String>) {
+        sqlx::query_as("SELECT title, published_title FROM content_item WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&a.db)
+            .await
+            .unwrap()
+    }
+    let az = ["Apple notice", "Mango notice", "Zebra notice"];
+    assert_eq!(titles(&a, "by_title").await, az);
+    assert_eq!(
+        titles(&a, "by_title_backwards").await,
+        ["Zebra notice", "Mango notice", "Apple notice"]
+    );
+    assert_eq!(drawn(&a).await, az);
+
+    // A draft with a new title: the item's own title follows it, the list does not.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{apple}/draft"),
+        Some(
+            json!({"values": {"title": "Zucchini notice", "summary": "<p>A notice.</p>"},
+                    "sections": []}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        stored(&a, &apple).await,
+        ("Zucchini notice".into(), Some("Apple notice".into()))
+    );
+    assert_eq!(titles(&a, "by_title").await, az);
+    assert_eq!(
+        titles(&a, "by_title_backwards").await,
+        ["Zebra notice", "Mango notice", "Apple notice"]
+    );
+    assert_eq!(drawn(&a).await, az);
+
+    // Published: it moves to where its new title belongs, in the list and on the page.
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{apple}/transitions"),
+        Some(json!({"action": "publish"})),
+    )
+    .await;
+    let moved = ["Mango notice", "Zebra notice", "Zucchini notice"];
+    assert_eq!(
+        stored(&a, &apple).await,
+        ("Zucchini notice".into(), Some("Zucchini notice".into()))
+    );
+    assert_eq!(titles(&a, "by_title").await, moved);
+    assert_eq!(
+        titles(&a, "by_title_backwards").await,
+        ["Zucchini notice", "Zebra notice", "Mango notice"]
+    );
+    assert_eq!(drawn(&a).await, moved);
+
+    // Unpublished, or in the trash: out of the list. An unpublished item has no published
+    // title; one in the trash keeps its published revision, and its title with it.
+    a.ok(
+        "POST",
+        &format!("/api/v1/content/{mango}/transitions"),
+        Some(json!({"action": "unpublish"})),
+    )
+    .await;
+    assert_eq!(stored(&a, &mango).await, ("Mango notice".into(), None));
+    assert_eq!(
+        titles(&a, "by_title").await,
+        ["Zebra notice", "Zucchini notice"]
+    );
+    a.ok("POST", &format!("/api/v1/content/{zebra}/trash"), None)
+        .await;
+    assert_eq!(titles(&a, "by_title").await, ["Zucchini notice"]);
+    assert_eq!(drawn(&a).await, ["Zucchini notice"]);
+    assert_eq!(
+        stored(&a, &zebra).await,
+        ("Zebra notice".into(), Some("Zebra notice".into()))
+    );
+    a.ok("POST", &format!("/api/v1/content/{zebra}/untrash"), None)
+        .await;
+    assert_eq!(
+        titles(&a, "by_title").await,
+        ["Zebra notice", "Zucchini notice"]
+    );
+
+    // A preview of any status lists drafts too, each by the title the row shows: the live
+    // title of a published page, the latest of one that is not.
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{zebra}/draft"),
+        Some(
+            json!({"values": {"title": "Aardvark notice", "summary": "<p>A notice.</p>"},
+                    "sections": []}),
+        ),
+    )
+    .await;
+    let r = a
+        .ok(
+            "POST",
+            "/api/v1/listing-preview",
+            Some(
+                json!({"label": "Any", "content_type": "news", "sort": "title",
+                        "filters": {"status": "any"}, "fields": ["title"]}),
+            ),
+        )
+        .await;
+    let any: Vec<&str> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        any,
+        ["Mango notice", "Zebra notice", "Zucchini notice"],
+        "{r}"
+    );
+
+    // The database keeps the column whoever sets the published revision: here a statement of
+    // its own, as an import or the scheduler would make.
+    sqlx::query("UPDATE content_item SET published_revision_id = NULL, status = 'draft' WHERE id = $1::uuid")
+        .bind(&zebra)
+        .execute(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(stored(&a, &zebra).await.1, None);
+    sqlx::query(
+        "UPDATE content_item SET published_revision_id =
+                (SELECT id FROM content_revision WHERE item_id = $1::uuid AND number = 1)
+          WHERE id = $1::uuid",
+    )
+    .bind(&zebra)
+    .execute(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(stored(&a, &zebra).await.1.as_deref(), Some("Zebra notice"));
+    // And no live item is without one.
+    let missing: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
+          WHERE i.published_title IS DISTINCT FROM r.title",
+    )
+    .fetch_one(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(missing, 0);
+}
+
+/// Rows written before their revision (a seed, an import: the foreign key is deferred) have
+/// the published revision's title once the transaction commits, and rows that are not
+/// published have none.
+#[tokio::test]
+async fn published_title_is_kept_for_items_written_before_their_revision() {
+    let db = crate::db::test_database().await;
+    crate::content::seed::seed_items(&db, 60, &[Uuid::nil()], "pt")
+        .await
+        .unwrap();
+    let (live, wrong, extra): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE i.published_revision_id IS NOT NULL),
+                count(*) FILTER (WHERE i.published_revision_id IS NOT NULL
+                                   AND i.published_title IS DISTINCT FROM r.title),
+                count(*) FILTER (WHERE i.published_revision_id IS NULL
+                                   AND i.published_title IS NOT NULL)
+           FROM content_item i LEFT JOIN content_revision r ON r.id = i.published_revision_id",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(live > 0, "the seed publishes some");
+    assert_eq!((wrong, extra), (0, 0));
+
+    // A page with a newer draft, written item first: the item's own title is the draft's, so
+    // the row cannot say what is live. At commit the published revision does.
+    let (item, live_rev, draft_rev) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let mut tx = db.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                                   published_revision_id, published_at, revision_count,
+                                   created_by, updated_by)
+         VALUES ($1, (SELECT id FROM site LIMIT 1), 'page', 'in_review', 'Winter parking ban',
+                 '/winter-parking-ban', $3, $2, now(), 2, $4, $4)",
+    )
+    .bind(item)
+    .bind(live_rev)
+    .bind(draft_rev)
+    .bind(Uuid::nil())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    for (n, (rev, title)) in [
+        (live_rev, "Winter parking"),
+        (draft_rev, "Winter parking ban"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query(
+            "INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id)
+             VALUES ($1, $2, $3, $4, jsonb_build_object('title', $4), '[]'::jsonb, $5)",
+        )
+        .bind(rev)
+        .bind(item)
+        .bind(n as i32 + 1)
+        .bind(title)
+        .bind(Uuid::nil())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let (title, published): (String, Option<String>) =
+        sqlx::query_as("SELECT title, published_title FROM content_item WHERE id = $1")
+            .bind(item)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(title, "Winter parking ban");
+    assert_eq!(published.as_deref(), Some("Winter parking"));
+}
+
 /// Drag to reorder (sort.js): the lists say where a drop is saved, and the arrange APIs they
 /// name do what a drop sends. Rows open for editing switch it off.
 #[tokio::test]

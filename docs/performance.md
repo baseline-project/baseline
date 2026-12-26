@@ -261,7 +261,10 @@ GET /healthz.json     52403   17468        0.442/0.627/0.764        0.384/0.567/
 trip the load generator saw, including the body; a big gap between the two
 means time outside the handler (connection handling, a slow body stream, or
 the machine being saturated). Each route runs alone: warmup first
-(unmeasured), then the measured window, on 8 keep-alive connections.
+(unmeasured), then the measured window, on 8 keep-alive connections. A route
+that gives fewer than 300 answers in that window (a big download) is measured
+for up to 20 seconds longer, until it has: a p99 over a few dozen requests is
+only the slowest one.
 
 ## The seed
 

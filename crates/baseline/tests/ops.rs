@@ -836,7 +836,64 @@ async fn live_timing_beacon_and_not_found() {
     );
     assert!(status.body.contains("GET /admin/{*rest}") || status.body.contains("Slowest routes"));
 
-    // R05: make a redirect, first with a mistake.
+    // R05: someone who may not change redirects reads the list and is offered none.
+    let id = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO principal (id, kind) VALUES ($1, 'person')")
+        .bind(id)
+        .execute(&a.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO person (id, name, email, status) VALUES ($1, 'Rae', 'rae@example.org', 'active')",
+    )
+    .bind(id)
+    .execute(&a.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO principal_role (principal_id, role_id, site_id)
+         SELECT $1, id, site_only() FROM role WHERE slug = 'editor'",
+    )
+    .bind(id)
+    .execute(&a.db)
+    .await
+    .unwrap();
+    let editor = App {
+        router: a.router.clone(),
+        db: a.db.clone(),
+        cookie: dev::mint_session_cookie(
+            &a.db,
+            &baseline::auth::AuthConfig::new(ORIGIN).unwrap(),
+            id,
+        )
+        .await
+        .unwrap(),
+    };
+    let page = editor
+        .get("/admin/reports/not-found?redirect=%2Fparking-permits")
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("nf-path\">/parking-permits<"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Make a redirect"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("Someone who can change redirects can send them to a page."),
+        "{}",
+        page.body
+    );
+    let r = editor
+        .form(
+            "/admin/reports/not-found/redirect",
+            &[("from", "/parking-permits"), ("to", "/snow")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+
+    // Make a redirect, first with a mistake.
     let page = a
         .get("/admin/reports/not-found?redirect=%2Fparking-permits")
         .await;

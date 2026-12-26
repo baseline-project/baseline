@@ -6,8 +6,14 @@
 //! and shows some of their fields. The Listing section shows one on a public page.
 //!
 //! **Speed.** Every query is one indexed scan: `content_item_live_by_type` (newest first),
-//! `content_item_live_by_type_title` (A to Z), `content_item_term_newest` for term rules. At
-//! the 10,000-item reference seed a preview is well under a millisecond of SQL.
+//! `content_item_live_by_type_published_title` (A to Z), `content_item_term_newest` for term
+//! rules. At the 10,000-item reference seed a preview is well under a millisecond of SQL.
+//!
+//! **What visitors see.** A listing of published items reads the published revision: the
+//! fields it shows, the day it went live, and the title it sorts by
+//! (`content_item.published_title`, which the database keeps with the published revision,
+//! update 1080). `content_item.title` and `updated_at` follow the latest revision, so a draft
+//! saved since moves nothing in a public list.
 //!
 //! **Invalidation.** A page showing a listing depends on `listing-def:<name>` (its definition),
 //! `listing:<type>` (or `listing:*` for every type: any publish of a matching item) and
@@ -1023,6 +1029,14 @@ pub async fn run(
         Status::Published => ("coalesce(i.published_at, i.created_at)", "i.published_at"),
         Status::Any => ("i.updated_at", "i.updated_at"),
     };
+    // The title visitors read: the published revision's, kept on the item so the page of ids
+    // is still one index scan. `i.title` follows the latest revision, and a draft's new title
+    // must not move a page in a public list. A preview of any status sorts each row by the
+    // title it shows: the live one, else the latest.
+    let title = match status {
+        Status::Published => "i.published_title",
+        Status::Any => "coalesce(i.published_title, i.title)",
+    };
     let order = match field_sort(&l.sort) {
         // The raw value sorts right: ISO dates and timestamps order as text. Items without a
         // value go last either way.
@@ -1033,8 +1047,8 @@ pub async fn run(
         ),
         None => match l.sort.as_str() {
             "oldest" => format!(" ORDER BY i.published_at ASC{nulls}, i.id"),
-            "title" => " ORDER BY i.title, i.id".to_owned(),
-            "title_desc" => " ORDER BY i.title DESC, i.id".to_owned(),
+            "title" => format!(" ORDER BY {title}, i.id"),
+            "title_desc" => format!(" ORDER BY {title} DESC, i.id"),
             "updated" => format!(" ORDER BY {changed_order} DESC, i.id"),
             _ => format!(" ORDER BY i.published_at DESC{nulls}, i.id"),
         },

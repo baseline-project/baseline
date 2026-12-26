@@ -6,8 +6,9 @@
 //! - [`sweep`] (a job every 20 seconds) reads new `audit_event` rows and new `agent_approval`
 //!   rows since its cursor (both have time-ordered ids) and writes one row per person who
 //!   should hear about each: a submit for review goes to everyone who can review; a return or a
-//!   publish goes to the author; an `@Name` in a submit note goes to that person; an agent's
-//!   request goes to everyone who can review agents.
+//!   publish goes to the author; an `@Name` in a submit note goes to that person; an item that
+//!   did not go live on schedule goes to the person who scheduled it; an agent's request goes
+//!   to everyone who can review agents.
 //! - Checks call [`notify_permission`] when they find something (the link checker, the PDF
 //!   check, the accessibility scan).
 //!
@@ -193,7 +194,36 @@ fn mentioned<'a>(text: &str, people: &'a [(Uuid, String)]) -> Vec<&'a Uuid> {
 }
 
 /// Reads new events and writes their notifications. Returns rows written.
+///
+/// Audit events and agents' requests are read apart, and each event is on its own: one whose
+/// notification the database will not take is logged and passed over, so it holds up nobody
+/// else's.
 pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
+    let events = sweep_events(db).await;
+    let approvals = sweep_approvals(db).await;
+    Ok(events? + approvals?)
+}
+
+/// `written`, or none when the database refused this one event (a person who is gone). An
+/// error about the connection is everyone's: the sweep stops there and runs again.
+fn passed_over(event: Uuid, written: sqlx::Result<u64>) -> sqlx::Result<u64> {
+    match written {
+        Err(e @ sqlx::Error::Database(_)) => {
+            tracing::warn!(error = %e, %event, "notifications: an event was passed over");
+            Ok(0)
+        }
+        other => other,
+    }
+}
+
+/// Who hears about events on each site, looked up once per sweep.
+#[derive(Default)]
+struct Listeners {
+    reviewers: HashMap<Option<Uuid>, Vec<Uuid>>,
+    people: HashMap<Option<Uuid>, Vec<(Uuid, String)>>,
+}
+
+async fn sweep_events(db: &PgPool) -> anyhow::Result<u64> {
     let mut written = 0;
     // First run: start from now, not from the beginning of time.
     let since = match cursor(db, "audit").await? {
@@ -221,126 +251,159 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<u64> {
            LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
            LEFT JOIN person pe ON pe.id = e.actor_id
            LEFT JOIN agent a ON a.id = e.actor_id
-          WHERE e.id > $1 AND e.action IN ('content.submit', 'content.return', 'content.publish')
+          WHERE e.id > $1 AND e.action IN ('content.submit', 'content.return', 'content.publish',
+                                            'content.schedule_failed')
           ORDER BY e.id LIMIT 500",
     )
     .bind(since)
     .fetch_all(db)
     .await?;
-    // Who can review, and who can be named, on each site (looked up once per site).
-    let mut reviewers: HashMap<Option<Uuid>, Vec<Uuid>> = HashMap::new();
-    let mut people: HashMap<Option<Uuid>, Vec<(Uuid, String)>> = HashMap::new();
-    let mut last = None;
-    for (id, site, actor, action, target, after, title, type_label, author, actor_name) in &rows {
-        last = Some(*id);
-        let site = *site;
-        let title = if title.trim().is_empty() {
-            "Untitled"
-        } else {
-            title
-        };
-        let note = after
-            .as_ref()
-            .and_then(|a| a["message"].as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let href = format!("/admin/content/{target}/edit");
-        match action.as_str() {
-            "content.submit" => {
-                if let std::collections::hash_map::Entry::Vacant(e) = reviewers.entry(site) {
-                    e.insert(people_on(db, site, permissions::CONTENT_REVIEW).await?);
-                }
-                let to: Vec<Uuid> = reviewers[&site]
-                    .iter()
-                    .copied()
-                    .filter(|p| p != actor)
-                    .collect();
-                let body = if note.is_empty() {
-                    format!("{type_label}.")
-                } else {
-                    format!("{type_label}. Their note: \"{note}\"")
-                };
-                written += notify_on(
-                    db,
-                    site,
-                    &to,
-                    &New {
-                        kind: "review",
-                        title: format!("{actor_name} asked you to review {title}"),
-                        body,
-                        href: href.clone(),
-                        action: "Review",
-                        actor: Some(*actor),
-                        source_key: format!("audit:{id}"),
-                    },
-                )
-                .await?;
-                if note.contains('@') && !people.contains_key(&site) {
-                    let p = named_on(db, site).await?;
-                    people.insert(site, p);
-                }
-                let none = Vec::new();
-                let named: Vec<Uuid> = mentioned(&note, people.get(&site).unwrap_or(&none))
-                    .into_iter()
-                    .copied()
-                    .filter(|p| p != actor)
-                    .collect();
-                written += notify_on(
-                    db,
-                    site,
-                    &named,
-                    &New {
-                        kind: "mention",
-                        title: format!("{actor_name} mentioned you in {title}"),
-                        body: format!("\"{note}\""),
-                        href,
-                        action: "Open page",
-                        actor: Some(*actor),
-                        source_key: format!("mention:{id}"),
-                    },
-                )
-                .await?;
+    let mut who = Listeners::default();
+    for row in &rows {
+        written += passed_over(row.0, tell(db, row, &mut who).await)?;
+    }
+    if let Some((last, ..)) = rows.last() {
+        set_cursor(db, "audit", *last).await?;
+    }
+    Ok(written)
+}
+
+/// Writes the notifications of one event. Returns rows written.
+async fn tell(db: &PgPool, row: &AuditRow, who: &mut Listeners) -> sqlx::Result<u64> {
+    let (id, site, actor, action, target, after, title, type_label, author, actor_name) = row;
+    let mut written = 0;
+    let site = *site;
+    let title = if title.trim().is_empty() {
+        "Untitled"
+    } else {
+        title
+    };
+    let note = after
+        .as_ref()
+        .and_then(|a| a["message"].as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let href = format!("/admin/content/{target}/edit");
+    match action.as_str() {
+        "content.submit" => {
+            if let std::collections::hash_map::Entry::Vacant(e) = who.reviewers.entry(site) {
+                e.insert(people_on(db, site, permissions::CONTENT_REVIEW).await?);
             }
-            "content.return" | "content.publish" if author != actor => {
-                let (verb, body) = if action == "content.return" {
-                    (
-                        "sent back",
-                        if note.is_empty() {
-                            format!("{type_label}. It needs changes before it can go live.")
-                        } else {
-                            format!("{type_label}. Their note: \"{note}\"")
-                        },
-                    )
-                } else {
-                    (
-                        "published",
-                        format!("{type_label}. Visitors can see it now."),
-                    )
-                };
-                written += notify_on(
-                    db,
-                    site,
-                    &[*author],
-                    &New {
-                        kind: "review",
-                        title: format!("{actor_name} {verb} {title}"),
-                        body,
-                        href,
-                        action: "Open page",
-                        actor: Some(*actor),
-                        source_key: format!("audit:{id}"),
-                    },
-                )
-                .await?;
+            let to: Vec<Uuid> = who.reviewers[&site]
+                .iter()
+                .copied()
+                .filter(|p| p != actor)
+                .collect();
+            let body = if note.is_empty() {
+                format!("{type_label}.")
+            } else {
+                format!("{type_label}. Their note: \"{note}\"")
+            };
+            written += notify_on(
+                db,
+                site,
+                &to,
+                &New {
+                    kind: "review",
+                    title: format!("{actor_name} asked you to review {title}"),
+                    body,
+                    href: href.clone(),
+                    action: "Review",
+                    actor: Some(*actor),
+                    source_key: format!("audit:{id}"),
+                },
+            )
+            .await?;
+            if note.contains('@') && !who.people.contains_key(&site) {
+                let p = named_on(db, site).await?;
+                who.people.insert(site, p);
             }
-            _ => {}
+            let none = Vec::new();
+            let named: Vec<Uuid> = mentioned(&note, who.people.get(&site).unwrap_or(&none))
+                .into_iter()
+                .copied()
+                .filter(|p| p != actor)
+                .collect();
+            written += notify_on(
+                db,
+                site,
+                &named,
+                &New {
+                    kind: "mention",
+                    title: format!("{actor_name} mentioned you in {title}"),
+                    body: format!("\"{note}\""),
+                    href,
+                    action: "Open page",
+                    actor: Some(*actor),
+                    source_key: format!("mention:{id}"),
+                },
+            )
+            .await?;
         }
+        "content.return" | "content.publish" if author != actor => {
+            let (verb, body) = if action == "content.return" {
+                (
+                    "sent back",
+                    if note.is_empty() {
+                        format!("{type_label}. It needs changes before it can go live.")
+                    } else {
+                        format!("{type_label}. Their note: \"{note}\"")
+                    },
+                )
+            } else {
+                (
+                    "published",
+                    format!("{type_label}. Visitors can see it now."),
+                )
+            };
+            written += notify_on(
+                db,
+                site,
+                &[*author],
+                &New {
+                    kind: "review",
+                    title: format!("{actor_name} {verb} {title}"),
+                    body,
+                    href,
+                    action: "Open page",
+                    actor: Some(*actor),
+                    source_key: format!("audit:{id}"),
+                },
+            )
+            .await?;
+        }
+        crate::content::items::SCHEDULE_FAILED => {
+            // Whoever scheduled it, while they work here; else everyone who could do it again
+            // (an agent scheduled it, or someone who has left).
+            if let std::collections::hash_map::Entry::Vacant(e) = who.people.entry(site) {
+                e.insert(named_on(db, site).await?);
+            }
+            let to = if who.people[&site].iter().any(|(p, _)| p == actor) {
+                vec![*actor]
+            } else {
+                people_on(db, site, permissions::CONTENT_PUBLISH).await?
+            };
+            written += notify_on(
+                db,
+                site,
+                &to,
+                &New {
+                    kind: "check",
+                    title: format!("{title} did not go live on schedule"),
+                    body: format!(
+                        "{type_label}. {note} It is a draft now. Publish it or set a new time when it is ready."
+                    ),
+                    href,
+                    action: "Open page",
+                    actor: None,
+                    source_key: format!("audit:{id}"),
+                },
+            )
+            .await?;
+        }
+        _ => {}
     }
-    if let Some(l) = last {
-        set_cursor(db, "audit", l).await?;
-    }
-    written += sweep_approvals(db).await?;
     Ok(written)
 }
 
@@ -375,7 +438,7 @@ async fn sweep_approvals(db: &PgPool) -> anyhow::Result<u64> {
         } else {
             target.clone()
         };
-        written += notify_on(
+        let told = notify_on(
             db,
             *site,
             to,
@@ -393,7 +456,8 @@ async fn sweep_approvals(db: &PgPool) -> anyhow::Result<u64> {
                 source_key: format!("approval:{id}"),
             },
         )
-        .await?;
+        .await;
+        written += passed_over(*id, told)?;
     }
     if let Some((id, ..)) = rows.last() {
         set_cursor(db, "approvals", *id).await?;

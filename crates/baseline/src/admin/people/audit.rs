@@ -287,6 +287,7 @@ pub fn words(action: &str, after: Option<&Value>) -> String {
         "content.publish" => "Published",
         "content.unpublish" => "Unpublished",
         "content.schedule" => "Scheduled",
+        "content.schedule_failed" => "Did not go live on schedule:",
         "content.unschedule" => "Unscheduled",
         "content.submit" => "Sent for review",
         "content.return" => "Sent back to its author",

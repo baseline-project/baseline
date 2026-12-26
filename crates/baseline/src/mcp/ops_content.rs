@@ -87,6 +87,9 @@ pub(crate) fn classify_transition(args: &Map<String, Value>) -> Class {
 }
 
 /// "Unpublish on" needs content.publish; the title for search and the image, content.edit.
+/// On a live or scheduled page those two need content.publish as well, which depends on the
+/// page, not the arguments: the gate asks `content::page::live_change_permission`, and the
+/// service checks again.
 fn classify_settings(args: &Map<String, Value>) -> Class {
     Class {
         effect: Effect::Publish,
@@ -321,7 +324,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.transition",
         title: "Move through the workflow",
-        description: "Moves an item through its content type's workflow: an action (submit for review, return, schedule with publish_at, publish, unpublish, archive, unarchive), or `to`, a state id from the item's `moves` in `content.get`. The workflow decides which moves exist and which roles, and whether agents, may make them.",
+        description: "Moves an item through its content type's workflow: an action (submit for review, return, schedule with publish_at, publish, unpublish, archive, unarchive), or `to`, a state id from the item's `moves` in `content.get`. unpublish takes the live page off the site; a newer draft over it, or one in review or scheduled, stays as it is. The workflow decides which moves exist and which roles, and whether agents, may make them.",
         path: "/api/v1/content/{id}/transitions",
         permission: Some(PUBLISH),
         classify: Some(classify_transition),
@@ -342,7 +345,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.path.set",
         title: "Change an address",
-        description: "Changes an item's address. The old address redirects to the new one.",
+        description: "Changes an item's address. The old address redirects to the new one. Needs content.publish when the page is live or scheduled: it moves for visitors at once.",
         method: Method::Put,
         path: "/api/v1/content/{id}/path",
         permission: Some(EDIT),
@@ -357,7 +360,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.settings.set",
         title: "Change page settings",
-        description: "Sets when a live page comes off the site (unpublish_at; a job takes it down then, null cancels), the title search engines show (search_title, at most 60 characters, empty for the page title) and the picture shown when it is shared (share_image, an image's media id, null for the site's default). Send only what changes.",
+        description: "Sets when a live page comes off the site (unpublish_at; a job takes it down then, null cancels), the title search engines show (search_title, at most 60 characters, empty for the page title) and the picture shown when it is shared (share_image, an image's media id, null for the site's default). Send only what changes. On a live or scheduled page, changing search_title or share_image needs content.publish: visitors see it at once.",
         method: Method::Patch,
         path: "/api/v1/content/{id}/settings",
         permission: Some(EDIT),
@@ -367,8 +370,8 @@ pub const OPS: &[Op] = &[
                 json!({
                     "id": item_id(),
                     "unpublish_at": string("When the page comes off the site, RFC 3339; null to cancel. Needs content.publish"),
-                    "search_title": string("The page's <title> in search results, at most 60 characters; empty to use the page title"),
-                    "share_image": uuid("The image shown when the page is shared; null for the site's default"),
+                    "search_title": string("The page's <title> in search results, at most 60 characters; empty to use the page title. Needs content.publish on a live or scheduled page"),
+                    "share_image": uuid("The image shown when the page is shared; null for the site's default. Needs content.publish on a live or scheduled page"),
                 }),
                 &["id"],
             )
@@ -378,7 +381,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.move",
         title: "Move pages",
-        description: "Puts pages under another address, keeping the last part of each address (/news/permit-fees under /services becomes /services/permit-fees). Old addresses redirect to the new ones. Returns each page's move, with an error for any that could not move.",
+        description: "Puts pages under another address, keeping the last part of each address (/news/permit-fees under /services becomes /services/permit-fees). Old addresses redirect to the new ones. Moving a live or scheduled page needs content.publish. Returns each page's move, with an error for any that could not move.",
         path: "/api/v1/content/move",
         permission: Some(EDIT),
         input: || {
@@ -395,7 +398,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.trash",
         title: "Move to the trash",
-        description: "Takes an item off the site and puts it in the trash, where it can be restored.",
+        description: "Takes an item off the site and puts it in the trash, where it can be restored. Needs content.publish when the item is live or scheduled: it leaves the site at once.",
         path: "/api/v1/content/{id}/trash",
         permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),
@@ -404,7 +407,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.untrash",
         title: "Restore from the trash",
-        description: "Brings an item back from the trash as it was.",
+        description: "Brings an item back from the trash as it was. Needs content.publish when it was live or scheduled: it is back on the site at once. One whose scheduled time passed in the trash comes back as a draft, with its schedule cleared.",
         path: "/api/v1/content/{id}/untrash",
         permission: Some(EDIT),
         input: || obj(json!({"id": item_id()}), &["id"]),
@@ -507,9 +510,9 @@ pub const OPS: &[Op] = &[
     Op {
         name: "redirects.create",
         title: "Add a redirect",
-        description: "Sends visitors from an old address to a page on this site or a full https:// address.",
+        description: "Sends visitors from an old address to a page on this site or a full https:// address. Changing a page's address makes its redirect by itself.",
         path: "/api/v1/redirects",
-        permission: Some(EDIT),
+        permission: Some(STRUCTURE),
         input: || {
             obj(
                 json!({
@@ -528,7 +531,7 @@ pub const OPS: &[Op] = &[
         description: "Removes a redirect.",
         method: Method::Delete,
         path: "/api/v1/redirects/{id}",
-        permission: Some(EDIT),
+        permission: Some(STRUCTURE),
         input: || obj(json!({"id": uuid("The redirect's id")}), &["id"]),
         ..Op::write(Effect::Delete, "delete")
     },

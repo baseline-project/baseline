@@ -88,6 +88,7 @@ impl Editor {
             Err(AdminError::Forbidden {
                 user: self.name.clone(),
                 permission: permission.to_string(),
+                why: String::new(),
             })
         }
     }
@@ -162,27 +163,41 @@ pub enum AdminError {
     Problem(Problem),
     /// Signed out: 303 here.
     SignIn(String),
-    /// Missing a permission: X03.
+    /// Missing a permission: X03. `why` is the service's own reason when the permission alone
+    /// does not say it ("This page was live when it went to the trash, so restoring it needs
+    /// someone who can publish.").
     Forbidden {
         user: String,
         permission: String,
+        why: String,
     },
 }
 
 impl From<Problem> for AdminError {
     fn from(p: Problem) -> Self {
         if p.status == StatusCode::FORBIDDEN {
-            // From the service layer: the permission is named in the detail.
-            let permission = p
-                .detail
-                .as_deref()
-                .and_then(|d| d.strip_prefix("This needs the "))
-                .and_then(|d| d.split(' ').next())
+            // From the service layer: the permission is named in the detail, after the reason
+            // when it is about this page (`content::actor::forbidden_live`).
+            let detail = p.detail.as_deref().unwrap_or("");
+            let permission = detail
+                .split_once("needs the ")
+                .and_then(|(_, d)| d.split(' ').next())
                 .unwrap_or("")
                 .to_string();
+            // The API names the permission in that sentence; a person reads who can.
+            let why = match detail.split_once("needs the ") {
+                Some((reason, _))
+                    if detail.starts_with("This page ")
+                        && permission == crate::permissions::CONTENT_PUBLISH =>
+                {
+                    format!("{reason}needs someone who can publish.")
+                }
+                _ => String::new(),
+            };
             return AdminError::Forbidden {
                 user: String::new(),
                 permission,
+                why,
             };
         }
         AdminError::Problem(p)
@@ -225,7 +240,11 @@ impl IntoResponse for AdminError {
         let p = match self {
             AdminError::Problem(p) => p,
             AdminError::SignIn(to) => return see_other(&to),
-            AdminError::Forbidden { user, permission } => return no_permission(&user, &permission),
+            AdminError::Forbidden {
+                user,
+                permission,
+                why,
+            } => return no_permission(&user, &permission, why),
         };
         let detail = p
             .detail
@@ -252,17 +271,21 @@ pub type AdminResult<T = Response> = Result<T, AdminError>;
 struct NoPermission {
     shell: Shell,
     what: &'static str,
+    /// Why this page needs the permission; empty when `what` says it.
+    why: String,
     permission: String,
 }
 
-fn no_permission(user: &str, permission: &str) -> Response {
+fn no_permission(user: &str, permission: &str, why: String) -> Response {
     use crate::permissions as perm;
     let what = match permission {
+        _ if !why.is_empty() => "do this",
         perm::CONTENT_VIEW => "see content",
         perm::CONTENT_EDIT => "change content",
         perm::CONTENT_REVIEW => "send content back from review",
         perm::CONTENT_PUBLISH => "publish, schedule or archive content",
         perm::CONTENT_DELETE => "delete content for good",
+        perm::STRUCTURE_CHANGE => "change addresses and redirects",
         _ => "do this",
     };
     let site = SITE_NAME.read().map(|s| s.clone()).unwrap_or_default();
@@ -281,6 +304,7 @@ fn no_permission(user: &str, permission: &str) -> Response {
     let page = NoPermission {
         shell,
         what,
+        why,
         permission: permission.to_string(),
     };
     match crate::timing::render(&page) {
