@@ -25,6 +25,8 @@ pub struct Choice {
     pub label: String,
     /// As an item holds it: an option's value, or a term's id.
     pub value: String,
+    /// How many of the list's items have it.
+    pub items: i64,
 }
 
 /// A listing's field to narrow it by, the values there are and the one asked for.
@@ -34,6 +36,8 @@ pub struct Filter {
     pub choices: Vec<Choice>,
     /// Which of the choices the address asks for.
     pub chosen: Option<usize>,
+    /// How many items the whole list has.
+    pub all: i64,
 }
 
 /// The field called `name`, when its values come from a set and one can be chosen of them.
@@ -123,34 +127,49 @@ pub async fn load(
     f: &FieldDef,
     asked: Option<&str>,
 ) -> Result<Option<Filter>> {
-    // Kept on the item (migration 1227), so no revision is opened.
-    let mut q = QueryBuilder::new("SELECT DISTINCT x.v FROM (SELECT i.live_choices AS c");
+    // Kept on the item (migration 1227), so no revision is opened. In one pass: each value with
+    // how many items have it, and how many items there are (`NULL`).
+    let mut q = QueryBuilder::new("WITH live AS (SELECT i.live_choices AS c, count(*) AS n");
     push_where(conn, &mut q, site, l, Status::Published).await?;
     let of_field = kept(&f.name, "");
-    q.push(") live CROSS JOIN LATERAL unnest(live.c) AS x (v) WHERE starts_with(x.v, ")
-        .push_bind(of_field.clone())
-        .push(")");
-    let used: Vec<String> = timing::db(q.build_query_scalar().fetch_all(&mut *conn)).await?;
-    let used: Vec<String> = used
+    q.push(
+        " GROUP BY 1)
+         SELECT x.v, sum(live.n)::bigint FROM live CROSS JOIN LATERAL unnest(live.c) AS x (v)
+          WHERE starts_with(x.v, ",
+    )
+    .push_bind(of_field.clone())
+    .push(") GROUP BY 1 UNION ALL SELECT NULL, coalesce(sum(n), 0)::bigint FROM live");
+    let rows: Vec<(Option<String>, i64)> =
+        timing::db(q.build_query_as().fetch_all(&mut *conn)).await?;
+    let all = rows.iter().find(|r| r.0.is_none()).map_or(0, |r| r.1);
+    let used: Vec<(&str, i64)> = rows
         .iter()
-        .filter_map(|v| v.strip_prefix(&of_field).map(str::to_owned))
+        .filter_map(|(v, n)| Some((v.as_deref()?.strip_prefix(&of_field)?, *n)))
         .collect();
+    let choice = |label: &str, value: &str| {
+        let (value, items) = *used.iter().find(|(v, _)| *v == value)?;
+        Some(Choice {
+            slug: crate::content::path::slug(label),
+            label: label.to_owned(),
+            value: value.to_owned(),
+            items,
+        })
+    };
     let mut choices: Vec<Choice> = match &f.kind {
         // In the order the type has them.
         FieldKind::List { options } => options
             .iter()
-            .filter(|o| used.contains(&o.value))
-            .map(|o| choice(&o.label, &o.value))
+            .filter_map(|o| choice(&o.label, &o.value))
             .collect(),
         _ => {
             let ids: Vec<Uuid> = used
                 .iter()
-                .filter_map(|v| Uuid::parse_str(v).ok())
+                .filter_map(|(v, _)| Uuid::parse_str(v).ok())
                 .collect();
             let names = crate::taxonomy::names(conn, &ids).await?;
             let mut all: Vec<Choice> = names
                 .iter()
-                .map(|(id, name)| choice(name, &id.to_string()))
+                .filter_map(|(id, name)| choice(name, &id.to_string()))
                 .collect();
             all.sort_by(|a, b| {
                 (a.label.to_lowercase(), &a.value).cmp(&(b.label.to_lowercase(), &b.value))
@@ -171,18 +190,17 @@ pub async fn load(
         label: f.label.clone(),
         chosen: asked.and_then(|a| choices.iter().position(|c| c.slug == a)),
         choices,
+        all,
     }))
 }
 
-fn choice(label: &str, value: &str) -> Choice {
-    Choice {
-        slug: crate::content::path::slug(label),
-        label: label.to_owned(),
-        value: value.to_owned(),
-    }
-}
-
 impl Filter {
+    /// How many items there are of what the address asks for: the pager's number, with no count
+    /// of its own.
+    pub fn total(&self) -> i64 {
+        self.chosen.map_or(self.all, |i| self.choices[i].items)
+    }
+
     /// The rule that keeps the items with the value asked for.
     pub fn rule(&self, field: &str) -> Option<Rule> {
         Some(Rule::Has {

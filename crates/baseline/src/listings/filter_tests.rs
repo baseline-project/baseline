@@ -396,3 +396,97 @@ async fn an_items_values_are_the_published_ones_whatever_changes() {
     set("fields - 2 || jsonb_build_array(jsonb_set(fields -> 2, '{kind}', '\"list\"'))").await;
     assert_eq!(kept("/notices/1").await, hearing);
 }
+
+/// The pager's numbers come with the values, in one pass: they are what counting the list says,
+/// for an item with several values and for one with none.
+#[tokio::test]
+async fn the_values_come_with_how_many_items_have_them() {
+    let a = town().await;
+    a.ok(
+        "POST",
+        "/api/v1/content-types",
+        json!({"machine_name": "job", "label": "Job", "url_pattern": "/jobs/{title}", "fields": [
+            {"name": "title", "label": "Title", "kind": "text", "required": true},
+            {"name": "kinds", "label": "Kind", "kind": "list", "cardinality": 0, "options": [
+                {"value": "full", "label": "Full time"},
+                {"value": "summer", "label": "Summer"},
+                {"value": "night", "label": "Nights"}]},
+            {"name": "kinds2", "label": "Other", "kind": "list", "options": [
+                {"value": "full", "label": "Full"}]}]}),
+    )
+    .await;
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        json!({"label": "Jobs", "content_type": "job", "sort": "title", "per_page": 1, "fields": ["title"]}),
+    )
+    .await;
+    for (n, kinds) in [
+        json!(["full"]),
+        json!(["full", "summer"]),
+        json!(["summer", "full", "night"]),
+        json!([]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.publish(
+            "job",
+            &format!("/jobs/{n}"),
+            json!({"title": format!("Job {n}"), "kinds": kinds, "kinds2": "full"}),
+            json!([]),
+        )
+        .await;
+    }
+    let mut c = a.db.acquire().await.unwrap();
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&mut *c)
+        .await
+        .unwrap();
+    let l = super::find(&mut c, site, "jobs").await.unwrap().unwrap();
+    let fields: Value =
+        sqlx::query_scalar("SELECT fields FROM content_type WHERE machine_name = 'job'")
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+    let fields: Vec<crate::content::schema::FieldDef> = serde_json::from_value(fields).unwrap();
+    let field = super::filter::field(&fields, "kinds").unwrap();
+    let mut said = Vec::new();
+    for asked in [
+        None,
+        Some("full-time"),
+        Some("summer"),
+        Some("nights"),
+        Some("x"),
+    ] {
+        let f = super::filter::load(&mut c, site, &l, field, asked)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut narrowed = l.clone();
+        narrowed.filters.rules.extend(f.rule("kinds"));
+        let counted = super::count(&mut c, site, &narrowed, super::Status::Published)
+            .await
+            .unwrap();
+        assert_eq!(f.total(), counted, "{asked:?}");
+        said.push(counted);
+    }
+    assert_eq!(said, [4, 3, 2, 1, 4]);
+    // On the page: as many pages as items.
+    a.publish(
+        "page",
+        "/jobs",
+        json!({"title": "Jobs"}),
+        section(json!({"listing": "jobs", "filter": "kinds"})),
+    )
+    .await;
+    for (path, pages) in [
+        ("/jobs", "Page 1 of 4"),
+        ("/jobs?page=4", "Page 4 of 4"),
+        ("/jobs?type=summer", "Page 1 of 2"),
+        ("/jobs?type=full-time&page=3", "Page 3 of 3"),
+    ] {
+        let html = a.page(path).await.body;
+        assert!(html.contains(pages), "{path}: {html}");
+    }
+}
