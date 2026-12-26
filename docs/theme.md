@@ -233,8 +233,8 @@ background and a color.
 |---|---|
 | `header.page-head` | The `<h1>` and `div.summary` |
 | `div.text` | Formatted text: `p`, `h2` to `h4`, `ul`, `ol`, `blockquote`, `strong`, `em`, `a`, `br` |
-| `p.link-alone` | In formatted text anywhere, a paragraph that is one link and nothing else: a place for a button. The link may be bold (`<strong>`) |
-| `<wbr>@` | An email address that is a link's words (a contact, a field, a table's cell, formatted text) may break before its `@`: `town.clerk<wbr>@town.example`. The link's address, copied text and what is stored have no break |
+| `p.link-alone` | In formatted text anywhere but in the header, a paragraph that is one link and nothing else: a place for a button. The link may be bold (`<strong>`) |
+| `<wbr>@` | An email address that is a link's words (a contact, a field, a table's cell, formatted text) may break before its `@`, but not in the header: `town.clerk<wbr>@town.example`. The link's address, copied text and what is stored have no break |
 | `section.steps` | Numbered steps: `<h2>`, `ol` › `li`. A step with a title starts with it: `strong.step-title`, a space, then its text |
 | `figure.image` | A picture: `<picture>` or `<img>` with its width and height, and `<figcaption>`. The page's first one loads at once (`fetchpriority="high"`), the rest lazily. On the home page that first one is the hero: its `sizes` is `100vw`, so give it the window's width. If the file chosen for the section is not a picture, the figure holds an `a.file` link to it in the picture's place |
 | `aside.callout`, `.callout-notice`, `.callout-warning`, `.callout-good_news` | A callout. `p.tone` holds "Warning" or "Good news" |

@@ -21,14 +21,14 @@ pub(crate) fn before(site_name: &str) -> String {
         "<header class=\"site-head\">
   <div class=\"wrap head-row\">
     <a class=\"site-name\" href=\"/\">{site_name}</a>
-    <div class=\"head-block\"><p>Town Hall is open</p></div>
+    <div class=\"head-block\"><p>Town Hall is open</p><p><a href=\"/pay\">Pay a bill</a></p></div>
     <nav class=\"head-nav\" aria-label=\"Main menu\">
       <ul>
         <li><a href=\"/harbor\">Harbor</a></li>
         <li><a href=\"/meetings\">Meetings</a></li>
       </ul>
     </nav>
-    <div class=\"head-block\"><p class=\"block-title\">Call us</p><p>555 0100</p></div>
+    <div class=\"head-block\"><p class=\"block-title\">Call us</p><p>555 0100 or <a href=\"mailto:hall@town.example\">hall@town.example</a></p></div>
   </div>
 </header>"
     )
@@ -40,7 +40,7 @@ pub(crate) fn with_button(site_name: &str) -> String {
         "<header class=\"site-head\">
   <div class=\"wrap head-row\">
     <a class=\"site-name\" href=\"/\">{site_name}</a>
-    <div class=\"head-block\"><p>Town Hall is open</p></div>
+    <div class=\"head-block\"><p>Town Hall is open</p><p><a href=\"/pay\">Pay a bill</a></p></div>
     <button type=\"button\" class=\"menu-button\" popovertarget=\"site-menu\">Menu</button>
     <div class=\"head-menus\" id=\"site-menu\" popover>
     <nav class=\"head-nav\" aria-label=\"Main menu\">
@@ -50,7 +50,7 @@ pub(crate) fn with_button(site_name: &str) -> String {
       </ul>
     </nav>
     <button type=\"button\" class=\"menu-close\" popovertarget=\"site-menu\" popovertargetaction=\"hide\">Close</button></div>
-    <div class=\"head-block\"><p class=\"block-title\">Call us</p><p>555 0100</p></div>
+    <div class=\"head-block\"><p class=\"block-title\">Call us</p><p>555 0100 or <a href=\"mailto:hall@town.example\">hall@town.example</a></p></div>
   </div>
 </header>"
     )
@@ -78,8 +78,8 @@ pub(crate) async fn seed_header(db: &PgPool, site: Uuid) -> String {
     sqlx::query(
         "INSERT INTO frame_block (id, frame_id, region, weight, kind, heading, body)
          SELECT gen_random_uuid(), f.id, 'header', b.weight, 'text', b.heading, b.body
-           FROM page_frame f, (VALUES (-1, '', '<p>Town Hall is open</p>'),
-                                      (9, 'Call us', '<p>555 0100</p>')) AS b (weight, heading, body)
+           FROM page_frame f, (VALUES (-1, '', '<p>Town Hall is open</p><p><a href=\"/pay\">Pay a bill</a></p>'),
+                                      (9, 'Call us', '<p>555 0100 or <a href=\"mailto:hall@town.example\">hall@town.example</a></p>')) AS b (weight, heading, body)
           WHERE f.site_id = $1 AND f.is_default",
     )
     .bind(site)
