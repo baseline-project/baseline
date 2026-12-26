@@ -186,7 +186,8 @@ pub struct Entry {
     pub title: String,
     pub when: When,
     pub values: Map<String, Value>,
-    pub published_at: Option<DateTime<Utc>>,
+    /// When it last changed for visitors.
+    pub stamp: DateTime<Utc>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -195,7 +196,7 @@ struct Row {
     path: String,
     title: String,
     field_values: Value,
-    published_at: Option<DateTime<Utc>>,
+    stamp: DateTime<Utc>,
 }
 
 /// The fields of the listing's content type; `None` when it lists every type, or one that is
@@ -245,7 +246,8 @@ pub async fn entries(
     q.push(" ORDER BY i.calendar_date DESC, i.id DESC LIMIT ")
         .push_bind(most);
     q.push(
-        ") SELECT i.id, i.path, r.title, r.field_values, i.published_at
+        ") SELECT i.id, i.path, r.title, r.field_values,
+                  greatest(i.published_at, r.created_at) AS stamp
              FROM chosen JOIN content_item i ON i.id = chosen.id
              JOIN content_revision r ON r.id = i.published_revision_id",
     );
@@ -263,7 +265,7 @@ pub async fn entries(
                 title: r.title,
                 when,
                 values,
-                published_at: r.published_at,
+                stamp: r.stamp,
             })
         })
         .collect();
@@ -785,7 +787,7 @@ mod tests {
                 place: place.into(),
             },
             values: Map::new(),
-            published_at: None,
+            stamp: DateTime::default(),
         }
     }
 

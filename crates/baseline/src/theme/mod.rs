@@ -194,7 +194,7 @@ pub fn fingerprint_key() -> String {
 }
 
 /// Drops stored pages built with another version of the theme, and not-found pages
-/// (`content::render`) drawn with one. Run once at start-up.
+/// (`content::render`) and calendar files (`content::ics`) drawn with one. Run once at start-up.
 pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
     let n = sqlx::query("DELETE FROM rendered_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
         .bind(fingerprint_key())
@@ -202,6 +202,10 @@ pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
         .await?
         .rows_affected();
     sqlx::query("DELETE FROM not_found_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
+        .bind(fingerprint_key())
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM calendar_file WHERE NOT (dependencies @> ARRAY[$1]::text[])")
         .bind(fingerprint_key())
         .execute(db)
         .await?;

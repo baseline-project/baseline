@@ -673,6 +673,7 @@ pub async fn apply(
     for sql in [
         "DELETE FROM rendered_page WHERE site_id = $1",
         "DELETE FROM not_found_page WHERE site_id = $1",
+        "DELETE FROM calendar_file WHERE site_id = $1",
     ] {
         sqlx::query(sql).bind(site).execute(&mut **tx).await?;
     }

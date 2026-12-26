@@ -16,6 +16,8 @@
 //! - `workflows`: custom workflows (S17, S18): named states, moves and who may make them
 //! - `suggestions`: agent suggestions on a section (C08)
 //! - `redirects`: redirects and conflicts (S14)
+//! - `dates`: when and where an item happens, read from its type's fields
+//! - `ics`: calendar files, one for each item with a date and a feed for each calendar
 //! - `render`: rendered pages, dependency-based invalidation, the `EdgePurger` hook, and the
 //!   public page handler with its not-found page
 //! - `diff`: compare two revisions (C12)
@@ -34,6 +36,9 @@ pub mod diff;
 pub mod error;
 pub mod fields;
 pub mod html;
+pub mod ics;
+#[cfg(all(test, feature = "manage"))]
+mod ics_tests;
 pub mod items;
 pub mod languages;
 #[cfg(feature = "manage")]

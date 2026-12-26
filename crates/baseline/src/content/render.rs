@@ -139,11 +139,60 @@ pub async fn invalidate(
         .execute(&mut *conn),
     )
     .await?;
+    // Calendar files are addresses of their own at the edge ([`super::ics`]).
+    let files: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM calendar_file
+              WHERE ($1::uuid IS NULL OR site_id = $1) AND dependencies && $2::text[]
+              RETURNING site_id, path",
+        )
+        .bind(site)
+        .bind(keys)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
     Ok(Purge(
         rows.into_iter()
+            .chain(files)
             .map(|(site_id, path)| PurgeTarget { site_id, path })
             .collect(),
     ))
+}
+
+/// Every stored page, not-found page and calendar file of `site`, or of every site: gone, to be
+/// drawn again. The number is of the pages alone.
+pub async fn forget_all(db: &sqlx::PgPool, site: Option<Uuid>) -> sqlx::Result<(Purge, usize)> {
+    let mut gone: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM rendered_page WHERE $1::uuid IS NULL OR site_id = $1
+             RETURNING site_id, path",
+        )
+        .bind(site)
+        .fetch_all(db),
+    )
+    .await?;
+    let pages = gone.len();
+    timing::db(
+        sqlx::query("DELETE FROM not_found_page WHERE $1::uuid IS NULL OR site_id = $1")
+            .bind(site)
+            .execute(db),
+    )
+    .await?;
+    let files: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM calendar_file WHERE $1::uuid IS NULL OR site_id = $1
+             RETURNING site_id, path",
+        )
+        .bind(site)
+        .fetch_all(db),
+    )
+    .await?;
+    gone.extend(files);
+    let targets = gone
+        .into_iter()
+        .map(|(site_id, path)| PurgeTarget { site_id, path })
+        .collect();
+    Ok((Purge(targets), pages))
 }
 
 /// After an item changes in a way visitors can see (publish, unpublish, archive, trash, new
@@ -607,7 +656,7 @@ async fn render_item_body(
             &mut deps,
         )
         .await?;
-        let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
+        let etag = etag_of(&html);
         let fresh_until = deps.contains(crate::listings::DAY_KEY).then(|| {
             calendar::next_midnight(calendar::now_or(row.now), &crate::fmt::tz(&row.time_zone))
         });
@@ -698,6 +747,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
     })
+}
+
+/// An `ETag` for what a page or a file says.
+pub(crate) fn etag_of(body: &str) -> String {
+    format!("\"{:016x}\"", fnv1a(body.as_bytes()))
 }
 
 fn str_of<'a>(values: &'a Map<String, Value>, k: &str) -> &'a str {
@@ -1261,6 +1315,18 @@ fn capped(control: &str, secs: i64) -> String {
 fn page_response(html: String, etag: &str, left: Option<i64>, headers: &HeaderMap) -> Response {
     #[cfg(not(feature = "manage"))]
     let html = without_forms(html);
+    response(html, "text/html; charset=utf-8", etag, left, headers)
+}
+
+/// A stored page or file as a response: `304` when the caller has it, and the `Cache-Control`
+/// of the site's pages.
+pub(crate) fn response(
+    body: String,
+    content_type: &'static str,
+    etag: &str,
+    left: Option<i64>,
+    headers: &HeaderMap,
+) -> Response {
     let mut res = if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -1268,11 +1334,9 @@ fn page_response(html: String, etag: &str, left: Option<i64>, headers: &HeaderMa
     {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        let mut r = Response::new(Body::from(html));
-        r.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("text/html; charset=utf-8"),
-        );
+        let mut r = Response::new(Body::from(body));
+        r.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
         r
     };
     let h = res.headers_mut();
@@ -1482,7 +1546,7 @@ const REDIRECT_SQL: &str = "UPDATE redirect SET hits = hits + 1, last_hit_at = n
 const REDIRECT_SQL: &str =
     "SELECT to_path, status_code FROM redirect WHERE site_id = $1 AND from_path = $2";
 
-fn redirect(to: &str, code: i16) -> Response {
+pub(crate) fn redirect(to: &str, code: i16) -> Response {
     let status = if code == 302 {
         StatusCode::FOUND
     } else {
@@ -1514,6 +1578,11 @@ pub async fn serve(
     let view = View::asked(uri.query());
     // Extension code never runs while a visitor waits (`crate::extensions`).
     let res = crate::extensions::on_request_path(async {
+        if super::ics::is_file(uri.path())
+            && let Some(r) = super::ics::serve(&state, uri.path(), &headers).await?
+        {
+            return Ok(r);
+        }
         if view != View::default() {
             serve_listing_page(&state, uri.path(), view, &headers).await
         } else {

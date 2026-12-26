@@ -242,7 +242,7 @@ background and a color.
 | `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
 | `details.disclosure` | A fold-out: its line in `<summary>`, its text in `div.text`. It has `open` when the page loads with it open. Leave the text to the browser to hide, so find in page can open it |
 | `section.search-section` › `form.search-box` | A search box, with an optional `<h2>`. See [Search](#search) |
-| `section.details` | The item's other fields, as a `<dl>`: at the end of the page, or where a Details section puts them, there with that section's `<h2>` if it has a heading. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields |
+| `section.details` | The item's other fields, as a `<dl>`: at the end of the page, or where a Details section puts them, there with that section's `<h2>` if it has a heading. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields. For a type that keeps a time (a meeting, not a notice), a `<p>` with `a.cal-add` follows the list |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
 | `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
 | `ul.files` › `li` | Several files in one field: one `a.file` in each `li` |
@@ -407,6 +407,13 @@ drawn as a list.
   as one with no time does.
 - **The listing's rules hold**: a listing of what is "today or later" is empty before today. Its
   sort, its fields and its number per page are for lists.
+- **Every item with a date has a calendar file** at its address with `.ics` after it
+  (`/meetings/select-board-9.ics`), and the calendar a feed under its page's address
+  (`/meetings/calendar.ics`; a second calendar on the page has its listing's name in it,
+  `calendar-library-events.ics`). They hold what visitors see: published items, from two years
+  back to two years ahead in a feed. An item whose time cannot be read is on its whole day, with
+  the words in its description. When a page moves, the old address of its file leads to the new
+  one.
 - **Previous and Next** lead two years back and two years ahead. An address further out still
   answers, and tells search engines not to index it.
 - **It turns over by itself** at the site's midnight, and is drawn again when an item of its

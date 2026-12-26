@@ -1546,29 +1546,9 @@ pub async fn save_cache(
 
 /// Empties this site's stored pages and tells the edge to drop them. Returns how many.
 pub async fn purge_all(s: &AppState, by: &CurrentPrincipal) -> anyhow::Result<usize> {
-    let rows: Vec<(Uuid, String)> = crate::timing::db(
-        sqlx::query_as(
-            "DELETE FROM rendered_page WHERE site_id = COALESCE($1::uuid, site_only())
-             RETURNING site_id, path",
-        )
-        .bind(crate::sites::current())
-        .fetch_all(&s.db),
-    )
-    .await?;
-    // And the not-found page, drawn in the same frame (`content::render`).
-    crate::timing::db(
-        sqlx::query("DELETE FROM not_found_page WHERE site_id = COALESCE($1::uuid, site_only())")
-            .bind(crate::sites::current())
-            .execute(&s.db),
-    )
-    .await?;
-    let n = rows.len();
-    crate::content::render::Purge(
-        rows.into_iter()
-            .map(|(site_id, path)| crate::content::render::PurgeTarget { site_id, path })
-            .collect(),
-    )
-    .send();
+    let site = crate::sites::id(&s.db).await?;
+    let (purge, n) = crate::content::render::forget_all(&s.db, Some(site)).await?;
+    purge.send();
     let mut c: Cache = store::get(&s.db).await;
     let now = Utc::now();
     c.purges_24h

@@ -28,6 +28,7 @@ snapshots, one way (docs/public-edition-snapshots.md).
   |---|---|
   | `/`, any page's address | the page; redirects; the not-found page |
   | `/search?q=&type=` | the site search |
+  | `/meetings/board.ics`, `/meetings/calendar.ics` | calendar files: a page's own, and the feed of the calendar on a page |
   | `/sitemap.xml`, `/rss.xml` | the sitemap and the feed of the newest pages |
   | `/media/…`, `/site-theme/…` | files, and the site's stylesheet and fonts |
   | `/healthz`, `/healthz.json` | health |

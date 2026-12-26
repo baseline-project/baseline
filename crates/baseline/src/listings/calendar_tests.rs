@@ -126,6 +126,15 @@ impl App {
             .await
     }
 
+    /// [`Self::page`], with these headers.
+    pub(crate) async fn page_with(&self, headers: &[(&str, &str)], path: &str) -> Res {
+        let mut req = Request::get(path);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        self.send(req.body(Body::empty()).unwrap()).await
+    }
+
     /// A public page when it is `now`.
     pub(crate) async fn page_at(&self, now: &str, path: &str) -> Res {
         let now: DateTime<Utc> = now.parse().unwrap();

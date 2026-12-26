@@ -5,7 +5,7 @@
 //! cannot change it:
 //!
 //! - **Routes** ([`register`]): the public pages (`/`, `/{*path}`, which also answer
-//!   redirects and the not-found page), the sitemap and RSS feed, media files, the site's stylesheet and fonts, the site
+//!   redirects, calendar files (`content::ics`) and the not-found page), the sitemap and RSS feed, media files, the site's stylesheet and fonts, the site
 //!   search, health, the read-only content API ([`api`]) and the read-only MCP endpoint
 //!   ([`mcp`]). GET and HEAD only, except `POST /mcp` (JSON-RPC needs a body). Anything else
 //!   answers 404 or 405.

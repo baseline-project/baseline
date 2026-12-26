@@ -2206,3 +2206,67 @@ async fn the_parts_of_a_page_are_drawn_here_too() {
         .replace("\\n", "\n");
     assert_eq!(api.matches(details).count(), 1, "{api}");
 }
+
+/// Calendar files here too, drawn for each request and never kept; and only of what is live.
+#[tokio::test]
+async fn calendar_files_are_drawn_and_not_kept() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    for (path, title, day) in [
+        ("/meetings/board", "Select Board", "2027-01-11"),
+        ("/meetings/undated", "Undated", ""),
+    ] {
+        let mut values = serde_json::json!({"title": title, "time": "6 p.m."});
+        if !day.is_empty() {
+            values["meeting_date"] = day.into();
+        }
+        put_live(&admin, "meeting", path, values, serde_json::json!([])).await;
+    }
+    put_live(
+        &admin,
+        "page",
+        "/calendar",
+        serde_json::json!({"title": "Calendar"}),
+        serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "listing",
+            "values": {"content_type": "meeting", "display": "calendar"}}]),
+    )
+    .await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    for path in ["/meetings/board.ics", "/calendar/calendar.ics"] {
+        let body = text_at(&app, now, path).await;
+        assert!(
+            body.contains("DTSTART:20270111T230000Z\r\nSUMMARY:Select Board\r\n"),
+            "{body}"
+        );
+        // At this box's address, not the management side's.
+        assert!(
+            body.contains(&format!("URL:{ORIGIN}/meetings/board\r\n")),
+            "{body}"
+        );
+        assert_eq!(body.matches("BEGIN:VEVENT").count(), 1);
+    }
+    let res = send(&app, get("/meetings/board.ics")).await;
+    assert_eq!(
+        res.headers()["content-type"],
+        "text/calendar; charset=utf-8"
+    );
+    let etag = res.headers()["etag"].clone();
+    let again = Request::get("/meetings/board.ics")
+        .header("if-none-match", etag)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&app, again).await.status(), 304);
+    for path in [
+        "/meetings/undated.ics",
+        "/about.ics",
+        "/meetings/calendar.ics",
+    ] {
+        assert_eq!(send(&app, get(path)).await.status(), 404, "{path}");
+    }
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM calendar_file")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
+}
