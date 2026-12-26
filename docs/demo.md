@@ -2,8 +2,8 @@
 
 Cabot Cove is a fictional town. `baseline demo load` fills a new, empty site with its pages
 so there is something real to look at, edit and break: a page for each of a town's 32 services,
-its harbor and ferry, a calendar of meetings with their agendas, public notices, a department
-directory, forms, pictures, documents to download, and 115 published pages.
+its harbor and ferry, a calendar of meetings with agendas for the next ones, public notices, a
+department directory, forms, pictures, documents to download, and 115 published pages.
 
 Everything in it is invented: every address, office, schedule and event, and every person. It
 is not the site of any real town. Every public page says so twice, quietly: at the top
