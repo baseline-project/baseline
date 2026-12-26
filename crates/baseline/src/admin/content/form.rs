@@ -12,7 +12,7 @@
 //! Fields that hold several values (steps, emails) are one textarea, one value per line.
 
 use crate::content::schema::{FieldDef, FieldKind, RefTarget};
-use crate::content::table;
+use crate::content::{steps, table};
 use serde_json::{Map, Value, json};
 
 /// `application/x-www-form-urlencoded` pairs, in order, repeats kept.
@@ -160,7 +160,8 @@ fn link(p: &Posted, at: &str) -> Option<Value> {
 }
 
 /// Reads a section's fields, as [`read_values`] does; a table's rows as they were typed or
-/// pasted, since a line can start with the tab after an empty cell.
+/// pasted, since a line can start with the tab after an empty cell, and steps with the lines
+/// under a step's title kept with it.
 pub fn read_section(
     p: &Posted,
     prefix: &str,
@@ -180,6 +181,14 @@ pub fn read_section(
         } else {
             out.insert(table::ROWS.to_owned(), Value::Array(rows));
             table::tidy(&mut out);
+        }
+    }
+    if steps::is_steps(section_type, defs) {
+        let all = steps::from_box(p.str(&format!("{prefix}{}", steps::FIELD)));
+        if all.is_empty() {
+            out.remove(steps::FIELD);
+        } else {
+            out.insert(steps::FIELD.to_owned(), json!(all));
         }
     }
     out

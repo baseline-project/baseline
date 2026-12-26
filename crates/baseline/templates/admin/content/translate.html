@@ -57,7 +57,7 @@
           {%- if f.show_label %}<p class="tr-flbl">{{ f.label }}</p>{% endif %}
           <div class="tr-orig{% if f.big %} tr-big{% endif %}" lang="{{ from }}">
             {%- if f.list %}
-            <ol class="tr-list">{% for l in f.original_lines %}<li>{{ l }}</li>{% endfor %}</ol>
+            <ol class="tr-list help-lines">{% for l in f.original_lines %}<li>{{ l }}</li>{% endfor %}</ol>
             {%- else %}
             {{ f.original_html|safe }}
             {%- endif %}
@@ -74,7 +74,7 @@
           <legend class="{% if f.show_label %}tr-flbl{% else %}sr-only{% endif %}">{% if f.show_label %}{{ f.label }}<span class="sr-only"> in {{ language }}</span>{% else %}{{ p.label }}: {{ language }} · you can edit{% endif %}</legend>
           <ol class="tr-lines{% if !f.error.is_empty() %} is-invalid{% endif %}" id="{{ f.id }}">
             {%- for l in f.lines %}
-            <li><span class="tr-n" aria-hidden="true">{{ l.n }}.</span><label class="sr-only" for="{{ l.id }}">{{ f.label }}, {{ l.n }}</label><input class="tr-line" id="{{ l.id }}" name="{{ f.name }}" value="{{ l.value }}" lang="{{ to }}" placeholder="{{ l.placeholder }}" autocomplete="off"></li>
+            <li><span class="tr-n" aria-hidden="true">{{ l.n }}.</span><label class="sr-only" for="{{ l.id }}">{{ f.label }}, {{ l.n }}</label>{% if l.tall %}<textarea class="tr-line" id="{{ l.id }}" name="{{ f.name }}" rows="3" lang="{{ to }}" placeholder="{{ l.placeholder }}">{{ l.value }}</textarea>{% else %}<input class="tr-line" id="{{ l.id }}" name="{{ f.name }}" value="{{ l.value }}" lang="{{ to }}" placeholder="{{ l.placeholder }}" autocomplete="off">{% endif %}</li>
             {%- endfor %}
           </ol>
         </fieldset>

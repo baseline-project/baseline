@@ -317,6 +317,7 @@ fn allowed(ct: &ContentType, sts: &HashMap<String, SectionType>) -> Vec<String> 
             "image",
             "callout",
             "table",
+            "disclosure",
             "contact",
             "listing",
             "related_links",
@@ -1129,6 +1130,11 @@ fn section_note(s: &Section, st: Option<&SectionType>) -> String {
         }
         "steps" => count("steps", "step", "steps"),
         "related_links" => count("links", "link", "links"),
+        "disclosure" => v
+            .get("heading")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         "contact" => v
             .get("name")
             .and_then(Value::as_str)

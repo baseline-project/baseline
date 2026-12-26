@@ -1079,7 +1079,22 @@ pub struct NavLink {
     pub current: bool,
     /// The current page is this link or one under it.
     pub active: bool,
+    /// The current page is not in this menu, and this link is the nearest one above it by
+    /// address (`/meetings` for `/meetings/select-board`), or holds the one that is.
+    pub above: bool,
     pub children: Vec<NavLink>,
+}
+
+/// Whether a link's address is above a page's: `/meetings` is above `/meetings/2027/january`,
+/// and not above `/meetings-archive` or itself. The home page is above nothing: it heads every
+/// trail already. A link to another site, or to a part or a query of a page, is not a place
+/// in this one.
+fn is_above(link: &str, page: &str) -> bool {
+    let link = link.trim_end_matches('/');
+    link.starts_with('/')
+        && !link.starts_with("//")
+        && !link.contains(['?', '#'])
+        && page.strip_prefix(link).is_some_and(|r| r.starts_with('/'))
 }
 
 /// A menu as visitors see it.
@@ -1112,10 +1127,16 @@ pub async fn nav(
     let all = links(conn, menu).await?;
     let mut top: Vec<NavLink> = Vec::new();
     let mut top_ids: Vec<Uuid> = Vec::new();
+    // The nearest link above the page by address, for a page that is not in the menu: how long
+    // its address is, and where it is (a top link, and a link under it).
+    let mut nearest: Option<(usize, usize, Option<usize>)> = None;
+    let mut in_menu = false;
     // The page's language (`theme::PAGE_LANG`): titles along its chain, addresses in it.
     let lang = crate::theme::page_lang();
     for l in all.into_iter().filter(|l| l.link.live) {
         let current = l.link.href == current_path;
+        let above =
+            is_above(&l.link.href, current_path).then(|| l.link.href.trim_end_matches('/').len());
         let (label, label_lang) = match &lang {
             Some(pl) if pl.lang != pl.default => pl
                 .chain
@@ -1143,7 +1164,16 @@ pub async fn nav(
             href,
             current,
             active: current,
+            above: false,
             children: Vec::new(),
+        };
+        let mut shown = |at: usize, under: Option<usize>| {
+            in_menu |= current;
+            if let Some(n) = above
+                && nearest.is_none_or(|(longest, ..)| n > longest)
+            {
+                nearest = Some((n, at, under));
+            }
         };
         match l
             .link
@@ -1154,13 +1184,21 @@ pub async fn nav(
                 if current {
                     top[i].active = true;
                 }
+                shown(i, Some(top[i].children.len()));
                 top[i].children.push(nl);
             }
             _ if l.depth == 0 => {
+                shown(top.len(), None);
                 top_ids.push(l.link.id);
                 top.push(nl);
             }
             _ => {} // under a hidden parent: hidden too
+        }
+    }
+    if let (false, Some((_, i, under))) = (in_menu, nearest) {
+        top[i].above = true;
+        if let Some(c) = under.and_then(|c| top[i].children.get_mut(c)) {
+            c.above = true;
         }
     }
     Ok(Some(Nav {

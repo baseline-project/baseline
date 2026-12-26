@@ -18,7 +18,7 @@ const INLINE: Record<string, string[]> = {
   steps: ["heading", "steps"],
   callout: ["heading", "message"],
   image: ["caption"],
-  contact: ["name", "email", "phone", "hours"],
+  contact: ["heading", "name", "address", "email", "phone", "hours"],
   related_links: ["heading"],
   listing: ["heading"],
   table: ["heading", "intro", "note"],

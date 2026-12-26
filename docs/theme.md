@@ -183,6 +183,11 @@ the page's title is the only `<h1>`.
 The link for the page being read has `aria-current="page"`; in the header menu, the link
 above it has `aria-current="true"`. Style those, there is no class.
 
+A page that is not in the menu belongs to the nearest page above it, by address, that is:
+`/meetings/select-board` to the link to `/meetings`. That link has `aria-current="true"`, and the
+breadcrumbs go through it: Home, Meetings, Select Board. The links under the current top-level
+link (`nav.section-nav`) show only on pages the menu holds.
+
 ### A menu button on phones
 
 **To get a menu button on phones, style `.head-menus`.** The header then holds a button, and a
@@ -228,14 +233,16 @@ background and a color.
 |---|---|
 | `header.page-head` | The `<h1>` and `div.summary` |
 | `div.text` | Formatted text: `p`, `h2` to `h4`, `ul`, `ol`, `blockquote`, `strong`, `em`, `a`, `br` |
-| `section.steps` | Numbered steps: `<h2>`, `ol` › `li` |
+| `p.link-alone` | In formatted text anywhere, a paragraph that is one link and nothing else: a place for a button. The link may be bold (`<strong>`) |
+| `section.steps` | Numbered steps: `<h2>`, `ol` › `li`. A step with a title starts with it: `strong.step-title`, a space, then its text |
 | `figure.image` | A picture: `<picture>` or `<img>` with its width and height, and `<figcaption>`. The page's first one loads at once (`fetchpriority="high"`), the rest lazily. On the home page that first one is the hero: its `sizes` is `100vw`, so give it the window's width. If the file chosen for the section is not a picture, the figure holds an `a.file` link to it in the picture's place |
 | `aside.callout`, `.callout-notice`, `.callout-warning`, `.callout-good_news` | A callout. `p.tone` holds "Warning" or "Good news" |
-| `section.contact` | A person or office: name in `<strong>`, then a `ul` of email, phone and hours |
+| `section.contact` | A person or office: its `<h2>` ("Contact" unless it has a heading of its own), the name in `<strong>`, then a `ul` of address (`li.contact-address`, a `<br>` between its lines), email, phone and hours |
 | `nav.related-links` | A short list of links |
 | `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
+| `details.disclosure` | A fold-out: its line in `<summary>`, its text in `div.text`. It has `open` when the page loads with it open. Leave the text to the browser to hide, so find in page can open it |
 | `section.search-section` › `form.search-box` | A search box, with an optional `<h2>`. See [Search](#search) |
-| `section.details` | The item's other fields, as a `<dl>` |
+| `section.details` | The item's other fields, as a `<dl>`. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
 | `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
 | `ul.files` › `li` | Several files in one field: one `a.file` in each `li` |
@@ -254,7 +261,7 @@ its first cell:
 <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader">Amount</th></tr></thead>
 <tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader" data-label="Item">Annual permit</th><td role="cell" data-label="Amount">$75</td></tr></tbody>
 </table></div>
-<div class="table-note"><p><a href="/harbor/fees">Every harbor fee</a></p></div>
+<div class="table-note"><p class="link-alone"><a href="/harbor/fees">Every harbor fee</a></p></div>
 </section>
 ```
 

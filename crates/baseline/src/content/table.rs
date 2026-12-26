@@ -274,10 +274,13 @@ pub fn tel(phone: &str) -> String {
         .collect()
 }
 
-/// Whether a cell is a phone number and nothing else: `207-555-0146`, `(207) 555-0146`,
-/// `+1 207 555 0146`, or another country's number written with its `+`. A cell with words
-/// around the number, an extension or a range of figures is text.
+/// Whether some text is a phone number and nothing else: `207-555-0146`, `(207) 555-0146`,
+/// `+1 207 555 0146`, or another country's number written with its `+`. Words around the
+/// number, an extension or a range of figures make it text, and so do figures that only look
+/// like one: no area code or exchange in North America starts with 0 or 1, as parcel and
+/// account numbers do.
 pub fn is_phone(cell: &str) -> bool {
+    let cell = cell.trim();
     if !cell
         .chars()
         .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | ' ' | '(' | ')'))
@@ -288,25 +291,32 @@ pub fn is_phone(cell: &str) -> bool {
     if cell.trim_start_matches('+').contains('+') {
         return false;
     }
-    let groups: Vec<usize> = cell
+    let groups: Vec<&str> = cell
         .split(|c: char| !c.is_ascii_digit())
         .filter(|g| !g.is_empty())
-        .map(str::len)
         .collect();
+    let local = |area: &str, exchange: &str, line: &str| {
+        (area.len(), exchange.len(), line.len()) == (3, 3, 4)
+            && [area, exchange].iter().all(|g| g.as_bytes()[0] >= b'2')
+    };
     match groups.as_slice() {
-        [3, 3, 4] if !abroad => true,
-        [1, 3, 3, 4] => cell.trim_start_matches('+').starts_with('1'),
-        _ if abroad => (8..=15).contains(&groups.iter().sum::<usize>()),
+        [a, b, c] if !abroad => local(a, b, c),
+        ["1", a, b, c] => local(a, b, c),
+        _ if abroad && groups.first() != Some(&"1") => {
+            (8..=15).contains(&groups.iter().map(|g| g.len()).sum::<usize>())
+        }
         _ => false,
     }
 }
 
-fn cell_html(cell: &str) -> String {
-    let text = escape(cell);
-    if is_phone(cell) {
-        format!("<a href=\"tel:{}\">{text}</a>", tel(cell))
+/// Plain text as it is drawn in a table's cell, in a page's details and in a listing's fields:
+/// a phone number and nothing else ([`is_phone`]) is a link to call it.
+pub fn text_or_phone(text: &str) -> String {
+    let words = escape(text);
+    if is_phone(text) {
+        format!("<a href=\"tel:{}\">{words}</a>", tel(text))
     } else {
-        text
+        words
     }
 }
 
@@ -343,7 +353,7 @@ pub fn html(grid: &Grid, row_headers: bool) -> String {
                 Some(n) if !n.is_empty() => format!(" data-label=\"{}\"", escape(n)),
                 _ => String::new(),
             };
-            let words = cell_html(cell);
+            let words = text_or_phone(cell);
             out.push_str(&if c == 0 && row_headers && !cell.is_empty() {
                 format!("<th scope=\"row\" role=\"rowheader\"{label}>{words}</th>")
             } else {
@@ -625,6 +635,10 @@ mod tests {
             "207-555-0146 ext. 4",
             "Call 207-555-0146",
             "9-207-555-0146",
+            "123-456-7890",
+            "207-055-0146",
+            "+1 012 555 0146",
+            "2075550146",
             "+1+2",
             "",
         ] {

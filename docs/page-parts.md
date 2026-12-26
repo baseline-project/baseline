@@ -40,6 +40,45 @@ An agent sends the rows as a list of lines (or one text), with a tab or `|` betw
 {"type": "table", "values": {"heading": "Fees", "rows": ["Item | Amount", "Annual permit | $75"]}}
 ```
 
+## Fold-outs
+
+A **Fold-out** section is one line people click to read what is under it, for text most visitors
+can skip: exceptions, questions, long lists.
+
+- The **Heading** is the line they click. Say what is inside: "Batteries, paint and electronics",
+  not "More".
+- It is closed when the page loads, unless you turn on **Open when the page loads**. A browser's
+  own find in page opens it when the words are inside.
+- Keep what everyone needs out of it.
+
+## Steps with titles
+
+A step can have a title in front of its text. The title is the step's first line:
+
+- **On the page**, put the caret where the title ends and press **Shift and Enter**, or use
+  **Line break** in the section's bar.
+- **In the form**, put the text on the line under the title, starting with a space:
+
+  ```text
+  Prepare your application
+    Use the checklist to gather your vessel details.
+  File by March 15
+    Bring it to the Harbor Office during office hours.
+  ```
+
+An agent sends the line break in the step: `"Prepare your application\nUse the checklist…"`. A
+step without one looks as it always did.
+
+## Contacts, links and phone numbers
+
+- A **Contact** section can have a heading of its own ("Harbor Office") in place of "Contact",
+  and an address, on as many lines as it takes.
+- **A link on a line of its own** can be drawn as a button by the site's stylesheet. In a text
+  section, make a paragraph of the link and nothing else; make it bold for the main thing to do
+  on the page, if the site's designer has set it up that way.
+- **A phone number alone in a field**, like "207-555-0146" in a department's Phone field, or in a
+  table's cell, is a link that calls it. A number with words around it is text.
+
 ## Search boxes
 
 A search box sends visitors to the site search. It can sit in two places, and in both:
@@ -60,3 +99,10 @@ On a site whose stylesheet has the rules for it, the header's menus and search b
 **Menu** button on phones. There is nothing to set: it is what the site's designer asks for in
 the stylesheet ([theme.md](theme.md#a-menu-button-on-phones)). Change what is in it as before, in
 Structure › Menus and Structure › Page frame.
+
+## Pages that are not in the menu
+
+Most pages need no menu link of their own. A page belongs to the nearest page above it, by
+address, that is in the menu: with **Meetings** (`/meetings`) in the menu, the page
+`/meetings/select-board` shows Home, Meetings, Select Board above its title, and Meetings is
+marked in the header. So give a page the address of the part of the site it belongs to.

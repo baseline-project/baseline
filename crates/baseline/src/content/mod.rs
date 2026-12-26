@@ -7,6 +7,7 @@
 //! - `schema`: field kinds and the shape of content and section type definitions
 //! - `validate`, `html`: checking values (formatted text is a strict HTML subset)
 //! - `types`: storing content and section types
+//! - `steps`: a Steps section's steps, which may have titles
 //! - `table`: the rows of a Table section, read from what a spreadsheet pastes
 //! - `fields`: one field at a time, and what deleting or re-kinding one would lose (S02–S04)
 //! - `items`: items, revisions, workflow transitions, addresses, trash, lists and counts
@@ -44,6 +45,7 @@ pub mod review;
 pub mod schema;
 pub mod seed;
 pub mod since;
+pub mod steps;
 #[cfg(feature = "manage")]
 pub mod suggestions;
 pub mod table;

@@ -7,7 +7,7 @@
 // only rules added to the page itself are scoped to [data-bl-*] attributes and bl-ui.
 
 import { announce, h, icon, plural, roving } from "./dom";
-import { htmlToSubset, paragraphs, plainText, toSubset } from "./format";
+import { htmlToSubset, paragraphs, plainLines, plainText, toSubset } from "./format";
 import { HEAD, S, data, dirty, fieldsOf, label, section, typeOf, uuid, valuesOf, type Checks, type Problem, type Values } from "./model";
 import { edited, flush, hooks } from "./save";
 import { lines, tableNote } from "./table";
@@ -196,7 +196,8 @@ function track(w: HTMLElement) {
 interface Editable {
   el: HTMLElement;
   field: string;
-  kind: "plain" | "formatted" | "steps";
+  /** `lines`: plain text that may have line breaks. */
+  kind: "plain" | "formatted" | "steps" | "lines";
 }
 
 let eds: Editable[] = [];
@@ -318,7 +319,7 @@ export function deselect() {
     delete w.dataset.blSelected;
     w.style.removeProperty("--bl-inset");
     const now = JSON.stringify(valuesOf(id));
-    if (!touched || now === before) {
+    if (now === before) {
       w.innerHTML = snapshot; // exactly as the theme drew it
     } else if (id === HEAD || typeOf(id) === "page_head") {
       w.innerHTML = headHtml();
@@ -457,12 +458,20 @@ function makeEditables(id: string, w: HTMLElement): Editable[] {
       break;
     }
     case "contact": {
+      const h2 = w.querySelector<HTMLElement>("h2");
+      if (h2 && has("heading")) {
+        // The theme's own word is not the section's heading: it shows where one would go.
+        const own = section(id)?.values.heading;
+        const word = h2.textContent || "Contact";
+        if (!own) h2.textContent = "";
+        plain(h2, "heading", word);
+      }
       plain(w.querySelector("p > strong"), "name", "Add a name");
       // Email, phone and hours on the page too: "Email: " stays the theme's words, the value
       // after it is typed in place.
       const box = w.querySelector<HTMLElement>("section") ?? w;
       const ul = box.querySelector<HTMLElement>("ul") ?? make("ul", "", (el) => box.append(el));
-      for (const [field, word] of [["email", "Email"], ["phone", "Phone"], ["hours", "Hours"]] as const) {
+      for (const [field, word] of [["address", "Address"], ["email", "Email"], ["phone", "Phone"], ["hours", "Hours"]] as const) {
         if (!has(field)) continue;
         let li = [...ul.querySelectorAll<HTMLElement>(":scope > li")].find((x) => (x.textContent || "").startsWith(`${word}:`));
         if (!li) {
@@ -472,12 +481,16 @@ function makeEditables(id: string, w: HTMLElement): Editable[] {
         let el = li.querySelector<HTMLElement>("a, [data-bl-value]");
         if (!el) {
           // The text after "Hours: " into its own element, to edit it alone.
-          const rest = (li.textContent || "").slice(word.length + 1).trim();
+          const rest = plainLines(li).slice(word.length + 1).trim();
           li.textContent = `${word}: `;
-          el = h(doc, "span", { "data-bl-value": true }, rest);
+          el = h(doc, "span", { "data-bl-value": true }, ...withBreaks(rest));
           li.append(el);
         }
-        plain(el, field, `Add ${field === "hours" ? "opening hours" : `a ${field === "email" ? "email address" : "phone number"}`}`);
+        if (field === "address") {
+          editable(el, "plain", "Add an address");
+          el.setAttribute("aria-multiline", "true");
+          out.push({ el, field, kind: "lines" });
+        } else plain(el, field, `Add ${field === "hours" ? "opening hours" : `a ${field === "email" ? "email address" : "phone number"}`}`);
       }
       break;
     }
@@ -493,9 +506,34 @@ function makeEditables(id: string, w: HTMLElement): Editable[] {
   return out;
 }
 
+/** Text with line breaks, as nodes. */
+const withBreaks = (text: string): Node[] => text.split("\n").flatMap((l, i) => (i ? [doc.createElement("br"), doc.createTextNode(l)] : [doc.createTextNode(l)]));
+
 function stepItem(li: HTMLElement) {
+  // A step's title is its first line: on the page it runs on, here the break shows.
+  const title = li.querySelector(":scope > .step-title");
+  if (title && !title.nextElementSibling?.matches("br")) title.after(doc.createElement("br"));
   editable(li, "plain", "Add a step");
   li.setAttribute("aria-label", "Step");
+  li.setAttribute("aria-multiline", "true");
+}
+
+/** A line break where the caret is: in a step, what is above it becomes the step's title. */
+function lineBreak() {
+  const sel = doc.getSelection()!;
+  const inside = (n: Node | null) => !!n && eds.some((e) => (e.kind === "steps" || e.kind === "lines") && e.el.contains(n));
+  if (!inside(sel.anchorNode) || !(doc.activeElement as HTMLElement | null)?.isContentEditable) {
+    // From the menu on a phone the text has lost the focus: put it back where it was.
+    if (!savedRange || !inside(savedRange.startContainer)) return;
+    const at = savedRange.startContainer;
+    const r = savedRange;
+    ((at.nodeType === 1 ? at : at.parentElement) as HTMLElement).closest<HTMLElement>("[contenteditable]")?.focus();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+  doc.execCommand("insertLineBreak");
+  touched = true;
+  edited();
 }
 
 /** Reads the selected section's editable text into the model. */
@@ -509,7 +547,8 @@ export function sync() {
     let v: unknown;
     if (e.kind === "plain") v = plainText(e.el);
     else if (e.kind === "formatted") v = toSubset(e.el);
-    else v = [...e.el.querySelectorAll(":scope > li")].map((li) => plainText(li)).filter(Boolean);
+    else if (e.kind === "lines") v = plainLines(e.el);
+    else v = [...e.el.querySelectorAll(":scope > li")].map((li) => plainLines(li)).filter(Boolean);
     if ((v === "" || (Array.isArray(v) && !v.length)) && !fieldsOf(id).find((f) => f.name === e.field)?.required) delete vals[e.field];
     else vals[e.field] = v;
   }
@@ -608,7 +647,10 @@ function onKey(e: KeyboardEvent) {
   const li = t.closest("li");
   const ed = eds.find((x) => x.el === t);
   if (li && eds.some((x) => x.kind === "steps" && x.el.contains(li))) {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && e.shiftKey) {
+      e.preventDefault();
+      lineBreak();
+    } else if (e.key === "Enter") {
       e.preventDefault();
       const next = doc.createElement("li");
       li.after(next);
@@ -628,6 +670,10 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (ed?.kind === "plain" && e.key === "Enter") e.preventDefault(); // one line
+  if (ed?.kind === "lines" && e.key === "Enter") {
+    e.preventDefault();
+    lineBreak();
+  }
 }
 
 // --- The black bar (rule 8) -------------------------------------------------------------------
@@ -684,6 +730,14 @@ function bar(id: string): HTMLElement {
       button("ie-tool ie-tool-list ie-wide-tool", "List", "List", () => format("insertUnorderedList"), true),
     );
   }
+  const breaks = eds.some((e) => e.kind === "steps" || e.kind === "lines");
+  // Shift and Enter does it too; a phone's keyboard has neither together.
+  if (breaks) {
+    tb.append(
+      h(doc, "span", { class: "ie-bar-sep", "aria-hidden": "true" }),
+      button("ie-tool ie-tool-list ie-wide-tool", "Line break", "Line break", () => lineBreak(), true),
+    );
+  }
   tb.append(h(doc, "span", { class: "ie-bar-space" }));
   const i = S.sections.findIndex((s) => s.id === id);
   const first = i <= 0;
@@ -714,6 +768,7 @@ function bar(id: string): HTMLElement {
     }
     items.push(row("Link", () => openLink()), row("List", () => format("insertUnorderedList")));
   }
+  if (breaks) items.push(row("Line break", () => lineBreak()));
   if (id !== HEAD) items.push(row("Duplicate", () => duplicate(id), "menu-row", false), row("Delete", () => remove(id), "menu-row danger", false));
   let close = () => {};
   if (items.length) {
@@ -808,7 +863,7 @@ function restore(el: HTMLElement) {
 
 function updatePressed() {
   const sel = doc.getSelection();
-  if (sel && sel.rangeCount && sel.anchorNode && eds.some((e) => e.kind === "formatted" && e.el.contains(sel.anchorNode))) {
+  if (sel && sel.rangeCount && sel.anchorNode && eds.some((e) => e.kind !== "plain" && e.el.contains(sel.anchorNode))) {
     savedRange = sel.getRangeAt(0).cloneRange();
   }
   const root = selected()?.querySelector("bl-ui[data-part=bar]")?.shadowRoot;
