@@ -3,6 +3,7 @@
 //! (`data-media-id`), so they are shown. All in the request's site (`crate::sites`), in the
 //! site's default language.
 use super::limits::MAX_LIMIT;
+use crate::content::details::{self, Details};
 use crate::content::error::Result;
 use crate::timing;
 use serde::Serialize;
@@ -258,6 +259,8 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
     let types = crate::content::types::section_types(&mut conn).await?;
     let mut out = Vec::new();
     let mut deps = BTreeSet::new();
+    // The page's own fields, for the first Details section it has.
+    let mut own: Option<Details> = None;
     for s in &list {
         if s.section_type == "form" || s.section_type == "page_head" {
             continue;
@@ -265,11 +268,30 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
         let Some(st) = types.get(&s.section_type) else {
             continue;
         };
-        let html = crate::extensions::on_request_path(crate::theme::CURRENT_ITEM.scope(
-            p.id,
-            crate::content::render::render_section(&mut conn, p.site_id, s, &st.fields, &mut deps),
-        ))
-        .await?;
+        let html = if details::is_details(&s.section_type, &st.fields) {
+            if own.is_none() {
+                let ct = crate::content::types::content_type(&mut conn, &p.type_name).await?;
+                let values = serde_json::from_value(p.fields.clone()).unwrap_or_default();
+                own = ct.map(|ct| Details::new(p.id, ct, values));
+            }
+            match &own {
+                Some(d) => {
+                    crate::extensions::on_request_path(
+                        d.section(&mut conn, p.site_id, s, &mut deps),
+                    )
+                    .await?
+                }
+                None => String::new(),
+            }
+        } else {
+            crate::extensions::on_request_path(crate::theme::CURRENT_ITEM.scope(
+                p.id,
+                crate::content::render::render_section(
+                    &mut conn, p.site_id, s, &st.fields, &mut deps,
+                ),
+            ))
+            .await?
+        };
         let heading = s
             .values
             .get("heading")
@@ -370,6 +392,7 @@ pub async fn search(
             type_name,
             documents: type_name == Some(DOCUMENT),
             counts: false,
+            newest: false,
             limit: 20,
             offset: (page - 1) * 20,
         },

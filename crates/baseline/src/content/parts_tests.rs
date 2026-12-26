@@ -236,7 +236,7 @@ async fn a_table_in_the_inline_editor() {
     let html = saved["html"][sid.as_str().unwrap()].as_str().unwrap();
     assert!(
         html.contains(
-            "data-label=\"Length\">&lt;20 ft</th><td role=\"cell\" data-label=\"Fee\">$75</td>"
+            "data-label=\"Length\">&lt;20 ft</th><td role=\"cell\" class=\"num\" data-label=\"Fee\">$75</td>"
         ),
         "{html}"
     );
@@ -345,6 +345,14 @@ async fn a_search_box_on_a_page_and_in_the_header() {
         );
         assert!(html.contains(">Search the town</label>"), "{path}");
         assert!(html.contains("-hint\">For example: &lt;ferry&gt;</p>"));
+        // The header's box also has the label's words in it; the page's own box does not.
+        assert_eq!(
+            html.matches(" maxlength=\"200\" placeholder=\"Search the town\">")
+                .count(),
+            1,
+            "{path}"
+        );
+        assert_eq!(html.matches("placeholder=").count(), 1, "{path}");
         let all = ids(&html);
         let mut once = all.clone();
         once.dedup();
@@ -493,7 +501,7 @@ async fn an_example_search_does_not_find_the_page_it_is_on() {
         visit(&t, A, "/search?q=aboard")
             .await
             .text()
-            .contains("1 page found")
+            .contains("1 result for")
     );
     let none = visit(&t, A, "/search?q=mooring").await.text();
     assert!(none.contains("Nothing found"), "{none}");
@@ -950,4 +958,320 @@ async fn the_trail_of_a_translated_page() {
     let (words, marked) = trail(&visit(&t, A, "/es/meetings/january").await.text());
     assert_eq!(words, "Inicio (/es) / Reuniones (/es/meetings) / Enero");
     assert_eq!(marked, ["Reuniones: true"]);
+}
+
+// ---- When an alert was posted -----------------------------------------------------------------
+
+/// The time an alert bar gives, with its no-break spaces as plain ones.
+async fn alert_time(t: &Two, path: &str) -> Option<String> {
+    let html = visit(t, A, path).await.text();
+    let (_, rest) = html.split_once("<span class=\"alert-time\"")?;
+    let words = rest
+        .split_once('>')
+        .unwrap()
+        .1
+        .split("</span>")
+        .next()
+        .unwrap();
+    Some(words.replace('\u{a0}', " "))
+}
+
+/// The time is on the site's clock and in the page's language, and a stored page never says it
+/// for longer than its day.
+#[tokio::test]
+async fn an_alert_says_when_it_was_posted() {
+    let t = two().await;
+    let db = &t.db;
+    plain_page(&t, "About", "/about").await;
+    // A clock on which it is now noon, to stay clear of midnight.
+    let hour = chrono::Timelike::hour(&chrono::Utc::now()) as i32;
+    let ahead = 12 - hour;
+    let zone = if ahead == 0 {
+        "UTC".to_owned()
+    } else {
+        // The sign in these names is the other way round.
+        format!(
+            "Etc/GMT{}{}",
+            if ahead > 0 { "-" } else { "+" },
+            ahead.abs()
+        )
+    };
+    sqlx::query("UPDATE site SET time_zone = $1")
+        .bind(&zone)
+        .execute(db)
+        .await
+        .unwrap();
+    let set = async |body: Value| ok(&t, "PUT", "/api/v1/alert", body).await;
+    let new_day = async || crate::listings::new_day(db).await.unwrap();
+    let stored = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM rendered_page WHERE path = '/about'")
+            .fetch_one(db)
+            .await
+            .unwrap()
+    };
+
+    // Set now, with no start time: "Posted 12:… p.m.", at the end of the bar's paragraph.
+    set(
+        json!({"message": "Harbor Street is closed.", "link_url": "/about", "link_text": "Detour"}),
+    )
+    .await;
+    let words = alert_time(&t, "/about").await.expect("a time");
+    assert!(
+        words.starts_with("Posted 12") && words.ends_with(" p.m."),
+        "{words}"
+    );
+    assert!(!words.contains(','), "no day while it is today: {words}");
+    let html = visit(&t, A, "/about").await.text();
+    assert!(
+        html.contains("Harbor Street is closed. <a href=\"/about\">Detour</a> <span class=\"alert-time\">Posted 12"),
+        "{html}"
+    );
+    // Midnight: the stored page goes, and the next says nothing of a bar set the day before.
+    sqlx::query("UPDATE site_alert SET updated_at = updated_at - interval '1 day'")
+        .execute(db)
+        .await
+        .unwrap();
+    assert_eq!(stored().await, 1);
+    new_day().await;
+    assert_eq!(stored().await, 0);
+    assert_eq!(alert_time(&t, "/about").await, None);
+    // Without a time there is nothing for the next midnight to change.
+    new_day().await;
+    assert_eq!(stored().await, 1);
+
+    // With a start time: the time while it is that day, then the day too.
+    let start = chrono::Utc::now() - chrono::Duration::minutes(30);
+    set(json!({"message": "Harbor Street is closed.", "starts_at": start})).await;
+    let words = alert_time(&t, "/about").await.unwrap();
+    assert!(
+        words.starts_with("Posted 11:") || words.starts_with("Posted 12"),
+        "{words}"
+    );
+    assert!(!words.contains(','));
+    sqlx::query("UPDATE site_alert SET starts_at = starts_at - interval '1 day'")
+        .execute(db)
+        .await
+        .unwrap();
+    new_day().await;
+    let words = alert_time(&t, "/about").await.unwrap();
+    let day = crate::fmt::local(start - chrono::Duration::days(1), &crate::fmt::tz(&zone));
+    let named = format!(" {}, ", chrono::Datelike::day(&day));
+    assert!(
+        words.starts_with("Posted ") && words.contains(&named),
+        "{words}"
+    );
+    // The not-found page has it as well.
+    assert_eq!(alert_time(&t, "/nothing-here").await, Some(words));
+
+    // In the page's language, and marked where Baseline has none of its words.
+    for body in [
+        json!({"code": "es", "live": true}),
+        json!({"code": "vi", "name": "Vietnamese", "native_name": "Tiếng Việt", "live": true}),
+    ] {
+        ok(&t, "POST", "/api/v1/languages", body).await;
+    }
+    let es = alert_time(&t, "/es/nada").await.unwrap();
+    assert!(
+        es.starts_with("Publicado el ") && es.contains(" a las "),
+        "{es}"
+    );
+    let vi = visit(&t, A, "/vi/khong").await.text();
+    assert!(
+        vi.contains("<span class=\"alert-time\" lang=\"en\">Posted "),
+        "{vi}"
+    );
+}
+
+// ---- An item's details where the editor wants them --------------------------------------------
+
+/// A meeting type with fields of its own.
+async fn meetings(t: &Two) {
+    ok(
+        t,
+        "POST",
+        "/api/v1/content-types",
+        json!({"machine_name": "meeting", "label": "Meeting", "url_pattern": "/meetings/{title}",
+               "default_sections": [{"type": "page_head"}],
+               "fields": [{"name": "title", "label": "Title", "kind": "text", "required": true},
+                          {"name": "summary", "label": "Summary", "kind": "formatted_text"},
+                          {"name": "when", "label": "Date", "kind": "date"},
+                          {"name": "place", "label": "Place", "kind": "text"}]}),
+    )
+    .await;
+}
+
+/// A live meeting: its id, address and what the API answered.
+async fn meeting(t: &Two, mut values: Value, sections: Value) -> (String, String, Value) {
+    let title = format!("Board {}", uuid::Uuid::now_v7().simple());
+    values["title"] = json!(title);
+    let v = ok(
+        t,
+        "POST",
+        "/api/v1/content",
+        json!({"type": "meeting", "values": values, "sections": sections}),
+    )
+    .await;
+    let id = v["id"].as_str().unwrap().to_owned();
+    assert_eq!(publish(t, &id).await.0, StatusCode::OK);
+    (id, v["path"].as_str().unwrap().to_owned(), v)
+}
+
+const FIELDS: &str = "<dt>Date</dt><dd><time datetime=\"2027-01-11\">Jan 11, 2027</time></dd>\n\
+                      <dt>Place</dt><dd>Town Hall</dd>\n";
+
+fn text(words: &str) -> Value {
+    json!({"type": "text", "values": {"body": format!("<p>{words}</p>")}})
+}
+
+#[tokio::test]
+async fn an_items_details_are_drawn_once_where_the_section_is() {
+    let t = two().await;
+    meetings(&t).await;
+    let values = json!({"when": "2027-01-11", "place": "Town Hall"});
+    // Without the section, at the end, as they always were.
+    let (_, path, _) = meeting(&t, values.clone(), json!([text("Before."), text("After.")])).await;
+    let html = visit(&t, A, &path).await.text();
+    let end = format!(
+        "<div class=\"text\"><p>After.</p></div>\n\
+         <section class=\"details\" aria-label=\"Details\">\n<dl>\n{FIELDS}</dl>\n</section>\n\n</article>"
+    );
+    assert!(html.contains(&end), "{html}");
+
+    // With it, there, under its heading; a second one and the end of the page draw nothing.
+    let sections = json!([
+        text("Before."),
+        {"type": "details", "values": {"heading": "Attend the meeting"}},
+        text("After."),
+        {"type": "details", "values": {"heading": "Again"}}]);
+    let (id, path, v) = meeting(&t, values.clone(), sections).await;
+    let hid = heading_id(&v, 1);
+    let html = visit(&t, A, &path).await.text();
+    let here = format!(
+        "<div class=\"text\"><p>Before.</p></div>\n\
+         <section class=\"details\" aria-labelledby=\"{hid}\">\n<h2 id=\"{hid}\">Attend the meeting</h2>\n\
+         <dl>\n{FIELDS}</dl>\n</section>\n<div class=\"text\"><p>After.</p></div>\n"
+    );
+    assert!(html.contains(&here), "{html}");
+    assert_eq!(html.matches("class=\"details\"").count(), 1);
+    assert!(!html.contains("Again"));
+
+    // The inline editor, the preview and the form's own check draw it the same way.
+    for screen in ["edit", "preview"] {
+        let (s, page) = t.get(A, &format!("/admin/content/{id}/{screen}")).await;
+        assert_eq!(s, StatusCode::OK);
+        let page = page
+            .replace("&#60;", "<")
+            .replace("&#62;", ">")
+            .replace("&#34;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"");
+        let list = format!("Attend the meeting</h2>\n<dl>\n{FIELDS}</dl>");
+        assert_eq!(page.matches(&list).count(), 1, "{screen}");
+    }
+    // The editor's saves too, with the values it holds.
+    let secs = &v["latest_revision"]["sections"];
+    let now = ok(&t, "GET", &format!("/api/v1/content/{id}"), json!({})).await;
+    let saved = ok(
+        &t,
+        "PUT",
+        &format!("/admin/content/{id}/edit/save"),
+        json!({"session": uuid::Uuid::now_v7(), "base_revision_id": now["latest_revision"]["id"],
+               "values": {"title": "Board", "place": "Library"}, "sections": secs,
+               "render": [secs[1]["id"], secs[3]["id"]]}),
+    )
+    .await;
+    let drawn = |i: usize| {
+        saved["html"][secs[i]["id"].as_str().unwrap()]
+            .as_str()
+            .unwrap()
+    };
+    assert!(
+        drawn(1).contains("<dt>Place</dt><dd>Library</dd>"),
+        "{saved:#}"
+    );
+    assert_eq!(drawn(3), "");
+    // No heading: named by the theme's word, as at the end.
+    let (_, path, _) = meeting(&t, values, json!([{"type": "details"}, text("After.")])).await;
+    let html = visit(&t, A, &path).await.text();
+    assert!(
+        html.contains(&format!(
+            "<section class=\"details\" aria-label=\"Details\">\n<dl>\n{FIELDS}</dl>\n</section>\n<div class=\"text\">"
+        )),
+        "{html}"
+    );
+    // Nothing filled in: nothing, not an empty box.
+    let (_, path, _) = meeting(
+        &t,
+        json!({}),
+        json!([{"type": "details", "values": {"heading": "Attend"}}, text("After.")]),
+    )
+    .await;
+    let html = visit(&t, A, &path).await.text();
+    assert!(
+        !html.contains("Attend") && !html.contains("details"),
+        "{html}"
+    );
+
+    // Offered for a type with fields of its own, and not for a plain page.
+    let page_id = plain_page(&t, "Plain", "/plain").await;
+    let (_, form) = t.get(A, &format!("/admin/content/{id}")).await;
+    assert!(form.contains("value=\"add:details\""), "{form}");
+    let (_, form) = t.get(A, &format!("/admin/content/{page_id}")).await;
+    assert!(form.contains("value=\"add:table\"") && !form.contains("value=\"add:details\""));
+}
+
+#[tokio::test]
+async fn the_details_of_a_translated_page() {
+    let t = two().await;
+    meetings(&t).await;
+    ok(
+        &t,
+        "POST",
+        "/api/v1/languages",
+        json!({"code": "es", "live": true}),
+    )
+    .await;
+    let (id, path, v) = meeting(
+        &t,
+        json!({"when": "2027-01-11", "place": "Town Hall"}),
+        json!([{"type": "details", "values": {"heading": "Attend the meeting"}}, text("After.")]),
+    )
+    .await;
+    let sid = v["latest_revision"]["sections"][0]["id"].as_str().unwrap();
+    let hid = heading_id(&v, 0);
+    let base = format!("/api/v1/content/{id}/translations/es");
+    let live = async |body: Value| {
+        ok(&t, "PUT", &base, body).await;
+        ok(
+            &t,
+            "POST",
+            &format!("{base}/transitions"),
+            json!({"action": "publish"}),
+        )
+        .await;
+        visit(&t, A, &format!("/es{path}")).await.text()
+    };
+    // The heading is not translated yet: it says it is in English, and so do the field names.
+    // The list itself belongs to the page.
+    let html = live(json!({"values": {"title": "Junta"}})).await;
+    let list = |heading: &str| {
+        format!(
+            "<section class=\"details\" aria-labelledby=\"{hid}\">\n{heading}\n<dl lang=\"en\">\n"
+        )
+    };
+    assert!(
+        html.contains(&list(&format!(
+            "<h2 id=\"{hid}\" lang=\"en\">Attend the meeting</h2>"
+        ))),
+        "{html}"
+    );
+    assert_eq!(html.matches("class=\"details\"").count(), 1);
+    // Translated.
+    let html = live(json!({"sections": {sid: {"heading": "Asista a la junta"}}})).await;
+    assert!(
+        html.contains(&list(&format!("<h2 id=\"{hid}\">Asista a la junta</h2>"))),
+        "{html}"
+    );
+    assert!(html.contains("<dt>Place</dt><dd>Town Hall</dd>"));
 }

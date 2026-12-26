@@ -134,6 +134,10 @@ function prepare(w: HTMLElement) {
   w.setAttribute("aria-roledescription", "editable section");
   w.id = `s-${id}`;
   if (typeOf(id) === "image" && !w.querySelector("img, picture, [data-bl-empty-image]")) emptyImage(w);
+  if (typeOf(id) === "details" && !fieldsOf(id).some((f) => f.name !== "heading") && !w.querySelector("section, [data-bl-empty-table]")) {
+    const first = S.sections.find((s) => s.type === "details")?.id === id;
+    w.append(h(doc, "div", { "data-bl-empty-table": true }, first ? "Nothing to show yet. The page's own fields, like a date or a place, show here once they are filled in." : "A page shows its details once, in the first Details section."));
+  }
   if (typeOf(id) === "table" && fieldsOf(id).some((f) => f.name === "rows") && !w.querySelector("table, [data-bl-empty-table]")) {
     const box = h(doc, "div", { "data-bl-empty-table": true }, icon(doc, "table"), "Copy the cells in your spreadsheet and paste them here, or in Rows in the section settings.");
     const note = w.querySelector(".table-note");
@@ -452,6 +456,7 @@ function makeEditables(id: string, w: HTMLElement): Editable[] {
       fmt(d.querySelector(".text") ?? make("div", "text", (el) => d.append(el)), "body", "Add the text it opens");
       break;
     }
+    case "details":
     case "search_box": {
       const box = w.querySelector<HTMLElement>("section");
       if (box) plain(box.querySelector("h2") ?? make("h2", "", (el) => box.prepend(el)), "heading", "Add a heading");

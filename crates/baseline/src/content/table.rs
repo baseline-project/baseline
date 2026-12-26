@@ -320,13 +320,32 @@ pub fn text_or_phone(text: &str) -> String {
     }
 }
 
+/// Whether a cell is a number or an amount and nothing else: `12`, `1,250`, `12.5%`, `$75`,
+/// `-$1,250.00`. A range, a unit or a word beside the figures makes it text.
+fn is_number(cell: &str) -> bool {
+    let s = cell.strip_prefix(['-', '\u{2212}']).unwrap_or(cell);
+    let s = s.strip_prefix(['$', '€', '£']).unwrap_or(s);
+    let s = s.strip_suffix('%').unwrap_or(s);
+    let (whole, part) = s.split_once('.').unwrap_or((s, "0"));
+    let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+    // Commas only between thousands.
+    let mut groups = whole.split(',');
+    let first = groups.next().unwrap_or("");
+    let rest: Vec<&str> = groups.collect();
+    digits(part)
+        && digits(first)
+        && (rest.is_empty() || first.len() <= 3)
+        && rest.iter().all(|g| g.len() == 3 && digits(g))
+}
+
 /// The table: its column names, then a row for each line under them. With `row_headers` the
 /// first cell of each row names the row. A heading with no words is drawn as an empty cell: a
 /// screen reader has nothing to read out for it. Nothing for no rows.
 ///
 /// A stylesheet may stack the rows on a narrow screen: each cell carries its column's name in
 /// `data-label`, and the roles are written out, because a browser may stop treating an element
-/// drawn another way (`display: block`) as a part of its table.
+/// drawn another way (`display: block`) as a part of its table. A column of nothing but numbers
+/// and amounts ([`is_number`]) has the class `num`, to line them up at the right.
 pub fn html(grid: &Grid, row_headers: bool) -> String {
     let Some((names, rows)) = grid.0.split_first() else {
         return String::new();
@@ -334,12 +353,20 @@ pub fn html(grid: &Grid, row_headers: bool) -> String {
     let mut out = String::from(
         "<div class=\"table-wrap\"><table role=\"table\">\n<thead role=\"rowgroup\"><tr role=\"row\">",
     );
-    for n in names {
+    let num: Vec<&str> = (0..names.len())
+        .map(|c| {
+            let mut filled = rows.iter().map(|r| r[c].as_str()).filter(|x| !x.is_empty());
+            // At least one, and every one.
+            let numbers = filled.next().is_some_and(is_number) && filled.all(is_number);
+            if numbers { " class=\"num\"" } else { "" }
+        })
+        .collect();
+    for (n, num) in names.iter().zip(&num) {
         if n.is_empty() {
             out.push_str("<td role=\"cell\"></td>");
         } else {
             out.push_str(&format!(
-                "<th scope=\"col\" role=\"columnheader\">{}</th>",
+                "<th scope=\"col\" role=\"columnheader\"{num}>{}</th>",
                 escape(n)
             ));
         }
@@ -353,11 +380,11 @@ pub fn html(grid: &Grid, row_headers: bool) -> String {
                 Some(n) if !n.is_empty() => format!(" data-label=\"{}\"", escape(n)),
                 _ => String::new(),
             };
-            let words = text_or_phone(cell);
+            let (words, num) = (text_or_phone(cell), num[c]);
             out.push_str(&if c == 0 && row_headers && !cell.is_empty() {
-                format!("<th scope=\"row\" role=\"rowheader\"{label}>{words}</th>")
+                format!("<th scope=\"row\" role=\"rowheader\"{num}{label}>{words}</th>")
             } else {
-                format!("<td role=\"cell\"{label}>{words}</td>")
+                format!("<td role=\"cell\"{num}{label}>{words}</td>")
             });
         }
         out.push_str("</tr>");
@@ -545,7 +572,7 @@ mod tests {
         let rows: Vec<String> = (0..=MAX_ROWS).map(|i| format!("{i} | x")).collect();
         assert!(errors(json!(rows[1..]), Mode::Draft).is_empty());
         assert_eq!(errors(json!(rows), Mode::Draft)[0].1, "max_rows");
-        let wide = vec!["x"; MAX_COLUMNS].join(" | ");
+        let wide = ["x"; MAX_COLUMNS].join(" | ");
         assert!(errors(json!([wide, wide]), Mode::Draft).is_empty());
         let wider = format!("{wide} | x");
         assert_eq!(
@@ -567,17 +594,75 @@ mod tests {
             "<div class=\"table-wrap\"><table role=\"table\">\n\
              <thead role=\"rowgroup\"><tr role=\"row\">\
              <th scope=\"col\" role=\"columnheader\">Item</th>\
-             <th scope=\"col\" role=\"columnheader\">Amount</th></tr></thead>\n\
+             <th scope=\"col\" role=\"columnheader\" class=\"num\">Amount</th></tr></thead>\n\
              <tbody role=\"rowgroup\"><tr role=\"row\">\
              <th scope=\"row\" role=\"rowheader\" data-label=\"Item\">Annual permit</th>\
-             <td role=\"cell\" data-label=\"Amount\">$75</td></tr></tbody>\n\
+             <td role=\"cell\" class=\"num\" data-label=\"Amount\">$75</td></tr></tbody>\n\
              </table></div>\n"
         );
         assert!(html(&g, false).contains(
             "<tr role=\"row\"><td role=\"cell\" data-label=\"Item\">Annual permit</td>\
-             <td role=\"cell\" data-label=\"Amount\">$75</td></tr>"
+             <td role=\"cell\" class=\"num\" data-label=\"Amount\">$75</td></tr>"
         ));
         assert_eq!(html(&Grid::default(), true), "");
+    }
+
+    #[test]
+    fn a_column_of_numbers_is_marked() {
+        for yes in [
+            "0",
+            "12",
+            "1,250",
+            "1250",
+            "12.5%",
+            "$75",
+            "$0",
+            "-$1,250.00",
+            "\u{2212}3",
+            "£5",
+            "€1,000,000",
+        ] {
+            assert!(is_number(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "$",
+            "%",
+            "free",
+            "$5 to $10",
+            "8-12",
+            "1,25",
+            "12,50",
+            "1,2500",
+            "1.",
+            ".5",
+            "5 ft",
+            "$5/day",
+            "207-555-0146",
+            "2027-01-04",
+            "9:40",
+            "1.2.3",
+            "--5",
+        ] {
+            assert!(!is_number(no), "{no}");
+        }
+        let g = read(Some(&json!([
+            "Item | Fee | Due | Notes",
+            "Permit | $75 | March 15 |",
+            "Late fee | | 30 |",
+            "Launch | 1,250 | 60 |  "
+        ])));
+        // `Notes` has nothing in it: named, but no numbers.
+        let h = html(&g, true);
+        assert!(h.contains("class=\"num\">Fee</th>"), "{h}");
+        assert!(h.contains("<td role=\"cell\" class=\"num\" data-label=\"Fee\"></td>"));
+        assert_eq!(
+            h.matches("class=\"num\"").count(),
+            4,
+            "one column of four: {h}"
+        );
+        assert!(h.contains("role=\"columnheader\">Due</th>"));
+        assert!(h.contains("role=\"columnheader\">Notes</th>"));
     }
 
     #[test]
@@ -601,10 +686,10 @@ mod tests {
         let h = html(&g, true);
         assert!(h.contains(
             "<tr role=\"row\"><td role=\"cell\"></td>\
-             <th scope=\"col\" role=\"columnheader\">Resident</th></tr></thead>"
+             <th scope=\"col\" role=\"columnheader\" class=\"num\">Resident</th></tr></thead>"
         ));
         assert!(h.contains(
-            "<tr role=\"row\"><td role=\"cell\"></td><td role=\"cell\" data-label=\"Resident\">$5</td></tr>"
+            "<tr role=\"row\"><td role=\"cell\"></td><td role=\"cell\" class=\"num\" data-label=\"Resident\">$5</td></tr>"
         ));
         assert!(
             h.contains("<th scope=\"row\" role=\"rowheader\">Launch</th>"),

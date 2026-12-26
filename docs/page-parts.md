@@ -79,6 +79,18 @@ step without one looks as it always did.
 - **A phone number alone in a field**, like "207-555-0146" in a department's Phone field, or in a
   table's cell, is a link that calls it. A number with words around it is text.
 
+## Details in their place
+
+A meeting's date, time and place, or an office's phone number, are fields of the page itself. They
+show as a list at the end of the page. To show them somewhere else, add a **Details** section
+there, with a heading like "Attend the meeting" if it needs one: the list moves to it, and is not
+repeated at the end.
+
+- Only the first Details section on a page shows the list.
+- It is offered for types of page that have fields of their own.
+- Fill the fields in with the page's other settings. Empty ones are left out, and with none filled
+  in the section shows nothing.
+
 ## Search boxes
 
 A search box sends visitors to the site search. It can sit in two places, and in both:
@@ -93,6 +105,17 @@ view while someone types, which words inside the box would not.
 
 If Search is turned off in Extend › Extensions, search boxes are not shown.
 
+## The page for an address that is not there
+
+Someone who follows an old link gets a page that says so, with a link home, a search box and,
+if you make one, a short list of the pages people want most:
+
+1. In Structure › Menus, add a menu called **Popular** (its machine name has to be `popular`;
+   you can change the name visitors read afterwards, to "Most asked for", say).
+2. Add five or six links to it: pay a bill, trash and recycling, permits, contact the town.
+
+It needs no place in the page frame.
+
 ## The menu on phones
 
 On a site whose stylesheet has the rules for it, the header's menus and search box sit behind a
@@ -106,3 +129,10 @@ Most pages need no menu link of their own. A page belongs to the nearest page ab
 address, that is in the menu: with **Meetings** (`/meetings`) in the menu, the page
 `/meetings/select-board` shows Home, Meetings, Select Board above its title, and Meetings is
 marked in the header. So give a page the address of the part of the site it belongs to.
+
+## The time on the alert bar
+
+The alert bar (Structure › Alert bar) says when it was posted, on the site's clock (Settings ›
+Site basics): "Posted 9:40 a.m.". The time is when the bar starts, or, if you give it no start
+time, when you last saved it. From the next day a bar with a start time says the day as well, and
+one without says nothing more, so give an alert that will last a start time.

@@ -1884,7 +1884,7 @@ async fn the_alert_bar_shows_on_every_page_on_time() {
     let p = a.page("/parks").await.body;
     assert!(
         p.contains(
-            "aria-label=\"Notice\">\n  <p><strong>Notice:</strong> Offices close at noon.</p>"
+            "aria-label=\"Notice\">\n  <p><strong>Notice:</strong> Offices close at noon. <span class=\"alert-time\">Posted "
         ),
         "{p}"
     );

@@ -13,6 +13,7 @@ use super::{
 };
 use crate::AppState;
 use crate::content::Problem;
+use crate::content::details::{self, Details};
 use crate::content::items::{self, ItemView, SaveInput, TransitionInput};
 use crate::content::schema::{ContentType, FieldDef, FieldKind, RefTarget, SectionType};
 use crate::content::validate::{Section, SectionInput};
@@ -906,15 +907,16 @@ async fn check_saved(
         })
         .collect();
     let mut c = s.db.acquire().await?;
-    let (html, each) = checks::render_sections(
-        &mut c,
-        l.item.site_id,
-        &l.item.latest_revision.title,
-        &d.values,
-        &sections,
-        &l.sts,
-    )
-    .await?;
+    let (html, each) = Details::new(l.item.id, l.ct.clone(), d.values.clone())
+        .scope(checks::render_sections(
+            &mut c,
+            l.item.site_id,
+            &l.item.latest_revision.title,
+            &d.values,
+            &sections,
+            &l.sts,
+        ))
+        .await?;
     Ok((checks::check_sections(&html), each))
 }
 
@@ -1089,6 +1091,7 @@ async fn draw(
             .iter()
             .filter_map(|t| l.sts.get(t))
             .filter(|t| t.machine_name != "page_head")
+            .filter(|t| !details::is_details(&t.machine_name, &t.fields) || details::has_any(&l.ct))
             .map(|t| AddType {
                 value: format!("add:{}", t.machine_name),
                 label: t.label.clone(),

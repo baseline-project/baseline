@@ -162,7 +162,7 @@ the page's title is the only `<h1>`.
 | `body.home` | The home page |
 | `body.type-<type>` | Every page: its content type in lower case, anything but letters and digits as a hyphen, as `type-page`, `type-news`, `type-event`, `type-job-posting`. The search page is `type-search`, the not-found page `type-not-found`, and a form on a page of its own `type-page` |
 | `a.skip` | The skip link, first on the page. Show it at least when it has focus |
-| `section.site-alert`, `.site-alert-urgent` | The alert bar: one `<p>`, its label in `<strong>`, an optional link |
+| `section.site-alert`, `.site-alert-urgent` | The alert bar: one `<p>`, its label in `<strong>`, an optional link, and `span.alert-time`: "Posted 9:40 a.m.", or "Posted January 3, 9:40 a.m." on a later day. A bar set on an earlier day without a start time has none |
 | `header.site-head` › `div.wrap.head-row` | The header |
 | `a.site-name` | The site's name, linking home |
 | `nav.head-nav` | A menu in the header: `ul` › `li` › `a` |
@@ -242,7 +242,7 @@ background and a color.
 | `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
 | `details.disclosure` | A fold-out: its line in `<summary>`, its text in `div.text`. It has `open` when the page loads with it open. Leave the text to the browser to hide, so find in page can open it |
 | `section.search-section` › `form.search-box` | A search box, with an optional `<h2>`. See [Search](#search) |
-| `section.details` | The item's other fields, as a `<dl>`. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields |
+| `section.details` | The item's other fields, as a `<dl>`: at the end of the page, or where a Details section puts them, there with that section's `<h2>` if it has a heading. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
 | `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
 | `ul.files` › `li` | Several files in one field: one `a.file` in each `li` |
@@ -258,8 +258,8 @@ its first cell:
 <h2 id="s-0193a…">Fees</h2>
 <p class="table-intro">Due when a mooring is assigned.</p>
 <div class="table-wrap"><table role="table">
-<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader">Amount</th></tr></thead>
-<tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader" data-label="Item">Annual permit</th><td role="cell" data-label="Amount">$75</td></tr></tbody>
+<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader" class="num">Amount</th></tr></thead>
+<tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader" data-label="Item">Annual permit</th><td role="cell" class="num" data-label="Amount">$75</td></tr></tbody>
 </table></div>
 <div class="table-note"><p class="link-alone"><a href="/harbor/fees">Every harbor fee</a></p></div>
 </section>
@@ -279,6 +279,9 @@ its first cell:
 - **The roles are written out** because a browser may stop reading an element as part of its
   table once `display` changes. Keep the column names in the page (clip them, as above, never
   `display: none`), so a screen reader still says them.
+- **`.num`** is on the heading and the cells of a column in which every filled cell is a number or
+  an amount, like `$75`, `1,250` or `12.5%`: `.table-section .num { text-align: right }` lines
+  them up. One cell with a word in it, or a range, and the column has no class.
 - With **The first column names each row** off, the first cell of a row is a `<td>`.
 - A column or row left without a name has an empty `<td>` where its heading would be.
 - A cell that is a phone number and nothing else is a `tel:` link. Everything else in a cell is
@@ -435,8 +438,10 @@ The search box, wherever it is: a section of a page, in the header, on the not-f
 </form>
 ```
 
-A section wraps it in `section.search-section`, the header in `div.head-search`. The hint is left
-out when there is none. Each input has an id of its own, so style the classes. While Search is
+A section wraps it in `section.search-section`, the header in `div.head-search`. In the header
+the label's words are the box's `placeholder` as well, so a stylesheet that has no room there can
+put the label out of sight: clip it like `.sr-only`, never `display: none`, since it is what names
+the box. The hint is left out when there is none. Each input has an id of its own, so style the classes. While Search is
 turned off (Extend › Extensions) none is drawn.
 
 The search page:
@@ -483,10 +488,17 @@ The search page:
 
 An address with nothing at it answers 404 with a page in the site's frame: its header, menus,
 footer and stylesheet, in the language of the address (`/es/…` in Spanish). It is
-`body.type-not-found`; `main` holds a `header.page-head` with its `<h1>`, and a `div.text`
-with a link home. It has no breadcrumbs, nothing in its menus is marked as the current page,
-and it tells search engines not to index it. It is drawn once per site and language and kept,
-and drawn again when its frame, menus, stylesheet or languages change.
+`body.type-not-found`, and `main` holds:
+
+| Selector | What |
+|---|---|
+| `header.page-head` | Its `<h1>`, and `div.summary` with a link home |
+| `form.search-box` | A search box. See [Search](#search) |
+| `nav.related-links.popular` | The links of the menu with the machine name `popular`, under the menu's name in an `<h2>`, when the site has one |
+
+It has no breadcrumbs, nothing in its menus is marked as the current page, and it tells search
+engines not to index it. It is drawn once per site and language and kept, and drawn again when
+its frame, menus, stylesheet or languages change.
 
 ### Good to know
 

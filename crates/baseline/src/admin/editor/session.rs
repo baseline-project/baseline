@@ -221,6 +221,7 @@ pub struct Saved {
     pub values: Map<String, Value>,
     pub sections: Vec<Section>,
     pub item: ItemState,
+    pub ct: ContentType,
     pub sts: HashMap<String, SectionType>,
 }
 
@@ -308,6 +309,7 @@ pub async fn save(
             values: checked.values,
             sections: checked.sections,
             item,
+            ct,
             sts,
         });
     }
@@ -344,6 +346,7 @@ pub async fn save(
         values: checked.values,
         sections: checked.sections,
         item,
+        ct,
         sts,
     })
 }
