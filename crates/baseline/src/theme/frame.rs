@@ -738,7 +738,7 @@ pub async fn view(
                     .filter(|p| p.lang != p.default)
                     .map_or(String::new(), |p| p.default.clone());
                 v.kind = "search";
-                v.html = super::search_box::html(
+                v.html = super::search_box::in_header(
                     &format!("q-{}", &id.simple().to_string()[20..]),
                     &heading,
                     &body,

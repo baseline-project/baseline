@@ -345,6 +345,14 @@ async fn a_search_box_on_a_page_and_in_the_header() {
         );
         assert!(html.contains(">Search the town</label>"), "{path}");
         assert!(html.contains("-hint\">For example: &lt;ferry&gt;</p>"));
+        // The header's box also has the label's words in it; the page's own box does not.
+        assert_eq!(
+            html.matches(" maxlength=\"200\" placeholder=\"Search the town\">")
+                .count(),
+            1,
+            "{path}"
+        );
+        assert_eq!(html.matches("placeholder=").count(), 1, "{path}");
         let all = ids(&html);
         let mut once = all.clone();
         once.dedup();

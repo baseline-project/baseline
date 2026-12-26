@@ -370,8 +370,10 @@ The search box, wherever it is: a section of a page, in the header, on the not-f
 </form>
 ```
 
-A section wraps it in `section.search-section`, the header in `div.head-search`. The hint is left
-out when there is none. Each input has an id of its own, so style the classes. While Search is
+A section wraps it in `section.search-section`, the header in `div.head-search`. In the header
+the label's words are the box's `placeholder` as well, so a stylesheet that has no room there can
+put the label out of sight: clip it like `.sr-only`, never `display: none`, since it is what names
+the box. The hint is left out when there is none. Each input has an id of its own, so style the classes. While Search is
 turned off (Extend › Extensions) none is drawn.
 
 The search page:
