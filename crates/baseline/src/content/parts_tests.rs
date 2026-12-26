@@ -499,6 +499,38 @@ async fn an_example_search_does_not_find_the_page_it_is_on() {
     assert!(none.contains("Nothing found"), "{none}");
 }
 
+// ---- The fold-out ----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_fold_out() {
+    let t = two().await;
+    let html = page(
+        &t,
+        "/trash",
+        json!([
+            {"type": "disclosure", "values": {"heading": "Batteries, paint & electronics",
+                                              "body": "<p>Keep these out of both bins.</p>"}},
+            {"type": "disclosure", "values": {"heading": "Closings", "body": "<p>None.</p>", "open": true}}]),
+    )
+    .await;
+    let want = "<details class=\"disclosure\"><summary>Batteries, paint &amp; electronics</summary>\
+                <div class=\"text\"><p>Keep these out of both bins.</p></div></details>\n";
+    assert!(html.contains(want), "{html}");
+    assert!(html.contains("<details class=\"disclosure\" open><summary>Closings</summary>"));
+    assert_eq!(problems(want), 0);
+    // Its line and its text are both needed to publish.
+    let (id, _) = draft(&t, "/x", json!([{"type": "disclosure", "values": {}}])).await;
+    let (s, v) = publish(&t, &id).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let said: Vec<&str> = v["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["Heading is required.", "Text is required."]);
+}
+
 // ---- Breadcrumbs of a page that is not in the menu --------------------------------------------
 
 /// The trail, and the header menu's links with their marks.

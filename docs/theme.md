@@ -239,6 +239,7 @@ background and a color.
 | `section.contact` | A person or office: name in `<strong>`, then a `ul` of email, phone and hours |
 | `nav.related-links` | A short list of links |
 | `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
+| `details.disclosure` | A fold-out: its line in `<summary>`, its text in `div.text`. It has `open` when the page loads with it open. Leave the text to the browser to hide, so find in page can open it |
 | `section.search-section` › `form.search-box` | A search box, with an optional `<h2>`. See [Search](#search) |
 | `section.details` | The item's other fields, as a `<dl>` |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |

@@ -916,6 +916,11 @@ fn section_note(s: &SectionInput) -> String {
         "steps" => fmt::count(count("steps"), "step", "steps"),
         table::TYPE if v.contains_key(table::ROWS) => table::note(v),
         "related_links" => fmt::count(count("links"), "link", "links"),
+        "disclosure" => v
+            .get("heading")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         "contact" | "callout" => v
             .get("name")
             .or_else(|| v.get("heading"))

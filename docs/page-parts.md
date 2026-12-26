@@ -40,6 +40,17 @@ An agent sends the rows as a list of lines (or one text), with a tab or `|` betw
 {"type": "table", "values": {"heading": "Fees", "rows": ["Item | Amount", "Annual permit | $75"]}}
 ```
 
+## Fold-outs
+
+A **Fold-out** section is one line people click to read what is under it, for text most visitors
+can skip: exceptions, questions, long lists.
+
+- The **Heading** is the line they click. Say what is inside: "Batteries, paint and electronics",
+  not "More".
+- It is closed when the page loads, unless you turn on **Open when the page loads**. A browser's
+  own find in page opens it when the words are inside.
+- Keep what everyone needs out of it.
+
 ## Search boxes
 
 A search box sends visitors to the site search. It can sit in two places, and in both:

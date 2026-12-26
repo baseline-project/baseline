@@ -832,6 +832,20 @@ pub async fn render_section(
                 "<section class=\"table-section\"{labelled}>\n{h2}{intro}{table}{note}</section>\n"
             )
         }
+        "disclosure" if fields.iter().any(|f| f.name == "body") => {
+            let open = if v.get("open").and_then(Value::as_bool) == Some(true) {
+                " open"
+            } else {
+                ""
+            };
+            // The words alone in the summary, and no heading: browsers make a summary a button,
+            // and a screen reader may drop a heading inside one.
+            format!(
+                "<details class=\"disclosure\"{open}><summary>{}</summary><div class=\"text\">{}</div></details>\n",
+                escape(head),
+                super::html::trusted(str_of(v, "body"))
+            )
+        }
         t if search_box::is_search_box(t, fields) => {
             let id = format!("q-{}", &s.id.simple().to_string()[20..]);
             let form = search_box::html(&id, str_of(v, "label"), str_of(v, "hint"), "", deps);
