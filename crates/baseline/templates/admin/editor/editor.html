@@ -19,10 +19,12 @@
         <li><span aria-current="page">{{ title }}</span></li>
       </ol>
     </nav>
-    <span class="crumbs-m band-m" aria-hidden="true">Content</span>
+    {#- With a live page's longer status and Send beside it there is room for "Back" from 24rem up,
+        and below that for the arrow alone, as on page settings (band.html). -#}
+    <span class="crumbs-m band-m" aria-hidden="true">{% if crowded %}<span class="band-m-long">Back</span>{% else %}Content{% endif %}</span>
   </div>
   <div class="edit-band-right">
-    <span class="status band-status ie-state" id="ie-state"><span class="mark band-mark band-{{ status }}" aria-hidden="true"></span><span class="ie-state-text">{{ status_label }}</span></span>
+    <span class="status band-status ie-state" id="ie-state"><span class="mark band-mark band-{{ status }}" aria-hidden="true"></span><span class="ie-state-text"><span class="ie-state-long">{{ status_label }}</span><span class="ie-state-short" aria-hidden="true">{{ status_short }}</span></span></span>
     <a class="btn btn-white btn-outline preview" id="ie-preview" href="/admin/content/{{ id }}/preview">{{ baseline_ui::icon_stroke("eye", 18, "2.4") }}<span class="btn-label">Preview</span></a>
     {%- if can_submit %}
     {%- if problems > 0 %}
@@ -88,7 +90,7 @@
 
     <section class="ie-panel" id="ie-p-status" data-tab="settings" aria-labelledby="ie-status-h">
       <h2 class="panel-title" id="ie-status-h">Status</h2>
-      <p class="ie-status-line">{% call ui::status(status, label = status_label) %}</p>
+      <p class="ie-status-line">{% call ui::status(status, label = status_label.clone()) %}{% if !status_day.is_empty() %} <span class="status">{{ status_day }}</span>{% endif %}</p>
       <p class="ie-status-note" id="ie-status-note">{{ status_note }}</p>
     </section>
 

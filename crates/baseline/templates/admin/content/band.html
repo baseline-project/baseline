@@ -1,5 +1,6 @@
 {#- Editor screens with the black edit band instead of the menu (C07, C10). The struct needs
-    edit_href, item_title, status, status_label. Blocks: title, here, band_actions, main. -#}
+    edit_href, item_title, status, status_label, status_short. Blocks: title, here, band_actions,
+    main. -#}
 {%- import "kit/ui.html" as ui -%}
 <!doctype html>
 <html lang="en"{{ baseline_ui::theme_attr()|safe }}>
@@ -19,10 +20,12 @@
         <li><span aria-current="page">{% block here %}{% endblock %}</span></li>
       </ol>
     </nav>
-    <span class="crumbs-m band-m" aria-hidden="true">Back<span class="band-m-long"> to page</span></span>
+{#- A live page's longer status leaves room for "Back" from 24rem up, and for the arrow alone below. -#}
+    <span class="crumbs-m band-m" aria-hidden="true">{% if status_label.starts_with("Published, ") %}<span class="band-m-long">Back</span>{% else %}Back<span class="band-m-long"> to page</span>{% endif %}</span>
   </div>
   <div class="edit-band-right">
-    <span class="status band-status"><span class="mark band-mark band-{{ status }}" aria-hidden="true"></span>{{ status_label }}</span>
+    {#- As the inline editor's (editor.html): a word or two on a phone, the full words for screen readers. -#}
+    <span class="status band-status ie-state"><span class="mark band-mark band-{{ status }}" aria-hidden="true"></span><span class="ie-state-text"><span class="ie-state-long">{{ status_label }}</span><span class="ie-state-short" aria-hidden="true">{{ status_short }}</span></span></span>
     {% block band_actions %}{% endblock %}
   </div>
 </header>

@@ -1483,7 +1483,7 @@ pub(crate) async fn unhold(
     .await?;
     for id in late {
         use crate::content::items;
-        let why = "Its extension was off the site when its time came.";
+        let why = items::Why::Away("its extension was off the site");
         crate::sites::scope(site, async {
             let item = items::lock(&mut *conn, id).await?;
             items::missed_schedule(&mut *conn, &item, why).await

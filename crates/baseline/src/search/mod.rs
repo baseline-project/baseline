@@ -37,6 +37,7 @@ mod terms_site_tests;
 
 #[cfg(feature = "manage")]
 use crate::auth::{CurrentPrincipal, permissions};
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -100,6 +101,9 @@ pub struct ContentHit {
     /// The item's status; always `published` for `published_only` searches, which say nothing
     /// of a newer draft.
     pub status: String,
+    /// The status as the admin shows it (`fmt::item_status`), which knows of a live page under
+    /// a newer version.
+    pub status_words: String,
     pub path: String,
     pub pinned: bool,
     pub score: f32,
@@ -215,6 +219,9 @@ type Row = (
     f32,
     i64,
     Option<String>,
+    // Whether it is live, and when a scheduled revision goes live.
+    bool,
+    Option<DateTime<Utc>>,
 );
 
 /// Content matching `q`, best first, and how many matched (at most 400: the rest are not
@@ -236,18 +243,22 @@ pub async fn content(db: &PgPool, cq: &ContentQuery<'_>) -> sqlx::Result<(Vec<Co
         rows.extend(more);
     }
     let total = rows.first().map_or(0, |r| r.7.max(rows.len() as i64));
+    let now = Utc::now();
     Ok((
         rows.into_iter()
             .map(
-                |(id, title, type_label, status, path, pinned, score, _, summary)| ContentHit {
-                    id,
-                    title,
-                    type_label,
-                    status,
-                    path,
-                    pinned,
-                    score,
-                    summary,
+                |(id, title, type_label, status, path, pinned, score, _, summary, live, at)| {
+                    ContentHit {
+                        id,
+                        title,
+                        type_label,
+                        status_words: crate::fmt::item_status(&status, live, at, now).1,
+                        status,
+                        path,
+                        pinned,
+                        score,
+                        summary,
+                    }
                 },
             )
             .collect(),
@@ -265,7 +276,8 @@ const LATEST: &str = "WITH tq AS (SELECT CASE WHEN $1 = '' THEN NULL ELSE to_tsq
          p AS (SELECT unnest($2::uuid[]) AS id, 100::real AS s),
          c AS (SELECT id, sum(s)::real AS s FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id)
          SELECT i.id, i.title, coalesce(ct.label, i.type) AS label, i.status, i.path,
-                i.id = ANY($2) AS pinned, c.s, count(*) OVER () AS total, NULL::text AS summary
+                i.id = ANY($2) AS pinned, c.s, count(*) OVER () AS total, NULL::text AS summary,
+                i.published_revision_id IS NOT NULL AS live, i.publish_at
            FROM c JOIN content_item i ON i.id = c.id
            LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
           WHERE i.site_id = COALESCE($6::uuid, site_only()) AND i.trashed_at IS NULL
@@ -315,7 +327,8 @@ const PUBLISHED: &str =
           ORDER BY s DESC, length(indexed), indexed, id
           LIMIT $3 OFFSET $4)
          SELECT p.id, r.title, p.label, 'published' AS status, p.path, p.pinned, p.s, p.total,
-                r.field_values ->> 'summary' AS summary
+                r.field_values ->> 'summary' AS summary, true AS live,
+                NULL::timestamptz AS publish_at
            FROM page p JOIN content_revision r ON r.id = p.live
           ORDER BY p.s DESC, length(p.indexed), p.indexed, p.id";
 
@@ -658,7 +671,7 @@ pub async fn everything(db: &PgPool, q: &str, me: &CurrentPrincipal) -> sqlx::Re
             .into_iter()
             .map(|h| Hit {
                 kind: Kind::Content,
-                meta: format!("{}, {}", h.type_label, crate::fmt::status_label(&h.status)),
+                meta: format!("{}, {}", h.type_label, h.status_words),
                 href: format!("/admin/content/{}", h.id),
                 title: if h.title.trim().is_empty() {
                     "Untitled".into()

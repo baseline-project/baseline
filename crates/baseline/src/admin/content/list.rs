@@ -255,7 +255,9 @@ pub struct Row {
     pub title: String,
     pub kind: String,
     pub status: &'static str,
-    pub status_label: &'static str,
+    pub status_label: String,
+    /// The day of a live page's update, after the words (`fmt::status_day`).
+    pub status_day: String,
     pub author: String,
     /// The author is an agent: drawn with the bot mark.
     pub author_agent: bool,
@@ -458,7 +460,9 @@ async fn render(
 ) -> AdminResult<Response> {
     let now = Utc::now();
     let query = ListQuery {
-        status: (!p.status.is_empty()).then(|| p.status.clone()),
+        // Published: every page visitors can see. The rest go by the item's own state.
+        status: (!p.status.is_empty() && p.status != "published").then(|| p.status.clone()),
+        on_site: p.status == "published",
         type_name: (!p.type_name.is_empty()).then(|| p.type_name.clone()),
         author: (p.author == "me").then_some(me.id),
         updated_by: (!p.imported.is_empty()).then_some(crate::import::AGENT_ID),
@@ -472,7 +476,7 @@ async fn render(
     };
     let (list, counts, ctypes, (saved, roles)) = tokio::try_join!(
         items::list(&s.db, &me.actor, &query),
-        items::counts(&s.db, &me.actor),
+        items::counts_shown(&s.db, &me.actor),
         async {
             let mut c = s.db.acquire().await.map_err(Problem::from)?;
             types::content_types(&mut c).await
@@ -504,24 +508,29 @@ async fn render(
     let rows: Vec<Row> = list
         .items
         .iter()
-        .map(|r| Row {
-            id: r.id.to_string(),
-            sel: format!("sel-{}", r.id),
-            href: format!("/admin/content/{}/edit", r.id),
-            title: if r.title.trim().is_empty() {
-                "Untitled".into()
-            } else {
-                r.title.clone()
-            },
-            kind: labels
-                .get(r.type_name.as_str())
-                .map_or(r.type_name.clone(), |l| (*l).to_string()),
-            status: fmt::status_kind(&r.status),
-            status_label: fmt::status_label(&r.status),
-            author: names.name(r.created_by),
-            author_agent: names.agent(r.created_by),
-            updated: fmt::ago(r.updated_at, now),
-            checked: selected.contains(&r.id),
+        .map(|r| {
+            let live = r.published_revision_id.is_some();
+            let (status, status_label) = fmt::item_status(&r.status, live, None, now);
+            Row {
+                id: r.id.to_string(),
+                sel: format!("sel-{}", r.id),
+                href: format!("/admin/content/{}/edit", r.id),
+                title: if r.title.trim().is_empty() {
+                    "Untitled".into()
+                } else {
+                    r.title.clone()
+                },
+                kind: labels
+                    .get(r.type_name.as_str())
+                    .map_or(r.type_name.clone(), |l| (*l).to_string()),
+                status,
+                status_label,
+                status_day: fmt::status_day(&r.status, live, r.publish_at, now),
+                author: names.name(r.created_by),
+                author_agent: names.agent(r.created_by),
+                updated: fmt::ago(r.updated_at, now),
+                checked: selected.contains(&r.id),
+            }
         })
         .collect();
 
@@ -745,8 +754,8 @@ async fn render(
         let can_publish = me.can(crate::permissions::CONTENT_PUBLISH);
         if c.op == "move" {
             move_view(s, p, c, can_publish).await?;
-        } else if c.op == "trash" && !can_publish {
-            trash_view(s, site, p, c).await?;
+        } else if c.op == "trash" {
+            trash_view(s, site, p, c, can_publish).await?;
         }
     }
     let notice = notice(p, &stayed(s, p).await?);
@@ -1176,10 +1185,16 @@ fn these(n: i64) -> String {
     }
 }
 
-/// "These 3 items leave portalder.gov now:", above the titles of what Delete takes away.
-fn leaving(n: i64, site: &Site) -> String {
-    let verb = if n == 1 { "leaves" } else { "leave" };
-    format!("{} {verb} {} now:", these(n), site.host)
+/// Above the titles of what Delete takes away: "These 3 items leave portalder.gov now:" when
+/// one of them is on the site (`live`), "These 3 items go to the trash:" when none is.
+fn leaving(n: i64, live: bool, site: &Site) -> String {
+    let these = these(n);
+    match (live, n) {
+        (true, 1) => format!("{these} leaves {} now:", site.host),
+        (true, _) => format!("{these} leave {} now:", site.host),
+        (false, 1) => format!("{these} goes to the trash:"),
+        (false, _) => format!("{these} go to the trash:"),
+    }
 }
 
 /// An item in a Move or Delete dialog, with how it is live (`content::items::ItemRow::live`;
@@ -1188,12 +1203,25 @@ struct Chosen {
     title: String,
     path: String,
     live: &'static str,
+    /// Visitors can see it now.
+    on_site: bool,
+    status: String,
 }
 
 impl Chosen {
-    /// "Budget hearing 2027 (scheduled)"
+    /// "Budget hearing 2027 (scheduled)", "Hours (draft)"
     fn named(&self) -> String {
-        format!("{} ({})", self.title, self.live)
+        if self.live.is_empty() {
+            let status = fmt::status_label(&self.status).to_lowercase();
+            format!("{} ({status})", self.title)
+        } else {
+            format!("{} ({})", self.title, self.live)
+        }
+    }
+
+    /// It stays: moving or deleting it is for someone who can publish.
+    fn stays(&self, can_publish: bool) -> bool {
+        !can_publish && !self.live.is_empty()
     }
 }
 
@@ -1216,6 +1244,8 @@ async fn chosen(s: &AppState, ids: &[Uuid], order: &str) -> AdminResult<Vec<Chos
             title: untitled(title),
             path,
             live: fmt::live_words(&status, live, scheduled),
+            on_site: live,
+            status,
         })
         .collect())
 }
@@ -1263,7 +1293,8 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
     let (title, lead, after, button, danger) = match p.confirm.as_str() {
         "trash" => (
             format!("Delete {items}?"),
-            leaving(n, site),
+            // Which it is, once they are read ([`trash_view`]).
+            leaving(n, false, site),
             "You can restore them from Trash for 30 days. After that they are deleted for good, \
              with all their revisions."
                 .to_string(),
@@ -1333,22 +1364,29 @@ fn confirm(site: &Site, p: &Params, rows: &[Row]) -> Option<Confirm> {
     })
 }
 
-/// The Delete dialog for someone who may not publish: the live and scheduled pages stay
-/// (`content::items::trash`), so it lists and counts the rest, and names the ones that stay.
-async fn trash_view(s: &AppState, site: &Site, p: &Params, c: &mut Confirm) -> AdminResult<()> {
+/// The Delete dialog: whether the items leave the site or only go to the trash, each with its
+/// state when they are not alike. For someone who may not publish the live and scheduled pages
+/// stay (`content::items::trash`), so it lists and counts the rest, and names the ones that stay.
+async fn trash_view(
+    s: &AppState,
+    site: &Site,
+    p: &Params,
+    c: &mut Confirm,
+    can_publish: bool,
+) -> AdminResult<()> {
     const WHO: &str = "needs someone who can publish";
     let (stay, go): (Vec<Chosen>, Vec<Chosen>) = chosen(s, &p.ids, "updated_at DESC, id DESC")
         .await?
         .into_iter()
-        .partition(|x| !x.live.is_empty());
+        .partition(|x| x.stays(can_publish));
     let n = stay.len();
-    if n == 0 {
-        return Ok(());
-    }
-    c.titles = go.into_iter().map(|x| x.title).collect();
     let them = it(n);
-    if c.titles.is_empty() {
+    if go.is_empty() {
+        if n == 0 {
+            return Ok(());
+        }
         // Nothing to confirm: it says why, and closes.
+        c.titles.clear();
         c.button.clear();
         c.after.clear();
         if let [one] = stay.as_slice() {
@@ -1360,19 +1398,40 @@ async fn trash_view(s: &AppState, site: &Site, p: &Params, c: &mut Confirm) -> A
         c.lead.clear();
         c.stay_lead = format!("Deleting them {WHO}:");
     } else {
-        let going = c.titles.len() as i64;
+        let live = go.iter().filter(|x| x.on_site).count();
+        let mixed = live > 0 && live < go.len();
+        let going = go.len() as i64;
         let count = fmt::count(going, "item", "items");
         c.title = format!("Delete {count}?");
-        c.lead = leaving(going, site);
+        c.lead = leaving(going, live > 0, site);
         c.button = format!("Delete {count}");
-        c.stay_lead = if n == 1 {
-            format!("This one stays, because deleting {them} {WHO}:")
-        } else {
-            format!("These {n} stay, because deleting {them} {WHO}:")
-        };
+        c.titles = go
+            .into_iter()
+            .map(|x| if mixed { x.named() } else { x.title })
+            .collect();
+        if n > 0 {
+            c.stay_lead = if n == 1 {
+                format!("This one stays, because deleting {them} {WHO}:")
+            } else {
+                format!("These {n} stay, because deleting {them} {WHO}:")
+            };
+        }
     }
     c.stay = stay.iter().map(Chosen::named).collect();
     Ok(())
+}
+
+/// The Move dialog's title and button for the pages that will move, by title. Returns "it" or
+/// "them".
+fn move_words(c: &mut Confirm, going: &[&str]) -> &'static str {
+    if let [one] = going {
+        c.title = format!("Move \u{201c}{one}\u{201d}?");
+        c.button = "Move page".into();
+    } else {
+        c.title = format!("Move {} pages?", going.len());
+        c.button = format!("Move {} pages", going.len());
+    }
+    it(going.len())
 }
 
 /// Fills in C03 Move's dialog: the items' titles and addresses, the place chosen (or the
@@ -1384,13 +1443,14 @@ async fn move_view(
     can_publish: bool,
 ) -> AdminResult<()> {
     let items = chosen(s, &p.ids, "title").await?;
-    if let [one] = items.as_slice() {
-        c.title = format!("Move \u{201c}{}\u{201d}?", one.title);
-        c.button = "Move page".into();
-    } else {
-        c.title = format!("Move {} pages?", items.len());
-        c.button = format!("Move {} pages", items.len());
-    }
+    // Until a place is chosen: all but the ones that stay.
+    let going: Vec<&str> = items
+        .iter()
+        .filter(|x| !x.stays(can_publish))
+        .map(|x| x.title.as_str())
+        .collect();
+    let all: Vec<&str> = items.iter().map(|x| x.title.as_str()).collect();
+    let mut them = move_words(c, if going.is_empty() { &all } else { &going });
     c.titles.clear();
     let mut base = p.here();
     if !base.is_empty() {
@@ -1419,7 +1479,7 @@ async fn move_view(
         stay: String::new(),
         stays: Vec::new(),
         stays_more: 0,
-        it: it(items.len()),
+        it: them,
     };
     if !p.parent.is_empty() && p.parent_error.is_empty() {
         match crate::content::path::normalise(&p.parent) {
@@ -1443,7 +1503,7 @@ async fn move_view(
                 let mut stay: Vec<&Chosen> = Vec::new();
                 for x in &items {
                     if let Some(to) = crate::content::page::moved_path(&x.path, &parent) {
-                        if !x.live.is_empty() && !can_publish && to != x.path {
+                        if x.stays(can_publish) && to != x.path {
                             stay.push(x);
                         } else {
                             mv.moves.push((x.title.clone(), to, x.path.clone()));
@@ -1472,6 +1532,17 @@ async fn move_view(
                         mv.stays_more = (several.len() as i64 - 5).max(0);
                     }
                 }
+                // What moves is known now: not a page that is there already, or the home page.
+                let going: Vec<&str> = mv
+                    .moves
+                    .iter()
+                    .filter(|(_, to, from)| to != from)
+                    .map(|(title, ..)| title.as_str())
+                    .collect();
+                if !going.is_empty() {
+                    them = move_words(c, &going);
+                }
+                mv.it = them;
                 mv.more = (mv.moves.len() as i64 - 5).max(0);
                 mv.moves.truncate(5);
                 mv.parent = parent;

@@ -1,5 +1,14 @@
 {% extends "kit/layout.html" %}
 {%- import "kit/ui.html" as ui -%}
+{#- One sharing image: what it is of, the picture, its alt text. The words are beside it, so the
+    picture itself is left out for screen readers. -#}
+{%- macro shot(i) %}
+<div class="fld">
+  <p class="help">{{ i.label }}</p>
+  {%- if !i.thumb.is_empty() %}<img class="st-share-img" src="{{ i.thumb }}" alt="" width="300" height="158">{% endif %}
+  <p class="rv-text">{{ i.text }}</p>
+</div>
+{%- endmacro %}
 {% block title %}{% if let Some(r) = restore %}Restore revision {{ r.number }}?{% else %}Revisions{% endif %}{% endblock %}
 {% block inert %}{% if restore.is_some() %} inert{% endif %}{% endblock %}
 {% block main %}
@@ -42,6 +51,25 @@
     </div>
     {%- endfor %}
     {%- if blocks.is_empty() %}<p>These two revisions are the same.</p>{% endif %}
+    {%- endif %}
+    {%- if let Some(o) = own %}
+    <div class="rv-block">
+      <h2 class="rv-cmp">Page settings</h2>
+      <p class="rv-key">{{ o.words }}</p>
+    </div>
+    {%- for b in o.blocks %}
+    <div class="rv-block">
+      <h3 class="rv-label">{{ b.label|upper }} · {{ b.changes }}</h3>
+      {%- for line in b.items %}<p class="rv-text">{% for p in line %}{% if p.op == "del" %}<del><span class="sr-only">removed: </span>{{ p.text }}</del>{% else if p.op == "ins" %}<ins><span class="sr-only">added: </span>{{ p.text }}</ins>{% else %}{{ p.text }}{% endif %}{% endfor %}</p>{% endfor %}
+    </div>
+    {%- endfor %}
+    <div class="rv-block">
+      <h3 class="rv-label">SHARING IMAGE · {{ o.image_changes }}</h3>
+      <div class="grid-2 grid-top">
+        {%- if let Some(i) = o.image_was %}{% call shot(i) %}{% endif %}
+        {% call shot(o.image_now) %}
+      </div>
+    </div>
     {%- endif %}
     <div class="rv-foot hide-d">
       {%- if !restore_href.is_empty() %}{% call ui::btn("Restore revision " ~ from, icon = "history", href = restore_href, variant = "outline", extra = "btn-wide js-dialog") %}{% endif %}

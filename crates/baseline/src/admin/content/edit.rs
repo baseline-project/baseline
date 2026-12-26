@@ -737,7 +737,9 @@ struct EditPage {
     sections: Vec<SectionView>,
     add_types: Vec<AddType>,
     status: &'static str,
-    status_label: &'static str,
+    status_label: String,
+    /// The day of a live page's update, after the words (`fmt::status_day`).
+    status_day: String,
     status_note: String,
     can_save: bool,
     can_submit: bool,
@@ -1044,7 +1046,7 @@ async fn draw(
     let status_note = match status {
         Status::Draft | Status::InReview => {
             let mut c = s.db.acquire().await?;
-            let missed = items::missed_note(&mut c, item.id).await?;
+            let missed = items::missed_note(&mut c, item.id, &item.title).await?;
             format!("{missed} {status_note}").trim_start().to_owned()
         }
         _ => status_note,
@@ -1114,8 +1116,9 @@ async fn draw(
         head_problems: shown(&head_id),
         sections,
         add_types,
-        status: fmt::status_kind(&item.status),
-        status_label: fmt::status_label(&item.status),
+        status: item.shown_status(false).0,
+        status_label: item.shown_status(false).1,
+        status_day: item.status_day(),
         status_note,
         can_save: item.trashed_at.is_none()
             && status.after_save().is_some()
@@ -1434,7 +1437,8 @@ struct SectionPage {
     base: String,
     label: String,
     status: &'static str,
-    status_label: &'static str,
+    status_label: String,
+    status_short: &'static str,
     parts: Vec<PreviewPart>,
     /// Settings, in the rail.
     fields: Vec<FieldView>,
@@ -1537,8 +1541,9 @@ async fn section_draw(
         action: format!("/admin/content/{}/sections/{sid}", l.item.id),
         base: l.item.latest_revision.id.to_string(),
         label: st.label.clone(),
-        status: fmt::status_kind(&l.item.status),
-        status_label: fmt::status_label(&l.item.status),
+        status: l.item.shown_status(false).0,
+        status_label: l.item.shown_status(false).1,
+        status_short: l.item.short_status(),
         parts,
         fields,
         text_fields,

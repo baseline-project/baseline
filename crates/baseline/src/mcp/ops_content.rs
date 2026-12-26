@@ -311,7 +311,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.compare",
         title: "Compare revisions",
-        description: "A structured diff of two revisions, per field and section, with word-level changes in text.",
+        description: "A structured diff of two revisions, per field and section, with word-level changes in text. When `to` is the newest revision, `settings` has the page's address, title for search and sharing image (a media id) when it was last published and now; null when that is not known.",
         path: "/api/v1/content/{id}/compare",
         input: || {
             obj(

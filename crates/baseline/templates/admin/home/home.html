@@ -35,7 +35,7 @@
       <li class="hm-draft">
         <a class="hm-draft-title" href="{{ d.href }}">{{ d.title }}</a>
         <span class="hm-draft-type">{{ d.type_label }}</span>
-        <span class="hm-draft-status">{% call ui::status("draft") %}</span>
+        <span class="hm-draft-status">{% call ui::status(d.status.0, label = d.status.1.clone()) %}</span>
         <span class="hm-draft-when">{{ d.when }}</span>
       </li>
       {%- endfor %}

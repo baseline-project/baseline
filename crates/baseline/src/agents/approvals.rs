@@ -155,6 +155,12 @@ async fn preview(db: &PgPool, op: &Op, args: &Map<String, Value>) -> Preview {
     let Ok(item) = items::view(&mut conn, id).await else {
         return p;
     };
+    // "Page, published, newer draft"
+    let mut status = item.shown_status(true).1;
+    if let Some(first) = status.get_mut(..1) {
+        first.make_ascii_lowercase();
+    }
+    p.summary = format!("{}, {status}", info.type_label);
     let latest = &item.latest_revision;
     let diff = match op.name {
         "content.draft.save" => {

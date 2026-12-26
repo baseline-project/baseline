@@ -208,7 +208,7 @@ async fn deleting_from_the_list_leaves_live_pages_and_says_so() {
         &d.body,
         &[
             "Delete 1 item?",
-            "This item leaves portalder.gov now:",
+            "This item goes to the trash:",
             "<li>Hours</li>",
             "These 2 stay, because deleting them needs someone who can publish:",
             "<li>Permit fees &#60;2027&#62; (live, with a newer draft)</li>",
@@ -249,7 +249,35 @@ async fn deleting_from_the_list_leaves_live_pages_and_says_so() {
     );
     // Someone who may publish is asked about all three, as before.
     let d = a.get(PUBLISHER, &ask(&[&live, &due, &draft])).await;
-    assert!(d.body.contains("Delete 3 items?") && !d.body.contains("needs someone who can"));
+    holds(
+        &d.body,
+        &[
+            "Delete 3 items?",
+            "These 3 items leave portalder.gov now:",
+            "<li>Permit fees &#60;2027&#62; (live, with a newer draft)</li>",
+            "<li>Budget hearing (scheduled)</li>",
+            "<li>Hours (draft)</li>",
+        ],
+    );
+    assert!(!d.body.contains("needs someone who can"), "{}", d.body);
+    // Alike, they need no state: both on the site, or neither.
+    let d = a.get(PUBLISHER, &ask(&[&live])).await;
+    holds(
+        &d.body,
+        &[
+            "This item leaves portalder.gov now:",
+            "<li>Permit fees &#60;2027&#62;</li>",
+        ],
+    );
+    let d = a.get(PUBLISHER, &ask(&[&due, &draft])).await;
+    holds(
+        &d.body,
+        &[
+            "These 2 items go to the trash:",
+            "<li>Hours</li>",
+            "<li>Budget hearing</li>",
+        ],
+    );
     // So is an editor who chose only their own drafts.
     let d = a.get(EDITOR, &ask(&[&draft])).await;
     assert!(d.body.contains(button), "{}", d.body);
@@ -270,6 +298,10 @@ async fn deleting_from_the_list_leaves_live_pages_and_says_so() {
     );
     assert!(!trashed(&a, &live).await && !trashed(&a, &due).await);
     assert!(trashed(&a, &draft).await);
+    // The list was read again: what went is not in it.
+    let row = |id: &str| format!("id=\"sel-{id}\"");
+    assert!(!list.body.contains(&row(&draft)), "{}", list.body);
+    assert!(list.body.contains(&row(&live)) && list.body.contains(&row(&due)));
     assert_eq!(a.visit("/permit-fees").await.body, before);
 
     // Nothing went: only what stayed. More than three are counted, not named.

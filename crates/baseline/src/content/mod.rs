@@ -41,6 +41,7 @@ pub mod render;
 pub mod review;
 pub mod schema;
 pub mod seed;
+pub mod since;
 #[cfg(feature = "manage")]
 pub mod suggestions;
 #[cfg(feature = "manage")]
@@ -56,7 +57,7 @@ pub mod workflows;
 #[cfg(all(test, feature = "manage"))]
 mod file_field_tests;
 #[cfg(all(test, feature = "manage"))]
-mod live_settings_tests;
+pub(crate) mod live_settings_tests;
 #[cfg(all(test, feature = "manage"))]
 mod not_found_tests;
 #[cfg(all(test, feature = "manage"))]

@@ -5,7 +5,7 @@
 //!
 //! On a live or scheduled page the address, the title for search and the sharing image need
 //! `content.publish` (visitors see them at once; `content::items::ItemRow::publisher_only`).
-//! Without it they are shown read-only with a line saying why, and are not part of the form;
+//! Without it they are shown as plain text with a line saying why, and are not part of the form;
 //! the service refuses them anyway, and that refusal is drawn beside the field.
 //!
 //! The Menu panel ("Show in menu") puts a link to the page in a menu (S10's menus), under a
@@ -53,8 +53,10 @@ struct SettingsPage {
     action: String,
     base: String,
     host: String,
+    /// The band's: without the day of a scheduled update, which the Status field below has.
     status: &'static str,
-    status_label: &'static str,
+    status_label: String,
+    status_short: &'static str,
     path: String,
     path_error: String,
     old: Vec<OldAddress>,
@@ -237,16 +239,7 @@ async fn draw(
         .unwrap_or(160);
     let mut actions = vec![Choice::new(
         "",
-        &format!(
-            "{}: keep as it is",
-            fmt::live_label(
-                &item.status,
-                item.published_revision.is_some(),
-                item.scheduled.as_ref().map(|sc| sc.publish_at),
-                now,
-            )
-            .unwrap_or_else(|| fmt::status_label(&item.status).to_owned())
-        ),
+        &format!("{}: keep as it is", item.shown_status(true).1),
         "",
         p.action.is_empty(),
     )];
@@ -510,8 +503,9 @@ async fn draw(
         action: format!("/admin/content/{}/settings", item.id),
         base: item.latest_revision.id.to_string(),
         host: site.host.clone(),
-        status: fmt::status_kind(&item.status),
-        status_label: fmt::status_label(&item.status),
+        status: item.shown_status(false).0,
+        status_label: item.shown_status(false).1,
+        status_short: item.short_status(),
         path: p
             .path
             .clone()
