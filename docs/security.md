@@ -110,6 +110,12 @@ them, `unsafe-inline` included.
   settings can hand out, change or map only roles whose every permission they hold themselves,
   and cannot change the account of someone who can do more than they can.
 - The role of a site's last administrator cannot be taken away.
+- `content.publish` covers what changes a live page at once: publishing, scheduling,
+  unpublishing and archiving it, moving it to the trash or restoring it, and changing its
+  address, title for search or sharing image. `content.edit` alone covers drafts and pages
+  nobody has published.
+- `structure.change` covers redirects, wherever they are changed. The redirect an address
+  change makes by itself is part of that change.
 - With several sites on one install, what every site shares (accounts, role definitions,
   sign-in settings) is changed only by an **install administrator**.
 - `settings.change` covers single sign-on, provisioning, configuration import, backups, the

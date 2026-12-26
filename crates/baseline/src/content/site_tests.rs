@@ -408,3 +408,89 @@ async fn a_reference_to_another_sites_item_renders_nothing() {
     assert!(!html.contains("Secret parks page"), "{html}");
     assert!(!html.contains("/secret"), "{html}");
 }
+
+/// What someone may do is decided on each site by the roles they hold there. A publisher of A
+/// who only edits on B trashes, redirects and unpublishes on A, and none of it on B.
+#[tokio::test]
+async fn a_live_page_follows_the_roles_held_on_its_own_site() {
+    let t = two().await;
+    t.admin_of(t.b).await;
+    let mut ids = Vec::new();
+    for host in [A, B] {
+        let item = published(&t, host, "Trail closures", "/trails").await;
+        let id = item["id"].as_str().unwrap().to_owned();
+        let (s, body) = t
+            .send(
+                "PUT",
+                host,
+                &format!("/api/v1/content/{id}/draft"),
+                Some(json!({"values": {"title": "Trail closures 2027"}, "sections": []})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        ids.push(id);
+    }
+    let who = uuid::Uuid::now_v7();
+    for sql in [
+        "INSERT INTO principal (id, kind) VALUES ($1, 'person')",
+        "INSERT INTO person (id, name, email, status) VALUES ($1, 'Rosa', 'rosa@example.org', 'active')",
+        "INSERT INTO role (id, slug, name, permissions)
+         VALUES ($1, 'desk_lead', 'Desk lead', '{content.view,content.edit,content.publish,structure.change}')",
+    ] {
+        sqlx::query(sql).bind(who).execute(&t.db).await.unwrap();
+    }
+    for (slug, site) in [("desk_lead", t.a), ("editor", t.b)] {
+        sqlx::query(
+            "INSERT INTO principal_role (principal_id, role_id, site_id)
+             SELECT $1, id, $3 FROM role WHERE slug = $2",
+        )
+        .bind(who)
+        .bind(slug)
+        .bind(site)
+        .execute(&t.db)
+        .await
+        .unwrap();
+    }
+    let cfg = crate::auth::AuthConfig::new(crate::sites::tests::ORIGIN).unwrap();
+    let rosa = Two {
+        router: t.router.clone(),
+        db: t.db.clone(),
+        cookie: crate::auth::dev::mint_session_cookie(&t.db, &cfg, who)
+            .await
+            .unwrap(),
+        a: t.a,
+        b: t.b,
+    };
+    let calls = |id: &str| {
+        let item = format!("/api/v1/content/{id}");
+        [
+            (format!("{item}/trash"), None),
+            (format!("{item}/untrash"), None),
+            (
+                "/api/v1/redirects".to_owned(),
+                Some(json!({"from_path": "/old-trails", "to_path": "/trails"})),
+            ),
+            (
+                format!("{item}/transitions"),
+                Some(json!({"action": "unpublish"})),
+            ),
+        ]
+    };
+    for (uri, body) in calls(&ids[0]) {
+        let (s, text) = rosa.send("POST", A, &uri, body).await;
+        assert!(s.is_success(), "{uri}: {s} {text}");
+    }
+    let (s, _) = t.get(A, "/trails").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    for (uri, body) in calls(&ids[1]) {
+        if uri.ends_with("untrash") {
+            continue; // it never got there
+        }
+        let (s, text) = rosa.send("POST", B, &uri, body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{uri}: {text}");
+    }
+    let (s, _) = t.get(B, "/trails").await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = t.get(B, "/old-trails").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

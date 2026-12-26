@@ -70,6 +70,25 @@ pub async fn log<'e>(db: impl PgExecutor<'e>, level: Level, source: &str, messag
     }
 }
 
+/// [`log`], at most once a day for the same line: for work that is tried again and again and
+/// says the same each time.
+pub async fn log_daily(db: &sqlx::PgPool, level: Level, source: &str, message: &str) {
+    let said = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM activity_log
+                         WHERE at > now() - interval '1 day' AND source = $1 AND message = $2
+                           AND site_id IS NOT DISTINCT FROM $3)",
+    )
+    .bind(source)
+    .bind(message.chars().take(2000).collect::<String>())
+    .bind(crate::sites::current())
+    .fetch_one(db)
+    .await
+    .unwrap_or(false);
+    if !said {
+        log(db, level, source, message).await;
+    }
+}
+
 /// The lines (of `activity_log`, or any table with a nullable `site_id` kept the same way) a
 /// viewer `$me` sees on site `$site` (`crate::sites::current()`): the site's own, and the
 /// install's (no site) when the install has one site or the viewer is an install administrator.

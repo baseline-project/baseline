@@ -211,6 +211,43 @@ pub fn zone_line() -> String {
     format!("Times are {}.", zone_short(&site_zone_name()))
 }
 
+/// The status of an item whose live page has a newer version over it: "Published, newer
+/// draft", "Published, draft in review", "Published, update scheduled Jan 12" (the day it goes
+/// live, `publish_at`, as [`day`] writes it). `None` for an item that is live as it is, or not
+/// live: [`status_label`] says those. The one place for these words.
+pub fn live_label(
+    status: &str,
+    live: bool,
+    publish_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    if !live {
+        return None;
+    }
+    match status {
+        "draft" => Some("Published, newer draft".into()),
+        "in_review" => Some("Published, draft in review".into()),
+        "scheduled" => Some(match publish_at {
+            Some(at) => format!("Published, update scheduled {}", day(at, now)),
+            None => "Published, update scheduled".into(),
+        }),
+        _ => None,
+    }
+}
+
+/// How an item is on the site, or on its way there, in brackets after its title: "live",
+/// "live, with a newer draft", "scheduled". Empty for one that is neither.
+pub fn live_words(status: &str, live: bool, scheduled: bool) -> &'static str {
+    match (live, status) {
+        (true, "draft") => "live, with a newer draft",
+        (true, "in_review") => "live, with a draft in review",
+        (true, "scheduled") => "live, with an update scheduled",
+        (true, _) => "live",
+        (false, _) if scheduled => "scheduled",
+        _ => "",
+    }
+}
+
 /// An instant as the wall-clock time in the zone.
 pub fn local(at: DateTime<Utc>, zone: &jiff::tz::TimeZone) -> chrono::NaiveDateTime {
     let fallback = at.naive_utc();
@@ -266,6 +303,23 @@ mod tests {
         assert_eq!(num(1_000_000), "1,000,000");
         assert_eq!(count(1, "item", "items"), "1 item");
         let now = Utc.with_ymd_and_hms(2026, 12, 4, 14, 0, 0).unwrap();
+        let on = Some(Utc.with_ymd_and_hms(2026, 12, 12, 14, 0, 0).unwrap());
+        for (status, at, words) in [
+            ("draft", None, Some("Published, newer draft")),
+            ("in_review", None, Some("Published, draft in review")),
+            ("scheduled", on, Some("Published, update scheduled Dec 12")),
+            ("published", None, None),
+        ] {
+            assert_eq!(live_label(status, true, at, now).as_deref(), words);
+            assert_eq!(live_label(status, false, at, now), None);
+        }
+        assert_eq!(live_words("published", true, false), "live");
+        assert_eq!(
+            live_words("scheduled", true, true),
+            "live, with an update scheduled"
+        );
+        assert_eq!(live_words("scheduled", false, true), "scheduled");
+        assert_eq!(live_words("draft", false, false), "");
         assert_eq!(ago(now - chrono::Duration::minutes(12), now), "12 min ago");
         assert_eq!(ago(now - chrono::Duration::hours(3), now), "3 hr ago");
         assert_eq!(ago(now - chrono::Duration::hours(20), now), "Yesterday");

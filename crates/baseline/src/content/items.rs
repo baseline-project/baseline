@@ -11,6 +11,8 @@ use super::types;
 use super::validate::{self, Section, SectionInput};
 use super::workflow::{Action, Status};
 use super::workflows::{self, Move, StateRef};
+#[cfg(feature = "manage")]
+use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -56,9 +58,65 @@ pub struct ItemRow {
     pub state_id: Option<Uuid>,
 }
 
+/// Why a page's own settings (its address, title for search and sharing image), and putting it
+/// in the trash or taking it out again, are not an editor's: visitors see the change at once,
+/// with no publish in between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Live {
+    /// It has a published revision. In the trash it still counts: restoring puts it back on
+    /// the site as it is.
+    Published,
+    /// Nobody has published it, but a revision is scheduled: the change would go live with it.
+    Scheduled,
+}
+
+impl Live {
+    fn of(published: bool, scheduled: bool) -> Option<Live> {
+        if published {
+            Some(Live::Published)
+        } else if scheduled {
+            Some(Live::Scheduled)
+        } else {
+            None
+        }
+    }
+
+    /// "This page …", for a refusal.
+    pub fn words(self, trashed: bool) -> &'static str {
+        match (self, trashed) {
+            (Live::Published, false) => "is live",
+            (Live::Scheduled, false) => "is scheduled to go live",
+            (Live::Published, true) => "was live when it went to the trash",
+            (Live::Scheduled, true) => "was scheduled to go live when it went to the trash",
+        }
+    }
+}
+
 impl ItemRow {
     fn status(&self) -> Status {
         Status::parse(&self.status).unwrap_or(Status::Draft)
+    }
+    /// Whether changing this item's own settings, or trashing or restoring it, changes what
+    /// visitors see (or will see) without anyone publishing.
+    pub fn live(&self) -> Option<Live> {
+        Live::of(
+            self.published_revision_id.is_some(),
+            self.scheduled_revision_id.is_some(),
+        )
+    }
+    /// The rule for a live page: what `doing` names ("changing its address", "moving it to the
+    /// trash") changes the site at once, so it is publishing and needs `content.publish`. A
+    /// page nobody has published or scheduled stays `content.edit`'s. Checked on the locked
+    /// row, in the functions that write ([`set_path`], [`trash`], [`untrash`],
+    /// `page::update`), so every caller is held to it.
+    #[cfg(feature = "manage")]
+    pub(crate) fn publisher_only(&self, actor: &Actor, doing: &str) -> Result<()> {
+        match self.live() {
+            Some(live) if !actor.can(crate::permissions::CONTENT_PUBLISH) => Err(
+                super::actor::forbidden_live(live.words(self.trashed_at.is_some()), doing),
+            ),
+            _ => Ok(()),
+        }
     }
     fn summary(&self) -> Value {
         json!({
@@ -172,7 +230,8 @@ pub struct ItemView {
     /// The named state it is in, in its type's workflow (`None` if the workflow has no state
     /// of its status).
     pub state: Option<StateRef>,
-    /// Every move its workflow allows now: send `{"to": <state id>}` or the action.
+    /// Every move its workflow allows now: send `{"to": <state id>}` or the action. A live
+    /// page with a newer draft has `unpublish` among them, which leaves the item in its state.
     pub moves: Vec<Move>,
     pub pending_suggestions: i64,
     /// C10 "Unpublish on": when the live page comes off the site.
@@ -181,6 +240,14 @@ pub struct ItemView {
     pub search_title: String,
     /// C10 sharing image (a media id); the site's default when `None`.
     pub share_image: Option<Uuid>,
+}
+
+impl ItemView {
+    /// As [`ItemRow::live`]: its address, title for search and sharing image need
+    /// `content.publish` to change.
+    pub fn live(&self) -> Option<Live> {
+        Live::of(self.published_revision.is_some(), self.scheduled.is_some())
+    }
 }
 
 /// One item, for a caller: needs `content.view`.
@@ -198,6 +265,19 @@ pub async fn revision(
 ) -> Result<Revision> {
     actor.require(crate::permissions::CONTENT_VIEW)?;
     revision_by_number(conn, item_id, number).await
+}
+
+/// Where an item is in its workflow and every move it can make now, the live page's own among
+/// them when a newer revision is over it (`workflows::with_live_page`).
+async fn place(conn: &mut PgConnection, item: &ItemRow) -> Result<workflows::Position> {
+    let mut pos =
+        workflows::position(&mut *conn, &item.type_name, item.status(), item.state_id).await?;
+    if item.trashed_at.is_some() {
+        pos.moves.clear();
+    } else if item.published_revision_id.is_some() {
+        workflows::with_live_page(conn, &item.type_name, &mut pos).await?;
+    }
+    Ok(pos)
 }
 
 /// The item, unchecked: for this module's own use after a write it has checked.
@@ -226,11 +306,7 @@ pub async fn view(conn: &mut PgConnection, id: Uuid) -> Result<ItemView> {
         None => None,
     };
     let pending = crate::timing::db(sqlx::query_scalar(r#"SELECT count(*) AS n FROM content_suggestion WHERE item_id = $1 AND status = 'pending'"#).bind(id).fetch_one(&mut *conn)).await?;
-    let mut pos =
-        workflows::position(&mut *conn, &item.type_name, item.status(), item.state_id).await?;
-    if item.trashed_at.is_some() {
-        pos.moves.clear();
-    }
+    let pos = place(&mut *conn, &item).await?;
     Ok(ItemView {
         allowed_actions: pos.actions(),
         state: pos.state,
@@ -697,7 +773,7 @@ pub async fn transition(
         tx.commit().await?;
         return Ok((v, purge));
     }
-    let pos = workflows::position(&mut tx, &item.type_name, item.status(), item.state_id).await?;
+    let pos = place(&mut tx, &item).await?;
     let m = pos.pick(input.action, input.to)?;
     workflows::check_move(&mut tx, actor, &m).await?;
     let purge = apply_transition(&mut tx, actor.id, &item, &m, input).await?;
@@ -737,6 +813,9 @@ async fn apply_transition(
         item.scheduled_by,
     );
     let mut visible_change = false;
+    // Unpublishing a page with a newer revision over it takes down the one visitors see. The
+    // newer one stays as it is: its state, and its schedule if it has one.
+    let stays = action == Action::Unpublish && item.status() != Status::Published;
     match action {
         Action::Schedule => {
             let at = input.publish_at.ok_or_else(|| {
@@ -769,8 +848,10 @@ async fn apply_transition(
         }
         Action::Submit | Action::Return | Action::Unarchive => {}
     }
-    // Taken off the site by hand: a pending "Unpublish on" has nothing left to do.
-    let off = matches!(action, Action::Unpublish | Action::Archive);
+    // Taken off the site by hand: a pending "Unpublish on" has nothing left to do, unless it is
+    // for the revision that is still scheduled to go live before it.
+    let off = matches!(action, Action::Unpublish | Action::Archive)
+        && !(sched_rev.is_some() && item.unpublish_at > publish_at);
     crate::timing::db(
         sqlx::query(
             "UPDATE content_item SET status = $2, published_revision_id = $3, published_at = $4,
@@ -790,7 +871,7 @@ async fn apply_transition(
         .bind(sched_by)
         .bind(actor)
         .bind(off)
-        .bind(m.to)
+        .bind(if stays { item.state_id } else { m.to })
         .execute(&mut *conn),
     )
     .await?;
@@ -801,7 +882,7 @@ async fn apply_transition(
             .await?;
     }
     // Sent for review: what changed, in one line, for the review queue.
-    if to == Status::InReview {
+    if to == Status::InReview && !stays {
         super::review::remember(conn, item.id).await?;
     }
     // The move by its name in the workflow: the review queue says what was decided with it.
@@ -895,31 +976,205 @@ async fn check_complete(conn: &mut PgConnection, item: &ItemRow) -> Result<()> {
     .map(|_| ())
 }
 
+/// The audit action for an item whose scheduled publish did not happen ([`missed_schedule`]).
+pub const SCHEDULE_FAILED: &str = "content.schedule_failed";
+
+/// How long the scheduler keeps trying an item that the server, not the item, keeps from being
+/// published (the database, a bug), in minutes. After that it is treated as any other item
+/// that cannot be: off its schedule, and someone is told.
+#[cfg(feature = "manage")]
+const KEEP_TRYING: i64 = 10;
+
 #[cfg(feature = "manage")]
 /// Publishes scheduled items whose time has come, and empties the trash of items older than
-/// [`TRASH_DAYS`]. Returns (published, deleted).
+/// [`TRASH_DAYS`], on every site. Returns (published, deleted).
+///
+/// Every item is on its own: one that cannot be published or deleted is reported, and the run
+/// goes on to the next. An item in the trash is not published; its schedule waits with it.
 pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
+    let published = publish_all_due(db).await;
+    let deleted = empty_trash(db).await;
+    Ok((published?, deleted?))
+}
+
+#[cfg(feature = "manage")]
+async fn publish_all_due(db: &PgPool) -> Result<usize> {
     let mut published = 0;
+    // Each item once in a run, whatever comes of it.
+    let mut tried: Vec<Uuid> = Vec::new();
     loop {
-        let mut tx = db.begin().await?;
         let due: Option<(Uuid, Uuid)> = crate::timing::db(
             sqlx::query_as(
-                "SELECT id, site_id FROM content_item WHERE status = 'scheduled' AND publish_at <= now()
-              ORDER BY publish_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+                "SELECT id, site_id FROM content_item
+                  WHERE status = 'scheduled' AND publish_at <= now() AND trashed_at IS NULL
+                    AND id <> ALL ($1)
+                  ORDER BY publish_at, id LIMIT 1",
             )
-            .fetch_optional(&mut *tx),
+            .bind(&tried)
+            .fetch_optional(db),
         )
         .await?;
-        let Some((id, site)) = due else { break };
-        // Each item in its own site's scope (`crate::sites`).
-        let purge = crate::sites::scope(site, publish_due(&mut tx, id)).await?;
-        tx.commit().await?;
-        purge.send();
-        published += 1;
+        let Some((id, site)) = due else {
+            return Ok(published);
+        };
+        tried.push(id);
+        // Each item in its own site's scope (`crate::sites`), and on a task of its own, as the
+        // job worker runs its jobs: a panic is this item's failure, not the scheduler's.
+        let pool = db.clone();
+        let one = crate::sites::scope(site, async move { publish_one(&pool, id).await });
+        let done = tokio::spawn(one).await.unwrap_or_else(|e| {
+            Err(Problem::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("Publishing stopped: {e}"),
+            ))
+        });
+        match done {
+            Ok(true) => published += 1,
+            // Another server published it, or someone changed it in the meantime.
+            Ok(false) => {}
+            Err(p) => {
+                tracing::warn!(error = %p, %id, "content: a scheduled item was not published");
+                if let Err(e) = crate::sites::scope(site, not_published(db, id, &p)).await {
+                    tracing::warn!(error = %e, %id, "content: could not record that");
+                }
+            }
+        }
     }
-    let old: Vec<(Uuid, Uuid, Uuid)> = crate::timing::db(
+}
+
+#[cfg(feature = "manage")]
+/// Publishes item `id` if it is still due and no other server is at it.
+async fn publish_one(db: &PgPool, id: Uuid) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    let due: Option<Uuid> = crate::timing::db(
+        sqlx::query_scalar(
+            "SELECT id FROM content_item
+              WHERE id = $1 AND status = 'scheduled' AND publish_at <= now() AND trashed_at IS NULL
+              FOR UPDATE SKIP LOCKED",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx),
+    )
+    .await?;
+    if due.is_none() {
+        return Ok(false);
+    }
+    let purge = publish_due(&mut tx, id).await?;
+    tx.commit().await?;
+    purge.send();
+    Ok(true)
+}
+
+#[cfg(feature = "manage")]
+/// After a failed publish: the item comes off its schedule, so it is reported once and not
+/// tried again. When the failure is the server's own, only once it is [`KEEP_TRYING`] minutes
+/// late: the next run may do better.
+async fn not_published(db: &PgPool, id: Uuid, p: &Problem) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let item = lock(&mut tx, id).await?;
+    let now = Utc::now();
+    let Some(due) = item.publish_at.filter(|at| *at <= now) else {
+        return Ok(());
+    };
+    if item.status() != Status::Scheduled || item.trashed_at.is_some() {
+        return Ok(());
+    }
+    if p.status.is_server_error() && now - due < chrono::Duration::minutes(KEEP_TRYING) {
+        return Ok(());
+    }
+    missed_schedule(&mut tx, &item, &reason(p)).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[cfg(feature = "manage")]
+/// A problem in a sentence or two, for the person who has to do something about it.
+fn reason(p: &Problem) -> String {
+    let words = if p.status.is_server_error() {
+        "Something went wrong on the server".to_owned()
+    } else if p.errors.is_empty() {
+        p.title.clone()
+    } else {
+        let all: Vec<&str> = p
+            .errors
+            .iter()
+            .take(3)
+            .map(|e| e.message.as_str())
+            .collect();
+        all.join(" ")
+    };
+    if words.ends_with(['.', '!', '?']) {
+        words
+    } else {
+        format!("{words}.")
+    }
+}
+
+#[cfg(feature = "manage")]
+/// Takes an item off a schedule that passed without it going live: its revision is a draft
+/// again, and what visitors see does not change. `why` is a sentence or two. The audit entry
+/// keeps it; from there `notifications::sweep` tells the person who scheduled it, and the
+/// editor says it on the item ([`missed_note`]).
+pub(crate) async fn missed_schedule(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+    why: &str,
+) -> Result<()> {
+    crate::timing::db(
+        sqlx::query(
+            "UPDATE content_item SET status = 'draft', scheduled_revision_id = NULL,
+                    publish_at = NULL, scheduled_by = NULL, updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(item.id)
+        .execute(&mut *conn),
+    )
+    .await?;
+    audit::record(
+        conn,
+        item.scheduled_by.unwrap_or(item.updated_by),
+        SCHEDULE_FAILED,
+        "content_item",
+        item.id,
+        Some(item.summary()),
+        Some(json!({"status": "draft", "publish_at": item.publish_at, "message": why})),
+    )
+    .await
+}
+
+#[cfg(feature = "manage")]
+/// "It did not go live on schedule. Summary is required.", for an item that last came off its
+/// schedule that way and has not been published, scheduled or archived since; empty otherwise.
+pub async fn missed_note(conn: &mut PgConnection, id: Uuid) -> Result<String> {
+    let last: Option<(String, Option<String>)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT id, coalesce(trashed_by, updated_by) AS by, site_id FROM content_item
+            "SELECT action, after->>'message' FROM audit_event
+              WHERE target_type = 'content_item' AND target_id = $1
+                AND action IN ('content.schedule_failed', 'content.schedule', 'content.publish',
+                               'content.archive')
+              ORDER BY at DESC LIMIT 1",
+        )
+        .bind(id.to_string())
+        .fetch_optional(conn),
+    )
+    .await?;
+    Ok(match last {
+        Some((action, why)) if action == SCHEDULE_FAILED => format!(
+            "It did not go live on schedule. {}",
+            why.unwrap_or_default()
+        )
+        .trim_end()
+        .to_owned(),
+        _ => String::new(),
+    })
+}
+
+#[cfg(feature = "manage")]
+async fn empty_trash(db: &PgPool) -> Result<usize> {
+    let old: Vec<(Uuid, Uuid, Uuid, String)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT id, coalesce(trashed_by, updated_by) AS by, site_id, title FROM content_item
           WHERE trashed_at < now() - make_interval(days => $1::int) AND held_by_extension IS NULL
           LIMIT 500",
         )
@@ -927,13 +1182,38 @@ pub async fn run_due(db: &PgPool) -> Result<(usize, usize)> {
         .fetch_all(db),
     )
     .await?;
-    let deleted = old.len();
-    for (id, by, site) in old {
-        crate::sites::scope(site, delete_for_good(db, &Actor::system(by), id))
-            .await?
-            .send();
+    let mut deleted = 0;
+    for (id, by, site, title) in old {
+        let gone = async {
+            match delete_for_good(db, &Actor::system(by), id).await {
+                Ok(purge) => {
+                    purge.send();
+                    true
+                }
+                Err(p) => {
+                    tracing::warn!(error = %p, %id, "content: could not empty the trash");
+                    crate::checks::activity::log_daily(
+                        db,
+                        crate::checks::activity::Level::Failed,
+                        "Retention",
+                        &format!(
+                            "\u{201c}{}\u{201d} could not be deleted from the trash. {}",
+                            if title.trim().is_empty() {
+                                "Untitled"
+                            } else {
+                                &title
+                            },
+                            reason(&p)
+                        ),
+                    )
+                    .await;
+                    false
+                }
+            }
+        };
+        deleted += usize::from(crate::sites::scope(site, gone).await);
     }
-    Ok((published, deleted))
+    Ok(deleted)
 }
 
 #[cfg(feature = "manage")]
@@ -988,6 +1268,11 @@ pub fn spawn_scheduler(db: PgPool) {
 /// Changes an item's address. If visitors could reach the old address, it becomes a
 /// permanent redirect to the new one, and older redirects to it are pointed straight at the
 /// new address so there are no chains.
+///
+/// Needs `content.edit`, and `content.publish` as well when the page is live or scheduled
+/// ([`ItemRow::publisher_only`]): the page moves for visitors at once. Sending the address it
+/// already has changes nothing and needs only `content.edit`. The redirects are part of the
+/// change: whoever may make it needs no `structure.change` for them.
 pub async fn set_path(
     db: &PgPool,
     actor: &Actor,
@@ -995,7 +1280,6 @@ pub async fn set_path(
     new_path: &str,
 ) -> Result<(ItemView, Purge)> {
     actor.require(crate::permissions::CONTENT_EDIT)?;
-    let actor = actor.id;
 
     let new_path = path::normalise(new_path).map_err(|m| path_error(&m))?;
     let mut tx = db.begin().await?;
@@ -1004,6 +1288,8 @@ pub async fn set_path(
         let v = view(&mut tx, id).await?;
         return Ok((v, Purge::default()));
     }
+    item.publisher_only(actor, "changing its address")?;
+    let actor = actor.id;
     if path_taken(&mut tx, item.site_id, &new_path, Some(id)).await? {
         return Err(Problem::conflict(
             "path_taken",
@@ -1066,9 +1352,12 @@ pub async fn set_path(
 }
 
 #[cfg(feature = "manage")]
+/// Puts an item in the trash, off the site.
+///
+/// Needs `content.edit`, and `content.publish` as well when the item is live or scheduled
+/// ([`ItemRow::publisher_only`]): it leaves the site at once.
 pub async fn trash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Purge)> {
     actor.require(crate::permissions::CONTENT_EDIT)?;
-    let actor = actor.id;
 
     let mut tx = db.begin().await?;
     let item = lock(&mut tx, id).await?;
@@ -1078,6 +1367,8 @@ pub async fn trash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Pu
             "This item is already in the trash.",
         ));
     }
+    item.publisher_only(actor, "moving it to the trash")?;
+    let actor = actor.id;
     crate::timing::db(
         sqlx::query("UPDATE content_item SET trashed_at = now(), trashed_by = $2 WHERE id = $1")
             .bind(id)
@@ -1102,9 +1393,14 @@ pub async fn trash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Pu
 }
 
 #[cfg(feature = "manage")]
+/// Takes an item out of the trash, as it was.
+///
+/// Needs `content.edit`, and `content.publish` as well when the item was live or scheduled:
+/// it is back on the site (or its schedule) at once. One whose time to go live passed in the
+/// trash does not go live now: it comes back as a draft, off its schedule
+/// ([`missed_schedule`]).
 pub async fn untrash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, Purge)> {
     actor.require(crate::permissions::CONTENT_EDIT)?;
-    let actor = actor.id;
 
     let mut tx = db.begin().await?;
     let item = lock(&mut tx, id).await?;
@@ -1113,6 +1409,11 @@ pub async fn untrash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, 
             "not_trashed",
             "This item is not in the trash.",
         ));
+    }
+    item.publisher_only(actor, "restoring it")?;
+    let actor = actor.id;
+    if item.status() == Status::Scheduled && item.publish_at.is_some_and(|at| at <= Utc::now()) {
+        missed_schedule(&mut tx, &item, "It was in the trash when its time came.").await?;
     }
     crate::timing::db(sqlx::query("UPDATE content_item SET trashed_at = NULL, trashed_by = NULL, updated_by = $2, updated_at = now()
           WHERE id = $1").bind(id).bind(actor).execute(&mut *tx)).await?;
@@ -1343,6 +1644,9 @@ pub struct TrashRow {
     pub trashed_at: DateTime<Utc>,
     /// When it will be deleted for good.
     pub purge_at: DateTime<Utc>,
+    /// `live` or `scheduled` when it was ([`ItemRow::live`]): restoring it puts it back, so
+    /// that needs `content.publish`. `null` when it was neither.
+    pub live: Option<String>,
 }
 
 pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
@@ -1353,7 +1657,9 @@ pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
     Ok(crate::timing::db(
         sqlx::query_as::<_, TrashRow>(
             r#"SELECT id, type AS type_name, title, trashed_by, trashed_at AS trashed_at,
-                  trashed_at + make_interval(days => $2::int) AS purge_at
+                  trashed_at + make_interval(days => $2::int) AS purge_at,
+                  CASE WHEN published_revision_id IS NOT NULL THEN 'live'
+                       WHEN scheduled_revision_id IS NOT NULL THEN 'scheduled' END AS live
              FROM content_item WHERE site_id = $1 AND trashed_at IS NOT NULL
                   AND held_by_extension IS NULL
             ORDER BY trashed_at DESC, id DESC LIMIT 500"#,

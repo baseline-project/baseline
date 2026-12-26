@@ -184,7 +184,7 @@
   {%- for (k, v) in mv.hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
 {% call ui::dialog_open("x04", c.title) %}
   <div class="fld">
-    <label class="lbl" for="under_q"><span class="lbl-text">Move it under</span><span class="help" id="under_q-help">Search for a page, or choose Top level.</span></label>
+    <label class="lbl" for="under_q"><span class="lbl-text">Move {{ mv.it }} under</span><span class="help" id="under_q-help">Search for a page, or choose Top level.</span></label>
     <div class="fld-row mv-search">
       <div class="inp-wrap">{{ baseline_ui::icon_stroke("search", 18, "2.4") }}<input class="inp" id="under_q" name="under_q" type="search" value="{{ mv.q }}" aria-describedby="under_q-help" autocomplete="off"></div>
       {% call ui::sbtn("Search", icon = "", variant = "outline") %}
@@ -214,10 +214,11 @@
   <input type="hidden" name="parent" value="{{ mv.parent }}">
   {%- for id in c.ids %}<input type="hidden" name="ids" value="{{ id }}">{% endfor %}
 {% call ui::dialog_open("x04", c.title) %}
-  <p class="lbl"><span class="lbl-text">Move it under</span><span class="help">Search for a page, or choose Top level.</span></p>
+  <p class="lbl"><span class="lbl-text">Move {{ mv.it }} under</span><span class="help">Search for a page, or choose Top level.</span></p>
   <div class="box mv-chosen">{{ baseline_ui::icon_stroke("file-text", 22, "2.2") }}<span class="mv-chosen-text"><b>{{ mv.parent_title }}</b><span class="mono">{{ mv.parent }}</span></span><a href="{{ mv.change_href }}">Change<span class="sr-only"> where it goes</span></a></div>
   <div class="mv-new">
-    {%- if mv.moves.len() == 1 %}
+    {%- if mv.moves.is_empty() && !mv.stay.is_empty() %}
+    {%- else if mv.moves.len() == 1 %}
     {%- for (_t, to, from) in mv.moves %}
     <p class="help">New address</p>
     <p class="mono mv-to">{{ to }}</p>
@@ -229,10 +230,17 @@
     {%- if mv.more > 0 %}<p class="help">And {{ mv.more }} more, each under {{ mv.parent }}.</p>{% endif %}
     <p class="help">The old addresses send visitors on.</p>
     {%- endif %}
+    {%- if !mv.stay.is_empty() %}<p class="help">{{ mv.stay }}</p>{% endif %}
+    {%- if !mv.stays.is_empty() %}
+    <ul class="mv-list">{% for t in mv.stays %}<li>{{ t }}</li>{% endfor %}</ul>
+    {%- if mv.stays_more > 0 %}<p class="help">And {{ mv.stays_more }} more.</p>{% endif %}
+    {%- endif %}
   </div>
 {% call ui::dialog_foot() %}
   <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  {%- if !mv.moves.is_empty() || mv.stay.is_empty() %}
   {% call ui::btn(c.button) %}
+  {%- endif %}
 {% call ui::dialog_close() %}
 </form>
 {%- endif %}
@@ -242,16 +250,24 @@
   <input type="hidden" name="back" value="{{ c.back }}">
   {%- for id in c.ids %}<input type="hidden" name="ids" value="{{ id }}">{% endfor %}
 {% call ui::dialog_open("x04", c.title) %}
-  <p class="x04-p">{{ c.lead }}</p>
+  {%- if !c.lead.is_empty() %}<p class="x04-p">{{ c.lead }}</p>{% endif %}
   {%- if !c.titles.is_empty() %}
   <ul>
     {%- for t in c.titles %}<li>{{ t }}</li>{% endfor %}
   </ul>
   {%- endif %}
-  <p class="x04-p">{{ c.after }}</p>
+  {%- if !c.after.is_empty() %}<p class="x04-p">{{ c.after }}</p>{% endif %}
+  {%- if !c.stay.is_empty() %}
+  <p class="x04-p">{{ c.stay_lead }}</p>
+  <ul>
+    {%- for t in c.stay %}<li>{{ t }}</li>{% endfor %}
+  </ul>
+  {%- endif %}
 {% call ui::dialog_foot() %}
-  <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">Cancel</span></a>
+  <a class="btn btn-outline" href="{{ c.cancel }}" autofocus><span class="btn-label">{% if c.button.is_empty() %}OK{% else %}Cancel{% endif %}</span></a>
+  {%- if !c.button.is_empty() %}
   {% call ui::btn(c.button, danger = c.danger) %}
+  {%- endif %}
 {% call ui::dialog_close() %}
 </form>
 {%- endif %}

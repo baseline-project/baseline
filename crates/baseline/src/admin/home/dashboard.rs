@@ -73,6 +73,7 @@ fn verb(action: &str) -> &'static str {
         "content.return" => "sent back",
         "content.publish" => "published",
         "content.schedule" => "scheduled",
+        crate::content::items::SCHEDULE_FAILED => "could not publish on time",
         "content.unschedule" => "unscheduled",
         "content.unpublish" => "unpublished",
         "content.archive" => "archived",
@@ -316,7 +317,12 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
             .map(
                 |(actor, action, target_type, target_id, title, at)| Change {
                     agent: names.agent(actor),
-                    who: names.name(actor),
+                    // Kept under the person who scheduled it, who did nothing wrong.
+                    who: if action == crate::content::items::SCHEDULE_FAILED {
+                        "The scheduler".into()
+                    } else {
+                        names.name(actor)
+                    },
                     verb: verb(&action).into(),
                     title: title
                         .map(|t| untitled(&t))

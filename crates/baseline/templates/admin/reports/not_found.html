@@ -5,7 +5,7 @@
 {% block main %}
 {% call ui::header("Not found", "chart-column") %}
 {%- if !notice.is_empty() %}<p class="rp-notice" role="status">{% call ui::status("passed", label = notice.clone()) %}</p>{% endif %}
-<p class="rp-intro">Addresses visitors tried in the last 30 days that do not exist on the site: {{ crate::admin::content::fmt::count(total.clone(), "address", "addresses") }}, most hits first.</p>
+<p class="rp-intro">Addresses visitors tried in the last 30 days that do not exist on the site: {{ crate::admin::content::fmt::count(total.clone(), "address", "addresses") }}, most hits first.{% if !can_redirect && !rows.is_empty() %} Someone who can change redirects can send them to a page.{% endif %}</p>
 {%- match form %}
 {%- when Some with ((from, to, error)) %}
 <section class="nf-make" id="make" aria-labelledby="nf-make-t" tabindex="-1">
@@ -30,14 +30,16 @@
 {%- else %}
 <table class="tbl nf-tbl">
   <caption class="sr-only">Addresses not found in the last 30 days</caption>
-  <thead><tr><th scope="col">Address visitors tried</th><th scope="col">Hits in 30 days</th><th scope="col">Came from</th><th scope="col" class="cell-act"><span class="sr-only">Action</span></th></tr></thead>
+  <thead><tr><th scope="col">Address visitors tried</th><th scope="col">Hits in 30 days</th><th scope="col">Came from</th>{% if can_redirect %}<th scope="col" class="cell-act"><span class="sr-only">Action</span></th>{% endif %}</tr></thead>
   <tbody>
     {%- for r in rows %}
     <tr{% if r.open %} class="row-soft"{% endif %}>
       <td class="cell-main"><span class="mono nf-path">{{ r.path }}</span></td>
       <td class="nf-hits"><span class="nf-bar" aria-hidden="true"><span style="width: {{ r.bar }}%"></span></span><strong>{{ r.hits }}</strong><span class="sr-only"> hits</span></td>
       <td class="nf-from"><span class="hide-d">From </span>{{ r.from }}</td>
+      {%- if can_redirect %}
       <td class="cell-act"><a class="btn btn-s btn-outline nf-act" href="{{ r.href }}"><span class="btn-label">Make a redirect</span><span class="sr-only"> from {{ r.path }}</span></a></td>
+      {%- endif %}
     </tr>
     {%- endfor %}
   </tbody>

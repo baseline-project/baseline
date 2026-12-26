@@ -1343,10 +1343,21 @@ async fn permissions_are_enforced_by_the_service_layer() {
         }
     }
 
-    // Trash is editing; deleting for good needs content.delete.
+    // Trashing a live page is publishing; deleting for good needs content.delete.
+    forbidden(
+        call_with(
+            &a,
+            EDITOR,
+            "POST",
+            &format!("/api/v1/content/{id}/trash"),
+            None,
+        )
+        .await,
+        "content.publish",
+    );
     let (s, _) = call_with(
         &a,
-        EDITOR,
+        PUBLISHER,
         "POST",
         &format!("/api/v1/content/{id}/trash"),
         None,
@@ -1374,7 +1385,7 @@ async fn permissions_are_enforced_by_the_service_layer() {
     .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 
-    // Suggestions and redirects follow the same rules.
+    // Redirects: content.view reads them, structure.change changes them.
     forbidden(
         call_with(&a, "people.view", "GET", "/api/v1/redirects", None).await,
         "content.view",
@@ -1382,13 +1393,13 @@ async fn permissions_are_enforced_by_the_service_layer() {
     forbidden(
         call_with(
             &a,
-            VIEW,
+            PUBLISHER,
             "POST",
             "/api/v1/redirects",
             Some(json!({"from_path": "/old", "to_path": "/new"})),
         )
         .await,
-        "content.edit",
+        "structure.change",
     );
 
     // The seeded roles carry them.

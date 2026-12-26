@@ -11,6 +11,10 @@
 //! - A move between two states is the v1 action between their shapes (`publish` from In review
 //!   to Published). Two states of one shape can be joined by a plain move (Legal review to
 //!   Final review), except Scheduled, which needs a time.
+//! - A page with a newer draft is in two places at once: its latest revision in the item's
+//!   state, and the revision visitors see, which is Published. [`with_live_page`] adds the live
+//!   page's way off the site (the workflow's Unpublish move, with its roles) to the moves of
+//!   the item's state. Making it leaves the item in the state it is in.
 //! - [`Position::pick`] and [`check_move`] are the only gate: `items::transition` calls them,
 //!   and the editor, C09, bulk actions, the API, MCP and approved agent requests all go
 //!   through `items::transition`.
@@ -440,11 +444,50 @@ async fn stranded(conn: &mut PgConnection, type_name: &str, status: Status) -> R
     })
 }
 
+/// Adds the live page's own move to `pos`, the position of an item that has a published
+/// revision under a newer one: the Unpublish a Published item of this type is offered (from the
+/// workflow's first Published state, as for any item whose state is not named), under its name
+/// and with its roles and agents setting. It goes to the state the item is in, since it moves
+/// nothing but the live page. Adds nothing when the workflow has no such move, so the page
+/// follows the same rule with a newer draft as without one.
+pub async fn with_live_page(
+    conn: &mut PgConnection,
+    type_name: &str,
+    pos: &mut Position,
+) -> Result<()> {
+    if pos.status == Status::Published {
+        return Ok(());
+    }
+    let live = position(conn, type_name, Status::Published, None).await?;
+    if let Some(m) = live
+        .moves
+        .into_iter()
+        .find(|m| m.action == Some(Action::Unpublish))
+    {
+        pos.moves.push(Move {
+            to: pos.state.as_ref().map(|s| s.id),
+            to_name: pos
+                .state
+                .as_ref()
+                .map_or(pos.status.label().to_owned(), |s| s.name.clone()),
+            status: pos.status,
+            ..m
+        });
+    }
+    Ok(())
+}
+
 impl Position {
+    /// Whether `m` takes down the live page and leaves the item where it is
+    /// ([`with_live_page`]).
+    pub fn stays(&self, m: &Move) -> bool {
+        self.status != Status::Published && m.action == Some(Action::Unpublish)
+    }
+
     /// The v1 actions the workflow allows from here, in the usual order (for `allowed_actions`
     /// and the editor's buttons).
     pub fn actions(&self) -> Vec<Action> {
-        workflow::allowed(self.status)
+        Action::ALL
             .into_iter()
             .filter(|a| self.moves.iter().any(|m| m.action == Some(*a)))
             .collect()
@@ -453,10 +496,15 @@ impl Position {
     /// The move asked for: by action (the first move of that action, so the leftmost state of
     /// the shape), by target state, or both. `409 transition_not_allowed` when the workflow has
     /// no such move from here.
+    ///
+    /// Unpublishing a page with a newer draft goes to no other state, so it is asked for by its
+    /// action: naming the state the item is in already is still a conflict.
     pub fn pick(&self, action: Option<Action>, to: Option<Uuid>) -> Result<Move> {
         let from = self.status;
         let found = self.moves.iter().find(|m| {
-            action.is_none_or(|a| m.action == Some(a)) && to.is_none_or(|t| m.to == Some(t))
+            action.is_none_or(|a| m.action == Some(a))
+                && to.is_none_or(|t| m.to == Some(t))
+                && (action.is_some() || !self.stays(m))
         });
         if let Some(m) = found
             && (action.is_some() || to.is_some())

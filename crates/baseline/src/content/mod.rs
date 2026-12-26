@@ -56,13 +56,23 @@ pub mod workflows;
 #[cfg(all(test, feature = "manage"))]
 mod file_field_tests;
 #[cfg(all(test, feature = "manage"))]
+mod live_settings_tests;
+#[cfg(all(test, feature = "manage"))]
 mod not_found_tests;
+#[cfg(all(test, feature = "manage"))]
+mod redirect_tests;
+#[cfg(all(test, feature = "manage"))]
+mod scheduler_tests;
 #[cfg(all(test, feature = "manage"))]
 mod site_tests;
 #[cfg(all(test, feature = "manage"))]
 mod tests;
 #[cfg(all(test, feature = "manage"))]
 mod translation_site_tests;
+#[cfg(all(test, feature = "manage"))]
+mod trash_tests;
+#[cfg(all(test, feature = "manage"))]
+mod unpublish_tests;
 
 pub use actor::Actor;
 pub use error::Problem;
