@@ -584,8 +584,9 @@ async fn visitors_search_the_published_revision_and_editors_the_latest() {
     assert_eq!(a.found("dog").await.len(), 1);
 }
 
-/// A database as the release before update `version` left it: every update below that one.
-async fn database_before(version: i64) -> PgPool {
+/// A database that has not had update `version` yet. It has every other one, so the server can
+/// make and publish pages on it.
+async fn database_without(version: i64) -> PgPool {
     let db = baseline::db::test_database().await;
     sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         .execute(&db)
@@ -595,7 +596,7 @@ async fn database_before(version: i64) -> PgPool {
     earlier.migrations = earlier
         .migrations
         .iter()
-        .filter(|m| m.version < version)
+        .filter(|m| m.version != version)
         .cloned()
         .collect::<Vec<_>>()
         .into();
@@ -605,8 +606,8 @@ async fn database_before(version: i64) -> PgPool {
 
 #[tokio::test]
 async fn an_upgraded_index_is_corrected_by_the_update_and_one_sync() {
-    // A site on the release before: a page as published, and one with a newer draft.
-    let db = database_before(1060).await;
+    // A site before the update: a page as published, and one with a newer draft.
+    let db = database_without(1060).await;
     let a = app(db).await;
     let (title, summary, _) = FERRY_PUBLISHED;
     let live = vec![(title.to_owned(), summary.to_owned())];
