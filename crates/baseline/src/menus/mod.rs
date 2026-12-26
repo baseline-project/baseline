@@ -255,7 +255,8 @@ pub async fn create(
     get(conn, site, &input.machine_name).await
 }
 
-fn key(name: &str) -> String {
+/// The dependency key of pages that show the menu.
+pub(crate) fn key(name: &str) -> String {
     format!("menu:{name}")
 }
 

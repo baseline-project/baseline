@@ -232,3 +232,128 @@ async fn without_its_frame_the_plain_page() {
     assert_eq!(got.status, StatusCode::NOT_FOUND);
     assert_eq!(got.text(), html);
 }
+
+/// A search box, and the links of the menu called `popular`, in the page's language and on the
+/// one kept copy.
+#[tokio::test]
+async fn it_offers_a_search_and_the_popular_links() {
+    let t = two().await;
+    let html = visit(&t, A, "/nothing-here").await.text();
+    let search = "</header>\n<form class=\"search-box\" role=\"search\" action=\"/search\" method=\"get\">\n\
+                  <label for=\"q-not-found\">Search this site</label>\n\
+                  <div class=\"search-row\"><input id=\"q-not-found\" name=\"q\" type=\"search\" maxlength=\"200\">\
+                  <button type=\"submit\">Search</button></div>\n</form>\n";
+    assert!(
+        html.contains(&format!(
+            "<header class=\"page-head\">\n<h1>Page not found</h1>\n<div class=\"summary\"><p>There is no page at this address. \
+             <a href=\"/\">Go to the home page</a>.</p></div>\n{search}"
+        )),
+        "{html}"
+    );
+    assert!(!html.contains("popular"));
+
+    // The menu is made, then gets links: a page visitors can't see is not one of them.
+    let (s, b) = t
+        .send(
+            "POST",
+            A,
+            "/api/v1/menus",
+            Some(json!({"machine_name": "popular", "label": "Most asked for"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    assert!(
+        !visit(&t, A, "/nothing-here")
+            .await
+            .text()
+            .contains("popular")
+    );
+    let bills = publish(&t, A, "Pay a bill", "/bills").await;
+    menu_link(
+        &t,
+        "popular",
+        json!({"label": "Pay a bill", "item_id": bills}),
+    )
+    .await;
+    menu_link(
+        &t,
+        "popular",
+        json!({"label": "State & county", "url": "https://maine.gov"}),
+    )
+    .await;
+    let (s, b) = t
+        .send(
+            "POST",
+            A,
+            "/api/v1/content",
+            Some(json!({"type": "page", "path": "/draft", "values": {"title": "Draft"}})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let draft = serde_json::from_str::<serde_json::Value>(&b).unwrap()["id"].clone();
+    menu_link(&t, "popular", json!({"label": "Draft", "item_id": draft})).await;
+    let popular = "</form>\n<nav class=\"related-links popular\" aria-labelledby=\"popular-h\">\n\
+                   <h2 id=\"popular-h\">Most asked for</h2>\n<ul>\n\
+                   <li><a href=\"/bills\">Pay a bill</a></li>\n\
+                   <li><a href=\"https://maine.gov\">State &amp; county</a></li>\n</ul>\n</nav>\n";
+    let first = visit(&t, A, "/nothing-here").await;
+    assert_eq!(first.status, StatusCode::NOT_FOUND);
+    assert!(first.text().contains(popular), "{}", first.text());
+    assert!(
+        first
+            .text()
+            .contains("<meta name=\"robots\" content=\"noindex\">")
+    );
+    // Still one kept page, read back in one query.
+    let again = visit(&t, A, "/or-here").await;
+    assert_eq!(again.text(), first.text());
+    assert!(again.queries() < first.queries());
+    assert_eq!(kept(&t).await.len(), 1);
+
+    // In Spanish: the theme's words are, the site's own say what language they are in.
+    let (s, b) = t
+        .send(
+            "POST",
+            A,
+            "/api/v1/languages",
+            Some(json!({"code": "es", "live": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let es = visit(&t, A, "/es/nada").await.text();
+    assert!(es.contains("<label for=\"q-not-found\">Buscar en este sitio</label>"));
+    assert!(
+        es.contains("<h2 id=\"popular-h\" lang=\"en\">Most asked for</h2>"),
+        "{es}"
+    );
+    assert!(
+        es.contains("<li><a href=\"/es/bills\" lang=\"en\">Pay a bill</a></li>"),
+        "{es}"
+    );
+
+    // The page is taken off the site: its link goes.
+    let (s, b) = t
+        .send(
+            "POST",
+            A,
+            &format!("/api/v1/content/{bills}/transitions"),
+            Some(json!({"action": "unpublish"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(
+        !visit(&t, A, "/nothing-here")
+            .await
+            .text()
+            .contains("Pay a bill")
+    );
+    // And the menu.
+    let (s, b) = t.send("DELETE", A, "/api/v1/menus/popular", None).await;
+    assert!(s.is_success(), "{b}");
+    assert!(
+        !visit(&t, A, "/nothing-here")
+            .await
+            .text()
+            .contains("popular")
+    );
+}

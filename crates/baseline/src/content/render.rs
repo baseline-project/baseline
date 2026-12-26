@@ -1334,8 +1334,9 @@ async fn not_found_html(state: &AppState, site: Uuid, lang: Option<&str>) -> Res
 }
 
 /// Draws the not-found page: the site's frame (header, menus, footer, its stylesheet) around a
-/// heading and a link home in the theme's own words, at no address, so nothing in it is marked
-/// as the current page, with no canonical address and `noindex`.
+/// heading and a link home in the theme's own words, a search box, and the links of the site's
+/// `popular` menu if it has one (`crate::theme::popular`). It is at no address, so nothing in it
+/// is marked as the current page, with no canonical address and `noindex`.
 async fn draw_not_found(
     conn: &mut PgConnection,
     site: Uuid,
@@ -1372,8 +1373,8 @@ async fn draw_not_found(
     let w = crate::theme::words::for_lang(&shown.code);
     // ` lang="en"` where Baseline has no words in the page's language.
     let w_lang = w.attr(&shown.code);
-    let body = format!(
-        "<header class=\"page-head\"{w_lang}>\n<h1>{}</h1>\n</header>\n<div class=\"text\"{w_lang}>\n<p>{} <a href=\"{}\">{}</a>.</p>\n</div>\n",
+    let head = format!(
+        "<header class=\"page-head\"{w_lang}>\n<h1>{}</h1>\n<div class=\"summary\"><p>{} <a href=\"{}\">{}</a>.</p></div>\n</header>\n",
         escape(w.not_found),
         escape(w.not_found_text),
         escape(&ctx.localize("/")),
@@ -1388,7 +1389,7 @@ async fn draw_not_found(
         title: w.not_found,
         description: w.not_found_text,
         path: "",
-        body: &body,
+        body: "",
         search_title: "",
         share_image: None,
         i18n: Some(crate::theme::PageLang {
@@ -1400,7 +1401,17 @@ async fn draw_not_found(
         not_found: true,
     };
     let html = crate::theme::PAGE_LANG
-        .scope(ctx, crate::theme::render_page(conn, &parts, &mut deps))
+        .scope(ctx, async {
+            // In the page's language, as its frame is.
+            let search = search_box::html("q-not-found", "", "", "", &mut deps);
+            let popular = crate::theme::popular::html(conn, site, &mut deps).await?;
+            let body = format!("{head}{search}{popular}");
+            let parts = crate::theme::PageParts {
+                body: &body,
+                ..parts
+            };
+            crate::theme::render_page(conn, &parts, &mut deps).await
+        })
         .await?;
     Ok((html, deps.into_iter().collect()))
 }

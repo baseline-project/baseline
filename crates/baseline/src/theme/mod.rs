@@ -35,6 +35,7 @@ pub mod frame;
 pub mod ops;
 #[cfg(test)]
 pub(crate) mod phone_menu_tests;
+pub mod popular;
 pub mod search_box;
 pub mod stylesheet;
 pub mod words;

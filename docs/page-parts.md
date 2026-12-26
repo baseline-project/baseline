@@ -93,6 +93,17 @@ view while someone types, which words inside the box would not.
 
 If Search is turned off in Extend › Extensions, search boxes are not shown.
 
+## The page for an address that is not there
+
+Someone who follows an old link gets a page that says so, with a link home, a search box and,
+if you make one, a short list of the pages people want most:
+
+1. In Structure › Menus, add a menu called **Popular** (its machine name has to be `popular`;
+   you can change the name visitors read afterwards, to "Most asked for", say).
+2. Add five or six links to it: pay a bill, trash and recycling, permits, contact the town.
+
+It needs no place in the page frame.
+
 ## The menu on phones
 
 On a site whose stylesheet has the rules for it, the header's menus and search box sit behind a

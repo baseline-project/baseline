@@ -384,10 +384,17 @@ The search page:
 
 An address with nothing at it answers 404 with a page in the site's frame: its header, menus,
 footer and stylesheet, in the language of the address (`/es/…` in Spanish). It is
-`body.type-not-found`; `main` holds a `header.page-head` with its `<h1>`, and a `div.text`
-with a link home. It has no breadcrumbs, nothing in its menus is marked as the current page,
-and it tells search engines not to index it. It is drawn once per site and language and kept,
-and drawn again when its frame, menus, stylesheet or languages change.
+`body.type-not-found`, and `main` holds:
+
+| Selector | What |
+|---|---|
+| `header.page-head` | Its `<h1>`, and `div.summary` with a link home |
+| `form.search-box` | A search box. See [Search](#search) |
+| `nav.related-links.popular` | The links of the menu with the machine name `popular`, under the menu's name in an `<h2>`, when the site has one |
+
+It has no breadcrumbs, nothing in its menus is marked as the current page, and it tells search
+engines not to index it. It is drawn once per site and language and kept, and drawn again when
+its frame, menus, stylesheet or languages change.
 
 ### Good to know
 
