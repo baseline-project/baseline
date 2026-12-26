@@ -551,9 +551,9 @@ pub(crate) async fn serve(
     let etag = render::etag_of(&d.body);
     #[cfg(feature = "manage")]
     {
-        let mut deps = d.deps;
-        // Another build may write files differently (`theme::forget_stale_pages`).
-        deps.insert(crate::theme::fingerprint_key());
+        // Until something it depends on changes, or the server starts again
+        // (`theme::forget_stale_pages`).
+        let deps = d.deps;
         timing::db(
             sqlx::query(
                 "INSERT INTO calendar_file (site_id, path, item_id, body, etag, dependencies, fresh_until)
