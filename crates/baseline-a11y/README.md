@@ -114,7 +114,7 @@ This is a fast first line of checking. It doesn't replace axe-core in a real bro
 
   Their pass fixtures guard against the false positives we know about, but they're still guesses.
 - **Meaning isn't checked.** It can't tell whether an alt text is *accurate*, whether a heading describes its section, or whether captions match the audio. A person still has to judge that.
-- **Reading level only works for English.** Syllables are counted from vowel groups, and the grade ignores sections with fewer than 40 words or 3 sentences.
+- **Reading level only works for English.** Syllables are counted from vowel groups, and the grade ignores sections with fewer than 40 words or 3 sentences. Text in navigation, forms, tables and code is not read, nor is the list of a month's items in a calendar (`section.listing-calendar ol.cal-list`): they are not prose.
 - **Embeds and PDFs aren't checked.** It doesn't look inside embedded players (YouTube and similar iframes) or PDFs. PDF links are only flagged for the separate check.
 - **Byte ranges are approximate.** html5ever doesn't report positions, so a light scanner pairs each parsed element with its source tag. Elements the parser invents, such as an implied `<tbody>`, take their parent's range. Badly broken markup can shift a range to a nearby tag.
 
