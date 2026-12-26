@@ -5,6 +5,7 @@
 //! and revisions are node revisions (always on, and immutable).
 //!
 //! - `schema`: field kinds and the shape of content and section type definitions
+//! - `details`: an item's own fields, as a list on its page
 //! - `validate`, `html`: checking values (formatted text is a strict HTML subset)
 //! - `types`: storing content and section types
 //! - `steps`: a Steps section's steps, which may have titles
@@ -27,6 +28,7 @@
 
 pub mod actor;
 pub mod audit;
+pub mod details;
 pub mod diff;
 pub mod error;
 pub mod fields;

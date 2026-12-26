@@ -1821,3 +1821,115 @@ async fn the_header_follows_the_stylesheet() {
         }
     }
 }
+
+/// The parts a town's pages are made of, drawn on a read-only connection as the management side
+/// draws them, on the page and section by section in the API.
+#[tokio::test]
+async fn the_parts_of_a_page_are_drawn_here_too() {
+    let (admin, url) = seeded().await;
+    let (item, rev) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let sec = |n: u128, kind: &str, values: serde_json::Value| serde_json::json!({"id": uuid::Uuid::from_u128(n), "type": kind, "values": values});
+    let sections = serde_json::json!([
+        sec(1, "details", serde_json::json!({"heading": "Attend"})),
+        sec(
+            2,
+            "table",
+            serde_json::json!({"rows": ["Item | Fee", "Permit | $75"]})
+        ),
+        sec(
+            3,
+            "disclosure",
+            serde_json::json!({"heading": "Batteries", "body": "<p>Call first.</p>"})
+        ),
+        sec(
+            4,
+            "steps",
+            serde_json::json!({"steps": ["Prepare\nUse the checklist."]})
+        ),
+        sec(
+            5,
+            "contact",
+            serde_json::json!({"name": "Clerk", "heading": "Town Hall", "address": "12 Harbor Street"})
+        ),
+        sec(
+            6,
+            "search_box",
+            serde_json::json!({"hint": "For example: ferry"})
+        ),
+        sec(7, "details", serde_json::json!({}))
+    ]);
+    sqlx::query("UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'news'")
+        .bind(serde_json::json!([{"name": "phone", "label": "Phone", "kind": "text"}]))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let mut tx = admin.begin().await.unwrap();
+    for sql in [
+        "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                                   published_revision_id, published_at, revision_count,
+                                   created_by, updated_by)
+         SELECT $1, id, 'news', 'published', 'Hearing', '/news/hearing', $2, $2, now(), 1, $1, $1
+           FROM site WHERE $3::jsonb IS NOT NULL",
+        "INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id)
+         VALUES ($2, $1, 1, 'Hearing', '{\"title\": \"Hearing\", \"phone\": \"207-555-0146\"}', $3, $1)",
+        "INSERT INTO menu (id, site_id, machine_name, label)
+         SELECT $1, id, 'popular', 'Popular' FROM site WHERE $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+        "INSERT INTO menu_link (id, menu_id, label, url)
+         SELECT gen_random_uuid(), CASE WHEN $2::uuid IS NOT NULL THEN $1 END, 'Pay a bill', '/bills'
+          WHERE $3::jsonb IS NOT NULL",
+        "INSERT INTO frame_block (id, frame_id, region, weight, kind, heading)
+         SELECT $1, id, 'header', 5, 'search', 'Search the town' FROM page_frame
+          WHERE is_default AND $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+        "INSERT INTO site_alert (site_id, message, severity, starts_at)
+         SELECT id, 'Harbor Street is closed.', 'info', '2020-01-04T14:40:00Z' FROM site
+          WHERE $1::uuid IS NOT NULL AND $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+    ] {
+        sqlx::query(sql)
+            .bind(item)
+            .bind(rev)
+            .bind(&sections)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let page = async |path: &str| {
+        let res = send(&app, get(path)).await;
+        let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    };
+    let html = page("/news/hearing").await;
+    let details = "Attend</h2>\n<dl>\n<dt>Phone</dt><dd><a href=\"tel:2075550146\">207-555-0146</a></dd>\n</dl>";
+    for part in [
+        details,
+        "<table role=\"table\">",
+        "class=\"num\" data-label=\"Fee\">$75</td>",
+        "<details class=\"disclosure\"><summary>Batteries</summary>",
+        "<strong class=\"step-title\">Prepare</strong> Use the checklist.",
+        "<li class=\"contact-address\">Address: 12 Harbor Street</li>",
+        "<section class=\"search-section\">\n<form class=\"search-box\"",
+        "<div class=\"head-search\">\n<form class=\"search-box\"",
+        "<span class=\"alert-time\">Posted January\u{a0}4, 2:40\u{a0}p.m.</span></p>",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    assert_eq!(html.matches("class=\"details\"").count(), 1);
+    let gone = page("/nothing-here").await;
+    assert!(
+        gone.contains("<nav class=\"related-links popular\""),
+        "{gone}"
+    );
+    assert!(gone.contains("<a href=\"/bills\">Pay a bill</a>") && gone.contains("q-not-found"));
+
+    let res = send(&app, get("/api/public/v1/sections?path=/news/hearing")).await;
+    assert_eq!(res.status(), 200);
+    let api = json_of(res)
+        .await
+        .to_string()
+        .replace("\\\"", "\"")
+        .replace("\\n", "\n");
+    assert_eq!(api.matches(details).count(), 1, "{api}");
+}

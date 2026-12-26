@@ -79,6 +79,18 @@ step without one looks as it always did.
 - **A phone number alone in a field**, like "207-555-0146" in a department's Phone field, or in a
   table's cell, is a link that calls it. A number with words around it is text.
 
+## Details in their place
+
+A meeting's date, time and place, or an office's phone number, are fields of the page itself. They
+show as a list at the end of the page. To show them somewhere else, add a **Details** section
+there, with a heading like "Attend the meeting" if it needs one: the list moves to it, and is not
+repeated at the end.
+
+- Only the first Details section on a page shows the list.
+- It is offered for types of page that have fields of their own.
+- Fill the fields in with the page's other settings. Empty ones are left out, and with none filled
+  in the section shows nothing.
+
 ## Search boxes
 
 A search box sends visitors to the site search. It can sit in two places, and in both:

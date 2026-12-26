@@ -242,7 +242,7 @@ background and a color.
 | `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
 | `details.disclosure` | A fold-out: its line in `<summary>`, its text in `div.text`. It has `open` when the page loads with it open. Leave the text to the browser to hide, so find in page can open it |
 | `section.search-section` › `form.search-box` | A search box, with an optional `<h2>`. See [Search](#search) |
-| `section.details` | The item's other fields, as a `<dl>`. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields |
+| `section.details` | The item's other fields, as a `<dl>`: at the end of the page, or where a Details section puts them, there with that section's `<h2>` if it has a heading. A text field that is a phone number and nothing else is a `tel:` link, here and in a listing's fields |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
 | `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
 | `ul.files` › `li` | Several files in one field: one `a.file` in each `li` |
