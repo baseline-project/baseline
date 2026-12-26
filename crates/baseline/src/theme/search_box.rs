@@ -34,6 +34,29 @@ pub fn is_search_box(section_type: &str, fields: &[FieldDef]) -> bool {
 /// site" in the page's language; `lang` is the language of the label and hint the site wrote,
 /// when that is not the page's (empty otherwise). Nothing while Search is off.
 pub fn html(id: &str, label: &str, hint: &str, lang: &str, deps: &mut BTreeSet<String>) -> String {
+    form(id, label, hint, lang, false, deps)
+}
+
+/// The form in the page's header, where a stylesheet may put the label out of sight for want of
+/// room: its words are in the box too, as a placeholder. The label stays, and is what names it.
+pub fn in_header(
+    id: &str,
+    label: &str,
+    hint: &str,
+    lang: &str,
+    deps: &mut BTreeSet<String>,
+) -> String {
+    form(id, label, hint, lang, true, deps)
+}
+
+fn form(
+    id: &str,
+    label: &str,
+    hint: &str,
+    lang: &str,
+    placeholder: bool,
+    deps: &mut BTreeSet<String>,
+) -> String {
     deps.insert(KEY.to_owned());
     if !crate::extensions::builtin::on(crate::extensions::builtin::SEARCH) {
         return String::new();
@@ -49,6 +72,12 @@ pub fn html(id: &str, label: &str, hint: &str, lang: &str, deps: &mut BTreeSet<S
         "" => (w.search_this_site, &theirs),
         l => (l, &ours),
     };
+    let label = escape(label);
+    let placeholder = if placeholder {
+        format!(" placeholder=\"{label}\"")
+    } else {
+        String::new()
+    };
     let (hint, described) = match hint.trim() {
         "" => (String::new(), String::new()),
         h => (
@@ -61,10 +90,9 @@ pub fn html(id: &str, label: &str, hint: &str, lang: &str, deps: &mut BTreeSet<S
     };
     format!(
         "<form class=\"search-box\" role=\"search\" action=\"/search\" method=\"get\">\n\
-         <label for=\"{id}\"{label_lang}>{}</label>\n{hint}\
-         <div class=\"search-row\"><input id=\"{id}\" name=\"q\" type=\"search\"{described} maxlength=\"{MAX_QUERY}\">\
+         <label for=\"{id}\"{label_lang}>{label}</label>\n{hint}\
+         <div class=\"search-row\"><input id=\"{id}\" name=\"q\" type=\"search\"{described} maxlength=\"{MAX_QUERY}\"{placeholder}>\
          <button type=\"submit\"{theirs}>{}</button></div>\n</form>\n",
-        escape(label),
         escape(w.search),
     )
 }

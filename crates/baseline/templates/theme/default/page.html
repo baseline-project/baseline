@@ -68,7 +68,7 @@
 {%- if let Some(a) = alert %}
 {#- The alert bar (crate::theme::alert): plain text, first on the page. Static, so no role="alert". #}
 <section class="site-alert{% if a.urgent %} site-alert-urgent{% endif %}" aria-label="{% if a.urgent %}{{ w.urgent_notice }}{% else %}{{ w.notice }}{% endif %}">
-  <p>{% if a.urgent %}<strong>{% if w_lang.is_empty() %}{{ w.urgent }}:{% else %}<span{{ w_lang|safe }}>{{ w.urgent }}:</span>{% endif %} {% if frame_lang.is_empty() %}{{ a.message }}{% else %}<span lang="{{ frame_lang }}">{{ a.message }}</span>{% endif %}</strong>{% else %}<strong{{ w_lang|safe }}>{{ w.notice }}:</strong> {% if frame_lang.is_empty() %}{{ a.message }}{% else %}<span lang="{{ frame_lang }}">{{ a.message }}</span>{% endif %}{% endif %}{% if !a.link_url.is_empty() %} <a href="{{ a.link_url }}"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{{ a.link_text }}</a>{% endif %}</p>
+  <p>{% if a.urgent %}<strong>{% if w_lang.is_empty() %}{{ w.urgent }}:{% else %}<span{{ w_lang|safe }}>{{ w.urgent }}:</span>{% endif %} {% if frame_lang.is_empty() %}{{ a.message }}{% else %}<span lang="{{ frame_lang }}">{{ a.message }}</span>{% endif %}</strong>{% else %}<strong{{ w_lang|safe }}>{{ w.notice }}:</strong> {% if frame_lang.is_empty() %}{{ a.message }}{% else %}<span lang="{{ frame_lang }}">{{ a.message }}</span>{% endif %}{% endif %}{% if !a.link_url.is_empty() %} <a href="{{ a.link_url }}"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{{ a.link_text }}</a>{% endif %}{% if !a.posted.is_empty() %} <span class="alert-time"{{ w_lang|safe }}>{{ a.posted }}</span>{% endif %}</p>
 </section>
 {%- endif %}
 <header class="site-head">

@@ -24,6 +24,7 @@ const INLINE: Record<string, string[]> = {
   table: ["heading", "intro", "note"],
   disclosure: ["heading", "body"],
   search_box: ["heading"],
+  details: ["heading"],
 };
 
 function settingFields(id: string): Field[] {

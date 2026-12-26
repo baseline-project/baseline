@@ -7,6 +7,8 @@
 //!   agents, settings pages, actions. A few of each.
 //! - [`content`]: content only, ranked and paged (the "Search all content" page and the
 //!   `search.content` operation).
+//! - [`visitors`]: what visitors search: published pages and the files on them, with their
+//!   types, dates and how many there are of each type.
 //! - [`sync`] keeps the [index] current (a job every minute, and after T05 changes);
 //!   [`rebuild`] starts again from nothing.
 //!
@@ -34,11 +36,14 @@ mod site_tests;
 pub mod terms;
 #[cfg(all(test, feature = "manage"))]
 mod terms_site_tests;
+#[cfg(all(test, feature = "manage"))]
+mod visitor_tests;
+pub mod visitors;
 
 #[cfg(feature = "manage")]
 use crate::auth::{CurrentPrincipal, permissions};
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 #[cfg(feature = "manage")]
@@ -97,6 +102,8 @@ pub struct ContentHit {
     pub id: Uuid,
     /// The latest revision's title; the published revision's for `published_only` searches.
     pub title: String,
+    /// The content type's machine name.
+    pub type_name: String,
     pub type_label: String,
     /// The item's status; always `published` for `published_only` searches, which say nothing
     /// of a newer draft.
@@ -112,9 +119,11 @@ pub struct ContentHit {
 }
 
 /// Options for [`content`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ContentQuery<'a> {
     pub q: &'a str,
+    /// Only items of this content type, by its machine name.
+    pub type_name: Option<&'a str>,
     /// Only what visitors can see (the public site search, agents' `search.content`): live
     /// items, by their published revision alone.
     pub published_only: bool,
@@ -177,52 +186,24 @@ pub fn tsquery_text(q: &str, also: &[String]) -> String {
         .join(" | ")
 }
 
-/// The query widened by synonyms, and the pinned items for it.
-async fn widen(db: &PgPool, q: &str) -> sqlx::Result<(String, Vec<Uuid>)> {
-    let lower = q.to_lowercase();
-    let site = crate::sites::current();
-    let (also, pins): (Vec<String>, Vec<Uuid>) = tokio::try_join!(
-        crate::timing::db(
-            sqlx::query_scalar(
-                "SELECT also FROM search_synonym
-                  WHERE term = $1 AND site_id = COALESCE($2::uuid, site_only())
-                 UNION SELECT term FROM search_synonym
-                  WHERE lower(also) = $1 AND site_id = COALESCE($2::uuid, site_only()) LIMIT 10",
-            )
-            .bind(&lower)
-            .bind(site)
-            .fetch_all(db),
-        ),
-        crate::timing::db(
-            sqlx::query_scalar(
-                "SELECT p.item_id FROM search_pin p JOIN content_item i ON i.id = p.item_id
-                  WHERE p.term = $1 AND i.site_id = COALESCE($2::uuid, site_only())",
-            )
-            .bind(&lower)
-            .bind(site)
-            .fetch_all(db),
-        ),
-    )?;
-    Ok((tsquery_text(q, &also), pins))
-}
-
 /// At most this many candidates from each source are ranked (titles, full text).
 const CANDIDATES: i64 = 200;
 
-type Row = (
-    Uuid,
-    String,
-    String,
-    String,
-    String,
-    bool,
-    f32,
-    i64,
-    Option<String>,
-    // Whether it is live, and when a scheduled revision goes live.
-    bool,
-    Option<DateTime<Utc>>,
-);
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: Uuid,
+    title: String,
+    type_name: String,
+    label: String,
+    status: String,
+    path: String,
+    pinned: bool,
+    s: f32,
+    total: i64,
+    /// Whether it is live, and when a scheduled revision goes live.
+    live: bool,
+    publish_at: Option<DateTime<Utc>>,
+}
 
 /// Content matching `q`, best first, and how many matched (at most 400: the rest are not
 /// ranked).
@@ -237,112 +218,135 @@ pub async fn content(db: &PgPool, cq: &ContentQuery<'_>) -> sqlx::Result<(Vec<Co
     if q.is_empty() {
         return Ok((Vec::new(), 0));
     }
-    let mut rows = ranked(db, &q, cq).await?;
+    let mut conn = db.acquire().await?;
+    if cq.published_only {
+        return published(&mut conn, cq).await;
+    }
+    let mut rows = ranked(&mut conn, &q, cq).await?;
     if rows.len() < 3 && cq.offset == 0 && q.chars().count() >= 3 {
-        let more = fuzzy(db, &q, cq, &rows).await?;
+        let more = fuzzy(&mut conn, &q, cq, &rows).await?;
         rows.extend(more);
     }
-    let total = rows.first().map_or(0, |r| r.7.max(rows.len() as i64));
+    let total = rows.first().map_or(0, |r| r.total.max(rows.len() as i64));
     let now = Utc::now();
     Ok((
         rows.into_iter()
-            .map(
-                |(id, title, type_label, status, path, pinned, score, _, summary, live, at)| {
-                    ContentHit {
-                        id,
-                        title,
-                        type_label,
-                        status_words: crate::fmt::item_status(&status, live, at, now).1,
-                        status,
-                        path,
-                        pinned,
-                        score,
-                        summary,
-                    }
-                },
-            )
+            .map(|r| ContentHit {
+                id: r.id,
+                title: r.title,
+                type_name: r.type_name,
+                type_label: r.label,
+                status_words: crate::fmt::item_status(&r.status, r.live, r.publish_at, now).1,
+                status: r.status,
+                path: r.path,
+                pinned: r.pinned,
+                score: r.s,
+                summary: None,
+            })
             .collect(),
         total,
     ))
 }
 
+/// [`content`] for `published_only`: the pages a visitor's search finds ([`visitors`]), without
+/// the files.
+async fn published(
+    conn: &mut PgConnection,
+    cq: &ContentQuery<'_>,
+) -> sqlx::Result<(Vec<ContentHit>, i64)> {
+    let found = visitors::search(
+        conn,
+        &visitors::VisitorQuery {
+            q: cq.q,
+            type_name: cq.type_name,
+            limit: cq.limit,
+            offset: cq.offset,
+            ..Default::default()
+        },
+    )
+    .await?;
+    let hits = found
+        .hits
+        .into_iter()
+        .map(|f| ContentHit {
+            summary: f.summary().map(str::to_owned),
+            id: f.id,
+            title: f.title,
+            type_name: f.type_name,
+            type_label: f.type_label,
+            status: "published".into(),
+            status_words: crate::fmt::item_status("published", true, None, Utc::now()).1,
+            path: f.path,
+            pinned: f.pinned,
+            score: f.score,
+        })
+        .collect();
+    Ok((hits, found.total))
+}
+
+/// The day of each item's date (`content::dates`) on the site's clock, for those that have one:
+/// from the published revision, or from the latest one (what an editor's search reads).
+pub async fn days(
+    conn: &mut PgConnection,
+    items: &[Uuid],
+    published: bool,
+) -> sqlx::Result<std::collections::HashMap<Uuid, chrono::NaiveDate>> {
+    let rows: Vec<(Uuid, String, String)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT i.id, r.field_values ->> content_date_field(ct.fields), s.time_zone
+               FROM content_item i JOIN site s ON s.id = i.site_id
+               JOIN content_type ct ON ct.site_id = i.site_id AND ct.machine_name = i.type
+               JOIN content_revision r ON r.id = CASE WHEN $2 THEN i.published_revision_id
+                                                      ELSE i.latest_revision_id END
+              WHERE i.id = ANY ($1) AND r.field_values ->> content_date_field(ct.fields) <> ''",
+        )
+        .bind(items)
+        .bind(published)
+        .fetch_all(conn),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, raw, zone)| {
+            let (day, _) = crate::content::dates::day_of(&raw, &crate::fmt::tz(&zone))?;
+            Some((id, day))
+        })
+        .collect())
+}
+
 /// Editors: the latest revision's words (`search_doc`) and the item's own title and status.
-/// `$1` the tsquery text, `$2` pinned ids, `$3` limit, `$4` offset, `$5` candidates, `$6` site.
+/// `$1` the tsquery text, `$2` pinned ids, `$3` limit, `$4` offset, `$5` candidates, `$6` site,
+/// `$7` the content type or null.
 const LATEST: &str = "WITH tq AS (SELECT CASE WHEN $1 = '' THEN NULL ELSE to_tsquery('english', $1) END AS tq),
          f AS (SELECT d.item_id AS id, (1 + ts_rank(d.tsv, tq.tq))::real AS s
                  FROM (SELECT item_id, tsv FROM search_doc, tq
                         WHERE tsv @@ tq.tq AND site_id = COALESCE($6::uuid, site_only())
+                          AND ($7::text IS NULL OR type = $7)
                         LIMIT $5) d, tq),
          p AS (SELECT unnest($2::uuid[]) AS id, 100::real AS s),
          c AS (SELECT id, sum(s)::real AS s FROM (SELECT * FROM f UNION ALL SELECT * FROM p) x GROUP BY id)
-         SELECT i.id, i.title, coalesce(ct.label, i.type) AS label, i.status, i.path,
-                i.id = ANY($2) AS pinned, c.s, count(*) OVER () AS total, NULL::text AS summary,
+         SELECT i.id, i.title, i.type AS type_name, coalesce(ct.label, i.type) AS label,
+                i.status, i.path, i.id = ANY($2) AS pinned, c.s, count(*) OVER () AS total,
                 i.published_revision_id IS NOT NULL AS live, i.publish_at
            FROM c JOIN content_item i ON i.id = c.id
            LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
           WHERE i.site_id = COALESCE($6::uuid, site_only()) AND i.trashed_at IS NULL
+            AND ($7::text IS NULL OR i.type = $7)
           ORDER BY c.s DESC, length(i.title), i.title, i.id
           LIMIT $3 OFFSET $4";
 
-/// Visitors: the published revision's words (`search_published`), and its title and summary
-/// read from that revision. Nothing here reads `search_doc`, `content_item.title` or
-/// `content_item.status`, which follow the latest revision.
-///
-/// An indexed document counts only while it is of the item's current published revision. After
-/// a publish and until the index job has run (it is queued with the publish,
-/// `content::render::item_changed`), the page matches no words at all, rather than the words
-/// of the revision it replaced. A pin still shows it, with its published title. Equal scores
-/// are ordered by the indexed published title (shortest first, as for editors); a pinned page
-/// with no current document comes after those. An unpublished or trashed page is gone at once
-/// (the join on `content_item`), whatever the index still holds.
-///
-/// Same parameters as [`LATEST`], and the same work: one GIN probe, the candidates ranked, and
-/// one revision read per result shown (as the summary always needed).
-const PUBLISHED: &str =
-    "WITH tq AS (SELECT CASE WHEN $1 = '' THEN NULL ELSE to_tsquery('english', $1) END AS tq),
-         f AS (SELECT d.item_id AS id, (1 + ts_rank(d.tsv, tq.tq))::real AS s, d.title,
-                      d.revision_id AS rev
-                 FROM (SELECT item_id, tsv, title, revision_id FROM search_published, tq
-                        WHERE tsv @@ tq.tq AND site_id = COALESCE($6::uuid, site_only())
-                        LIMIT $5) d, tq),
-         p AS (SELECT DISTINCT u.id, d.title, d.revision_id AS rev
-                 FROM unnest($2::uuid[]) AS u(id) LEFT JOIN search_published d ON d.item_id = u.id),
-         c AS (SELECT coalesce(f.id, p.id) AS id, f.s AS matched, p.id IS NOT NULL AS pinned,
-                      coalesce(f.title, p.title) AS title, coalesce(f.rev, p.rev) AS rev
-                 FROM f FULL JOIN p ON p.id = f.id),
-         found AS (
-         SELECT i.id, coalesce(ct.label, i.type) AS label, i.path, c.pinned,
-                (CASE WHEN c.pinned THEN 100 ELSE 0 END
-                 + CASE WHEN c.rev = i.published_revision_id THEN coalesce(c.matched, 0) ELSE 0 END
-                )::real AS s,
-                CASE WHEN c.rev = i.published_revision_id THEN c.title END AS indexed,
-                i.published_revision_id AS live
-           FROM c JOIN content_item i ON i.id = c.id
-           LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
-          WHERE i.site_id = COALESCE($6::uuid, site_only())
-            AND i.trashed_at IS NULL AND i.published_revision_id IS NOT NULL
-            AND (c.pinned OR c.rev = i.published_revision_id)),
-         page AS (
-         SELECT found.*, count(*) OVER () AS total FROM found
-          ORDER BY s DESC, length(indexed), indexed, id
-          LIMIT $3 OFFSET $4)
-         SELECT p.id, r.title, p.label, 'published' AS status, p.path, p.pinned, p.s, p.total,
-                r.field_values ->> 'summary' AS summary, true AS live,
-                NULL::timestamptz AS publish_at
-           FROM page p JOIN content_revision r ON r.id = p.live
-          ORDER BY p.s DESC, length(p.indexed), p.indexed, p.id";
-
-async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec<Row>> {
-    let (tsq, pins) = widen(db, q).await?;
+async fn ranked(conn: &mut PgConnection, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec<Row>> {
+    let (tsq, pins) = visitors::widen(conn, q).await?;
     crate::timing::db(
-        sqlx::query_as(if cq.published_only { PUBLISHED } else { LATEST })
+        sqlx::query_as(LATEST)
             .bind(&tsq)
             .bind(&pins)
             .bind(cq.limit)
             .bind(cq.offset)
             .bind(CANDIDATES)
             .bind(crate::sites::current())
-            .fetch_all(db),
+            .bind(cq.type_name)
+            .fetch_all(conn),
     )
     .await
 }
@@ -351,7 +355,11 @@ async fn ranked(db: &PgPool, q: &str, cq: &ContentQuery<'_>) -> sqlx::Result<Vec
 /// does (`search_word`, trigram-indexed). `None` when nothing changes. For visitors
 /// (`published_only`) only words in published titles count, on both sides: a word that is only
 /// in a draft's title is neither taken as known nor offered.
-async fn corrected(db: &PgPool, q: &str, published_only: bool) -> sqlx::Result<Option<String>> {
+async fn corrected(
+    conn: &mut PgConnection,
+    q: &str,
+    published_only: bool,
+) -> sqlx::Result<Option<String>> {
     let words = tokens(q);
     if words.is_empty() {
         return Ok(None);
@@ -371,7 +379,7 @@ async fn corrected(db: &PgPool, q: &str, published_only: bool) -> sqlx::Result<O
         .bind(&words)
         .bind(crate::sites::current())
         .bind(published_only)
-        .fetch_all(db),
+        .fetch_all(conn),
     )
     .await?;
     if best.iter().all(|(_, b)| b.is_none()) {
@@ -391,18 +399,18 @@ async fn corrected(db: &PgPool, q: &str, published_only: bool) -> sqlx::Result<O
 
 /// [`content`] again with the typos corrected, for what the first try did not find.
 async fn fuzzy(
-    db: &PgPool,
+    conn: &mut PgConnection,
     q: &str,
     cq: &ContentQuery<'_>,
     have: &[Row],
 ) -> sqlx::Result<Vec<Row>> {
-    let Some(fixed) = corrected(db, q, cq.published_only).await? else {
+    let Some(fixed) = corrected(conn, q, false).await? else {
         return Ok(Vec::new());
     };
-    let rows = ranked(db, &fixed, cq).await?;
+    let rows = ranked(conn, &fixed, cq).await?;
     Ok(rows
         .into_iter()
-        .filter(|r| !have.iter().any(|h| h.0 == r.0))
+        .filter(|r| !have.iter().any(|h| h.id == r.id))
         .take(cq.limit as usize - have.len().min(cq.limit as usize))
         .collect())
 }
@@ -616,9 +624,8 @@ pub async fn everything(db: &PgPool, q: &str, me: &CurrentPrincipal) -> sqlx::Re
     let see_people = me.can(permissions::PEOPLE_VIEW);
     let cq = ContentQuery {
         q: &q,
-        published_only: false,
         limit: 5,
-        offset: 0,
+        ..Default::default()
     };
     let lk = like(&q);
     let (content, people, types) = tokio::try_join!(

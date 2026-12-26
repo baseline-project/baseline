@@ -1962,3 +1962,247 @@ async fn a_calendar_turns_over_with_no_job_and_no_write() {
         "{html}"
     );
 }
+
+/// The search page, the API and MCP say each result's type and date, find the files on
+/// published pages when asked for documents, and leave today's answers as they were. Each works
+/// on one connection, as the share they have of the server's allows for.
+#[tokio::test]
+async fn search_says_types_and_dates_on_one_connection() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    sqlx::query(
+        "UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'meeting'",
+    )
+    .bind(serde_json::json!([{"name": "agenda", "label": "Agenda", "kind": "media"}]))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let agenda = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by, title)
+         SELECT $1, id, 'document', $1::text || '.pdf', 'application/pdf', 'pdf', 240000,
+                repeat('ab', 32), $1, 'Quillwort agenda' FROM site",
+    )
+    .bind(agenda)
+    .execute(&admin)
+    .await
+    .unwrap();
+    put_live(
+        &admin,
+        "meeting",
+        "/meetings/quillwort",
+        serde_json::json!({"title": "Quillwort committee", "summary": "<p>On the marsh.</p>",
+            "meeting_date": "2027-01-07", "agenda": agenda}),
+        serde_json::json!([]),
+    )
+    .await;
+    // As an import leaves the index.
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    crate::sites::scope(site, crate::search::index::sync(&admin))
+        .await
+        .unwrap();
+
+    // One connection and no more: a query that waits for a second would never get it.
+    let db = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::sites::set_public_origin(ORIGIN);
+    let app = router(
+        AppState {
+            db,
+            config: Arc::new(config(&url)),
+        },
+        limits::Limits::default(),
+    );
+    let html = text_at(&app, "2027-01-04T17:00:00Z", "/search?q=quillwort").await;
+    assert!(
+        html.contains("<p class=\"result-type\">Meeting</p>\n<a href=\"/meetings/quillwort\">"),
+        "{html}"
+    );
+    assert!(html.contains("<time datetime=\"2027-01-07\">January 7, 2027</time>"));
+    assert!(html.contains("<p class=\"result-type\">Document · PDF, 240\u{a0}KB</p>"));
+    assert!(
+        html.contains(">Quillwort agenda<span class=\"sr-only\"> (PDF, 240\u{a0}KB)</span></a>")
+    );
+    assert!(html.contains("Documents <span class=\"n\">1</span>"));
+    let html = text_at(
+        &app,
+        "2027-01-04T17:00:00Z",
+        "/search?q=quilwort&type=meeting",
+    )
+    .await;
+    assert!(
+        html.contains("Quillwort committee") && !html.contains("Quillwort agenda"),
+        "a typo too"
+    );
+    assert!(
+        text_at(&app, "2027-01-04T17:00:00Z", "/search?q=zzqxyw")
+            .await
+            .contains("search-help")
+    );
+
+    let api = async |query: &str| {
+        let v = json_of(send(&app, get(&format!("/api/public/v1/search?{query}"))).await).await;
+        assert!(v["items"].is_array(), "{v}");
+        v
+    };
+    let v = api("q=quillwort").await;
+    assert_eq!(
+        v["total"], 1,
+        "pages alone, unless files are asked for: {v}"
+    );
+    assert_eq!(
+        v["items"][0],
+        serde_json::json!({"path": "/meetings/quillwort", "title": "Quillwort committee",
+            "summary": "On the marsh.\n", "type": "meeting", "type_label": "Meeting", "date": "2027-01-07"})
+    );
+    assert_eq!(api("q=quillwort&type=meeting").await["total"], 1);
+    assert_eq!(api("q=quillwort&type=page").await["total"], 0);
+    let v = api("q=quillwort&type=document").await;
+    assert_eq!(
+        v["items"][0],
+        serde_json::json!({"path": format!("/media/o/ab/{}.pdf", "ab".repeat(32)), "title": "Quillwort agenda",
+            "summary": "", "type": "document", "type_label": "Document", "date": null})
+    );
+    let v = api("q=pub").await;
+    assert!(
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["date"].is_null() && i["type"].is_string()),
+        "{v}"
+    );
+
+    let mcp = async |args: serde_json::Value| {
+        let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "search", "arguments": args}});
+        json_of(send(&app, mcp_post(&call.to_string())).await).await["result"]["structuredContent"]
+            .clone()
+    };
+    let v = mcp(serde_json::json!({"query": "quillwort"})).await;
+    assert_eq!(
+        (&v["total"], &v["items"][0]["date"]),
+        (&1.into(), &"2027-01-07".into())
+    );
+    let v = mcp(serde_json::json!({"query": "quillwort", "type": "document"})).await;
+    assert_eq!(v["items"][0]["title"], "Quillwort agenda", "{v}");
+}
+
+/// The parts a town's pages are made of, drawn on a read-only connection as the management side
+/// draws them, on the page and section by section in the API.
+#[tokio::test]
+async fn the_parts_of_a_page_are_drawn_here_too() {
+    let (admin, url) = seeded().await;
+    let (item, rev) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let sec = |n: u128, kind: &str, values: serde_json::Value| serde_json::json!({"id": uuid::Uuid::from_u128(n), "type": kind, "values": values});
+    let sections = serde_json::json!([
+        sec(1, "details", serde_json::json!({"heading": "Attend"})),
+        sec(
+            2,
+            "table",
+            serde_json::json!({"rows": ["Item | Fee", "Permit | $75"]})
+        ),
+        sec(
+            3,
+            "disclosure",
+            serde_json::json!({"heading": "Batteries", "body": "<p>Call first.</p>"})
+        ),
+        sec(
+            4,
+            "steps",
+            serde_json::json!({"steps": ["Prepare\nUse the checklist."]})
+        ),
+        sec(
+            5,
+            "contact",
+            serde_json::json!({"name": "Clerk", "heading": "Town Hall", "address": "12 Harbor Street"})
+        ),
+        sec(
+            6,
+            "search_box",
+            serde_json::json!({"hint": "For example: ferry"})
+        ),
+        sec(7, "details", serde_json::json!({}))
+    ]);
+    sqlx::query("UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'news'")
+        .bind(serde_json::json!([{"name": "phone", "label": "Phone", "kind": "text"}]))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let mut tx = admin.begin().await.unwrap();
+    for sql in [
+        "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                                   published_revision_id, published_at, revision_count,
+                                   created_by, updated_by)
+         SELECT $1, id, 'news', 'published', 'Hearing', '/news/hearing', $2, $2, now(), 1, $1, $1
+           FROM site WHERE $3::jsonb IS NOT NULL",
+        "INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id)
+         VALUES ($2, $1, 1, 'Hearing', '{\"title\": \"Hearing\", \"phone\": \"207-555-0146\"}', $3, $1)",
+        "INSERT INTO menu (id, site_id, machine_name, label)
+         SELECT $1, id, 'popular', 'Popular' FROM site WHERE $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+        "INSERT INTO menu_link (id, menu_id, label, url)
+         SELECT gen_random_uuid(), CASE WHEN $2::uuid IS NOT NULL THEN $1 END, 'Pay a bill', '/bills'
+          WHERE $3::jsonb IS NOT NULL",
+        "INSERT INTO frame_block (id, frame_id, region, weight, kind, heading)
+         SELECT $1, id, 'header', 5, 'search', 'Search the town' FROM page_frame
+          WHERE is_default AND $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+        "INSERT INTO site_alert (site_id, message, severity, starts_at)
+         SELECT id, 'Harbor Street is closed.', 'info', '2020-01-04T14:40:00Z' FROM site
+          WHERE $1::uuid IS NOT NULL AND $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+    ] {
+        sqlx::query(sql)
+            .bind(item)
+            .bind(rev)
+            .bind(&sections)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let page = async |path: &str| {
+        let res = send(&app, get(path)).await;
+        let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    };
+    let html = page("/news/hearing").await;
+    let details = "Attend</h2>\n<dl>\n<dt>Phone</dt><dd><a href=\"tel:2075550146\">207-555-0146</a></dd>\n</dl>";
+    for part in [
+        details,
+        "<table role=\"table\">",
+        "class=\"num\" data-label=\"Fee\">$75</td>",
+        "<details class=\"disclosure\"><summary>Batteries</summary>",
+        "<strong class=\"step-title\">Prepare</strong> Use the checklist.",
+        "<li class=\"contact-address\">Address: 12 Harbor Street</li>",
+        "<section class=\"search-section\">\n<form class=\"search-box\"",
+        "<div class=\"head-search\">\n<form class=\"search-box\"",
+        "<span class=\"alert-time\">Posted January\u{a0}4, 2:40\u{a0}p.m.</span></p>",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    assert_eq!(html.matches("class=\"details\"").count(), 1);
+    let gone = page("/nothing-here").await;
+    assert!(
+        gone.contains("<nav class=\"related-links popular\""),
+        "{gone}"
+    );
+    assert!(gone.contains("<a href=\"/bills\">Pay a bill</a>") && gone.contains("q-not-found"));
+
+    let res = send(&app, get("/api/public/v1/sections?path=/news/hearing")).await;
+    assert_eq!(res.status(), 200);
+    let api = json_of(res)
+        .await
+        .to_string()
+        .replace("\\\"", "\"")
+        .replace("\\n", "\n");
+    assert_eq!(api.matches(details).count(), 1, "{api}");
+}

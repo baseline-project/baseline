@@ -27,11 +27,11 @@ snapshots, one way (docs/public-edition-snapshots.md).
   | Address | What |
   |---|---|
   | `/`, any page's address | the page; redirects; the not-found page |
-  | `/search?q=` | the site search |
+  | `/search?q=&type=` | the site search |
   | `/sitemap.xml`, `/rss.xml` | the sitemap and the feed of the newest pages |
   | `/media/…`, `/site-theme/…` | files, and the site's stylesheet and fonts |
   | `/healthz`, `/healthz.json` | health |
-  | `/api/public/v1/pages`, `…/page?path=`, `…/sections?path=`, `…/media`, `…/search?q=` | the read-only content API (JSON) |
+  | `/api/public/v1/pages`, `…/page?path=`, `…/sections?path=`, `…/media`, `…/search?q=&type=` | the read-only content API (JSON) |
   | `POST /mcp` | the read-only MCP endpoint |
 
   - All of these answer GET and HEAD only, except `POST /mcp`. Anything else answers 404 or 405.
@@ -41,6 +41,10 @@ snapshots, one way (docs/public-edition-snapshots.md).
     page names by its id in its fields or sections, and a live page's sharing image. Which
     files those are is kept as pages change (the `published_media` table), on the management
     side and by every snapshot import, so the list reads it and not the pages.
+  - A search result says its content type (`type`, and `type_label` as visitors read it) and the
+    day in its date field (`date`, null without one). `type` keeps one content type, by its
+    machine name. `type=document` finds the files shown on published pages, by their title;
+    the answer without it holds pages alone.
   - MCP is stateless Streamable HTTP. It has no `Mcp-Session-Id` and four read tools: `search`,
     `get_page`, `list_sections` and `list_media`.
 - **No sessions, no cookies.** Nothing looks a session up or sets a cookie. Forms are left out of

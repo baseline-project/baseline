@@ -2,7 +2,8 @@
 //! pending suggestions and redirects.
 //!
 //! Fixed rows the route manifest uses as samples:
-//! - `id content 0`: the published page `/about`, two revisions, a pending suggestion
+//! - `id content 0`: the published page `/about`, two revisions, a pending suggestion, and a
+//!   contact, a table, a fold-out and a search box
 //! - `id content 1`: the published home page `/`, with a listing of news
 //! - `id suggestion 0`: pending, on content 0's text section
 //! - `id redirect 0`: `/about-us` → `/about`
@@ -262,6 +263,19 @@ impl Seeder for Content {
                         sections.push(json!({"id": section(n, 3), "type": "contact", "values": {
                             "name": "Town Clerk", "email": "clerk@portalder.gov",
                             "phone": "+1 555 0100", "hours": "Monday to Friday, 9 to 5"}}));
+                        // The page the gates open has the parts that are more than text.
+                        sections.extend([
+                            json!({"id": section(n, 6), "type": "table", "values": {
+                                "heading": "Fees", "intro": "Paid when you apply.",
+                                "rows": ["Permit | Who it is for | Amount", "Deck or fence | Homeowners | $75",
+                                         "Sign | Businesses | $40", "Questions | 207-555-0146 | $0"],
+                                "row_headers": true, "note": "<p><a href=\"/services\">Every service</a></p>"}}),
+                            json!({"id": section(n, 7), "type": "disclosure", "values": {
+                                "heading": "If the office is closed",
+                                "body": "<p>Leave papers in the slot by the front door.</p>"}}),
+                            json!({"id": section(n, 8), "type": "search_box", "values": {
+                                "heading": "Find a service", "hint": "For example: parking"}}),
+                        ]);
                     }
                     if n == 1 {
                         sections.push(json!({"id": section(n, 4), "type": "listing", "values": {

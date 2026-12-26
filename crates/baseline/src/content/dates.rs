@@ -153,6 +153,17 @@ pub struct Span {
 }
 
 impl When {
+    /// A day, with nothing said of the time or the place.
+    pub fn on(day: NaiveDate) -> When {
+        When {
+            day,
+            time: None,
+            from_date: false,
+            words: String::new(),
+            place: String::new(),
+        }
+    }
+
     /// Items sort by day, then by time: the ones with no time to read first.
     pub fn order(&self) -> (NaiveDate, Option<u16>) {
         (self.day, self.time.map(|t| t.start))

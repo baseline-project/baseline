@@ -20,6 +20,7 @@
 //!   its keys like a stored page, so addresses that lead nowhere add nothing however many there
 //!   are. Without a site, or when it cannot be drawn, a plain page says the same.
 
+use super::details::{self, Details};
 use super::error::{Problem, Result};
 use super::html::escape;
 use super::path;
@@ -526,6 +527,10 @@ async fn render_item_body(
         }
         // The first image section's picture loads at once; on the home page it is the hero.
         crate::theme::first_picture_next(row.path == "/");
+        let mut details = Details::new(item_id, ct, values.clone());
+        if !shown.is_default {
+            details = details.translated(&default.code, in_shown.sections.clone());
+        }
         for s in &sections {
             deps.insert(format!("section_type:{}", s.section_type));
             if s.section_type == "page_head" {
@@ -535,6 +540,12 @@ async fn render_item_body(
             let Some(st) = section_types.get(&s.section_type) else {
                 continue;
             };
+            // The item's fields, in the page's own language whether or not the section has
+            // words in it.
+            if details::is_details(&s.section_type, &st.fields) {
+                body.push_str(&details.section(conn, row.site_id, s, &mut deps).await?);
+                continue;
+            }
             let untranslated = !shown.is_default && !in_shown.sections.contains(&s.id);
             let html = if untranslated {
                 // Its words are the original's: so are the theme's words around them.
@@ -556,68 +567,8 @@ async fn render_item_body(
             body.push_str(&other_lang(html, in_shown.sections.contains(&s.id)));
         }
         crate::theme::first_picture_done();
-        // Item fields with no place in a section: shown as a short list of details.
-        let details: Vec<&FieldDef> = ct
-            .fields
-            .iter()
-            .filter(|f| f.name != "title" && f.name != "summary")
-            // Terms are for finding pages (listings); there are no term pages to link them to.
-            .filter(|f| {
-                !matches!(
-                    f.kind,
-                    FieldKind::Reference {
-                        target: RefTarget::Term,
-                        ..
-                    }
-                )
-            })
-            .filter(|f| values.get(&f.name).is_some_and(|v| !v.is_null()))
-            .collect();
-        let mut dl = String::new();
-        let mut groups_done: Vec<String> = Vec::new();
-        for f in details {
-            // An extension's field type: its parts drawn together by the extension.
-            if let Some(g) = &f.group {
-                if groups_done.contains(&g.field) {
-                    continue;
-                }
-                groups_done.push(g.field.clone());
-                let (_, value, _) = crate::extensions::hooks::groups(&ct.fields, &values)
-                    .into_iter()
-                    .find(|(og, _, _)| og.field == g.field)
-                    .unwrap_or_default();
-                let v = crate::extensions::display_group(
-                    conn,
-                    row.site_id,
-                    item_id,
-                    g,
-                    &value,
-                    &mut deps,
-                )
-                .await?;
-                if !v.is_empty() {
-                    dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&g.label)));
-                }
-                continue;
-            }
-            let v = render_value(conn, row.site_id, f, &values[&f.name], &mut deps).await?;
-            if !v.is_empty() {
-                dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&f.label)));
-            }
-        }
-        if !dl.is_empty() {
-            // Field names are the site's own words, in its default language.
-            let (w, _) = crate::theme::words::current();
-            let dl_lang = if shown.is_default {
-                String::new()
-            } else {
-                format!(" lang=\"{}\"", default.code)
-            };
-            body.push_str(&format!(
-                "<section class=\"details\" aria-label=\"{}\">\n<dl{dl_lang}>\n{dl}</dl>\n</section>\n",
-                escape(w.details)
-            ));
-        }
+        // Item fields with no place in a section, unless a Details section has shown them.
+        body.push_str(&details.at_the_end(conn, row.site_id, &mut deps).await?);
 
         #[cfg(feature = "manage")]
         let body = crate::forms::public::fill_page(&body, &public_path);
@@ -790,7 +741,7 @@ fn same_page(url: &str, path: &str, origin: &str) -> bool {
 }
 
 /// A heading in the theme's own words: marked with their language when it is not the page's.
-fn heading_lang(id: Uuid, text: &str, lang_attr: &str) -> (String, String) {
+pub(super) fn heading_lang(id: Uuid, text: &str, lang_attr: &str) -> (String, String) {
     let hid = format!("s-{}", &id.simple().to_string()[20..]);
     (
         format!(" aria-labelledby=\"{hid}\""),
@@ -825,6 +776,8 @@ pub async fn render_section(
     let (w, page_lang) = crate::theme::words::current();
     let display = if calendar::wanted(v) {
         crate::listings::Display::Calendar
+    } else if v.get("first_only").and_then(Value::as_bool) == Some(true) {
+        crate::listings::Display::First
     } else {
         crate::listings::Display::List
     };
@@ -893,6 +846,9 @@ pub async fn render_section(
             format!(
                 "<section class=\"table-section\"{labelled}>\n{h2}{intro}{table}{note}</section>\n"
             )
+        }
+        t if details::is_details(t, fields) => {
+            details::section_alone(conn, site_id, s, deps).await?
         }
         "disclosure" if fields.iter().any(|f| f.name == "body") => {
             let open = if v.get("open").and_then(Value::as_bool) == Some(true) {
@@ -1139,7 +1095,7 @@ fn date_html(s: &str, with_time: bool) -> String {
 }
 
 /// One field value as HTML (for details and site-built sections).
-async fn render_value(
+pub(super) async fn render_value(
     conn: &mut PgConnection,
     site_id: Uuid,
     f: &FieldDef,
@@ -1435,8 +1391,9 @@ async fn not_found_html(state: &AppState, site: Uuid, lang: Option<&str>) -> Res
 }
 
 /// Draws the not-found page: the site's frame (header, menus, footer, its stylesheet) around a
-/// heading and a link home in the theme's own words, at no address, so nothing in it is marked
-/// as the current page, with no canonical address and `noindex`.
+/// heading and a link home in the theme's own words, a search box, and the links of the site's
+/// `popular` menu if it has one (`crate::theme::popular`). It is at no address, so nothing in it
+/// is marked as the current page, with no canonical address and `noindex`.
 async fn draw_not_found(
     conn: &mut PgConnection,
     site: Uuid,
@@ -1473,8 +1430,8 @@ async fn draw_not_found(
     let w = crate::theme::words::for_lang(&shown.code);
     // ` lang="en"` where Baseline has no words in the page's language.
     let w_lang = w.attr(&shown.code);
-    let body = format!(
-        "<header class=\"page-head\"{w_lang}>\n<h1>{}</h1>\n</header>\n<div class=\"text\"{w_lang}>\n<p>{} <a href=\"{}\">{}</a>.</p>\n</div>\n",
+    let head = format!(
+        "<header class=\"page-head\"{w_lang}>\n<h1>{}</h1>\n<div class=\"summary\"><p>{} <a href=\"{}\">{}</a>.</p></div>\n</header>\n",
         escape(w.not_found),
         escape(w.not_found_text),
         escape(&ctx.localize("/")),
@@ -1489,7 +1446,7 @@ async fn draw_not_found(
         title: w.not_found,
         description: w.not_found_text,
         path: "",
-        body: &body,
+        body: "",
         search_title: "",
         share_image: None,
         i18n: Some(crate::theme::PageLang {
@@ -1501,7 +1458,17 @@ async fn draw_not_found(
         not_found: true,
     };
     let html = crate::theme::PAGE_LANG
-        .scope(ctx, crate::theme::render_page(conn, &parts, &mut deps))
+        .scope(ctx, async {
+            // In the page's language, as its frame is.
+            let search = search_box::html("q-not-found", "", "", "", &mut deps);
+            let popular = crate::theme::popular::html(conn, site, &mut deps).await?;
+            let body = format!("{head}{search}{popular}");
+            let parts = crate::theme::PageParts {
+                body: &body,
+                ..parts
+            };
+            crate::theme::render_page(conn, &parts, &mut deps).await
+        })
         .await?;
     Ok((html, deps.into_iter().collect()))
 }

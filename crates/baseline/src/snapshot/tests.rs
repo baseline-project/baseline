@@ -385,6 +385,7 @@ impl Public {
         let db = self.db().await;
         let cq = crate::search::ContentQuery {
             q,
+            type_name: None,
             published_only: true,
             limit: 20,
             offset: 0,
@@ -1400,6 +1401,40 @@ async fn the_header_follows_the_stylesheet_on_the_public_side() {
         assert_eq!(header_of(&stored), want, "the page the import kept");
         db.close().await;
     }
+}
+
+/// Nothing draws a public box's stored pages again at midnight, so an alert there names its
+/// day from the start.
+#[tokio::test]
+async fn an_alert_names_its_day_on_the_public_side() {
+    let m = manage().await;
+    let p = public().await;
+    let start = chrono::Utc::now() - chrono::Duration::seconds(5);
+    m.ok(
+        "PUT",
+        "/api/v1/alert",
+        Some(json!({"message": "Harbour Street is closed.", "starts_at": start})),
+    )
+    .await;
+    let (_, html) = m.page("/").await;
+    let time = |html: &str| {
+        let (_, r) = html.split_once("<span class=\"alert-time\">").expect(html);
+        r.split("</span>").next().unwrap().to_owned()
+    };
+    // (Unless midnight came between the two.)
+    if start.date_naive() == chrono::Utc::now().date_naive() {
+        assert!(!time(&html).contains(','), "{}", time(&html));
+    }
+    let (file, _) = m.export(None, &key()).await;
+    p.import(&file).await.unwrap();
+    let db = p.db().await;
+    let stored: String = sqlx::query_scalar("SELECT html FROM rendered_page WHERE path = '/'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    db.close().await;
+    let named = format!("Posted {}, ", start.format("%B\u{a0}%-d"));
+    assert!(time(&stored).starts_with(&named), "{}", time(&stored));
 }
 
 #[tokio::test]

@@ -1,16 +1,22 @@
 //! What visitors searched for on the public site (R06), and the public search page that counts it.
 //!
-//! - `GET /search?q=` is the site search: published pages only, by their published revision
-//!   alone, ranked by [`super::content`] (with the site's synonyms and pinned results).
+//! - `GET /search?q=` is the site search: published pages, by their published revision alone,
+//!   and the files on them by their title, ranked by [`visitors`] (with the site's synonyms and
+//!   pinned results). Each result says its type and its date. `&type=` keeps one type.
 //! - Each search adds one to its term's count for the day, on the request's site
 //!   (`crate::sites`), in `search_term_day` (migration 0900),
 //!   with whether it found nothing. Only the words are kept: no address, cookie, session or
 //!   time of day, and terms that look like an email address or a phone or card number are not
 //!   kept at all. Rows go when Privacy and retention says activity logs go (`checks::retention`).
 //! - [`most_searched`] and [`found_nothing`] are what R06 and `reports.search_terms` show.
+use super::visitors::{self, DOCUMENT, Found, TypeCount, VisitorQuery};
 use crate::AppState;
+use crate::content::dates::{self, When};
 use crate::content::html::escape;
+use crate::content::schema::FieldDef;
+use crate::listings::calendar;
 use crate::manifest::{Route, Routes};
+use crate::theme::words::{self, Words};
 use crate::timing;
 use axum::{
     extract::{Query, State},
@@ -18,8 +24,9 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::get,
 };
+use jiff::tz::TimeZone;
 use serde::Deserialize;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -309,11 +316,20 @@ pub struct PageQ {
     q: String,
     #[serde(default)]
     page: Option<i64>,
+    /// Only results of this type: a content type's machine name, or `document`.
+    #[serde(default, rename = "type")]
+    type_name: Option<String>,
+    /// `newest`: by date, not best first.
+    #[serde(default)]
+    sort: Option<String>,
 }
 
 const PER_PAGE: i64 = 20;
+/// `?sort=` for results by date.
+const NEWEST: &str = "newest";
 
-/// `GET /search?q=`: the site search, in the site's frame. Counts the term on the first page.
+/// `GET /search?q=&type=`: the site search, in the site's frame. Counts the term on the first
+/// page of all its results.
 pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response {
     // Each site searches only its own pages; a host no site claims has no search.
     if crate::sites::scoped() && crate::sites::current().is_none() {
@@ -349,74 +365,84 @@ pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response
 async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     let q = super::clean(&f.q);
     let page = f.page.unwrap_or(1).clamp(1, 50);
-    let (hits, total) = if q.is_empty() {
-        (Vec::new(), 0)
-    } else {
-        super::content(
-            &s.db,
-            &super::ContentQuery {
-                q: &q,
-                published_only: true,
-                limit: PER_PAGE,
-                offset: (page - 1) * PER_PAGE,
-            },
-        )
-        .await?
-    };
-    let site_id = crate::sites::id(&s.db).await;
-    // The public edition counts nothing (its database is read-only).
-    #[cfg(feature = "manage")]
-    if let (false, 1, Ok(site)) = (q.is_empty(), page, &site_id) {
-        record(&s.db, *site, &q, total);
-    }
-    let mut body = String::from(
-        "<header class=\"page-head\">\n<h1>Search</h1>\n</header>\n<form class=\"site-search\" method=\"get\" action=\"/search\" role=\"search\">\n<label for=\"site-search-q\">Search this site</label>\n",
-    );
-    body.push_str(&format!(
-        "<input id=\"site-search-q\" name=\"q\" type=\"search\" value=\"{}\">\n<button type=\"submit\">Search</button>\n</form>\n",
-        escape(&q)
-    ));
-    if !q.is_empty() {
-        let found = match total {
-            0 => format!("Nothing found for “{}”.", escape(&q)),
-            1 => format!("1 page found for “{}”.", escape(&q)),
-            n => format!("{n} pages found for “{}”.", escape(&q)),
-        };
-        body.push_str(&format!(
-            "<p class=\"site-search-count\" role=\"status\">{found}</p>\n"
-        ));
-        if hits.is_empty() {
-            body.push_str(NOTHING_FOUND);
-        } else {
-            body.push_str("<ol class=\"site-search-results\">\n");
-            for h in &hits {
-                let summary = h
-                    .summary
-                    .as_deref()
-                    .map(summary_text)
-                    .filter(|t| !t.is_empty())
-                    .map(|t| format!("\n<p>{}</p>", escape(&t)))
-                    .unwrap_or_default();
-                body.push_str(&format!(
-                    "<li><a href=\"{}\">{}</a>{summary}</li>\n",
-                    escape(&h.path),
-                    escape(&h.title)
-                ));
-            }
-            body.push_str("</ol>\n");
-        }
-        body.push_str(&pager(&crate::content::html::enc(&q), page, total));
-    }
+    let asked = f.type_name.as_deref().map(str::trim).unwrap_or("");
+    let newest = f.sort.as_deref() == Some(NEWEST);
+    let lang = crate::content::languages::default_cached();
+    let w = words::for_lang(&lang);
+    // One connection for the whole page, frame and all (`visitors`).
     let mut c = s.db.acquire().await?;
-    let site: Option<(Uuid, String, String)> = match site_id {
+    let site_id = crate::sites::id(&mut *c).await;
+    let site: Option<(Uuid, String, String, String)> = match &site_id {
         Ok(id) => timing::db(
-            sqlx::query_as("SELECT id, name, origin FROM site WHERE id = $1")
+            sqlx::query_as("SELECT id, name, origin, time_zone FROM site WHERE id = $1")
                 .bind(id)
                 .fetch_optional(&mut *c),
         )
         .await?
-        .map(|(id, name, origin)| (id, name, crate::sites::shown_origin(origin))),
+        .map(|(id, name, origin, zone)| (id, name, crate::sites::shown_origin(origin), zone)),
         Err(_) => None,
+    };
+    // A type the site does not have narrows nothing.
+    let only = match (&site, asked) {
+        (_, "") | (None, _) => None,
+        (Some(site), t) => type_label(&mut c, site.0, t).await?,
+    };
+    let found = visitors::search(
+        &mut c,
+        &VisitorQuery {
+            q: &q,
+            type_name: only.as_ref().map(|t| t.type_name.as_str()),
+            documents: true,
+            counts: true,
+            newest,
+            limit: PER_PAGE,
+            offset: (page - 1) * PER_PAGE,
+        },
+    )
+    .await?;
+    // The public edition counts nothing (its database is read-only). Narrowing a search to one
+    // type, or sorting it, is the same search.
+    #[cfg(feature = "manage")]
+    if let (false, 1, false, Ok(site), None) = (q.is_empty(), page, newest, &site_id, &only) {
+        record(&s.db, *site, &q, found.total);
+    }
+    let mut deps = BTreeSet::new();
+    let v = View {
+        w,
+        lang: &lang,
+        attr: w.attr(&lang),
+        q: &q,
+        q_enc: crate::content::html::enc(&q),
+        only: only.as_ref(),
+        newest,
+        page,
+    };
+    let mut body = v.form();
+    if !q.is_empty() {
+        body.push_str(&v.count(found.total, &found.types));
+        body.push_str(&v.types(&found.types));
+        if found.dated || newest {
+            body.push_str(&v.sorts());
+        }
+        if found.hits.is_empty() {
+            let popular = match &site {
+                Some(site) => crate::theme::popular::html(&mut c, site.0, &mut deps)
+                    .await
+                    .map_err(|p| anyhow::anyhow!("{}", p.title))?,
+                None => String::new(),
+            };
+            body.push_str(&v.help(&popular));
+        } else {
+            let zone = crate::fmt::tz(site.as_ref().map_or("UTC", |s| s.3.as_str()));
+            let whens = whens(&mut c, site.as_ref().map(|s| s.0), &found.hits, &zone).await?;
+            body.push_str(&v.results(&found.hits, &whens));
+        }
+        body.push_str(&v.pager(found.total));
+    }
+    let title = if q.is_empty() {
+        w.search_heading.to_owned()
+    } else {
+        format!("{}: {q}", w.search_heading)
     };
     let Some(site) = site else {
         // Before install there is no frame: the form and results alone.
@@ -424,13 +450,6 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
             "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Search</title></head><body><main>{body}</main></body></html>\n"
         ));
     };
-    let lang = crate::content::languages::default_cached();
-    let title = if q.is_empty() {
-        "Search".to_string()
-    } else {
-        format!("Search: {q}")
-    };
-    let mut deps = BTreeSet::new();
     crate::theme::render_page(
         &mut c,
         &crate::theme::PageParts {
@@ -440,7 +459,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
             lang: &lang,
             type_name: crate::theme::SEARCH_TYPE,
             title: &title,
-            description: "Search this site",
+            description: w.search_this_site,
             path: "/search",
             body: &body,
             search_title: "",
@@ -454,35 +473,350 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     .map_err(|p| anyhow::anyhow!("{}", p.title))
 }
 
-/// The pages of results, as a listing's pages are (`nav.pager`: where you are, then Previous and
-/// Next), so one rule of a site's stylesheet draws both. Empty when they fit on one page.
-fn pager(q_enc: &str, page: i64, total: i64) -> String {
-    // A page past the last (`?page=` is at most 50) has no Next.
-    let pages = ((total + PER_PAGE - 1) / PER_PAGE).clamp(1, 50);
-    if pages < 2 {
-        return String::new();
-    }
-    let mut links = String::new();
-    if page > 1 {
-        links.push_str(&format!(
-            "<li><a href=\"/search?q={q_enc}&amp;page={}\" rel=\"prev\">Previous page</a></li>",
-            page - 1
-        ));
-    }
-    if page < pages {
-        links.push_str(&format!(
-            "<li><a href=\"/search?q={q_enc}&amp;page={}\" rel=\"next\">Next page</a></li>",
-            page + 1
-        ));
-    }
-    format!(
-        "<nav class=\"pager\" aria-label=\"Search result pages\"><p>Page {} of {pages}</p><ul>{links}</ul></nav>\n",
-        page.min(pages)
+/// The type `?type=` names, with its label; `None` when the site has no such type.
+async fn type_label(
+    conn: &mut PgConnection,
+    site: Uuid,
+    name: &str,
+) -> sqlx::Result<Option<TypeCount>> {
+    let label: Option<String> = timing::db(
+        sqlx::query_scalar(
+            "SELECT label FROM content_type WHERE site_id = $1 AND machine_name = $2",
+        )
+        .bind(site)
+        .bind(name)
+        .fetch_optional(conn),
     )
+    .await?;
+    let label = match label {
+        None if name == DOCUMENT => String::new(),
+        None => return Ok(None),
+        Some(l) => l,
+    };
+    Ok(Some(TypeCount {
+        type_name: name.to_owned(),
+        label,
+        count: 0,
+    }))
 }
 
-/// What a search that finds nothing says after the count.
-const NOTHING_FOUND: &str = "<p>Try fewer words, or other words for the same thing. If you still cannot find it, the contact details at the foot of this page will reach someone who can help.</p>\n";
+/// The date of each result that has one. The time of day too when two results have the same
+/// title and day, to tell their links apart; that takes the types' fields.
+async fn whens(
+    conn: &mut PgConnection,
+    site: Option<Uuid>,
+    hits: &[Found],
+    zone: &TimeZone,
+) -> anyhow::Result<Vec<Option<When>>> {
+    let mut out: Vec<Option<When>> = hits
+        .iter()
+        .map(|h| dates::day_of(h.date.as_deref()?, zone).map(|(day, _)| When::on(day)))
+        .collect();
+    let mut seen = HashMap::new();
+    for (h, d) in hits.iter().zip(&out) {
+        if let Some(d) = d {
+            *seen
+                .entry((h.title.trim().to_lowercase(), d.day))
+                .or_insert(0) += 1;
+        }
+    }
+    if !seen.values().any(|n| *n > 1) {
+        return Ok(out);
+    }
+    let rows: Vec<(String, serde_json::Value)> = timing::db(
+        sqlx::query_as(
+            "SELECT machine_name, fields FROM content_type WHERE site_id = $1 AND machine_name = ANY ($2)",
+        )
+        .bind(site)
+        .bind(hits.iter().map(|h| h.type_name.as_str()).collect::<Vec<_>>())
+        .fetch_all(conn),
+    )
+    .await?;
+    let types: HashMap<String, Vec<FieldDef>> = rows
+        .into_iter()
+        .filter_map(|(n, f)| Some((n, serde_json::from_value(f).ok()?)))
+        .collect();
+    for (h, d) in hits.iter().zip(&mut out) {
+        if let Some(whole) = types
+            .get(&h.type_name)
+            .and_then(|f| dates::of(f))
+            .and_then(|f| f.read(&h.values, zone))
+            .filter(|_| d.is_some())
+        {
+            *d = Some(whole);
+        }
+    }
+    Ok(out)
+}
+
+/// The search page's own parts (docs/theme.md, Search), in the site's default language: the
+/// search reads the original of each page.
+struct View<'a> {
+    w: &'static Words,
+    lang: &'a str,
+    /// ` lang="en"` where Baseline has no words in that language.
+    attr: String,
+    q: &'a str,
+    q_enc: String,
+    /// The one type shown, when one is.
+    only: Option<&'a TypeCount>,
+    /// Sorted by date.
+    newest: bool,
+    page: i64,
+}
+
+impl View<'_> {
+    fn form(&self) -> String {
+        let (w, a) = (self.w, &self.attr);
+        format!(
+            "<header class=\"page-head\">\n<h1{a}>{}</h1>\n</header>\n<form class=\"site-search\" method=\"get\" action=\"/search\" role=\"search\">\n<label for=\"site-search-q\"{a}>{}</label>\n<input id=\"site-search-q\" name=\"q\" type=\"search\" value=\"{}\">\n<button type=\"submit\"{a}>{}</button>\n</form>\n",
+            escape(w.search_heading),
+            escape(w.search_this_site),
+            escape(self.q),
+            escape(w.search)
+        )
+    }
+
+    /// "4 results for “mooring”". Only so many can be paged through: past that, "More than 200".
+    fn count(&self, total: i64, types: &[TypeCount]) -> String {
+        let w = self.w;
+        let matched: i64 = types
+            .iter()
+            .filter(|t| self.only.is_none_or(|o| o.type_name == t.type_name))
+            .map(|t| t.count)
+            .sum();
+        let words = match total {
+            0 => w.results_none,
+            1 => w.result_one,
+            n if n.max(matched) > visitors::SHOWN => w.results_over,
+            _ => w.results_many,
+        };
+        format!(
+            "<p class=\"site-search-count\" role=\"status\"{}>{}</p>\n",
+            self.attr,
+            escape(words)
+                .replace("{n}", &total.min(visitors::SHOWN).to_string())
+                .replace("{q}", &escape(self.q))
+        )
+    }
+
+    /// `?q=mooring`, of one type when `t` is given, and by date when `newest`.
+    fn href(&self, t: Option<&str>, newest: bool) -> String {
+        let mut href = format!("?q={}", self.q_enc);
+        if let Some(t) = t {
+            href.push_str(&format!("&amp;type={}", crate::content::html::enc(t)));
+        }
+        if newest {
+            href.push_str(&format!("&amp;sort={NEWEST}"));
+        }
+        href
+    }
+
+    /// Links to the two orders results can be in. For results with a date among them.
+    fn sorts(&self) -> String {
+        let (w, a) = (self.w, &self.attr);
+        let only = self.only.map(|t| t.type_name.as_str());
+        let li: String = [(w.best_match, false), (w.newest_first, true)]
+            .iter()
+            .map(|(words, newest)| {
+                let current = if self.newest == *newest {
+                    " aria-current=\"true\""
+                } else {
+                    ""
+                };
+                format!(
+                    "<li><a href=\"{}\"{current}{a}>{}</a></li>\n",
+                    self.href(only, *newest),
+                    escape(words)
+                )
+            })
+            .collect();
+        format!(
+            "<nav class=\"search-sort\" aria-labelledby=\"search-sort\">\n<p id=\"search-sort\"{a}>{}</p>\n<ul>\n{li}</ul>\n</nav>\n",
+            escape(w.sort_by)
+        )
+    }
+
+    /// Links to keep one type of result, each with how many there are. Nothing when all are of
+    /// one type already.
+    fn types(&self, types: &[TypeCount]) -> String {
+        if types.is_empty() || (types.len() == 1 && self.only.is_none()) {
+            return String::new();
+        }
+        let w = self.w;
+        let link = |href: String, words: &str, attr: &str, n: i64, current: bool| {
+            let n = if n > visitors::SHOWN {
+                format!("{}+", visitors::SHOWN)
+            } else {
+                n.to_string()
+            };
+            let current = if current {
+                " aria-current=\"true\""
+            } else {
+                ""
+            };
+            format!(
+                "<li><a href=\"{href}\"{current}{attr}>{} <span class=\"n\">{n}</span></a></li>\n",
+                escape(words)
+            )
+        };
+        let mut li = link(
+            self.href(None, self.newest),
+            w.all,
+            &self.attr,
+            types.iter().map(|t| t.count).sum(),
+            self.only.is_none(),
+        );
+        let is_only = |t: &TypeCount| self.only.is_some_and(|o| o.type_name == t.type_name);
+        // The type asked for, though nothing of it was found.
+        let none = self
+            .only
+            .filter(|_| !types.iter().any(is_only))
+            .map(|o| (*o).clone());
+        for t in types.iter().chain(&none) {
+            let (words, attr) = if t.label.is_empty() {
+                (w.documents.to_owned(), self.attr.as_str())
+            } else {
+                (plural(&t.label, self.lang), "")
+            };
+            li.push_str(&link(
+                self.href(Some(&t.type_name), self.newest),
+                &words,
+                attr,
+                t.count,
+                is_only(t),
+            ));
+        }
+        format!(
+            "<nav class=\"search-types\" aria-labelledby=\"search-types\">\n<p id=\"search-types\"{}>{}</p>\n<ul>\n{li}</ul>\n</nav>\n",
+            self.attr,
+            escape(w.show)
+        )
+    }
+
+    fn results(&self, hits: &[Found], whens: &[Option<When>]) -> String {
+        let w = self.w;
+        let titles: Vec<(&str, Option<&When>)> = hits
+            .iter()
+            .zip(whens)
+            .map(|(h, d)| (h.title.as_str(), d.as_ref()))
+            .collect();
+        let tails = calendar::told_apart(&titles, calendar::Tell::Shared, w);
+        let mut out = String::from("<ol class=\"site-search-results\">\n");
+        for ((h, when), tail) in hits.iter().zip(whens).zip(&tails) {
+            let (kind, attr) = match &h.file {
+                Some(m) => (
+                    format!("{} · {}", w.document, crate::media::html::file_kind(m)),
+                    self.attr.as_str(),
+                ),
+                None => (h.type_label.clone(), ""),
+            };
+            let link = match &h.file {
+                Some(m) => crate::media::html::result_link(m),
+                None => calendar::item_link(&h.path, &h.title, tail, w, self.lang),
+            };
+            let date = when
+                .as_ref()
+                .map(|d| {
+                    format!(
+                        "\n<p class=\"result-date\"><time datetime=\"{}\"{}>{}</time></p>",
+                        d.day,
+                        self.attr,
+                        escape(&w.long_day(d.day))
+                    )
+                })
+                .unwrap_or_default();
+            let summary = h
+                .summary()
+                .map(summary_text)
+                .filter(|t| !t.is_empty())
+                .map(|t| format!("\n<p>{}</p>", escape(&t)))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "<li><p class=\"result-type\"{attr}>{}</p>\n{link}{date}{summary}</li>\n",
+                escape(&kind)
+            ));
+        }
+        out.push_str("</ol>\n");
+        out
+    }
+
+    /// The pages of results, as a listing's pages are (`nav.pager`: where you are, then Previous
+    /// and Next), so one rule of a site's stylesheet draws both. Empty when they fit on one page.
+    fn pager(&self, total: i64) -> String {
+        let (w, a, page) = (self.w, &self.attr, self.page);
+        // A page past the last (`?page=` is at most 50) has no Next.
+        let pages = ((total + PER_PAGE - 1) / PER_PAGE).clamp(1, 50);
+        if pages < 2 {
+            return String::new();
+        }
+        let href = self.href(self.only.map(|t| t.type_name.as_str()), self.newest);
+        let mut links = String::new();
+        for (n, rel, words) in [
+            (page - 1, "prev", w.previous_page),
+            (page + 1, "next", w.next_page),
+        ] {
+            if (1..=pages).contains(&n) {
+                links.push_str(&format!(
+                    "<li><a href=\"{href}&amp;page={n}\" rel=\"{rel}\"{a}>{}</a></li>",
+                    escape(words)
+                ));
+            }
+        }
+        let place = w
+            .page_of
+            .replace("{page}", &page.min(pages).to_string())
+            .replace("{pages}", &pages.to_string());
+        format!(
+            "<nav class=\"pager\" aria-label=\"{}\"><p{a}>{}</p><ul>{links}</ul></nav>\n",
+            escape(w.result_pages),
+            escape(&place)
+        )
+    }
+
+    /// What a search that finds nothing offers after the count: ways to ask again, and `popular`,
+    /// the site's menu of that name (`theme::popular`).
+    fn help(&self, popular: &str) -> String {
+        let (w, a) = (self.w, &self.attr);
+        let tips: String = w
+            .tips
+            .iter()
+            .map(|t| format!("<li>{}</li>\n", escape(t)))
+            .collect();
+        format!(
+            "<div class=\"search-help\">\n<h2{a}>{}</h2>\n<ul{a}>\n{tips}</ul>\n<p{a}>{}</p>\n{popular}</div>\n",
+            escape(w.search_tips),
+            escape(w.search_contact)
+        )
+    }
+}
+
+/// A content type's label for several: "Notices", "Agencies", "People". Labels are the site's
+/// own words, and only English ones can be told how: in another language, as they are.
+fn plural(label: &str, lang: &str) -> String {
+    let l = label.trim();
+    let lower = l.to_lowercase();
+    if lang.split('-').next() != Some("en") || !l.ends_with(|c: char| c.is_ascii_lowercase()) {
+        return l.to_owned();
+    }
+    let ends = |all: &[&str]| all.iter().any(|e| lower.ends_with(e));
+    if ends(&["person"]) {
+        return format!("{}{}", &l[..l.len() - 5], "eople");
+    }
+    if ends(&["staff", "news", "info", "information"]) {
+        return l.to_owned();
+    }
+    if ends(&["y"]) && !ends(&["ay", "ey", "oy", "uy"]) {
+        return format!("{}ies", &l[..l.len() - 1]);
+    }
+    if ends(&["ss", "sh", "ch", "x", "z"]) {
+        return format!("{l}es");
+    }
+    if ends(&["s"]) {
+        return l.to_owned();
+    }
+    format!("{l}s")
+}
 
 /// A published page's summary (HTML) as plain text, at most 240 characters, for the results
 /// list. It comes with the results ([`super::ContentHit::summary`]), not from another query.
@@ -507,21 +841,113 @@ fn summary_text(html: &str) -> String {
 mod tests {
     use super::*;
 
+    fn view<'a>(q: &'a str, only: Option<&'a TypeCount>, page: i64) -> View<'a> {
+        View {
+            w: &words::EN,
+            lang: "en",
+            attr: String::new(),
+            q,
+            q_enc: crate::content::html::enc(q),
+            only,
+            newest: false,
+            page,
+        }
+    }
+
+    fn of(type_name: &str, label: &str, count: i64) -> TypeCount {
+        TypeCount {
+            type_name: type_name.into(),
+            label: label.into(),
+            count,
+        }
+    }
+
     #[test]
     fn the_search_pager_is_drawn_as_a_listings_pager() {
-        assert_eq!(pager("x", 1, PER_PAGE), "");
+        assert_eq!(view("x", None, 1).pager(PER_PAGE), "");
         assert_eq!(
-            pager("harbor+ferry", 1, PER_PAGE * 2 + 1),
+            view("harbor ferry", None, 1).pager(PER_PAGE * 2 + 1),
             "<nav class=\"pager\" aria-label=\"Search result pages\"><p>Page 1 of 3</p><ul>\
-             <li><a href=\"/search?q=harbor+ferry&amp;page=2\" rel=\"next\">Next page</a></li></ul></nav>\n"
+             <li><a href=\"?q=harbor+ferry&amp;page=2\" rel=\"next\">Next page</a></li></ul></nav>\n"
         );
-        let middle = pager("x", 2, PER_PAGE * 3);
-        assert!(middle.contains("<p>Page 2 of 3</p><ul><li><a href=\"/search?q=x&amp;page=1\" rel=\"prev\">Previous page</a></li><li>"));
+        let middle = view("x", None, 2).pager(PER_PAGE * 3);
+        assert!(middle.contains("<p>Page 2 of 3</p><ul><li><a href=\"?q=x&amp;page=1\" rel=\"prev\">Previous page</a></li><li>"));
         assert!(middle.contains("rel=\"next\""));
-        let last = pager("x", 3, PER_PAGE * 3);
+        let last = view("x", None, 3).pager(PER_PAGE * 3);
         assert!(last.contains("rel=\"prev\"") && !last.contains("rel=\"next\""));
         // At most 50 pages are offered, as `?page=` goes no further.
-        assert!(!pager("x", 50, PER_PAGE * 60).contains("rel=\"next\""));
+        assert!(
+            !view("x", None, 50)
+                .pager(PER_PAGE * 60)
+                .contains("rel=\"next\"")
+        );
+        // The type and the order stay.
+        let meetings = of("meeting", "Meeting", 60);
+        assert!(
+            view("x", Some(&meetings), 1)
+                .pager(PER_PAGE * 3)
+                .contains("href=\"?q=x&amp;type=meeting&amp;page=2\"")
+        );
+        let newest = View {
+            newest: true,
+            ..view("x", Some(&meetings), 1)
+        };
+        assert!(
+            newest
+                .pager(PER_PAGE * 3)
+                .contains("href=\"?q=x&amp;type=meeting&amp;sort=newest&amp;page=2\"")
+        );
+        assert_eq!(
+            newest.sorts(),
+            "<nav class=\"search-sort\" aria-labelledby=\"search-sort\">\n<p id=\"search-sort\">Sort by</p>\n<ul>\n\
+             <li><a href=\"?q=x&amp;type=meeting\">Best match</a></li>\n\
+             <li><a href=\"?q=x&amp;type=meeting&amp;sort=newest\" aria-current=\"true\">Newest first</a></li>\n\
+             </ul>\n</nav>\n"
+        );
+    }
+
+    #[test]
+    fn the_types_are_links_with_how_many() {
+        let types = [
+            of("document", "", 1),
+            of("meeting", "Meeting", 201),
+            of("notice", "Notice", 1),
+        ];
+        let notices = of("notice", "Notice", 0);
+        let html = view("a&b", Some(&notices), 1).types(&types);
+        assert_eq!(
+            html,
+            "<nav class=\"search-types\" aria-labelledby=\"search-types\">\n<p id=\"search-types\">Show</p>\n<ul>\n\
+             <li><a href=\"?q=a%26b\">All <span class=\"n\">200+</span></a></li>\n\
+             <li><a href=\"?q=a%26b&amp;type=document\">Documents <span class=\"n\">1</span></a></li>\n\
+             <li><a href=\"?q=a%26b&amp;type=meeting\">Meetings <span class=\"n\">200+</span></a></li>\n\
+             <li><a href=\"?q=a%26b&amp;type=notice\" aria-current=\"true\">Notices <span class=\"n\">1</span></a></li>\n\
+             </ul>\n</nav>\n"
+        );
+        // One type of result: nothing to choose, unless another was asked for.
+        assert_eq!(view("x", None, 1).types(&types[2..]), "");
+        let html = view("x", Some(&notices), 1).types(&types[1..2]);
+        assert!(
+            html.contains("aria-current=\"true\">Notices <span class=\"n\">0</span>"),
+            "{html}"
+        );
+        assert_eq!(view("x", None, 1).types(&[]), "");
+    }
+
+    #[test]
+    fn labels_are_made_plural_in_english_alone() {
+        for (one, many) in [
+            ("Notice", "Notices"),
+            ("News", "News"),
+            ("Policy", "Policies"),
+            ("Survey", "Surveys"),
+            ("Person", "People"),
+            ("Business", "Businesses"),
+            ("FAQ", "FAQ"),
+        ] {
+            assert_eq!(plural(one, "en"), many);
+        }
+        assert_eq!(plural("Reunión", "es"), "Reunión");
     }
 
     #[test]

@@ -40,6 +40,7 @@ pub use session::spawn_sweeper;
 use crate::AppState;
 use crate::admin::content::checks::{self, RailCheck};
 use crate::admin::content::{AdminResult, Editor, render_page};
+use crate::content::details::{self, Details};
 use crate::content::html;
 use crate::content::items::{self, TransitionInput};
 use crate::content::schema::{ContentType, FieldDef, FieldKind, SectionType};
@@ -308,6 +309,8 @@ fn allowed(ct: &ContentType, sts: &HashMap<String, SectionType>) -> Vec<String> 
         .values()
         .filter(|s| ct.allowed_section_types.contains(&s.machine_name))
         .filter(|s| s.machine_name != "page_head")
+        // Details, only for a type with fields of its own to show.
+        .filter(|s| !details::is_details(&s.machine_name, &s.fields) || details::has_any(ct))
         .collect();
     // The frame's order: the everyday sections first, then the rest by name.
     let rank = |n: &str| {
@@ -318,6 +321,7 @@ fn allowed(ct: &ContentType, sts: &HashMap<String, SectionType>) -> Vec<String> 
             "callout",
             "table",
             "disclosure",
+            "details",
             "contact",
             "listing",
             "related_links",
@@ -474,7 +478,8 @@ async fn check(
 }
 
 /// [`check`] for the canvas, whose sections are drawn as the page draws them: its first
-/// picture loads at once, and is the hero on the home page (`theme::FIRST_PICTURE`).
+/// picture loads at once, and is the hero on the home page (`theme::FIRST_PICTURE`), and a
+/// Details section shows the page's own fields as they are in the editor.
 async fn check_canvas(
     conn: &mut PgConnection,
     l: &Loaded,
@@ -482,11 +487,11 @@ async fn check_canvas(
     values: &Map<String, Value>,
     sections: &[Section],
 ) -> Result<(String, HashMap<Uuid, String>, Report), Problem> {
-    crate::theme::FIRST_PICTURE
-        .scope(
+    Details::new(l.item.id, l.ct.clone(), values.clone())
+        .scope(crate::theme::FIRST_PICTURE.scope(
             std::cell::Cell::new(Some(l.item.path == "/")),
             check(conn, l.item.site_id, title, values, sections, &l.sts),
-        )
+        ))
         .await
 }
 
@@ -720,6 +725,7 @@ fn icons(sts: &HashMap<String, SectionType>) -> HashMap<&'static str, String> {
 /// The item and its latest revision, as the editor needs them.
 #[derive(Deserialize)]
 struct ItemLite {
+    id: Uuid,
     site_id: Uuid,
     #[serde(rename = "type")]
     type_name: String,
@@ -1401,15 +1407,17 @@ pub async fn save(
     let saved = session::save(&s.db, &me.actor, id, body).await?;
     let mut c = s.db.acquire().await?;
     let sts = &saved.sts;
-    let (checked_html, each, report) = check(
-        &mut c,
-        saved.item.site_id,
-        &saved.title,
-        &saved.values,
-        &saved.sections,
-        sts,
-    )
-    .await?;
+    let (checked_html, each, report) =
+        Details::new(saved.item.id, saved.ct.clone(), saved.values.clone())
+            .scope(check(
+                &mut c,
+                saved.item.site_id,
+                &saved.title,
+                &saved.values,
+                &saved.sections,
+                sts,
+            ))
+            .await?;
     let html: Map<String, Value> = render
         .iter()
         .filter_map(|sid| {
@@ -1499,15 +1507,17 @@ pub async fn submit(
     let values: Map<String, Value> = serde_json::from_value(v.latest_revision.values.clone())?;
     let sections: Vec<Section> = serde_json::from_value(v.latest_revision.sections.clone())?;
     let sts = types::section_types(&mut c).await?;
-    let (_, _, report) = check(
-        &mut c,
-        v.site_id,
-        &v.latest_revision.title,
-        &values,
-        &sections,
-        &sts,
-    )
-    .await?;
+    let ct = session::content_type(&mut c, &v.type_name).await?;
+    let (_, _, report) = Details::new(id, ct, values.clone())
+        .scope(check(
+            &mut c,
+            v.site_id,
+            &v.latest_revision.title,
+            &values,
+            &sections,
+            &sts,
+        ))
+        .await?;
     drop(c);
     let n = report.problems().count();
     if n > 0 {

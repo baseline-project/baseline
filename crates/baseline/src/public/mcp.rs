@@ -42,7 +42,7 @@ pub const TOOLS: &[(&str, &str, &str)] = &[
     (
         "search",
         "Search the site",
-        "Search the published pages of this site. Returns up to 20 results a page (path, title, summary) and the total.",
+        "Search the published pages of this site. Returns up to 20 results a page (path, title, summary, type, type_label, and date: the day in the page's date field, or null) and the total. type keeps one content type by its machine name; type document searches the titles of the files shown on published pages instead, and each result's path is the file's address.",
     ),
     (
         "get_page",
@@ -67,6 +67,7 @@ fn schema(name: &str) -> Value {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "maxLength": MAX_QUERY, "description": "Words to search for"},
+                "type": {"type": "string", "maxLength": 100, "description": "Only this type: a content type's machine name, like meeting, or document for files"},
                 "page": {"type": "integer", "minimum": 1, "maximum": 50}
             },
             "required": ["query"],
@@ -358,7 +359,8 @@ async fn call(s: &AppState, params: &Value) -> Result<Value, (i64, String)> {
                 return Ok(refusal("That search is too long. Use fewer words."));
             }
             let page = args.get("page").and_then(Value::as_i64).unwrap_or(1);
-            match read::search(&s.db, q, page).await {
+            let type_name = read::arg(args, "type");
+            match read::search(&s.db, q, type_name, page).await {
                 Ok((items, total)) => answer(json!({"items": items, "total": total})),
                 Err(e) => failed(&e),
             }

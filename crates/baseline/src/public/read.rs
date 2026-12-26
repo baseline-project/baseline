@@ -3,6 +3,7 @@
 //! (`data-media-id`), so they are shown. All in the request's site (`crate::sites`), in the
 //! site's default language.
 use super::limits::MAX_LIMIT;
+use crate::content::details::{self, Details};
 use crate::content::error::Result;
 use crate::timing;
 use serde::Serialize;
@@ -83,12 +84,20 @@ pub struct MediaView {
     pub filename: String,
 }
 
-/// A search result.
+/// A search result: a page, or a file on one.
 #[derive(Debug, Serialize)]
 pub struct Hit {
+    /// The page's address; for a file, where the file is.
     pub path: String,
     pub title: String,
     pub summary: String,
+    /// The content type's machine name (`meeting`), or `document` for a file.
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// The type as visitors read it ("Meeting").
+    pub type_label: String,
+    /// The day in the page's date field, on the site's clock; null for a page without one.
+    pub date: Option<chrono::NaiveDate>,
 }
 
 /// A page of results.
@@ -250,6 +259,8 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
     let types = crate::content::types::section_types(&mut conn).await?;
     let mut out = Vec::new();
     let mut deps = BTreeSet::new();
+    // The page's own fields, for the first Details section it has.
+    let mut own: Option<Details> = None;
     for s in &list {
         if s.section_type == "form" || s.section_type == "page_head" {
             continue;
@@ -257,11 +268,30 @@ pub async fn sections(db: &PgPool, path: &str) -> Result<Option<Vec<SectionView>
         let Some(st) = types.get(&s.section_type) else {
             continue;
         };
-        let html = crate::extensions::on_request_path(crate::theme::CURRENT_ITEM.scope(
-            p.id,
-            crate::content::render::render_section(&mut conn, p.site_id, s, &st.fields, &mut deps),
-        ))
-        .await?;
+        let html = if details::is_details(&s.section_type, &st.fields) {
+            if own.is_none() {
+                let ct = crate::content::types::content_type(&mut conn, &p.type_name).await?;
+                let values = serde_json::from_value(p.fields.clone()).unwrap_or_default();
+                own = ct.map(|ct| Details::new(p.id, ct, values));
+            }
+            match &own {
+                Some(d) => {
+                    crate::extensions::on_request_path(
+                        d.section(&mut conn, p.site_id, s, &mut deps),
+                    )
+                    .await?
+                }
+                None => String::new(),
+            }
+        } else {
+            crate::extensions::on_request_path(crate::theme::CURRENT_ITEM.scope(
+                p.id,
+                crate::content::render::render_section(
+                    &mut conn, p.site_id, s, &st.fields, &mut deps,
+                ),
+            ))
+            .await?
+        };
         let heading = s
             .values
             .get("heading")
@@ -342,32 +372,70 @@ pub async fn media(
     Ok(List { items: rows, next })
 }
 
-/// The site search over published pages: one page of 20, at most 50 pages.
-pub async fn search(db: &PgPool, q: &str, page: i64) -> anyhow::Result<(Vec<Hit>, i64)> {
-    let q = crate::search::clean(q);
-    if q.is_empty() {
-        return Ok((Vec::new(), 0));
-    }
+/// The site search over published pages: one page of 20, at most 50 pages. `type_name` keeps
+/// one content type; `document` is the files on published pages, by their title, which are in
+/// no other answer.
+pub async fn search(
+    db: &PgPool,
+    q: &str,
+    type_name: Option<&str>,
+    page: i64,
+) -> anyhow::Result<(Vec<Hit>, i64)> {
+    use crate::search::visitors::{self, DOCUMENT, VisitorQuery};
     let page = page.clamp(1, 50);
-    let (hits, total) = crate::search::content(
-        db,
-        &crate::search::ContentQuery {
-            q: &q,
-            published_only: true,
+    let type_name = type_name.map(str::trim).filter(|t| !t.is_empty());
+    let mut conn = db.acquire().await?;
+    let found = visitors::search(
+        &mut conn,
+        &VisitorQuery {
+            q,
+            type_name,
+            documents: type_name == Some(DOCUMENT),
+            counts: false,
+            newest: false,
             limit: 20,
             offset: (page - 1) * 20,
         },
     )
     .await?;
+    // The site's clock, for a date with a time.
+    let zone: Option<String> = if found.hits.iter().any(|h| h.date.is_some()) {
+        timing::db(
+            sqlx::query_scalar(
+                "SELECT time_zone FROM site WHERE id = COALESCE($1::uuid, site_only())",
+            )
+            .bind(crate::sites::current())
+            .fetch_optional(&mut *conn),
+        )
+        .await?
+    } else {
+        None
+    };
+    let zone = crate::fmt::tz(zone.as_deref().unwrap_or("UTC"));
     Ok((
-        hits.into_iter()
+        found
+            .hits
+            .into_iter()
             .map(|h| Hit {
+                summary: h.summary().map(plain).unwrap_or_default(),
+                date: h
+                    .date
+                    .as_deref()
+                    .and_then(|d| crate::content::dates::day_of(d, &zone))
+                    .map(|(d, _)| d),
+                type_label: if h.type_label.is_empty() {
+                    crate::theme::words::for_lang(&crate::content::languages::default_cached())
+                        .document
+                        .to_owned()
+                } else {
+                    h.type_label
+                },
                 path: h.path,
                 title: h.title,
-                summary: h.summary.as_deref().map(plain).unwrap_or_default(),
+                type_name: h.type_name,
             })
             .collect(),
-        total,
+        found.total,
     ))
 }
 
