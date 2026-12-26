@@ -208,7 +208,8 @@ pub async fn for_page(
     let named = cfg!(not(feature = "manage")) || NO_MIDNIGHT.try_with(|()| ()).is_ok();
     let (w, _) = super::words::current();
     let posted = posted(&a, now, &crate::fmt::tz(&zone), named, w.lang);
-    if !posted.is_empty() {
+    // A start time with its day named reads the same on every day.
+    if !posted.is_empty() && !(named && a.starts_at.is_some()) {
         deps.insert(crate::listings::DAY_KEY.to_owned());
     }
     Ok(Some(AlertView {

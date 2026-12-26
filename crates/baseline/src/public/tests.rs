@@ -2384,3 +2384,49 @@ async fn the_api_and_mcp_give_an_email_address_in_one_piece() {
         "{got}"
     );
 }
+
+/// The bar's line names the day here, so a bar with a start time reads the same tomorrow, and
+/// its page is kept. One without says when it was posted only on that day.
+#[tokio::test]
+async fn a_bar_with_a_start_time_does_not_end_a_page_at_midnight() {
+    let (admin, url) = seeded().await;
+    let page = put_live(
+        &admin,
+        "page",
+        "/parking",
+        serde_json::json!({"title": "Parking"}),
+        serde_json::json!([]),
+    )
+    .await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let mut got = Vec::new();
+    for starts in [
+        "now() - interval '3 days'",
+        "now() - interval '1 minute'",
+        "NULL",
+    ] {
+        sqlx::raw_sql(&format!(
+            "DELETE FROM site_alert;
+             INSERT INTO site_alert (site_id, message, severity, starts_at)
+             SELECT id, 'Winter parking ban', 'info', {starts} FROM site"
+        ))
+        .execute(&admin)
+        .await
+        .unwrap();
+        let mut c = admin.acquire().await.unwrap();
+        crate::content::render::render_item(&mut c, page)
+            .await
+            .unwrap();
+        got.push(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT fresh_until IS NOT NULL FROM rendered_page WHERE path = '/parking'",
+            )
+            .fetch_one(&admin)
+            .await
+            .unwrap(),
+        );
+        let res = send(&app, get("/parking")).await;
+        assert_eq!(res.status(), 200);
+    }
+    assert_eq!(got, [false, false, true]);
+}
