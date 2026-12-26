@@ -54,7 +54,7 @@ async fn offices() -> (App, String) {
             json!([
                 {"type": "listing", "values": {"listing": "offices"}},
                 {"type": "table", "values": {"rows": format!("Office | Email\nClerk | {PLAIN}\nWho | ask {PLAIN}")}},
-                {"type": "contact", "values": {"name": "Clerk", "email": PLAIN}},
+                {"type": "contact", "values": {"name": "Clerk", "email": PLAIN, "hours": "9 to 5"}},
                 {"type": "help_line", "values": {"who": PLAIN,
                     "write": {"url": format!("mailto:{PLAIN}?subject=Dogs"), "title": PLAIN}}}]),
         )
@@ -87,7 +87,16 @@ async fn an_address_may_break_before_its_at_wherever_it_is_drawn() {
     assert!(table.contains(&format!(">{LINK}</td>")), "{table}");
     // Not an address and nothing else: as written.
     assert!(table.contains(&format!(">ask {PLAIN}</td>")), "{table}");
-    assert!(page.contains(&format!("<li>Email: {LINK}</li>")), "{page}");
+    assert!(
+        page.contains(&format!(
+            "<li><span class=\"contact-label\">Email:</span> {LINK}</li>"
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains("<li><span class=\"contact-label\">Hours:</span> 9 to 5</li>"),
+        "{page}"
+    );
     let own = &page[page.find("</tbody>").unwrap()..];
     assert_eq!(
         own.matches(LINK).count(),
@@ -164,4 +173,71 @@ async fn an_address_is_in_one_piece_wherever_it_is_not_drawn() {
         )),
         "{meeting}"
     );
+}
+
+/// A contact's labels are in an element of their own, in the page's language, or marked as
+/// English on a page in a language the theme has no words for.
+#[tokio::test]
+async fn a_contacts_labels_can_be_styled_in_any_language() {
+    let a = town().await;
+    let mut c = a.db.acquire().await.unwrap();
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&mut *c)
+        .await
+        .unwrap();
+    let section: crate::content::validate::Section = serde_json::from_value(json!({
+        "id": uuid::Uuid::now_v7(), "type": "contact",
+        "values": {"name": "Clerk", "address": "2 Wharf Lane\nCabot Cove", "email": PLAIN,
+                   "phone": "207-555-0146", "hours": "9 to 5"}}))
+    .unwrap();
+    for (lang, labels) in [
+        (
+            "es",
+            ["Dirección", "Correo electrónico", "Teléfono", "Horario"],
+        ),
+        (
+            "is",
+            [
+                "<span lang=\"en\">Address</span>",
+                "<span lang=\"en\">Email</span>",
+                "<span lang=\"en\">Phone</span>",
+                "<span lang=\"en\">Hours</span>",
+            ],
+        ),
+    ] {
+        let page = std::sync::Arc::new(crate::theme::PageLangCtx {
+            lang: lang.into(),
+            chain: vec![lang.into()],
+            default: "en".into(),
+            prefix: None,
+        });
+        let html = crate::theme::PAGE_LANG
+            .scope(
+                page,
+                crate::content::render::render_section(
+                    &mut c,
+                    site,
+                    &section,
+                    &[],
+                    &mut Default::default(),
+                ),
+            )
+            .await
+            .unwrap();
+        let of = |n: usize| format!("<span class=\"contact-label\">{}:</span> ", labels[n]);
+        for line in [
+            format!(
+                "<li class=\"contact-address\">{}2 Wharf Lane<br>Cabot Cove</li>",
+                of(0)
+            ),
+            format!("<li>{}{LINK}</li>", of(1)),
+            format!(
+                "<li>{}<a href=\"tel:2075550146\">207-555-0146</a></li>",
+                of(2)
+            ),
+            format!("<li>{}9 to 5</li>", of(3)),
+        ] {
+            assert!(html.contains(&line), "{line}\n{html}");
+        }
+    }
 }

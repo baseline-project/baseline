@@ -2182,7 +2182,7 @@ async fn the_parts_of_a_page_are_drawn_here_too() {
         "class=\"num\" data-label=\"Fee\">$75</td>",
         "<details class=\"disclosure\"><summary>Batteries</summary>",
         "<strong class=\"step-title\">Prepare</strong> Use the checklist.",
-        "<li class=\"contact-address\">Address: 12 Harbor Street</li>",
+        "<li class=\"contact-address\"><span class=\"contact-label\">Address:</span> 12 Harbor Street</li>",
         "<section class=\"search-section\">\n<form class=\"search-box\"",
         "<div class=\"head-search\">\n<form class=\"search-box\"",
         "<span class=\"alert-time\">Posted January\u{a0}4, 2:40\u{a0}p.m.</span></p>",

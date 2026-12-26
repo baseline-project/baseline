@@ -948,6 +948,13 @@ pub async fn render_section(
             } else {
                 heading(s.id, head)
             };
+            // In an element of its own, for a stylesheet to leave to screen readers alone.
+            let label = |word: &str| {
+                format!(
+                    "<span class=\"contact-label\">{}:</span>",
+                    w.html(word, &page_lang)
+                )
+            };
             let mut lines = format!(
                 "<p><strong>{}</strong></p>\n<ul>\n",
                 escape(str_of(v, "name"))
@@ -960,35 +967,31 @@ pub async fn render_section(
                 .collect();
             if !address.is_empty() {
                 lines.push_str(&format!(
-                    "<li class=\"contact-address\">{}: {}</li>\n",
-                    w.html(w.address, &page_lang),
+                    "<li class=\"contact-address\">{} {}</li>\n",
+                    label(w.address),
                     address.join("<br>")
                 ));
             }
             let email = str_of(v, "email");
             if !email.is_empty() {
                 lines.push_str(&format!(
-                    "<li>{}: {}</li>\n",
-                    w.html(w.email, &page_lang),
+                    "<li>{} {}</li>\n",
+                    label(w.email),
                     super::html::email_link(email)
                 ));
             }
             let phone = str_of(v, "phone");
             if !phone.is_empty() {
                 lines.push_str(&format!(
-                    "<li>{}: <a href=\"tel:{}\">{}</a></li>\n",
-                    w.html(w.phone, &page_lang),
+                    "<li>{} <a href=\"tel:{}\">{}</a></li>\n",
+                    label(w.phone),
                     escape(&table::tel(phone)),
                     escape(phone)
                 ));
             }
             let hours = str_of(v, "hours");
             if !hours.is_empty() {
-                lines.push_str(&format!(
-                    "<li>{}: {}</li>\n",
-                    w.html(w.hours, &page_lang),
-                    escape(hours)
-                ));
+                lines.push_str(&format!("<li>{} {}</li>\n", label(w.hours), escape(hours)));
             }
             lines.push_str("</ul>\n");
             format!("<section class=\"contact\"{labelled}>\n{h2}{lines}</section>\n")
