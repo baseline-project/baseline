@@ -648,8 +648,11 @@ struct ItemOut {
     title: String,
     path: String,
     type_label: String,
+    /// The status whose mark the band shows ([`mark_of`]), and its words.
     status: String,
-    status_label: &'static str,
+    status_label: String,
+    /// The words for a phone (`fmt::status_short`).
+    status_short: &'static str,
     /// The number the session's changes will be saved as.
     next_revision: i32,
     published_revision: Option<i32>,
@@ -734,6 +737,11 @@ struct ItemLite {
 }
 
 impl ItemLite {
+    /// Its status as the admin shows it, as `items::ItemView::shown_status`.
+    fn shown_status(&self, now: chrono::DateTime<Utc>) -> (&'static str, String) {
+        fmt::item_status(&self.status, self.published.is_some(), None, now)
+    }
+
     /// The v1 actions the item's workflow allows now (`items::view` works out the same list).
     fn allowed(&self) -> Vec<Action> {
         use crate::content::workflow;
@@ -1069,7 +1077,13 @@ struct EditorPage {
     id: Uuid,
     title: String,
     status: &'static str,
-    status_label: &'static str,
+    /// The band's: without the day of a scheduled update, which the Status panel has.
+    status_label: String,
+    status_short: &'static str,
+    /// The band is full on a phone: a live page's status and Send.
+    crowded: bool,
+    /// The day of a live page's update, after the words (`fmt::status_day`).
+    status_day: String,
     canvas: String,
     data: String,
     script: String,
@@ -1235,8 +1249,9 @@ pub async fn page(
             title: title.clone(),
             path: l.item.path.clone(),
             type_label: l.ct.label.clone(),
-            status: l.item.status.clone(),
-            status_label: fmt::status_label(&l.item.status),
+            status: mark_of(&l.item.status, published.is_some()).to_owned(),
+            status_label: l.item.shown_status(now).1,
+            status_short: fmt::status_short(&l.item.status, published.is_some()),
             next_revision,
             published_revision: published,
         },
@@ -1303,8 +1318,16 @@ pub async fn page(
         } else {
             title
         },
-        status: fmt::status_kind(&l.item.status),
-        status_label: fmt::status_label(&l.item.status),
+        status: l.item.shown_status(now).0,
+        status_label: l.item.shown_status(now).1,
+        status_short: fmt::status_short(&l.item.status, published.is_some()),
+        crowded: published.is_some() && can_submit,
+        status_day: fmt::status_day(
+            &l.item.status,
+            l.item.published.is_some(),
+            l.item.publish_at,
+            now,
+        ),
         canvas,
         problems: data.checks.count,
         strip,
@@ -1387,10 +1410,18 @@ pub struct SessionBody {
     session: Uuid,
 }
 
+/// The status whose mark the band shows: a live page's is the published one, whatever is over
+/// it (`fmt::item_status`).
+fn mark_of(status: &str, live: bool) -> &str {
+    if live { "published" } else { status }
+}
+
 fn view_json(v: &items::ItemView) -> Value {
     json!({
-        "status": v.status,
-        "status_label": fmt::status_label(&v.status),
+        // For the band's mark and words, which `editor.js` draws again.
+        "status": mark_of(&v.status, v.published_revision.is_some()),
+        "status_label": v.shown_status(false).1,
+        "status_short": v.short_status(),
         "revision": v.latest_revision.number,
         "latest_revision_id": v.latest_revision.id,
         "published_revision": v.published_revision.as_ref().map(|p| p.number),

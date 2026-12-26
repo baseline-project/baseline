@@ -70,6 +70,8 @@ export interface Data {
     type_label: string;
     status: string;
     status_label: string;
+    /** The words for a phone. */
+    status_short: string;
     next_revision: number;
     published_revision: number | null;
   };
@@ -125,6 +127,7 @@ export const S = {
   canSubmit: data.can_submit,
   status: data.item.status,
   statusLabel: data.item.status_label,
+  statusShort: data.item.status_short,
 };
 
 export const dirty = () => S.seq !== S.savedSeq;

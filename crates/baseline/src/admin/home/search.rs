@@ -153,7 +153,7 @@ async fn all_content(
         .into_iter()
         .map(|h| Hit {
             kind: search::Kind::Content,
-            meta: format!("{}, {}", h.type_label, fmt::status_label(&h.status)),
+            meta: format!("{}, {}", h.type_label, h.status_words),
             href: format!("/admin/content/{}", h.id),
             title: if h.title.trim().is_empty() {
                 "Untitled".into()

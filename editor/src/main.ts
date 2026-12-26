@@ -50,7 +50,7 @@ function start() {
       const res = await send("POST", urls.submit, { session: data.session });
       afterCommit(res);
       S.canSubmit = false;
-      setStatus(res.status, res.status_label);
+      setStatus(res.status, res.status_label, res.status_short);
       rail.drawSend();
       announce("Sent for review.");
       notice("Sent for review", "Reviewers can see it now. You can keep editing; changes stay in review.", false, "success");

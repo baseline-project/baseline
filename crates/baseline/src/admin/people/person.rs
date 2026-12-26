@@ -153,12 +153,25 @@ pub struct SessionLine {
     pub current: bool,
 }
 
+/// (id, title, type, status, changed, live, when a scheduled revision goes live)
+type ContentRow = (
+    Uuid,
+    String,
+    String,
+    String,
+    DateTime<Utc>,
+    bool,
+    Option<DateTime<Utc>>,
+);
+
 pub struct ContentLine {
     pub href: String,
     pub title: String,
     pub kind: String,
     pub status: &'static str,
-    pub status_label: &'static str,
+    pub status_label: String,
+    /// The day of a live page's update, after the words (`fmt::status_day`).
+    pub status_day: String,
     pub updated: String,
 }
 
@@ -291,8 +304,9 @@ async fn render(
         .fetch_all(&state.db),
     );
     let content = crate::timing::db(
-        sqlx::query_as::<_, (Uuid, String, String, String, DateTime<Utc>)>(
-            "SELECT i.id, i.title, COALESCE(t.label, i.type), i.status, i.updated_at
+        sqlx::query_as::<_, ContentRow>(
+            "SELECT i.id, i.title, COALESCE(t.label, i.type), i.status, i.updated_at,
+                    i.published_revision_id IS NOT NULL, i.publish_at
                FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
               WHERE i.site_id = COALESCE($2::uuid, site_only())
                 AND i.created_by = $1 AND i.trashed_at IS NULL
@@ -467,14 +481,9 @@ async fn render(
             .collect(),
         content: content
             .into_iter()
-            .map(|(cid, title, kind, st, at)| {
-                let (status, status_label) = match st.as_str() {
-                    "published" => ("published", "Published"),
-                    "in_review" => ("in-review", "In review"),
-                    "scheduled" => ("scheduled", "Scheduled"),
-                    "archived" => ("archived", "Archived"),
-                    _ => ("draft", "Draft"),
-                };
+            .map(|(cid, title, kind, st, at, live, publish_at)| {
+                let now = Utc::now();
+                let (status, status_label) = crate::fmt::item_status(&st, live, None, now);
                 ContentLine {
                     href: format!("/admin/content/{cid}"),
                     title: if title.trim().is_empty() {
@@ -485,6 +494,7 @@ async fn render(
                     kind,
                     status,
                     status_label,
+                    status_day: crate::fmt::status_day(&st, live, publish_at, now),
                     updated: clock.day(at),
                 }
             })

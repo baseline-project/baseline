@@ -936,7 +936,10 @@ a.rail-link:hover .rail-name { text-decoration: underline 3px; text-underline-of
 .band-crumbs ol { display: flex; align-items: center; gap: 12px; margin: 0; padding: 0; list-style: none; white-space: nowrap; }
 .band-crumbs li { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .band-crumbs li + li::before { content: "/"; }
-.band-crumbs li:nth-child(2) { overflow: hidden; text-overflow: ellipsis; max-width: 22rem; }
+/* The page's title is the part that gives way, on one line, so the status and the buttons stay put. */
+.band-crumbs, .band-crumbs ol { min-width: 0; }
+.band-crumbs li:nth-child(2) { overflow: hidden; flex-shrink: 999; max-width: 22rem; }
+.band-crumbs li:nth-child(2) > * { overflow: hidden; text-overflow: ellipsis; }
 .on-black .band-crumbs a { color: var(--color-white); text-decoration: none; }
 .on-black .band-crumbs a:hover { text-decoration: underline 3px; text-underline-offset: 4px; }
 .band-crumbs [aria-current] { font-weight: 800; }
@@ -1374,9 +1377,11 @@ a.rv-link:hover .rv-n { text-decoration: underline 3px; text-underline-offset: 4
 .ie-state-short { display: none; }
 @media (width < 48rem) {
   .ie-band .edit-band-right { gap: 10px; padding-right: 4px; }
+  .ie-state .ie-state-text { max-width: none; }
+}
+@media (width < 64rem) {
   .ie-state .ie-state-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .ie-state .ie-state-short { display: inline; }
-  .ie-state .ie-state-text { max-width: none; }
 }
 /* ==================== Media screens (M01–M04, M06) ====================
    Phone first; 48rem and 64rem add the desktop layout. `md-` is the Media screens' prefix. */

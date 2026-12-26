@@ -69,11 +69,11 @@ function drawState(msg?: string) {
     offline: "You are offline. Changes save when you are back.",
     conflict: msg || "Could not save.",
   };
-  // A phone has room for a word (C05-C08_375: "Draft"); the full words stay for screen readers.
+  // A phone has room for a word or two (C05-C08_375: "Draft", "Newer draft"); the full words stay for screen readers.
   const short: Record<State, string> = {
-    idle: S.statusLabel,
-    saving: S.statusLabel,
-    saved: S.statusLabel,
+    idle: S.statusShort,
+    saving: S.statusShort,
+    saved: S.statusShort,
     failed: "Not saved",
     offline: "Offline",
     conflict: "Not saved",
@@ -349,9 +349,10 @@ export function stateNow() {
   return state;
 }
 
-export function setStatus(status: string, label: string) {
+export function setStatus(status: string, label: string, short: string) {
   S.status = status;
   S.statusLabel = label;
+  S.statusShort = short;
   const mark = document.querySelector("#ie-state .band-mark");
   if (mark) mark.className = `mark band-mark band-${status.replace("_", "-")}`;
   drawState();

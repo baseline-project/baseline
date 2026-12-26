@@ -24,6 +24,8 @@ pub struct Draft {
     pub title: String,
     pub href: String,
     pub type_label: String,
+    /// The mark's kind and the words (`fmt::item_status`): a page may be live under the draft.
+    pub status: (&'static str, String),
     pub when: String,
 }
 
@@ -62,7 +64,8 @@ struct HomePage {
 
 type ReviewRow = (Uuid, String, String, Option<Uuid>, Option<DateTime<Utc>>);
 type ApprovalRow = (Uuid, String, String, String, String, DateTime<Utc>);
-type DraftRow = (Uuid, String, String, DateTime<Utc>);
+/// (id, title, type, saved, live)
+type DraftRow = (Uuid, String, String, DateTime<Utc>, bool);
 type AuditRow = (Uuid, String, String, String, Option<String>, DateTime<Utc>);
 
 fn verb(action: &str) -> &'static str {
@@ -161,7 +164,8 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
         }
         let rows: Vec<DraftRow> = crate::timing::db(
             sqlx::query_as(
-                "SELECT i.id, i.title, coalesce(t.label, i.type), i.updated_at
+                "SELECT i.id, i.title, coalesce(t.label, i.type), i.updated_at,
+                        i.published_revision_id IS NOT NULL
                    FROM content_item i LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
                   WHERE i.site_id = COALESCE($2::uuid, site_only()) AND i.created_by = $1
                     AND i.status = 'draft' AND i.trashed_at IS NULL
@@ -301,7 +305,8 @@ pub async fn page(State(s): State<AppState>, SignedIn(me): SignedIn) -> Response
         drafts_count: n_drafts,
         drafts: drafts
             .into_iter()
-            .map(|(id, title, type_label, at)| Draft {
+            .map(|(id, title, type_label, at, live)| Draft {
+                status: fmt::item_status("draft", live, None, now),
                 title: untitled(&title),
                 href: format!("/admin/content/{id}/edit"),
                 type_label,

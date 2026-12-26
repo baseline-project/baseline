@@ -243,6 +243,35 @@ pub struct ItemView {
 }
 
 impl ItemView {
+    /// Its status as the admin shows it (`fmt::item_status`): the mark's kind and the words.
+    /// `day`: with the day a scheduled update goes out, where there is room for it.
+    pub fn shown_status(&self, day: bool) -> (&'static str, String) {
+        crate::fmt::item_status(
+            &self.status,
+            self.published_revision.is_some(),
+            self.scheduled
+                .as_ref()
+                .filter(|_| day)
+                .map(|s| s.publish_at),
+            Utc::now(),
+        )
+    }
+
+    /// The day on its own, for after the words (`fmt::status_day`).
+    pub fn status_day(&self) -> String {
+        crate::fmt::status_day(
+            &self.status,
+            self.published_revision.is_some(),
+            self.scheduled.as_ref().map(|s| s.publish_at),
+            Utc::now(),
+        )
+    }
+
+    /// The same for a phone's header (`fmt::status_short`).
+    pub fn short_status(&self) -> &'static str {
+        crate::fmt::status_short(&self.status, self.published_revision.is_some())
+    }
+
     /// As [`ItemRow::live`]: its address, title for search and sharing image need
     /// `content.publish` to change.
     pub fn live(&self) -> Option<Live> {
@@ -1649,6 +1678,10 @@ pub struct ListQuery {
     /// Only items last changed by this principal (C01 "Imported": the Drupal importer).
     #[serde(default)]
     pub updated_by: Option<Uuid>,
+    /// Only pages visitors can see, whatever is over them: what "Published" means in the admin's
+    /// list. (`status` is the item's own state, here and in the API.)
+    #[serde(skip)]
+    pub on_site: bool,
     /// Only items changed at or after this time (C01 "Updated").
     pub updated_since: Option<DateTime<Utc>>,
     pub cursor: Option<String>,
@@ -1671,6 +1704,9 @@ pub struct ListRow {
     pub updated_by: Uuid,
     pub updated_at: DateTime<Utc>,
     pub published_revision_id: Option<Uuid>,
+    /// When a scheduled revision goes live, for the list's status words.
+    #[serde(skip)]
+    pub publish_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1715,12 +1751,16 @@ pub async fn list(db: &PgPool, actor: &Actor, q: &ListQuery) -> Result<Page<List
     // Dynamic filters, so a QueryBuilder rather than a compile-checked query. Every value is
     // a bound parameter.
     let mut b = sqlx::QueryBuilder::new(
-        "SELECT id, type, title, status, path, created_by, updated_by, updated_at, published_revision_id
+        "SELECT id, type, title, status, path, created_by, updated_by, updated_at, published_revision_id,
+                publish_at
            FROM content_item WHERE trashed_at IS NULL AND site_id = ",
     );
     b.push_bind(site_id);
     if let Some(s) = &q.status {
         b.push(" AND status = ").push_bind(s);
+    }
+    if q.on_site {
+        b.push(" AND published_revision_id IS NOT NULL");
     }
     if let Some(t) = &q.type_name {
         b.push(" AND type = ").push_bind(t);
@@ -1794,6 +1834,32 @@ pub async fn counts(db: &PgPool, actor: &Actor) -> Result<Value> {
         out[bucket] = json!(n);
     }
     Ok(out)
+}
+
+/// [`counts`] for the admin's list, where Published counts every page visitors can see, also one
+/// with something newer over it. That page is under its own state too, so the counts can add up
+/// to more than All. One read: the maintained counters, and the live pages from their index.
+pub async fn counts_shown(db: &PgPool, actor: &Actor) -> Result<Value> {
+    actor.require(crate::permissions::CONTENT_VIEW)?;
+
+    let mut conn = db.acquire().await?;
+    let site_id = current_site(&mut conn).await?;
+    let rows: Vec<(String, i64)> = crate::timing::db(
+        sqlx::query_as(
+            "SELECT bucket, n FROM content_status_count WHERE site_id = $1 AND bucket <> 'published'
+             UNION ALL
+             SELECT 'published', count(*) FROM content_item
+              WHERE site_id = $1 AND published_revision_id IS NOT NULL AND trashed_at IS NULL",
+        )
+        .bind(site_id)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(bucket, n)| (bucket, json!(n)))
+        .collect::<Map<String, Value>>()
+        .into())
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

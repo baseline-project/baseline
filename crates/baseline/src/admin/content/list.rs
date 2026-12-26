@@ -255,7 +255,9 @@ pub struct Row {
     pub title: String,
     pub kind: String,
     pub status: &'static str,
-    pub status_label: &'static str,
+    pub status_label: String,
+    /// The day of a live page's update, after the words (`fmt::status_day`).
+    pub status_day: String,
     pub author: String,
     /// The author is an agent: drawn with the bot mark.
     pub author_agent: bool,
@@ -458,7 +460,9 @@ async fn render(
 ) -> AdminResult<Response> {
     let now = Utc::now();
     let query = ListQuery {
-        status: (!p.status.is_empty()).then(|| p.status.clone()),
+        // Published: every page visitors can see. The rest go by the item's own state.
+        status: (!p.status.is_empty() && p.status != "published").then(|| p.status.clone()),
+        on_site: p.status == "published",
         type_name: (!p.type_name.is_empty()).then(|| p.type_name.clone()),
         author: (p.author == "me").then_some(me.id),
         updated_by: (!p.imported.is_empty()).then_some(crate::import::AGENT_ID),
@@ -472,7 +476,7 @@ async fn render(
     };
     let (list, counts, ctypes, (saved, roles)) = tokio::try_join!(
         items::list(&s.db, &me.actor, &query),
-        items::counts(&s.db, &me.actor),
+        items::counts_shown(&s.db, &me.actor),
         async {
             let mut c = s.db.acquire().await.map_err(Problem::from)?;
             types::content_types(&mut c).await
@@ -504,24 +508,29 @@ async fn render(
     let rows: Vec<Row> = list
         .items
         .iter()
-        .map(|r| Row {
-            id: r.id.to_string(),
-            sel: format!("sel-{}", r.id),
-            href: format!("/admin/content/{}/edit", r.id),
-            title: if r.title.trim().is_empty() {
-                "Untitled".into()
-            } else {
-                r.title.clone()
-            },
-            kind: labels
-                .get(r.type_name.as_str())
-                .map_or(r.type_name.clone(), |l| (*l).to_string()),
-            status: fmt::status_kind(&r.status),
-            status_label: fmt::status_label(&r.status),
-            author: names.name(r.created_by),
-            author_agent: names.agent(r.created_by),
-            updated: fmt::ago(r.updated_at, now),
-            checked: selected.contains(&r.id),
+        .map(|r| {
+            let live = r.published_revision_id.is_some();
+            let (status, status_label) = fmt::item_status(&r.status, live, None, now);
+            Row {
+                id: r.id.to_string(),
+                sel: format!("sel-{}", r.id),
+                href: format!("/admin/content/{}/edit", r.id),
+                title: if r.title.trim().is_empty() {
+                    "Untitled".into()
+                } else {
+                    r.title.clone()
+                },
+                kind: labels
+                    .get(r.type_name.as_str())
+                    .map_or(r.type_name.clone(), |l| (*l).to_string()),
+                status,
+                status_label,
+                status_day: fmt::status_day(&r.status, live, r.publish_at, now),
+                author: names.name(r.created_by),
+                author_agent: names.agent(r.created_by),
+                updated: fmt::ago(r.updated_at, now),
+                checked: selected.contains(&r.id),
+            }
         })
         .collect();
 

@@ -1234,3 +1234,41 @@ async fn the_scheduler_enqueues_due_work_once() {
     let again = checks::tick(&db).await.unwrap();
     assert!(again.is_empty(), "{again:?}");
 }
+
+/// A live page with a newer draft over it is published wherever the admin names its status:
+/// search and its full results, home, its author's page and Site basics' home page. (The list
+/// and the editors: `admin::content::live_status_tests`.)
+#[tokio::test]
+async fn a_live_page_with_a_newer_draft_reads_the_same_everywhere() {
+    let db = baseline::db::test_database().await;
+    let a = app(db).await;
+    let id = a.page("Winter parking", "<p>Move your car.</p>", "/").await;
+    let r = a
+        .api(
+            "PUT",
+            &format!("/api/v1/content/{id}/draft"),
+            json!({"values": {"title": "Winter parking 2027"}, "sections": []}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    search::sync(&a.db).await.unwrap();
+    let me = dev::LOADTEST_ADMIN_ID;
+    for uri in [
+        "/admin".to_owned(),
+        "/admin/search?q=parking".to_owned(),
+        "/admin/search?in=content&q=parking".to_owned(),
+        format!("/admin/people/{me}"),
+        "/admin/settings".to_owned(),
+    ] {
+        let page = a.get(&uri).await;
+        assert_eq!(page.status, StatusCode::OK, "{uri}");
+        assert!(
+            page.body.contains("Published, newer draft"),
+            "{uri}: {}",
+            page.body
+        );
+    }
+    // The API's own field is the item's state, as before.
+    let found = a.get("/api/v1/search/content?q=parking").await.json();
+    assert_eq!(found["items"][0]["status"], "draft", "{found}");
+}

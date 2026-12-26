@@ -36,6 +36,8 @@ mod translate;
 mod trash;
 
 #[cfg(test)]
+mod live_status_tests;
+#[cfg(test)]
 mod review_tests;
 #[cfg(test)]
 pub(crate) mod site_tests;

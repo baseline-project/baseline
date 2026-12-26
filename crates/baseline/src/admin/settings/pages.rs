@@ -16,7 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use baseline_ui::{Choice, Section, Shell};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -209,9 +209,11 @@ async fn basics_page(
     errors: Errors,
     status: StatusCode,
 ) -> Response {
-    let home: Option<(Uuid, String, String, String)> = crate::timing::db(
+    type Home = (Uuid, String, String, String, bool, Option<DateTime<Utc>>);
+    let home: Option<Home> = crate::timing::db(
         sqlx::query_as(
-            "SELECT i.id, i.title, coalesce(t.label, i.type), i.status FROM content_item i
+            "SELECT i.id, i.title, coalesce(t.label, i.type), i.status,
+                    i.published_revision_id IS NOT NULL, i.publish_at FROM content_item i
                LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
               WHERE i.path = '/' AND i.trashed_at IS NULL
                 AND i.site_id = COALESCE($1::uuid, site_only())",
@@ -272,7 +274,9 @@ async fn basics_page(
             open: form.visibility != "signed_in",
             name: form.name,
             origin: form.origin,
-            home: home.map(|(id, t, ty, st)| (id, t, ty, fmt::status_label(&st).to_string())),
+            home: home.map(|(id, t, ty, st, live, at)| {
+                (id, t, ty, fmt::item_status(&st, live, at, Utc::now()).1)
+            }),
             errors,
         },
     )
