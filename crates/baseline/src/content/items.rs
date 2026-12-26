@@ -724,6 +724,9 @@ pub async fn revisions(db: &PgPool, actor: &Actor, id: Uuid) -> Result<Vec<Revis
             WHERE r.item_id = $1 ORDER BY r.number DESC"#).bind(id).fetch_all(&mut *conn)).await?)
 }
 
+/// What changed from revision `from` to `to`. With the newest revision as `to`, `settings` has
+/// the page's address, title for search and sharing image at its last publish and now
+/// (`content::since`); `null` when the page was never published, or that cannot be known.
 pub async fn compare(db: &PgPool, actor: &Actor, id: Uuid, from: i32, to: i32) -> Result<Value> {
     actor.require(crate::permissions::CONTENT_VIEW)?;
 
@@ -738,10 +741,17 @@ pub async fn compare(db: &PgPool, actor: &Actor, id: Uuid, from: i32, to: i32) -
     let asec: Vec<Section> = serde_json::from_value(a.sections)?;
     let bsec: Vec<Section> = serde_json::from_value(b.sections)?;
     let d = diff::compare(&ct.fields, &sts, &av, &asec, &bv, &bsec);
+    // The page's own settings go with the newest revision only: they are what they are now.
+    let settings = if b.id == item.latest_revision.id {
+        super::since::since(&mut conn, &[id]).await?.remove(&id)
+    } else {
+        None
+    };
     Ok(json!({
         "from": {"id": a.id, "number": a.number, "author_id": a.author_id, "created_at": a.created_at},
         "to": {"id": b.id, "number": b.number, "author_id": b.author_id, "created_at": b.created_at},
         "diff": d,
+        "settings": settings.map(|s| s.json()),
     }))
 }
 

@@ -15,7 +15,7 @@
 //! | `GET /api/v1/content/{id}/revisions` | revisions, newest first |
 //! | `GET /api/v1/content/{id}/revisions/{n}` | one revision |
 //! | `POST /api/v1/content/{id}/revisions/{n}/restore` | copy revision n as the newest |
-//! | `GET /api/v1/content/{id}/compare?from&to` | structured diff of two revisions |
+//! | `GET /api/v1/content/{id}/compare?from&to` | structured diff of two revisions, and of the page's settings since its last publish |
 //! | `POST /api/v1/content/{id}/transitions` | `{"action": "publish"}` etc.; `unpublish` also takes down a live page with a newer draft, which stays |
 //! | `PUT /api/v1/content/{id}/path` | change the address (makes a redirect); `content.publish` on a live page |
 //! | `PATCH /api/v1/content/{id}/settings` | "Unpublish on", title for search, sharing image (`content::page`); `content.publish` on a live page |

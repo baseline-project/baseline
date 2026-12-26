@@ -41,6 +41,7 @@ pub mod render;
 pub mod review;
 pub mod schema;
 pub mod seed;
+pub mod since;
 #[cfg(feature = "manage")]
 pub mod suggestions;
 #[cfg(feature = "manage")]

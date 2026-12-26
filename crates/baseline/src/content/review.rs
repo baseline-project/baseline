@@ -87,7 +87,8 @@ pub struct Waiting {
     /// Who sent it for review (a person or an agent), and when.
     pub asked_by: Who,
     pub asked_at: DateTime<Utc>,
-    /// What changed, in one line.
+    /// What changed, in one line: words, or when those are the same the page's own settings
+    /// (`content::since`).
     pub changed: String,
     /// The moves the viewer may make from the state it is in, in the workflow's order.
     pub moves: Vec<Move>,
@@ -240,7 +241,7 @@ pub async fn queue(db: &PgPool, actor: &Actor, show: Show, page: i64) -> Result<
             "SELECT i.id, i.title, COALESCE(t.label, i.type),
                     i.published_revision_id IS NOT NULL,
                     EXISTS (SELECT 1 FROM content_publication p WHERE p.item_id = i.id),
-                    s.summary, {NAME}, COALESCE(pr.kind = 'agent', false)
+                    s.summary, {NAME}, COALESCE(pr.kind = 'agent', false), i.latest_revision_id
                FROM unnest($1::uuid[], $2::uuid[]) AS u(id, asker)
                JOIN content_item i ON i.id = u.id
                LEFT JOIN content_type t ON t.site_id = i.site_id AND t.machine_name = i.type
@@ -258,7 +259,7 @@ pub async fn queue(db: &PgPool, actor: &Actor, show: Show, page: i64) -> Result<
     .await?
     .into_iter()
     .map(
-        |(id, title, type_label, live, was_live, summary, name, agent)| {
+        |(id, title, type_label, live, was_live, summary, name, agent, latest)| {
             let detail = Detail {
                 title,
                 type_label,
@@ -267,19 +268,38 @@ pub async fn queue(db: &PgPool, actor: &Actor, show: Show, page: i64) -> Result<
                 summary,
                 name,
                 agent,
+                latest,
             };
             (id, detail)
         },
     )
     .collect();
+    // What changed in the pages' own settings since each was last published.
+    let mut since = super::since::since(&mut conn, &ids).await?;
     out.waiting = shown
         .into_iter()
         .filter_map(|r| {
             let d = details.remove(&r.id)?;
+            let own = since.remove(&r.id);
             let changed = match (d.live, d.summary) {
+                (true, Some(s)) if s == SAME => {
+                    match own.map(|o| super::since::words(&o.changed())) {
+                        Some(w) if !w.is_empty() => format!("{w} since it was published"),
+                        _ => s,
+                    }
+                }
                 (true, Some(s)) => s,
                 (true, None) => UNKNOWN.to_owned(),
-                (false, _) if d.was_live => OFF_THE_SITE.to_owned(),
+                (false, _) if d.was_live => {
+                    // Only when nothing newer than what was published is waiting: else its
+                    // settings are not all that changed.
+                    match own.filter(|o| o.revision_id == d.latest) {
+                        Some(o) if !o.changed().is_empty() => {
+                            format!("{OFF_THE_SITE}. {}", super::since::words(&o.changed()))
+                        }
+                        _ => OFF_THE_SITE.to_owned(),
+                    }
+                }
                 (false, _) => new_words(&d.type_label),
             };
             Some(Waiting {
@@ -313,6 +333,7 @@ type DetailRow = (
     Option<String>,
     String,
     bool,
+    Uuid,
 );
 
 /// What the page says of one waiting item, beside when it was sent.
@@ -326,6 +347,8 @@ struct Detail {
     /// Who asked: their name, and whether they are an agent.
     name: String,
     agent: bool,
+    /// The revision in review.
+    latest: Uuid,
 }
 
 /// How many pages `n` rows make: at least one.

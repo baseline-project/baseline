@@ -199,3 +199,233 @@ async fn a_live_page_is_published_whatever_is_over_it() {
         }
     }
 }
+
+/// How many database queries drawing `uri` took.
+async fn queries(a: &App, uri: &str) -> u32 {
+    use tower::ServiceExt;
+    let req = axum::http::Request::builder()
+        .uri(uri)
+        .header(crate::content::actor::PRINCIPAL_HEADER, a.who.to_string())
+        .header(crate::content::actor::PERMISSIONS_HEADER, "*")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let res = a.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "{uri}");
+    let timing = res.headers()["server-timing"].to_str().unwrap().to_owned();
+    timing
+        .split_once("desc=\"")
+        .and_then(|(_, d)| d.split(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("{timing}"))
+}
+
+#[tokio::test]
+async fn more_rows_take_no_more_queries() {
+    let a = app().await;
+    for n in 1..=12 {
+        let id = a
+            .published(&format!("Page {n}"), &format!("/page-{n}"))
+            .await;
+        a.ok(
+            "PUT",
+            &format!("/api/v1/content/{id}/path"),
+            Some(json!({"path": format!("/moved-{n}")})),
+        )
+        .await;
+        save(&a, &id, &format!("Page {n}, again")).await;
+        act(&a, &id, json!({"action": "submit"})).await;
+        if n == 1 {
+            // Settings read once per process are read by now.
+            for uri in ["/admin/content", "/admin/content/review-queue?show=others"] {
+                a.get("*", uri).await;
+            }
+        }
+    }
+    for uri in ["/admin/content", "/admin/content/review-queue?show=others"] {
+        let twelve = queries(&a, uri).await;
+        sqlx::query("UPDATE content_item SET trashed_at = now() WHERE path <> '/moved-1'")
+            .execute(&a.db)
+            .await
+            .unwrap();
+        assert_eq!(queries(&a, uri).await, twelve, "{uri}");
+        sqlx::query("UPDATE content_item SET trashed_at = NULL")
+            .execute(&a.db)
+            .await
+            .unwrap();
+    }
+}
+
+fn row(v: &Value, name: &str) -> (Value, Value, bool) {
+    let f = v["settings"]["fields"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{v}"))
+        .iter()
+        .find(|f| f["name"] == name)
+        .unwrap();
+    (
+        f["before"].clone(),
+        f["after"].clone(),
+        f["changed"].as_bool().unwrap(),
+    )
+}
+
+/// A draft whose words are what was published, and whose address, title for search and sharing
+/// image are not.
+#[tokio::test]
+async fn compare_shows_the_pages_own_settings_since_its_last_publish() {
+    let a = app().await;
+    let id = a.published("Winter parking", "/winter").await;
+    let pic = a.image("harbour.jpg").await;
+    act(&a, &id, json!({"action": "unpublish"})).await;
+    let uri = format!("/admin/content/{id}/revisions");
+    // Nothing yet: each is there, unchanged.
+    let page = a.get("*", &uri).await.body;
+    assert!(page.contains("Only one revision so far"), "{page}");
+    assert!(page.contains("ADDRESS · No change"), "{page}");
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{id}/path"),
+        Some(json!({"path": "/parking"})),
+    )
+    .await;
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/content/{id}/settings"),
+        Some(json!({"search_title": "Where to park in winter", "share_image": pic})),
+    )
+    .await;
+    for page in [a.get("*", &uri).await.body, {
+        // Saved again with the same words.
+        save(&a, &id, "Winter parking").await;
+        let page = a.get("*", &uri).await.body;
+        assert!(page.contains("Comparing revision 1 with revision 2"));
+        page
+    }] {
+        for has in [
+            "ADDRESS · 1 change",
+            "<del><span class=\"sr-only\">removed: </span>/winter</del> <ins><span class=\"sr-only\">added: </span>/parking</ins>",
+            "TITLE FOR SEARCH · 1 change",
+            "<del><span class=\"sr-only\">removed: </span>(empty)</del> <ins><span class=\"sr-only\">added: </span>Where to park in winter</ins>",
+            "SHARING IMAGE · 1 change",
+            "<p class=\"help\">Before</p>\n  <p class=\"rv-text\">No image</p>",
+            "<p class=\"rv-text\">The harbour</p>",
+        ] {
+            assert!(page.contains(has), "{has}: {page}");
+        }
+        // Not on the site, so no visitor has them.
+        assert!(!page.contains("Visitors have the changes already"));
+    }
+    let v = a
+        .ok(
+            "GET",
+            &format!("/api/v1/content/{id}/compare?from=1&to=2"),
+            None,
+        )
+        .await;
+    assert_eq!(v["settings"]["since"]["revision"], 1, "{v}");
+    assert_eq!(row(&v, "path"), (json!("/winter"), json!("/parking"), true));
+    assert_eq!(row(&v, "share_image"), (Value::Null, json!(pic), true));
+    // They are what they are now, so an older pair says nothing of them.
+    let v = a
+        .ok(
+            "GET",
+            &format!("/api/v1/content/{id}/compare?from=1&to=1"),
+            None,
+        )
+        .await;
+    assert_eq!(v["settings"], Value::Null);
+
+    // The queue: only they changed, or words did too.
+    let line = async || {
+        a.get("*", "/admin/content/review-queue?show=others")
+            .await
+            .body
+    };
+    act(&a, &id, json!({"action": "publish"})).await;
+    act(&a, &id, json!({"action": "unpublish"})).await;
+    a.ok(
+        "PUT",
+        &format!("/api/v1/content/{id}/path"),
+        Some(json!({"path": "/winter-parking"})),
+    )
+    .await;
+    act(&a, &id, json!({"action": "submit"})).await;
+    let q = line().await;
+    assert!(
+        q.contains("Published before, not on the site now. Address changed<"),
+        "{q}"
+    );
+    save(&a, &id, "Winter parking 2027").await;
+    let q = line().await;
+    assert!(q.contains("Published before, not on the site now<"), "{q}");
+}
+
+#[tokio::test]
+async fn on_a_live_page_the_changes_are_already_out() {
+    let a = app().await;
+    let id = a.published("Winter parking", "/winter").await;
+    let r = a
+        .api(
+            PUBLISHER,
+            "PUT",
+            &format!("/api/v1/content/{id}/path"),
+            Some(json!({"path": "/parking"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    a.ok(
+        "PATCH",
+        &format!("/api/v1/content/{id}/settings"),
+        Some(json!({"search_title": "Where to park"})),
+    )
+    .await;
+    save(&a, &id, "Winter parking").await;
+    act(&a, &id, json!({"action": "submit"})).await;
+    let page = a
+        .get("*", &format!("/admin/content/{id}/revisions"))
+        .await
+        .body;
+    assert!(
+        page.contains("Visitors have the changes already."),
+        "{page}"
+    );
+    assert!(page.contains("SHARING IMAGE · No change"), "{page}");
+    assert!(page.contains(">Draft in review</span>"), "{page}");
+    let q = a
+        .get("*", "/admin/content/review-queue?show=others")
+        .await
+        .body;
+    assert!(
+        q.contains("Address and title for search changed since it was published<"),
+        "{q}"
+    );
+}
+
+/// What the trail cannot say is not shown: a page nobody published, and one whose last publish
+/// left no entry (content copied from production).
+#[tokio::test]
+async fn compare_says_nothing_it_cannot_know() {
+    let a = app().await;
+    let id = a.draft("Holiday hours", "/hours").await;
+    save(&a, &id, "Holiday hours 2027").await;
+    let compare = format!("/api/v1/content/{id}/compare?from=1&to=2");
+    let uri = format!("/admin/content/{id}/revisions");
+    assert_eq!(a.ok("GET", &compare, None).await["settings"], Value::Null);
+    assert!(!a.get("*", &uri).await.body.contains("Page settings</h2>"));
+
+    act(&a, &id, json!({"action": "publish"})).await;
+    assert_eq!(
+        a.ok("GET", &compare, None).await["settings"]["since"]["revision"],
+        2
+    );
+    sqlx::query(
+        "INSERT INTO content_publication (revision_id, item_id, published_by, published_at)
+         SELECT latest_revision_id, id, $2, now() + interval '1 second' FROM content_item WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .bind(Uuid::now_v7())
+    .execute(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(a.ok("GET", &compare, None).await["settings"], Value::Null);
+    assert!(!a.get("*", &uri).await.body.contains("Page settings</h2>"));
+}

@@ -1,11 +1,15 @@
 //! C12 revisions and compare: who changed what, a structured word-level diff (from
 //! `items::compare`, the same as `GET /api/v1/content/{id}/compare`), and restore with an X04
 //! confirm (`?restore=n` draws it over the page).
+//!
+//! Compared with the newest revision, the page's own settings follow: its address, title for
+//! search and sharing image when it was last published and now (`content::since`). They are the
+//! item's, not a revision's, so they have a heading of their own that says so.
 
 use super::form::pairs;
 use super::{AdminResult, Editor, fmt, render_page, see_other, shell};
 use crate::AppState;
-use crate::content::items;
+use crate::content::{items, since};
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::Response;
@@ -40,6 +44,28 @@ pub struct Block {
     pub big: bool,
 }
 
+/// The page's settings since its last publish.
+pub struct Own {
+    /// What they are compared with, and that visitors have them already.
+    pub words: String,
+    pub blocks: Vec<Block>,
+    /// "1 change" or "No change".
+    pub image_changes: String,
+    /// The sharing image at the last publish, when it is another one now.
+    pub image_was: Option<Shot>,
+    pub image_now: Shot,
+}
+
+/// A sharing image beside the other one.
+pub struct Shot {
+    /// "Before", "Now"
+    pub label: &'static str,
+    /// Empty: there is no picture to show.
+    pub thumb: String,
+    /// Its alt text, or "No image".
+    pub text: String,
+}
+
 pub struct Restore {
     pub number: i32,
     pub action: String,
@@ -57,9 +83,26 @@ struct RevisionsPage {
     from: i32,
     to: i32,
     blocks: Vec<Block>,
+    own: Option<Own>,
     restore_href: String,
     restore: Option<Restore>,
     single: bool,
+}
+
+/// What the newest revision is, when it is not the published one: "Newer draft", "Draft in
+/// review", "Update scheduled Jan 12" over a live page, else the item's status.
+fn newest_note(item: &items::ItemView, now: chrono::DateTime<Utc>) -> String {
+    let words = item.shown_status(true).1;
+    let day = |s: &items::Scheduled| format!("Scheduled {}", fmt::day(s.publish_at, now));
+    match words.strip_prefix("Published, ") {
+        Some(over) => {
+            let mut c = over.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
+        }
+        None => item.scheduled.as_ref().map_or(words, day),
+    }
 }
 
 fn change_words(n: u64, changed: bool) -> String {
@@ -152,6 +195,93 @@ fn field_blocks(label_prefix: &str, fields: &Value, out: &mut Vec<Block>, big_ti
     }
 }
 
+/// A sharing image as people know it: the picture and its alt text.
+async fn shot(s: &AppState, label: &'static str, id: Option<Uuid>) -> AdminResult<Shot> {
+    let Some(id) = id else {
+        return Ok(Shot {
+            label,
+            thumb: String::new(),
+            text: "No image".into(),
+        });
+    };
+    let m: Option<crate::media::Media> = crate::timing::db(
+        sqlx::query_as(&format!(
+            "SELECT {} FROM media WHERE id = $1 AND site_id = COALESCE($2::uuid, site_only())",
+            crate::media::COLUMNS
+        ))
+        .bind(id)
+        .bind(crate::sites::current())
+        .fetch_optional(&s.db),
+    )
+    .await?;
+    Ok(match m {
+        Some(m) => Shot {
+            label,
+            thumb: crate::media::html::thumb(&m).map_or(m.url(), |d| d.url()),
+            text: match m.alt_text.trim() {
+                "" => "No alt text".into(),
+                alt => alt.to_owned(),
+            },
+        },
+        None => Shot {
+            label,
+            thumb: String::new(),
+            text: "An image that is no longer in the media library".into(),
+        },
+    })
+}
+
+/// The settings part of the screen, from what they were and are.
+async fn own(s: &AppState, live: bool, x: &since::Since) -> AdminResult<Own> {
+    let now = Utc::now();
+    let text = |label: &str, was: &str, is: &str| {
+        let piece = |op, t: &str| Piece {
+            op,
+            text: if t.is_empty() { "(empty)" } else { t }.to_owned(),
+        };
+        let changed = was != is;
+        Block {
+            label: label.to_owned(),
+            changes: change_words(1, changed),
+            items: vec![if changed {
+                vec![piece("del", was), piece("same", " "), piece("ins", is)]
+            } else {
+                vec![piece("same", is)]
+            }],
+            numbered: false,
+            big: false,
+        }
+    };
+    let changed = x.was.share_image != x.now.share_image;
+    Ok(Own {
+        words: format!(
+            "These belong to the page, not to a revision. Compared with when it was last published, on {} (revision {}).{}",
+            fmt::day(x.published_at, now),
+            x.revision,
+            if live && !x.changed().is_empty() {
+                " Visitors have the changes already."
+            } else {
+                ""
+            }
+        ),
+        blocks: vec![
+            text(since::ADDRESS, &x.was.path, &x.now.path),
+            text(
+                since::SEARCH_TITLE,
+                &x.was.search_title,
+                &x.now.search_title,
+            ),
+        ],
+        image_changes: change_words(1, changed),
+        image_was: if changed {
+            Some(shot(s, "Before", x.was.share_image).await?)
+        } else {
+            None
+        },
+        image_now: shot(s, "Now", x.now.share_image).await?,
+    })
+}
+
 pub async fn page(
     State(s): State<AppState>,
     me: Editor,
@@ -183,6 +313,21 @@ pub async fn page(
         .filter(|n| revs.iter().any(|r| r.number == *n))
         .unwrap_or(default_from);
     let single = revs.len() < 2;
+    let (item, settings) = {
+        let mut c = s.db.acquire().await?;
+        let item = items::view(&mut c, id).await?;
+        let settings = if to == latest {
+            since::since(&mut c, &[id]).await?.remove(&id)
+        } else {
+            None
+        };
+        (item, settings)
+    };
+    let live = item.published_revision.is_some();
+    let own = match &settings {
+        Some(x) => Some(own(&s, live && item.trashed_at.is_none(), x).await?),
+        None => None,
+    };
     let diff = if single {
         Value::Null
     } else {
@@ -203,6 +348,9 @@ pub async fn page(
                 ("Published".to_string(), true)
             } else if r.was_published {
                 ("Was published".to_string(), false)
+            } else if r.is_latest && (live || item.status != "draft") {
+                // As the list has it: "Published, newer draft" is a newer draft here.
+                (newest_note(&item, now), false)
             } else if r.is_latest {
                 ("Draft, unpublished".to_string(), false)
             } else {
@@ -289,6 +437,7 @@ pub async fn page(
         from,
         to,
         blocks,
+        own,
         restore_href: if from != latest {
             format!("{base}?from={from}&to={to}&restore={from}")
         } else {
