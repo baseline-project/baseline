@@ -157,4 +157,72 @@ mod tests {
         let text = format!("<ol>{meetings}</ol>");
         assert_eq!(graded(&format!("{text}{calendar}")), graded(&text));
     }
+
+    #[test]
+    fn a_directorys_email_addresses_are_not_read_as_words() {
+        let list = |address: &dyn Fn(&str) -> String| -> String {
+            [
+                (
+                    "Town clerk",
+                    "Come here for a dog tag or to vote.",
+                    "administration",
+                ),
+                (
+                    "Harbor",
+                    "We look after the docks and the boats.",
+                    "harbormaster",
+                ),
+                (
+                    "Parks",
+                    "We care for the fields and the trails.",
+                    "recreation",
+                ),
+                ("Roads", "Tell us about a hole in the road.", "publicworks"),
+                (
+                    "Library",
+                    "Read, meet and get help with a form.",
+                    "informationdesk",
+                ),
+            ]
+            .iter()
+            .map(|(name, what, mail)| {
+                format!(
+                    "<li><p>{name}</p><p>{what}</p><dl><dt>Email</dt><dd>{}</dd></dl></li>",
+                    address(mail)
+                )
+            })
+            .collect()
+        };
+        let page = |items: String| format!("<main><h1>Town offices</h1><ul>{items}</ul></main>");
+        let plain = page(list(&|_| String::new()));
+        // As a link that may break before the @, and as an address nobody drew.
+        let linked = page(list(&|m| {
+            format!("<a href=\"mailto:{m}@cabotcove.example\">{m}<wbr>@cabotcove.example</a>")
+        }));
+        let web = page(list(&|m| {
+            format!("www.cabotcove.example/{m} https://{m}.example")
+        }));
+        let of = |html: &str| check(html, &Context::default()).stats;
+        let (want, words) = (of(&plain).reading_grade, of(&plain).words);
+        assert!(
+            want.is_some_and(|g| g < 8.0) && words >= 40,
+            "{want:?} {words}"
+        );
+        for html in [&linked, &web] {
+            assert_eq!(graded(html), (0, words));
+            assert_eq!(of(html).reading_grade, want);
+        }
+        // Hard words are as hard with an address beside them.
+        let hard = "<p>Notwithstanding the aforementioned considerations, applicants must \
+                    demonstrate comprehensive documentation substantiating compliance with \
+                    applicable municipal regulations. Environmental requirements necessitate \
+                    supplementary engineering specifications. Administrative authorization \
+                    determinations follow independent professional evaluation of accompanying \
+                    documentation, correspondence and certifications submitted before the published application deadline.</p>";
+        assert_eq!(graded(hard).0, 1);
+        assert_eq!(
+            graded(&hard.replace("</p>", " clerk@cabotcove.example</p>")),
+            graded(hard)
+        );
+    }
 }

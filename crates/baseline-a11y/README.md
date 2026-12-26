@@ -91,7 +91,7 @@ Severity maps to the design. An **error** is "Blocks some visitors". A **warning
 | | `duplicate-id-referenced`: the duplicated id is used by a label or ARIA attribute | 1.3.1 A | error |
 | Contrast | `contrast-theme`: the theme's token pairs | 1.4.3 AA | error |
 | | `contrast-inline`: inline `color` and `background`, when both resolve. Large text is 24px, or 18.66px bold | 1.4.3 AA | error |
-| Reading | `reading-level`: Flesch-Kincaid grade per `data-section`, or per page, above the target | 3.1.5 AAA | warning |
+| Reading | `reading-level`: Flesch-Kincaid grade per `data-section`, or per page, above the target; email and web addresses are not counted as words | 3.1.5 AAA | warning |
 | Media | `video-captions`: no captions or subtitles track. Muted video is skipped | 1.2.2 A | error |
 | | `audio-transcript`: no transcript mentioned nearby (a heuristic) | 1.2.1 A | notice |
 | Page | `document-title` (documents only) | 2.4.2 A | error |
