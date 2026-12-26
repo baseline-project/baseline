@@ -52,6 +52,11 @@ pub fn field<'a>(fields: &'a [FieldDef], name: &str) -> Option<&'a FieldDef> {
     })
 }
 
+/// A field's value as `content_item.live_choices` has it.
+pub(super) fn kept(field: &str, value: &str) -> String {
+    format!("{field}={value}")
+}
+
 /// Whether `s` can be a value in an address: `public-hearing`.
 pub fn is_slug(s: &str) -> bool {
     (1..=100).contains(&s.len())
@@ -118,18 +123,18 @@ pub async fn load(
     f: &FieldDef,
     asked: Option<&str>,
 ) -> Result<Option<Filter>> {
-    let mut q =
-        QueryBuilder::new("SELECT DISTINCT x.v FROM (SELECT i.published_revision_id AS rev");
+    // Kept on the item (migration 1227), so no revision is opened.
+    let mut q = QueryBuilder::new("SELECT DISTINCT x.v FROM (SELECT i.live_choices AS c");
     push_where(conn, &mut q, site, l, Status::Published).await?;
-    q.push(") live JOIN content_revision r ON r.id = live.rev CROSS JOIN LATERAL (SELECT r.field_values -> ")
-        .push_bind(f.name.clone())
-        .push(
-            " AS field) y CROSS JOIN LATERAL jsonb_array_elements_text(
-                CASE jsonb_typeof(y.field) WHEN 'array' THEN y.field
-                                           WHEN 'string' THEN jsonb_build_array(y.field)
-                                           ELSE '[]' END) AS x (v)",
-        );
+    let of_field = kept(&f.name, "");
+    q.push(") live CROSS JOIN LATERAL unnest(live.c) AS x (v) WHERE starts_with(x.v, ")
+        .push_bind(of_field.clone())
+        .push(")");
     let used: Vec<String> = timing::db(q.build_query_scalar().fetch_all(&mut *conn)).await?;
+    let used: Vec<String> = used
+        .iter()
+        .filter_map(|v| v.strip_prefix(&of_field).map(str::to_owned))
+        .collect();
     let mut choices: Vec<Choice> = match &f.kind {
         // In the order the type has them.
         FieldKind::List { options } => options

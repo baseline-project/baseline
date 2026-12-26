@@ -871,14 +871,10 @@ async fn push_where(
                 q.push("to_char(now() AT TIME ZONE s.time_zone, 'YYYY-MM-DD'))");
             }
             Rule::Has { field, value } => {
-                // One value, or one of several.
-                q.push(" AND EXISTS (SELECT 1 FROM content_revision r WHERE r.id = ")
-                    .push(revision(status))
-                    .push(" AND (r.field_values -> ")
-                    .push_bind(field.clone())
-                    .push(") @> to_jsonb(")
-                    .push_bind(value.clone())
-                    .push("::text))");
+                // Of the published revision, which is the one visitors choose from.
+                q.push(" AND i.live_choices @> ARRAY[")
+                    .push_bind(filter::kept(field, value))
+                    .push("]");
             }
             Rule::Related => {
                 let page = crate::theme::current_item();

@@ -299,3 +299,100 @@ async fn terms_narrow_a_listing_too() {
         "{html}"
     );
 }
+
+/// `listings::filter::field` and `content_choice_fields` (migration 1227) mean the same fields.
+#[tokio::test]
+async fn the_database_keeps_the_values_of_the_fields_a_list_is_narrowed_by() {
+    let a = notices().await;
+    let fields = json!([
+        {"name": "title", "label": "Title", "kind": "text"},
+        {"name": "kind", "label": "Kind", "kind": "list", "options": [{"value": "a", "label": "A"}]},
+        {"name": "kinds", "label": "Kinds", "kind": "list", "cardinality": 0,
+         "options": [{"value": "a", "label": "A"}]},
+        {"name": "topics", "label": "Topics", "kind": "reference", "target": "term",
+         "vocabularies": ["topics"], "cardinality": 3},
+        {"name": "office", "label": "Office", "kind": "reference", "target": "content"},
+        {"name": "posted", "label": "Posted", "kind": "date"}]);
+    let kept: Vec<String> = sqlx::query_scalar("SELECT unnest(content_choice_fields($1))")
+        .bind(&fields)
+        .fetch_all(&a.db)
+        .await
+        .unwrap();
+    let defs: Vec<crate::content::schema::FieldDef> = serde_json::from_value(fields).unwrap();
+    let ours: Vec<&str> = defs
+        .iter()
+        .filter(|f| super::filter::field(&defs, &f.name).is_some())
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(ours, ["kind", "kinds", "topics"]);
+    assert_eq!(kept, ours);
+    // One value, several, one twice, none and nothing that is a value.
+    let of = async |values: Value| -> Option<Vec<String>> {
+        sqlx::query_scalar("SELECT content_choices(ARRAY['kind', 'kinds'], $1)")
+            .bind(values)
+            .fetch_one(&a.db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(
+        of(json!({"kind": "a", "kinds": ["b", "a", "b"], "title": "x"})).await,
+        Some(vec!["kind=a".into(), "kinds=a".into(), "kinds=b".into()])
+    );
+    for none in [
+        json!({}),
+        json!({"kind": "", "kinds": []}),
+        json!({"kind": null, "kinds": {"a": 1}}),
+    ] {
+        assert_eq!(of(none.clone()).await, None, "{none}");
+    }
+}
+
+#[tokio::test]
+async fn an_items_values_are_the_published_ones_whatever_changes() {
+    let a = notices().await;
+    let kept = async |path: &str| -> Option<Vec<String>> {
+        sqlx::query_scalar("SELECT live_choices FROM content_item WHERE path = $1")
+            .bind(path)
+            .fetch_one(&a.db)
+            .await
+            .unwrap()
+    };
+    let hearing = Some(vec!["notice_type=hearing".to_owned()]);
+    assert_eq!(kept("/notices/1").await, hearing);
+    // A draft: not until it is published. A live page's new draft changes nothing.
+    let id = a
+        .draft(
+            "notice",
+            "/notices/new",
+            json!({"title": "New", "notice_type": "hearing"}),
+            json!([]),
+        )
+        .await;
+    assert_eq!(kept("/notices/new").await, None);
+    a.act(&id, "publish").await;
+    assert_eq!(kept("/notices/new").await, hearing);
+    a.save(&id, json!({"title": "New", "notice_type": "bid"}))
+        .await;
+    assert_eq!(kept("/notices/new").await, hearing);
+    a.act(&id, "publish").await;
+    assert_eq!(
+        kept("/notices/new").await,
+        Some(vec!["notice_type=bid".to_owned()])
+    );
+    a.act(&id, "unpublish").await;
+    assert_eq!(kept("/notices/new").await, None);
+
+    // The type loses the field, and gets it back.
+    let set = async |fields: &str| {
+        sqlx::query(&format!(
+            "UPDATE content_type SET fields = {fields} WHERE machine_name = 'notice'"
+        ))
+        .execute(&a.db)
+        .await
+        .unwrap();
+    };
+    set("fields - 2 || jsonb_build_array(jsonb_set(fields -> 2, '{kind}', '\"text\"'))").await;
+    assert_eq!(kept("/notices/1").await, None);
+    set("fields - 2 || jsonb_build_array(jsonb_set(fields -> 2, '{kind}', '\"list\"'))").await;
+    assert_eq!(kept("/notices/1").await, hearing);
+}
