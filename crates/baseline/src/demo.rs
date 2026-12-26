@@ -102,6 +102,8 @@ const FILES: &[(&str, &[u8])] = &[
     built_in!("morning-harbor.jpg"),
     built_in!("ferry-float.jpg"),
     built_in!("east-landing.jpg"),
+    built_in!("harbor-street-sidewalk.jpg"),
+    built_in!("quarry-road-station.jpg"),
     built_in!("harbor.jpg"),
     built_in!("boat.jpg"),
     built_in!("woods.jpg"),
@@ -110,6 +112,9 @@ const FILES: &[(&str, &[u8])] = &[
     built_in!("harbor-street-sidewalk-plan.pdf"),
     built_in!("town-meeting-warrant.pdf"),
     built_in!("mooring-checklist.pdf"),
+    built_in!("harbor-mooring-map.pdf"),
+    built_in!("harbor-ordinance.pdf"),
+    built_in!("land-use-ordinance.pdf"),
     built_in!("planning-board-agenda.pdf"),
     built_in!("planning-board-last-agenda.pdf"),
     built_in!("planning-board-draft-minutes.pdf"),
@@ -755,7 +760,7 @@ async fn load_scoped(
     today: NaiveDate,
     theme: Option<&Theme>,
 ) -> anyhow::Result<Report> {
-    let s: Structure = serde_json::from_str(STRUCTURE).context("demo/cabot/structure.json")?;
+    let mut s: Structure = serde_json::from_str(STRUCTURE).context("demo/cabot/structure.json")?;
     let pages = pages()?;
     let actor = Actor::system(owner(db).await?);
     let mut report = Report::default();
@@ -766,6 +771,9 @@ async fn load_scoped(
         items: HashMap::new(),
         left_out: HashSet::new(),
     };
+    for block in s.frame.values_mut().flatten() {
+        block.body = refs.words(&block.body)?;
+    }
     let mut conn = db.acquire().await?;
 
     let others: i64 = sqlx::query_scalar(

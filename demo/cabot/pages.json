@@ -63,7 +63,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>This week in Cabot Cove</h2><h3><a href=\"/notices/ferry-east-landing\">Ferry moves to East Landing</a></h3><p>Public notice, {{full:ferry-13}}. Board at 8 Wharf Lane and use the East Landing ramp for all trips.</p><h3><a href=\"/notices/harbor-street-sidewalks\">Harbor Street sidewalk hearing</a></h3><p>The Select Board meets {{weekday:select_board#0}} at 6&nbsp;p.m. at Town Hall to hear comments on the plan.</p><h3><a href=\"/events/story-hour\">Library story hour · {{weekday:story_hour}}</a></h3><p>Join us at 10&nbsp;a.m. in the children’s room. Families can drop in.</p>"
+          "body": "<h2>This week in Cabot Cove</h2><h3><a href=\"/notices/ferry-east-landing\">Ferry moves to East Landing</a></h3><p>Public notice, {{full:ferry-13}}. Board at 8 Wharf Lane and use the East Landing ramp for all trips.</p><h3><a href=\"/notices/harbor-street-sidewalks\">Harbor Street sidewalk hearing</a></h3><p>The Select Board meets {{weekday:select_board#0}} at 6 p.m. at Town Hall to hear comments on the plan.</p><h3><a href=\"/events/story-hour\">Library story hour · {{weekday:story_hour}}</a></h3><p>Join us at 10 a.m. in the children’s room. Families can drop in.</p>"
         }
       },
       {
@@ -80,7 +80,7 @@
               "title": "Apply for a mooring permit"
             },
             {
-              "url": "/trash-recycling",
+              "url": "/services/trash-recycling",
               "title": "Trash & recycling"
             },
             {
@@ -113,375 +113,6 @@
             "title": "Meetings calendar"
           },
           "note": "<p>All meetings are open to the public. Times are local.</p>"
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/services",
-    "values": {
-      "title": "Services",
-      "summary": "<p>Find a town service by name or browse by topic.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "search_box",
-        "values": {
-          "label": "Search services",
-          "hint": "For example: mooring permit"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Bills, permits & records",
-          "links": [
-            {
-              "url": "/payments",
-              "title": "Pay a bill"
-            },
-            {
-              "url": "/permits",
-              "title": "Apply for a building permit"
-            },
-            {
-              "url": "/services/dog-license",
-              "title": "License a dog"
-            },
-            {
-              "url": "/services/vital-records",
-              "title": "Request a vital record"
-            }
-          ]
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Harbor & waterfront",
-          "links": [
-            {
-              "url": "/services/mooring-permit",
-              "title": "Apply for a mooring permit"
-            },
-            {
-              "url": "/notices/ferry-east-landing",
-              "title": "Check Spruce Island ferry times"
-            },
-            {
-              "url": "/harbor/landings",
-              "title": "Find public landings"
-            },
-            {
-              "url": "/departments/harbor-office",
-              "title": "Contact the harbormaster"
-            }
-          ]
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Around town",
-          "links": [
-            {
-              "url": "/trash-recycling",
-              "title": "Trash & recycling"
-            },
-            {
-              "url": "/departments/transfer-station",
-              "title": "Find transfer station hours"
-            },
-            {
-              "url": "/parks",
-              "title": "Explore parks & trails"
-            },
-            {
-              "url": "/library",
-              "title": "Visit the public library"
-            }
-          ]
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Town government",
-          "links": [
-            {
-              "url": "/meetings",
-              "title": "Find agendas & minutes"
-            },
-            {
-              "url": "/government",
-              "title": "Check when boards meet"
-            },
-            {
-              "url": "/notices",
-              "title": "Read public notices"
-            },
-            {
-              "url": "/departments",
-              "title": "Contact a town department"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/services/mooring-permit",
-    "values": {
-      "title": "Apply for a mooring permit",
-      "summary": "<p>Request a place on the harbor waiting list for the {{year:moorings}} season.</p>",
-      "topics": [
-        "term:topics/Services",
-        "term:topics/Harbor & Waterfront"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "Applications are due {{long:moorings}}",
-          "message": "<p>The Harbor Office must have your application by then.</p>",
-          "tone": "notice"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Who can apply</h2><p>Vessel owners seeking a seasonal mooring in Cabot Cove Harbor can join the waiting list.</p><h2>What you need</h2><ul><li>Your current vessel registration</li><li>Your vessel’s overall length, including extensions</li><li>Your preferred mooring area and contact details</li></ul>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "heading": "Harbor Office",
-          "name": "Harbormaster",
-          "address": "2 Wharf Lane\nCabot Cove, Maine",
-          "phone": "207-555-0146",
-          "hours": "Monday–Friday, 7 a.m.–3 p.m."
-        }
-      },
-      {
-        "type": "documents",
-        "values": {
-          "files": [
-            "media:mooring_checklist"
-          ]
-        }
-      },
-      {
-        "type": "steps",
-        "values": {
-          "heading": "How to apply",
-          "steps": [
-            "Prepare your application\nUse the checklist to gather your vessel details and choose a mooring area.",
-            "File by {{full:moorings}}\nBring your application and registration to the Harbor Office. It is at 2 Wharf Lane.",
-            "Watch for written confirmation\nThe harbormaster will confirm your place on the waiting list in writing."
-          ]
-        }
-      },
-      {
-        "type": "table",
-        "values": {
-          "heading": "Fees",
-          "intro": "The permit fee is due when a mooring is assigned to you.",
-          "rows": [
-            "Item | Amount",
-            "Waiting-list application | $0",
-            "Annual permit, if assigned | $75"
-          ],
-          "row_headers": true
-        }
-      },
-      {
-        "type": "action",
-        "values": {
-          "link": {
-            "url": "/services/mooring-permit/application",
-            "title": "Start the application"
-          },
-          "note": "<p>Demo checklist only. It cannot submit or approve a permit.</p>"
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/services/mooring-permit/application",
-    "values": {
-      "title": "Mooring application form",
-      "summary": "<p>Try the questions the Harbor Office asks.</p>",
-      "topics": [
-        "term:topics/Services",
-        "term:topics/Harbor & Waterfront"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<p>This form is a demonstration. It cannot submit or approve a permit. Please use made-up details: answers are kept for seven days, then deleted.</p>"
-        }
-      },
-      {
-        "type": "form",
-        "values": {
-          "heading": "Your vessel",
-          "form": "mooring_application"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Before you start",
-          "links": [
-            {
-              "url": "/services/mooring-permit",
-              "title": "Who can apply and what it costs"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/services/dog-license",
-    "values": {
-      "title": "License a dog",
-      "summary": "<p>Every dog six months or older needs a town license each year.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>What to bring</h2><ul><li>Your dog’s current rabies certificate</li><li>Proof that your dog is spayed or neutered, if it is</li><li>Your name, address and phone number</li></ul><h2>Where to go</h2><p>Come to the Town Clerk’s counter at Town Hall. You leave with the license and a tag.</p>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "heading": "Town Clerk",
-          "name": "Town Hall",
-          "address": "12 Harbor Street\nCabot Cove, Maine",
-          "phone": "207-555-0120",
-          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
-        }
-      },
-      {
-        "type": "table",
-        "values": {
-          "heading": "Fees",
-          "rows": [
-            "Dog | Each year",
-            "Spayed or neutered | $6",
-            "Not spayed or neutered | $11"
-          ],
-          "row_headers": true
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Related",
-          "links": [
-            {
-              "url": "/parks",
-              "title": "Where dogs can walk"
-            },
-            {
-              "url": "/services",
-              "title": "All town services"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/services/vital-records",
-    "values": {
-      "title": "Request a vital record",
-      "summary": "<p>Get a certified copy of a birth, marriage or death record.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Who can ask</h2><p>You can ask for your own record, or for a record of your spouse, parent, child or grandparent.</p><h2>How to ask</h2><ol><li>Find the full name and the date on the record.</li><li>Bring a photo ID to the Town Clerk at Town Hall.</li><li>Pay for the copies. Most are ready while you wait.</li></ol>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "heading": "Town Clerk",
-          "name": "Town Hall",
-          "address": "12 Harbor Street\nCabot Cove, Maine",
-          "phone": "207-555-0120",
-          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
-        }
-      },
-      {
-        "type": "table",
-        "values": {
-          "heading": "Fees",
-          "rows": [
-            "Copy | Amount",
-            "First certified copy | $15",
-            "Each extra copy | $6"
-          ],
-          "row_headers": true
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Related",
-          "links": [
-            {
-              "url": "/departments/town-clerk",
-              "title": "Town Clerk"
-            },
-            {
-              "url": "/services",
-              "title": "All town services"
-            }
-          ]
         }
       }
     ]
@@ -570,73 +201,6 @@
   },
   {
     "type": "page",
-    "path": "/harbor/landings",
-    "values": {
-      "title": "Public landings",
-      "summary": "<p>Where to board, launch and drop off along the shore.</p>",
-      "topics": [
-        "term:topics/Services",
-        "term:topics/Harbor & Waterfront"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "table",
-        "values": {
-          "heading": "The town’s landings",
-          "rows": [
-            "Landing | Address | Use it for",
-            "East Landing | 8 Wharf Lane | Ferry boarding and passenger drop-off",
-            "Fisherman’s Wharf | Wharf Lane | Fishing crews. Keep the working pier clear",
-            "Gull Point | 8 Beacon Lane | Launching boats you carry by hand"
-          ],
-          "row_headers": true
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Visiting by boat</h2><p>Call the Harbor Office before you arrive to ask where you can tie up. Have your vessel’s name, length and draft ready, and say how long you plan to stay.</p>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "heading": "Harbor Office",
-          "name": "Harbormaster",
-          "address": "2 Wharf Lane\nCabot Cove, Maine",
-          "phone": "207-555-0146",
-          "hours": "Monday–Friday, 7 a.m.–3 p.m."
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Related",
-          "links": [
-            {
-              "url": "/notices/ferry-east-landing",
-              "title": "Ferry times"
-            },
-            {
-              "url": "/services/mooring-permit",
-              "title": "Apply for a mooring permit"
-            },
-            {
-              "url": "/parks",
-              "title": "Walk along the shore"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
     "path": "/meetings",
     "values": {
       "title": "Meetings calendar",
@@ -683,7 +247,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>The town streams each Select Board meeting from Town Hall. The stream opens at 5:50&nbsp;p.m. on meeting day and stays up until the board adjourns.</p><p>There is no live video on this demonstration site.</p><h2>Come in person</h2><p>Every board meeting is open to the public. Enter Town Hall through the Harbor Street entrance, which has no steps.</p>"
+          "body": "<p>The town streams each Select Board meeting from Town Hall. The stream opens at 5:50 p.m. on meeting day and stays up until the board adjourns.</p><p>There is no live video on this demonstration site.</p><h2>Come in person</h2><p>Every board meeting is open to the public. Enter Town Hall through the Harbor Street entrance, which has no steps.</p>"
         }
       },
       {
@@ -824,7 +388,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Meeting schedule</h2><p>The board meets on the second Thursday of each month at 6:30&nbsp;p.m. at Town Hall, 12 Harbor Street.</p><h3>{{long:planning_board#0}}</h3>"
+          "body": "<h2>Meeting schedule</h2><p>The board meets on the second Thursday of each month at 6:30 p.m. at Town Hall, 12 Harbor Street.</p><h3>{{long:planning_board#0}}</h3>"
         }
       },
       {
@@ -918,227 +482,6 @@
         "type": "listing",
         "values": {
           "listing": "departments"
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/trash-recycling",
-    "values": {
-      "title": "Trash & recycling",
-      "summary": "<p>Bring household trash and sorted recyclables to the transfer station at 36 Quarry Road.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Before you go</h2><p>Separate trash from recyclables before you leave home. At the station, follow the signs to the unloading area and ask the attendant if you are unsure about an item.</p>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "heading": "Transfer station",
-          "name": "Station attendant",
-          "address": "36 Quarry Road\nCabot Cove, Maine",
-          "phone": "207-555-0136",
-          "hours": "Tuesday and Saturday, 8 a.m.–3 p.m."
-        }
-      },
-      {
-        "type": "table",
-        "values": {
-          "heading": "What goes where",
-          "rows": [
-            "What you have | What to do",
-            "Bagged household trash | Tie bags closed and take them to the trash hopper.",
-            "Paper and cardboard | Keep paper dry. Flatten boxes and place them in the paper bin.",
-            "Bottles, cans and jars | Empty and rinse containers. Place them loose in the marked bins."
-          ],
-          "row_headers": true
-        }
-      },
-      {
-        "type": "disclosure",
-        "values": {
-          "heading": "Batteries, paint and electronics",
-          "open": true,
-          "body": "<p>Keep these items out of both bins. Call the transfer station at <a href=\"tel:2075550136\">207-555-0136</a> before bringing them in to confirm drop-off arrangements.</p>"
-        }
-      },
-      {
-        "type": "table",
-        "values": {
-          "heading": "Holiday changes in {{year:closures}}",
-          "intro": "When a holiday closes the station, use the next open day listed below. Hours are 8 a.m.–3 p.m. as usual.",
-          "rows": [
-            "Station closed | Next open day",
-            "{{closures}}"
-          ],
-          "row_headers": true
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Related",
-          "links": [
-            {
-              "url": "/departments/transfer-station",
-              "title": "Transfer station"
-            },
-            {
-              "url": "/services",
-              "title": "All town services"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/payments",
-    "values": {
-      "title": "Bills & payments",
-      "summary": "<p>Which office handles your bill, and how to pay it.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "table",
-        "values": {
-          "heading": "Who handles each bill",
-          "rows": [
-            "Bill | Office | Phone",
-            "Property tax | Finance office | 207-555-0120",
-            "Mooring fee | Harbor Office | 207-555-0146",
-            "Building permit fee | Planning & permits | 207-555-0120",
-            "Dog license | Town Clerk | 207-555-0120"
-          ],
-          "row_headers": true
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>How to pay</h2><p>Pay at the office that sent the bill, by check, card or cash. Bring your statement or account reference when discussing a bill. This demonstration site cannot show a balance or take a payment.</p>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "heading": "Finance office",
-          "name": "Town Hall",
-          "address": "12 Harbor Street\nCabot Cove, Maine",
-          "phone": "207-555-0120",
-          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Related",
-          "links": [
-            {
-              "url": "/services/mooring-permit",
-              "title": "Mooring permits"
-            },
-            {
-              "url": "/permits",
-              "title": "Building permits"
-            },
-            {
-              "url": "/services",
-              "title": "All town services"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/permits",
-    "values": {
-      "title": "Permits & applications",
-      "summary": "<p>Start here to build something, hold a public event or put up a sign.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "table",
-        "values": {
-          "heading": "What to bring",
-          "rows": [
-            "Permit | Bring | Review time",
-            "Building project | A description, the address and drawings | 10 business days",
-            "Public event | The date, the place, how many people, and an access plan | 15 business days",
-            "Business sign | The size, the materials and a site sketch | 10 business days"
-          ],
-          "row_headers": true
-        }
-      },
-      {
-        "type": "steps",
-        "values": {
-          "heading": "How to apply",
-          "steps": [
-            "Describe the project\nSay what you want to do and where.",
-            "Gather plans or sketches\nThey can be simple, as long as they show the size and the place.",
-            "Talk to us early\nCall if the site is near the water. The Planning Board may need to review it.",
-            "Wait for a decision\nPlease do not start work until you have it in writing."
-          ]
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "heading": "Planning & permits",
-          "name": "Town Hall",
-          "address": "12 Harbor Street\nCabot Cove, Maine",
-          "phone": "207-555-0120",
-          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "Related",
-          "links": [
-            {
-              "url": "/services/mooring-permit",
-              "title": "Apply for a mooring permit"
-            },
-            {
-              "url": "/government/planning-board",
-              "title": "Planning Board"
-            },
-            {
-              "url": "/payments",
-              "title": "Pay a permit fee"
-            }
-          ]
         }
       }
     ]
@@ -1320,7 +663,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>New in town?</h2><ul><li>Find <a href=\"/trash-recycling\">transfer station hours</a>.</li><li>Get a card at the <a href=\"/library\">public library</a>.</li><li>Register to vote with the <a href=\"/departments/town-clerk\">Town Clerk</a>.</li><li>See what is on the <a href=\"/events\">events calendar</a>.</li></ul>"
+          "body": "<h2>New in town?</h2><ul><li>Find <a href=\"/services/trash-recycling\">transfer station hours</a>.</li><li>Get a card at the <a href=\"/library\">public library</a>.</li><li>Register to vote with the <a href=\"/departments/town-clerk\">Town Clerk</a>.</li><li>See what is on the <a href=\"/events\">events calendar</a>.</li></ul>"
         }
       },
       {
@@ -1409,7 +752,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>What you can do here</h2><ul><li>Borrow books, large print and audiobooks.</li><li>Use a computer or the Wi-Fi.</li><li>Bring the children to story hour, every Thursday at 10&nbsp;a.m.</li><li>Look through photographs and town records in the local history room.</li></ul><h2>Get a library card</h2><p>Come to the desk with a photo ID and proof of your address in Cabot Cove. Cards are free.</p>"
+          "body": "<h2>What you can do here</h2><ul><li>Borrow books, large print and audiobooks.</li><li>Use a computer or the Wi-Fi.</li><li>Bring the children to story hour, every Thursday at 10 a.m.</li><li>Look through photographs and town records in the local history room.</li></ul><h2>Get a library card</h2><p>Come to the desk with a photo ID and proof of your address in Cabot Cove. Cards are free.</p>"
         }
       },
       {
@@ -1741,6 +1084,1877 @@
     ]
   },
   {
+    "type": "page",
+    "path": "/services",
+    "values": {
+      "title": "Services",
+      "summary": "<p>Browse town services or search by name.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "search_box",
+        "values": {
+          "label": "Search services",
+          "hint": "Try “mooring permit”"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Most requested",
+          "links": [
+            {
+              "url": "/services/pay-a-bill",
+              "title": "Pay a bill"
+            },
+            {
+              "url": "/services/trash-recycling",
+              "title": "Trash & recycling"
+            },
+            {
+              "url": "/services/mooring-permit",
+              "title": "Mooring permit"
+            }
+          ]
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Bills & records",
+          "listing": "services_bills"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Harbor & waterfront",
+          "listing": "services_harbor"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Around town",
+          "listing": "services_around"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Town government",
+          "listing": "services_government"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Building & land use",
+          "listing": "services_building"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Roads & resident assistance",
+          "listing": "services_roads"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/services/mooring-permit/application",
+    "values": {
+      "title": "Mooring application form",
+      "summary": "<p>Try the questions the Harbor Office asks.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>This form is a demonstration. It cannot submit or approve a permit. Please use made-up details: answers are kept for seven days, then deleted.</p>"
+        }
+      },
+      {
+        "type": "form",
+        "values": {
+          "heading": "Your vessel",
+          "form": "mooring_application"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Before you start",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Who can apply and what it costs"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/pay-a-bill",
+    "values": {
+      "title": "Pay a bill",
+      "summary": "<p>Check a town account and its balance, and pay at the counter.</p>",
+      "topic": "term:service_topics/Bills & records"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Find your balance</h2><p>Call or visit the office that sent the bill. Have the bill or your account number with you. Staff will tell you what you owe.</p><h2>Pay your bill</h2><ul><li>At the counter, by cash or check.</li><li>By mail, with a check and the stub from your bill.</li></ul><p>There is no fee to pay. This demonstration site cannot show a balance or take a payment.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Tax Collector",
+          "name": "Finn Calder",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "tax@cabotcove.example",
+          "phone": "207-555-0122",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Which office to ask",
+          "rows": [
+            "Bill | Office | Phone",
+            "Property tax | Tax Collector | 207-555-0122",
+            "Vehicle excise tax | Tax Collector | 207-555-0122",
+            "Mooring fee | Harbor Office | 207-555-0146",
+            "Building permit | Code Enforcement | 207-555-0124",
+            "Licenses and records | Town Clerk | 207-555-0120"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/property-tax",
+              "title": "Pay property tax"
+            },
+            {
+              "url": "/services/vehicle-registration",
+              "title": "Register a vehicle"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/property-tax",
+    "values": {
+      "title": "Pay property tax",
+      "summary": "<p>Check a parcel’s tax bill and due dates with the Tax Collector.</p>",
+      "topic": "term:service_topics/Bills & records"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>When it is due</h2><p>The bill is mailed to the owner once a year. Half is due October 15 and half is due April 15. Late payments add 4% interest a year.</p><h2>If you did not get a bill</h2><p>Call the Tax Collector with the street address, or the map and lot number.</p><h2>How to pay</h2><p>Pay at the counter by cash or check, or mail a check with the stub from your bill. There is no fee.</p><p>If you cannot pay on time, call before the due date and ask for a payment plan.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Tax Collector",
+          "name": "Finn Calder",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "tax@cabotcove.example",
+          "phone": "207-555-0122",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/parcels",
+              "title": "Look up a parcel"
+            },
+            {
+              "url": "/services/pay-a-bill",
+              "title": "Pay a bill"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/dog-license",
+    "values": {
+      "title": "License a dog",
+      "summary": "<p>Register a dog or renew its license.</p>",
+      "topic": "term:service_topics/Bills & records"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who needs one</h2><p>Every dog six months or older needs a license each year.</p><h2>What to bring</h2><ul><li>Your dog’s current rabies certificate</li><li>Proof that your dog is spayed or neutered, if it is</li></ul><h2>How it works</h2><p>Come to the Town Clerk’s counter. You leave with the license and a tag for the collar.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Dog | Each year",
+            "Spayed or neutered | $6",
+            "Not spayed or neutered | $11"
+          ],
+          "row_headers": true,
+          "note": "<p>Pay by cash or check.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/parks",
+              "title": "Where dogs can walk"
+            },
+            {
+              "url": "/services/pay-a-bill",
+              "title": "Pay a bill"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/vital-records",
+    "values": {
+      "title": "Request a vital record",
+      "summary": "<p>Order a birth, death or marriage record.</p>",
+      "topic": "term:service_topics/Bills & records"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who can ask</h2><p>You can ask for your own record, or for the record of a spouse, parent, child or grandparent.</p><h2>What to bring</h2><ul><li>A photo ID</li><li>The full name and the date on the record</li></ul><h2>How it works</h2><p>Ask at the Town Clerk’s counter. Most copies are ready while you wait. To ask by mail, send a copy of your ID and a check.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Certified copy | Amount",
+            "First copy | $15",
+            "Each extra copy of the same record | $6"
+          ],
+          "row_headers": true,
+          "note": "<p>Pay by cash or check.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/cemetery-records",
+              "title": "Find cemetery records"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/vehicle-registration",
+    "values": {
+      "title": "Register a vehicle",
+      "summary": "<p>Estimate excise tax and prepare a renewal.</p>",
+      "topic": "term:service_topics/Bills & records"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What to bring to renew</h2><ul><li>Your old registration</li><li>Proof of insurance</li><li>The miles on the vehicle</li></ul><h2>What to bring for a new vehicle</h2><ul><li>The bill of sale and the title</li><li>Proof of insurance</li><li>The window sticker, if the vehicle is new</li></ul><h2>What excise tax costs</h2><p>The tax depends on the vehicle’s first price and its age. It goes down each year for six years. Call with the make, model and year, and the Tax Collector will work it out for you.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Tax Collector",
+          "name": "Finn Calder",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "tax@cabotcove.example",
+          "phone": "207-555-0122",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Town fees",
+          "rows": [
+            "Registration | Amount",
+            "Renewal | $5",
+            "New registration | $6"
+          ],
+          "row_headers": true,
+          "note": "<p>The state fee and the excise tax are extra. Pay by cash or check.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/pay-a-bill",
+              "title": "Pay a bill"
+            },
+            {
+              "url": "/services/transfer-station-sticker",
+              "title": "Get a transfer station sticker"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/mooring-permit",
+    "values": {
+      "title": "Apply for a mooring permit",
+      "summary": "<p>Join the waiting list for a seasonal mooring in Cabot Cove Harbor.</p>",
+      "topic": "term:service_topics/Harbor & waterfront"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Applications due {{long:moorings}}",
+          "message": "<p>The Harbor Office must have yours by then.</p>",
+          "tone": "notice"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who can apply</h2><p>Each person may hold one mooring. Residents and non-residents join separate waiting lists. Give your home address and tell the harbormaster whether the vessel is recreational or commercial.</p><p>The seasonal field takes vessels up to 40 ft overall. For a longer vessel or commercial gear, contact the Harbor Office for a site review. Have the mooring tackle inspected before the vessel goes on its assigned mooring.</p><h2>What you need</h2><ul><li>Your current vessel registration</li><li>Your vessel’s overall length, including extensions</li><li>Your preferred mooring area and contact details</li></ul>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "heading": "Harbor documents",
+          "files": [
+            "media:mooring_checklist",
+            "media:mooring_map",
+            "media:harbor_ordinance"
+          ]
+        }
+      },
+      {
+        "type": "card",
+        "values": {
+          "image": "media:morning_harbor",
+          "heading": "Harbor Office",
+          "body": "<p><strong>Harbormaster</strong></p><p>2 Wharf Lane<br>Cabot Cove, Maine</p><p>Monday–Friday<br>7 a.m.–3 p.m.</p><p><a href=\"tel:2075550146\">207-555-0146</a></p>",
+          "link": {
+            "url": "/services/mooring-permit/application",
+            "title": "Start the application"
+          }
+        }
+      },
+      {
+        "type": "steps",
+        "values": {
+          "heading": "How to apply",
+          "steps": [
+            "Prepare your application\nUse the checklist to record your vessel’s length and preferred mooring area.",
+            "File by {{full:moorings}}\nBring your application and registration to the Harbor Office at 2 Wharf Lane. Come during office hours.",
+            "Watch for written confirmation\nThe harbormaster will write to confirm your place on the list."
+          ]
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Vessel length | Resident | Non-resident",
+            "Under 20 ft | $50 | $85",
+            "20–30 ft | $75 | $120",
+            "Over 30 to 40 ft | $100 | $155"
+          ],
+          "row_headers": true,
+          "note": "<p>Joining the list is free. Pay the annual fee by cash or check at the Harbor Office within 30 days of assignment. Late renewals add $25.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>After you apply</h2><p>The Harbor Office records your filing date and sends your list position. Offers depend on an opening that fits your vessel. A wait can span several seasons. Call the harbormaster for your current position.</p><p>The season runs May 1–October 31. Current holders renew by March 15 and confirm their tackle inspection each year.</p>"
+        }
+      },
+      {
+        "type": "action",
+        "values": {
+          "link": {
+            "url": "/services/mooring-permit/application",
+            "title": "Start the application"
+          },
+          "note": "<p>Demo checklist only. It cannot submit or approve a permit.</p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/ferry-times",
+    "values": {
+      "title": "Check Spruce Island ferry times",
+      "summary": "<p>Find sailings and the boarding point.</p>",
+      "topic": "term:service_topics/Harbor & waterfront"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Where to board</h2><p>From {{day:ferry}} through {{day:ferry_end}}, board at East Landing, 8 Wharf Lane. <a href=\"/notices/ferry-east-landing\">Read why the ferry has moved</a>.</p><h2>Before you travel</h2><p>The ferry carries foot passengers every day, and the crossing takes about 20 minutes. Arrive 10 minutes early. Pay on board by cash. For weather cancellations, call the Harbor Office.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Harbor Office",
+          "name": "Elias Marsh",
+          "address": "2 Wharf Lane\nCabot Cove, Maine",
+          "email": "harbor@cabotcove.example",
+          "phone": "207-555-0146",
+          "hours": "Monday–Friday, 7 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Ferry times",
+          "rows": [
+            "Leave East Landing | Leave Spruce Island",
+            "7:15 a.m. | 7:45 a.m.",
+            "12:15 p.m. | 12:45 p.m.",
+            "4:15 p.m. | 4:45 p.m."
+          ],
+          "row_headers": false
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fares",
+          "rows": [
+            "Passenger | One way",
+            "Adult | $5",
+            "Child, 5 to 12 | $2",
+            "Child under 5 | Free"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry moves to East Landing"
+            },
+            {
+              "url": "/harbor",
+              "title": "Harbor & Waterfront"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/harbor/landings",
+    "values": {
+      "title": "Find public landings",
+      "summary": "<p>Locate boat ramps and shore access.</p>",
+      "topic": "term:service_topics/Harbor & waterfront"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "The town’s landings",
+          "rows": [
+            "Landing | Address | Use it for",
+            "East Landing | 8 Wharf Lane | Ferry boarding and passenger drop-off",
+            "Fisherman’s Wharf | Wharf Lane | Fishing crews. Keep the working pier clear",
+            "Gull Point | 8 Beacon Lane | Launching boats you carry by hand"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What it costs</h2><p>The landings are free to use. To park at Gull Point, you need a <a href=\"/services/launch-sticker\">launch sticker</a>.</p><h2>Visiting by boat</h2><p>Call the Harbor Office before you arrive to ask where you can tie up. Have your vessel’s name, length and draft ready.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Harbor Office",
+          "name": "Elias Marsh",
+          "address": "2 Wharf Lane\nCabot Cove, Maine",
+          "email": "harbor@cabotcove.example",
+          "phone": "207-555-0146",
+          "hours": "Monday–Friday, 7 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
+            },
+            {
+              "url": "/parks",
+              "title": "Walk along the shore"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/harbormaster",
+    "values": {
+      "title": "Contact the harbormaster",
+      "summary": "<p>Reach the Harbor Office at 2 Wharf Lane.</p>",
+      "topic": "term:service_topics/Harbor & waterfront"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What to call about</h2><ul><li>Moorings, landings and visiting boats</li><li>The Spruce Island ferry</li><li>A hazard or a boat adrift in the harbor</li></ul><h2>When the office is closed</h2><p>Leave a message, and the office will call back on the next open day. For an emergency on the water, call 911 or the Coast Guard on VHF channel 16.</p><h2>What to have ready</h2><p>Have the vessel’s name, its length and where it is.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Harbor Office",
+          "name": "Elias Marsh",
+          "address": "2 Wharf Lane\nCabot Cove, Maine",
+          "email": "harbor@cabotcove.example",
+          "phone": "207-555-0146",
+          "hours": "Monday–Friday, 7 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
+            },
+            {
+              "url": "/harbor/landings",
+              "title": "Find public landings"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/shellfish-license",
+    "values": {
+      "title": "Get a shellfish license",
+      "summary": "<p>Check eligibility for recreational clamming.</p>",
+      "topic": "term:service_topics/Harbor & waterfront"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who can apply</h2><p>Anyone 10 or older can buy a recreational license. It covers one person for one calendar year, and up to one peck of clams a day.</p><h2>What to bring</h2><ul><li>A photo ID</li><li>Proof of your address, for the resident price</li></ul><h2>Before you dig</h2><p>Call the Harbor Office at <a href=\"tel:2075550146\">207-555-0146</a> to check that the flats are open.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "License | Each year",
+            "Resident | $25",
+            "Non-resident | $50"
+          ],
+          "row_headers": true,
+          "note": "<p>Buy it at the Town Clerk’s counter, by cash or check.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/shellfish-hearing",
+              "title": "Shellfish ordinance hearing"
+            },
+            {
+              "url": "/harbor/landings",
+              "title": "Find public landings"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/launch-sticker",
+    "values": {
+      "title": "Get a launch sticker",
+      "summary": "<p>Prepare for a visit to Gull Point launch.</p>",
+      "topic": "term:service_topics/Harbor & waterfront"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who needs one</h2><p>Any vehicle left at the Gull Point launch, 8 Beacon Lane, needs a sticker. The launch is for boats you can carry by hand.</p><h2>What to bring</h2><ul><li>Your vehicle registration</li><li>Proof of your address, for the resident price</li></ul><h2>How it works</h2><p>Buy the sticker at the Harbor Office. Put it on the driver’s side of the windshield. It lasts one calendar year.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Harbor Office",
+          "name": "Elias Marsh",
+          "address": "2 Wharf Lane\nCabot Cove, Maine",
+          "email": "harbor@cabotcove.example",
+          "phone": "207-555-0146",
+          "hours": "Monday–Friday, 7 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Launch sticker | Each year",
+            "Resident | $15",
+            "Non-resident | $40"
+          ],
+          "row_headers": true,
+          "note": "<p>Pay by cash or check.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/harbor/landings",
+              "title": "Find public landings"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/trash-recycling",
+    "values": {
+      "title": "Trash & recycling",
+      "summary": "<p>Plan your drop-off at the Quarry Road transfer station.</p>",
+      "topic": "term:service_topics/Around town"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Before you go</h2><p>Get a $20 annual vehicle sticker from the Town Clerk at 12 Harbor Street. Bring your registration and proof of residency.</p><h3>Town bags</h3><p>Buy town trash bags at the Clerk’s counter or at the station. A roll of five 30-gallon bags costs $10. Sorted household recycling is free.</p><h3>Bulky items and brush</h3><p>Bring furniture on Saturdays ($10 per item). Drop off leaves and clean brush on either open day, free of charge. Empty leaf bags before leaving.</p><h3>Swap shop</h3><p>On Saturdays, bring clean, working household goods to the swap shelf. Ask the attendant before unloading furniture or appliances.</p>"
+        }
+      },
+      {
+        "type": "card",
+        "values": {
+          "image": "media:quarry_road",
+          "heading": "Transfer station",
+          "body": "<p>36 Quarry Road</p><p>Tuesday and Saturday<br>8 a.m.–3 p.m.</p><p><a href=\"tel:2075550136\">207-555-0136</a></p><h3>Storm closures</h3><p>Check public notices or call the station before setting out in a storm.</p>",
+          "link": {
+            "url": "/notices",
+            "title": "Check public notices"
+          }
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "What goes where",
+          "rows": [
+            "What you have | What to do",
+            "Bagged household trash | Tie bags closed and take them to the trash hopper.",
+            "Paper and cardboard | Keep paper dry. Flatten boxes and place them in the paper bin.",
+            "Bottles, cans and jars | Empty and rinse containers. Place them loose in the marked bins."
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "disclosure",
+        "values": {
+          "heading": "Batteries, bulbs and electronics",
+          "open": true,
+          "body": "<p>Bring batteries, fluorescent bulbs and small electronics to the attendant on the first Saturday of each month, 8 a.m.–3 p.m. Keep batteries separate and bulbs intact.</p>"
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Holiday hours",
+          "intro": "Regular hours resume at 8 a.m. on each reopening day.{{closures_tuesdays}}",
+          "rows": [
+            "Station closed | Next open day",
+            "{{closures}}"
+          ],
+          "row_headers": true
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/transfer-station-hours",
+    "values": {
+      "title": "Find transfer station hours",
+      "summary": "<p>Plan a Tuesday or Saturday drop-off.</p>",
+      "topic": "term:service_topics/Around town"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>When it is open</h2><p>The station at 36 Quarry Road is open Tuesday and Saturday, 8 a.m.–3 p.m. Furniture and the swap shelf are Saturdays only.</p><h2>When it closes</h2><p>It closes on some holidays and in bad storms. <a href=\"/services/trash-recycling\">See the holiday hours</a>, or call before you set out.</p><h2>What you need</h2><p>You need a vehicle sticker, which costs $20 a year, and town bags for household trash.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Transfer station",
+          "name": "Mae Fenwick",
+          "address": "36 Quarry Road\nCabot Cove, Maine",
+          "email": "station@cabotcove.example",
+          "phone": "207-555-0136",
+          "hours": "Tuesday and Saturday, 8 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/trash-recycling",
+              "title": "Trash & recycling"
+            },
+            {
+              "url": "/services/transfer-station-sticker",
+              "title": "Get a transfer station sticker"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/parks-and-trails",
+    "values": {
+      "title": "Explore parks & trails",
+      "summary": "<p>Find walking routes and trailheads.</p>",
+      "topic": "term:service_topics/Around town"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Where to start</h2><ul><li>Harbor Walk starts at East Landing, 8 Wharf Lane.</li><li>The Woodland Loop starts at the end of Mill Road.</li><li>The Lighthouse Point trail starts at the end of Beacon Lane.</li></ul><h2>What it costs</h2><p>The parks and trails are free and open from dawn to dusk. To hold a public event on Harbor Green, ask the Town Clerk for a date.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/parks",
+              "title": "Routes, lengths and surfaces"
+            },
+            {
+              "url": "/events",
+              "title": "What’s on"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/library",
+    "values": {
+      "title": "Visit the public library",
+      "summary": "<p>Check opening hours at 6 Elm Street.</p>",
+      "topic": "term:service_topics/Around town"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>When it is open</h2><p>The library is open Tuesday–Saturday, 10 a.m.–5 p.m. The Elm Street entrance has no steps.</p><h2>Get a card</h2><p>Bring a photo ID and proof of your address in Cabot Cove. Cards are free. Visitors can read and use the computers without one.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Public library",
+          "name": "Ada Larch",
+          "address": "6 Elm Street\nCabot Cove, Maine",
+          "email": "library@cabotcove.example",
+          "phone": "207-555-0116",
+          "hours": "Tuesday–Saturday, 10 a.m.–5 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/library",
+              "title": "What the library offers"
+            },
+            {
+              "url": "/events/story-hour",
+              "title": "Library story hour"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/beach-sticker",
+    "values": {
+      "title": "Get a beach sticker",
+      "summary": "<p>Request a seasonal parking sticker.</p>",
+      "topic": "term:service_topics/Around town"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who needs one</h2><p>Any vehicle parked at the Lighthouse Point beach lot from May 1 to October 31 needs a sticker. The rest of the year, parking is free.</p><h2>What to bring</h2><ul><li>Your vehicle registration</li><li>Proof of your address, for the resident price</li></ul><h2>How it works</h2><p>Buy the sticker at the Town Clerk’s counter. Put it on the driver’s side of the windshield.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Beach sticker | Each season",
+            "Resident | $10",
+            "Non-resident | $30"
+          ],
+          "row_headers": true,
+          "note": "<p>Pay by cash or check.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/parks",
+              "title": "Parks & trails"
+            },
+            {
+              "url": "/services/launch-sticker",
+              "title": "Get a launch sticker"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/transfer-station-sticker",
+    "values": {
+      "title": "Get a transfer station sticker",
+      "summary": "<p>Check what to bring for a vehicle permit.</p>",
+      "topic": "term:service_topics/Around town"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who can have one</h2><p>The station is for people who live or own property in Cabot Cove. Each vehicle needs its own sticker.</p><h2>What to bring</h2><ul><li>Your vehicle registration</li><li>Proof of residency, such as a tax bill or a lease</li></ul><h2>What it costs</h2><p>A sticker costs $20 a year. Buy it at the Town Clerk’s counter, by cash or check. You can buy town trash bags at the same time.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/trash-recycling",
+              "title": "Trash & recycling"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/agendas-and-minutes",
+    "values": {
+      "title": "Find agendas & minutes",
+      "summary": "<p>Read board packets and approved minutes.</p>",
+      "topic": "term:service_topics/Town government"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Find an agenda</h2><p>Open the <a href=\"/meetings\">meetings calendar</a> and choose a meeting. Its agenda and files are on the meeting’s page.</p><h2>Find minutes</h2><p>Minutes are posted after the board approves them, most often at its next meeting.</p><h2>Ask for older records</h2><p>The Town Clerk keeps minutes from past years. Reading them at the counter is free. Copies cost 25 cents a page.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            },
+            {
+              "url": "/meetings/planning-board",
+              "title": "Planning Board"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/meeting-dates",
+    "values": {
+      "title": "Check meeting dates",
+      "summary": "<p>See when boards meet and where to attend.</p>",
+      "topic": "term:service_topics/Town government"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>See the dates</h2><p>The <a href=\"/meetings\">meetings calendar</a> has the date, time and place of each meeting. You can add one to your own calendar.</p><h2>Who can come</h2><p>Every meeting is open to the public, and there is no charge. You do not need to sign up.</p><h2>Ask for help</h2><p>For an interpreter, accessible documents or help attending, call the Town Clerk at <a href=\"tel:2075550120\">207-555-0120</a> two working days before.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Select Board office",
+          "name": "Mara Thorne",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "selectboard@cabotcove.example",
+          "phone": "207-555-0127",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government",
+              "title": "When each board meets"
+            },
+            {
+              "url": "/meetings/watch",
+              "title": "Watch a meeting"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/public-notices",
+    "values": {
+      "title": "Read public notices",
+      "summary": "<p>Review hearings, deadlines and closures.</p>",
+      "topic": "term:service_topics/Town government"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Where they are posted</h2><p>Notices are on the <a href=\"/notices\">public notices page</a> and on the board inside Town Hall.</p><h2>How to comment</h2><p>Each hearing notice says when to come and where to send a letter. Comments are free, and you do not need to live in town.</p><h2>Ask for a paper copy</h2><p>The Town Clerk will print any notice for you at the counter or send it by mail.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices",
+              "title": "Public notices"
+            },
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/contact-a-department",
+    "values": {
+      "title": "Contact a town department",
+      "summary": "<p>Find the right office and phone number.</p>",
+      "topic": "term:service_topics/Town government"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Find an office</h2><p>The <a href=\"/departments\">department directory</a> has the phone, email, address and hours of all twelve offices.</p><h2>Not sure who to ask?</h2><p>Call the Town Clerk. Say what you need, and the clerk will pass you to the right person.</p><h2>In an emergency</h2><p>Call <a href=\"tel:911\">911</a>.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Department directory"
+            },
+            {
+              "url": "/contact",
+              "title": "Contact the town"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/register-to-vote",
+    "values": {
+      "title": "Register to vote",
+      "summary": "<p>Check what you need with the Elections office.</p>",
+      "topic": "term:service_topics/Town government"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who can register</h2><p>You can register if you are a U.S. citizen, live in Cabot Cove and are 16 or older. You can vote at 18.</p><h2>What to bring</h2><ul><li>A photo ID</li><li>Proof of where you live, such as a bill or a lease</li></ul><h2>How it works</h2><p>Fill in a card at the Elections office. It is free. You can also register at the polls on election day, or at the door of a town meeting.</p><h2>Vote by mail</h2><p>Call the Elections office to ask for an absentee ballot.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Elections office",
+          "name": "Kit Merrin",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "elections@cabotcove.example",
+          "phone": "207-555-0128",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings/special-town-meeting",
+              "title": "Special Town Meeting"
+            },
+            {
+              "url": "/government",
+              "title": "Town government"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/building-permit",
+    "values": {
+      "title": "Apply for a building permit",
+      "summary": "<p>Prepare drawings for code review.</p>",
+      "topic": "term:service_topics/Building & land use"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>When you need one</h2><p>You need a permit to build, add on, move a wall or put up a deck, a shed or a sign. You do not need one to paint or to replace a roof.</p><h2>What to bring</h2><ul><li>The street address, or the map and lot number</li><li>Drawings with sizes, and a sketch of the site</li><li>Your builder’s name and number, if you have one</li></ul><h2>How long it takes</h2><p>Most permits take 10 business days. Please do not start work until you have it in writing.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Code Enforcement",
+          "name": "Owen Reedley",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "code@cabotcove.example",
+          "phone": "207-555-0124",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Cost of the project | Permit fee",
+            "Up to $10,000 | $50",
+            "$10,001 to $50,000 | $150",
+            "Over $50,000 | $300"
+          ],
+          "row_headers": true,
+          "note": "<p>Pay by cash or check when you apply.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/zoning",
+              "title": "Check zoning"
+            },
+            {
+              "url": "/services/inspection",
+              "title": "Request an inspection"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/zoning",
+    "values": {
+      "title": "Check zoning",
+      "summary": "<p>Find the district and rules for a property.</p>",
+      "topic": "term:service_topics/Building & land use"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What to ask</h2><p>Call or visit Code Enforcement. Staff will tell you the zoning district, how close to the line you can build, and what the land can be used for.</p><h2>What to have ready</h2><ul><li>The street address, or the map and lot number</li><li>What you would like to do there</li></ul><h2>What it costs</h2><p>Asking is free. A letter that states a property’s zoning costs $25.</p>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "heading": "The rules",
+          "files": [
+            "media:land_use_ordinance"
+          ]
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Code Enforcement",
+          "name": "Owen Reedley",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "code@cabotcove.example",
+          "phone": "207-555-0124",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/parcels",
+              "title": "Look up a parcel"
+            },
+            {
+              "url": "/services/planning-application",
+              "title": "File a planning application"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/inspection",
+    "values": {
+      "title": "Request an inspection",
+      "summary": "<p>Arrange a visit with Code Enforcement.</p>",
+      "topic": "term:service_topics/Building & land use"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>When to call</h2><p>Call when a stage of the work is ready and before you cover it up: footings, framing, wiring and the finished job.</p><h2>What to have ready</h2><ul><li>Your permit number</li><li>The address and a phone number at the site</li><li>Two days that suit you</li></ul><h2>What it costs</h2><p>Inspections are part of the permit fee. A second visit for the same stage costs $25.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Code Enforcement",
+          "name": "Owen Reedley",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "code@cabotcove.example",
+          "phone": "207-555-0124",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/building-permit",
+              "title": "Apply for a building permit"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/planning-application",
+    "values": {
+      "title": "File a planning application",
+      "summary": "<p>Submit a site plan for board review.</p>",
+      "topic": "term:service_topics/Building & land use"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who needs to file</h2><p>The Planning Board reviews new shops, large buildings, changes of use and splitting a lot.</p><h2>What to bring</h2><ul><li>The application form, from the Town Clerk’s counter</li><li>Six copies of the site plan</li><li>A list of the neighbors who share a boundary</li></ul><h2>When to file</h2><p>File a complete application with the clerk at least 14 days before a meeting. The board meets on the second Thursday of each month.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Application | Amount",
+            "Site plan | $100",
+            "Splitting a lot | $200"
+          ],
+          "row_headers": true,
+          "note": "<p>Pay by cash or check when you file.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/services/zoning",
+              "title": "Check zoning"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/parcels",
+    "values": {
+      "title": "Look up a parcel",
+      "summary": "<p>Find assessing records and tax maps.</p>",
+      "topic": "term:service_topics/Building & land use"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What you can find</h2><p>The Assessor keeps a card for each property: the owner, the lot size, the buildings and the assessed value. The tax maps show the lot lines.</p><h2>How to look</h2><p>Visit the counter, or call with the street address. Staff will find the map and lot number. This demonstration site has no parcel search.</p><h2>What it costs</h2><p>Looking is free. Copies cost 25 cents a page, and a full tax map costs $5.</p><h2>If a value looks wrong</h2><p>Ask the Assessor for a review. It is free.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Assessor",
+          "name": "Iris Belland",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "assessor@cabotcove.example",
+          "phone": "207-555-0123",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/property-tax",
+              "title": "Pay property tax"
+            },
+            {
+              "url": "/services/zoning",
+              "title": "Check zoning"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/report-a-problem",
+    "values": {
+      "title": "Report a problem",
+      "summary": "<p>Tell Public Works about a road or drain.</p>",
+      "topic": "term:service_topics/Roads & resident assistance"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What to report</h2><ul><li>A pothole or a broken curb</li><li>A blocked drain or standing water</li><li>A sign that is down</li></ul><h2>What to say</h2><p>Give the street, the nearest house number and what you see. Leave a number if you would like a call back.</p><h2>If it is dangerous</h2><p>If someone could be hurt, call <a href=\"tel:911\">911</a>. Reporting is free.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Public Works",
+          "name": "Tess Dory",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "roads@cabotcove.example",
+          "phone": "207-555-0125",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/streetlight",
+              "title": "Report a streetlight outage"
+            },
+            {
+              "url": "/notices",
+              "title": "Road work and closures"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/snow-parking",
+    "values": {
+      "title": "Check snow parking bans",
+      "summary": "<p>Find out where to park in a storm.</p>",
+      "topic": "term:service_topics/Roads & resident assistance"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>When a ban is on</h2><p>The town posts a <a href=\"/notices\">public notice</a> when a storm is on the way. You can also call Public Works.</p><h2>What it means</h2><p>While a ban is on, do not park on any town street from 11 p.m. to 6 a.m., so the plows can pass.</p><h2>Where to park</h2><p>Leave your car free of charge behind Town Hall or at Grange Hall, 4 Mill Road. A car left on the street can be towed. The owner pays the $90 tow.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Public Works",
+          "name": "Tess Dory",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "roads@cabotcove.example",
+          "phone": "207-555-0125",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices",
+              "title": "Public notices"
+            },
+            {
+              "url": "/services/report-a-problem",
+              "title": "Report a problem"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/general-assistance",
+    "values": {
+      "title": "Request general assistance",
+      "summary": "<p>Arrange a confidential appointment.</p>",
+      "topic": "term:service_topics/Roads & resident assistance"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who can ask</h2><p>Anyone in Cabot Cove who cannot pay for rent, heat, food or medicine can ask for help. It is free, and what you say is private.</p><h2>What to bring</h2><ul><li>A photo ID</li><li>Proof of income for the last 30 days</li><li>The bills you need help with</li></ul><h2>How it works</h2><p>Call the Town Administrator to set a time. You will have an answer within 24 hours of the visit. If you have no heat or food tonight, say so when you call.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Administrator",
+          "name": "June Alder",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "administrator@cabotcove.example",
+          "phone": "207-555-0121",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/contact-a-department",
+              "title": "Contact a town department"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/cemetery-records",
+    "values": {
+      "title": "Find cemetery records",
+      "summary": "<p>Ask about town plots and burial records.</p>",
+      "topic": "term:service_topics/Roads & resident assistance"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Find a grave</h2><p>Call or visit the Town Clerk with the name and, if you know it, the year. The clerk can tell you the plot and give you a map. This is free.</p><h2>Buy a plot</h2><p>A plot in the town cemetery costs $400 for residents and $800 for others. Bring a photo ID and proof of your address.</p><h2>Look further back</h2><p>The library has burial lists and family papers in its local history room.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Nora Vale",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "clerk@cabotcove.example",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/vital-records",
+              "title": "Request a vital record"
+            },
+            {
+              "url": "/history",
+              "title": "Local history"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "service",
+    "path": "/services/streetlight",
+    "values": {
+      "title": "Report a streetlight outage",
+      "summary": "<p>Send the location of a light needing repair.</p>",
+      "topic": "term:service_topics/Roads & resident assistance"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What to say</h2><ul><li>The street and the nearest house number</li><li>The number on the pole’s metal tag</li><li>Whether the light is out, dim or flashing</li></ul><h2>How to report it</h2><p>Call or email Public Works. This is free. Most lights are fixed within ten working days.</p><h2>If a wire is down</h2><p>Stay away from it and call <a href=\"tel:911\">911</a>.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Public Works",
+          "name": "Tess Dory",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
+          "email": "roads@cabotcove.example",
+          "phone": "207-555-0125",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/report-a-problem",
+              "title": "Report a problem"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
     "type": "notice",
     "path": "/notices/ferry-east-landing",
     "values": {
@@ -1823,7 +3037,7 @@
         "type": "card",
         "values": {
           "heading": "Public hearing",
-          "body": "<p><strong>When</strong><br>{{weekday:select_board#0}} at 6&nbsp;p.m.</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p>",
+          "body": "<p><strong>When</strong><br>{{weekday:select_board#0}} at 6 p.m.</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p>",
           "link": {
             "url": "/meetings/select-board",
             "title": "View the meeting agenda"
@@ -1833,7 +3047,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>How to comment</h2><p>Speak at the {{day:select_board#0}} hearing, or deliver written comments to the Town Clerk at Town Hall by 4&nbsp;p.m. on {{weekday:select_board#0}}.</p><p>Address written comments to the Select Board and include “Harbor Street sidewalks” on the first page.</p><p>Call the Town Clerk at <a href=\"tel:2075550120\">207-555-0120</a>.</p>"
+          "body": "<h2>How to comment</h2><p>Speak at the {{day:select_board#0}} hearing, or deliver written comments to the Town Clerk at Town Hall by 4 p.m. on {{weekday:select_board#0}}.</p><p>Address written comments to the Select Board and include “Harbor Street sidewalks” on the first page.</p><p>Call the Town Clerk at <a href=\"tel:2075550120\">207-555-0120</a>.</p>"
         }
       },
       {
@@ -1864,7 +3078,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>The Select Board has signed the warrant for a Special Town Meeting on {{weekday:town_meeting}} at 7&nbsp;p.m. Voters will decide four articles:</p><ol><li>Choose a moderator.</li><li>Repair the float at Fisherman’s Wharf.</li><li>Accept a state grant for Harbor Street sidewalks.</li><li>Change the parking rules on Wharf Lane.</li></ol><p>The Select Board will take questions on the articles at its meeting on {{weekday:select_board#0}}.</p>"
+          "body": "<p>The Select Board has signed the warrant for a Special Town Meeting on {{weekday:town_meeting}} at 7 p.m. Voters will decide four articles:</p><ol><li>Choose a moderator.</li><li>Repair the float at Fisherman’s Wharf.</li><li>Accept a state grant for Harbor Street sidewalks.</li><li>Change the parking rules on Wharf Lane.</li></ol><p>The Select Board will take questions on the articles at its meeting on {{weekday:select_board#0}}.</p>"
         }
       },
       {
@@ -2017,7 +3231,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>The owner asks to add a storage building and eight parking spaces. The board will take comments at its meeting on {{weekday:planning_board#0}} at 6:30&nbsp;p.m. at Town Hall.</p><p>To see the drawings before then, call the Town Clerk at <a href=\"tel:2075550120\">207-555-0120</a>.</p>"
+          "body": "<p>The owner asks to add a storage building and eight parking spaces. The board will take comments at its meeting on {{weekday:planning_board#0}} at 6:30 p.m. at Town Hall.</p><p>To see the drawings before then, call the Town Clerk at <a href=\"tel:2075550120\">207-555-0120</a>.</p>"
         }
       },
       {
@@ -2131,14 +3345,14 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#0}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment or the sidewalk hearing. Sign in at the door; each person has three minutes.</p><p>For an interpreter or help with access, call the Town Clerk at <a href=\"tel:2075550120\">207-555-0120</a> by {{day:select_board#0-4}}.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#0}} at 6 p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment or the sidewalk hearing. Sign in at the door; each person has three minutes.</p><p>For an interpreter or help with access, call the Town Clerk at <a href=\"tel:2075550120\">207-555-0120</a> by {{day:select_board#0-4}}.</p>"
         }
       },
       {
         "type": "card",
         "values": {
           "heading": "Watch online",
-          "body": "<p>The town stream opens at 5:50&nbsp;p.m. on meeting day.</p>",
+          "body": "<p>The town stream opens at 5:50 p.m. on meeting day.</p>",
           "link": {
             "url": "/meetings/watch",
             "title": "Watch the Select Board"
@@ -2236,7 +3450,7 @@
         "when": "to_come",
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#-1}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#-1}} at 6 p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
         }
       },
       {
@@ -2318,7 +3532,7 @@
         "when": "to_come",
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#{n}}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#{n}}} at 6 p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
         }
       },
       {
@@ -2381,7 +3595,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:planning_board#0}} at 6:30&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:planning_board#0}} at 6:30 p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
         }
       },
       {
@@ -2571,7 +3785,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:planning_board#{n}}} at 6:30&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:planning_board#{n}}} at 6:30 p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
         }
       },
       {
@@ -2618,7 +3832,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:harbor_committee#0}} at 5:30&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Harbor Office, 2 Wharf Lane</p><p>Come in by the Wharf Lane door, which has no steps. There is time for public comment.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:harbor_committee#0}} at 5:30 p.m. Eastern</p><p><strong>Where</strong><br>Harbor Office, 2 Wharf Lane</p><p>Come in by the Wharf Lane door, which has no steps. There is time for public comment.</p>"
         }
       },
       {
@@ -2703,7 +3917,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:school_committee#0}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. There is time for public comment.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:school_committee#0}} at 6 p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. There is time for public comment.</p>"
         }
       },
       {
@@ -2794,7 +4008,7 @@
         "when": "to_come",
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:harbor_committee#{n}}} at 5:30&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Harbor Office, 2 Wharf Lane</p><p>Come in by the Wharf Lane door, which has no steps. There is time for public comment.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:harbor_committee#{n}}} at 5:30 p.m. Eastern</p><p><strong>Where</strong><br>Harbor Office, 2 Wharf Lane</p><p>Come in by the Wharf Lane door, which has no steps. There is time for public comment.</p>"
         }
       },
       {
@@ -2856,7 +4070,7 @@
         "when": "to_come",
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:school_committee#{n}}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. There is time for public comment.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:school_committee#{n}}} at 6 p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. There is time for public comment.</p>"
         }
       },
       {
@@ -2911,7 +4125,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:town_meeting}} at 7&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. Any registered voter in Cabot Cove can vote. You can register at the door.</p>"
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:town_meeting}} at 7 p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. Any registered voter in Cabot Cove can vote. You can register at the door.</p>"
         }
       },
       {
@@ -3037,7 +4251,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Everyone is welcome, whether your reading pile is towering or you have not picked up a book in years. The circle meets in the reading room at 6&nbsp;p.m. There will be tea.</p>"
+          "body": "<p>Everyone is welcome, whether your reading pile is towering or you have not picked up a book in years. The circle meets in the reading room at 6 p.m. There will be tea.</p>"
         }
       },
       {
@@ -3388,7 +4602,7 @@
       "email": "recycling@cabotcove.example",
       "location": "36 Quarry Road",
       "hours": "Tuesday and Saturday, 8 a.m.–3 p.m.",
-      "services_page": "item:/trash-recycling",
+      "services_page": "item:/services/trash-recycling",
       "topics": [
         "term:topics/Government"
       ]
@@ -3410,7 +4624,7 @@
           "heading": "Related",
           "links": [
             {
-              "url": "/trash-recycling",
+              "url": "/services/trash-recycling",
               "title": "What goes where"
             },
             {
@@ -3476,7 +4690,7 @@
       "email": "planning@cabotcove.example",
       "location": "12 Harbor Street",
       "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
-      "services_page": "item:/permits",
+      "services_page": "item:/services/building-permit",
       "topics": [
         "term:topics/Government"
       ]
@@ -3520,7 +4734,7 @@
       "email": "finance@cabotcove.example",
       "location": "12 Harbor Street",
       "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
-      "services_page": "item:/payments",
+      "services_page": "item:/services/pay-a-bill",
       "topics": [
         "term:topics/Government"
       ]

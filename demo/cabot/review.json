@@ -6,36 +6,36 @@
   },
   "changes": [
     {
-      "path": "/permits",
+      "path": "/services/building-permit",
       "by": "agent",
       "replace": [
         [
-          "A description, the address and drawings | 10 business days",
-          "A description, the address and drawings | 5 business days for small projects, 15 for larger ones"
+          "Most permits take 10 business days.",
+          "Small projects take 5 business days, and larger ones take 15."
         ],
         [
-          "They can be simple, as long as they show the size and the place.",
-          "They can be simple, as long as they show the size and the place. A photo of the site helps."
+          "Drawings with sizes, and a sketch of the site",
+          "Drawings with sizes, a sketch of the site, and a photo if you have one"
         ]
       ]
     },
     {
-      "path": "/trash-recycling",
+      "path": "/services/trash-recycling",
       "by": "owner",
       "replace": [
         [
-          "ask the attendant if you are unsure about an item.",
-          "ask the attendant if you are unsure about an item. The line is shortest after noon on Tuesdays."
+          "Ask the attendant before unloading furniture or appliances.",
+          "Ask the attendant before unloading furniture or appliances. The line is shortest after noon on Tuesdays."
         ]
       ]
     },
     {
-      "path": "/payments",
+      "path": "/services/pay-a-bill",
       "by": "agent",
       "replace": [
         [
-          "discussing a bill.",
-          "discussing a bill. Office hours can change around holidays."
+          "There is no fee to pay.",
+          "There is no fee to pay. Office hours can change around holidays."
         ]
       ],
       "then": "return"
