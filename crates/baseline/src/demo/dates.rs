@@ -273,7 +273,8 @@ impl Dates {
 
 /// `s` with its times kept on one line: a no-break space before "a.m." and "p.m.", and a word
 /// joiner after the dash of a range, which browsers otherwise take as a place to break
-/// ("7 a.m.–" at the end of one line, "3 p.m." on the next). Neither is a character anyone sees,
+/// ("7 a.m.–" at the end of one line, "3 p.m." on the next). The "·" between a day and
+/// its time stays with the day, so no line starts with one. Neither is a character anyone sees,
 /// and search and the calendar read the time the same (`keep_times_...` in the tests).
 pub(super) fn keep_times(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -289,7 +290,11 @@ pub(super) fn keep_times(s: &str) -> String {
             || out.ends_with("a.m.")
             || out.ends_with("p.m.");
         match mark {
-            ' ' if out.ends_with(|c: char| c.is_ascii_digit()) && time(rest) => {
+            ' ' if rest
+                .strip_prefix("· ")
+                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+                || (out.ends_with(|c: char| c.is_ascii_digit()) && time(rest)) =>
+            {
                 out.push('\u{a0}');
             }
             '–' if ends_a_time
@@ -511,6 +516,8 @@ mod tests {
             ("10 a.m.–noon", "10\u{a0}a.m.–\u{2060}noon"),
             ("<p>at 5:50 p.m. on</p>", "<p>at 5:50\u{a0}p.m. on</p>"),
             ("20–30 ft", "20–\u{2060}30 ft"),
+            ("January 14 · 6:30 p.m.", "January 14\u{a0}· 6:30\u{a0}p.m."),
+            ("Daily crossings · January 4", "Daily crossings · January 4"),
             ("Monday–Thursday", "Monday–Thursday"),
             ("January 4–March 28", "January 4–March 28"),
             ("ask a.m. staff – or not", "ask a.m. staff – or not"),

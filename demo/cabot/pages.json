@@ -673,16 +673,16 @@
         }
       },
       {
+        "type": "text",
+        "values": {
+          "body": "<p>The form below is a demonstration. Nobody will reply. Please use made-up details: answers are kept for seven days, then deleted.</p>"
+        }
+      },
+      {
         "type": "form",
         "values": {
           "heading": "Send a message",
           "form": "contact_town"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<p>This form is a demonstration. Nobody will reply. Please use made-up details: answers are kept for seven days, then deleted.</p>"
         }
       },
       {
@@ -1227,8 +1227,8 @@
       {
         "type": "image",
         "values": {
-          "image": "media:woods",
-          "caption": "The Woodland Loop."
+          "image": "media:morning_harbor",
+          "caption": "East Landing and the town wharf at first light."
         }
       },
       {
