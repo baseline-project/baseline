@@ -40,11 +40,9 @@
         "Town meeting",
         "Road work",
         "Service change",
+        "Planning application",
         "Deadline",
-        "Ordinance",
-        "Planning",
-        "Closure",
-        "Boards"
+        "Open seat"
       ]
     },
     {
@@ -160,7 +158,7 @@
       "fields": [
         {"name": "title", "label": "Title", "kind": "text", "required": true, "max_length": 80},
         {"name": "summary", "label": "Summary", "kind": "formatted_text", "max_length": 300},
-        {"name": "meeting_date", "label": "Meeting date", "kind": "date", "required": true},
+        {"name": "meeting_date", "label": "Date", "kind": "date", "required": true},
         {
           "name": "time",
           "label": "Time",
@@ -175,12 +173,6 @@
           "kind": "reference",
           "target": "term",
           "vocabularies": ["boards"]
-        },
-        {
-          "name": "agenda",
-          "label": "Agenda",
-          "kind": "media",
-          "help": "The agenda as a file to print. Its title in Media is what the link reads."
         }
       ],
       "default_sections": [
@@ -203,6 +195,7 @@
           "required": true,
           "max_length": 300
         },
+        {"name": "head", "label": "Head", "kind": "text", "max_length": 80, "help": "Who runs the office."},
         {
           "name": "phone",
           "label": "Phone",
@@ -282,7 +275,7 @@
         {"name": "notice_date", "label": "Posted", "kind": "date", "required": true},
         {
           "name": "notice_type",
-          "label": "Type",
+          "label": "Notice type",
           "kind": "reference",
           "target": "term",
           "vocabularies": ["notice_types"]
@@ -413,10 +406,11 @@
     {"key": "harbor", "file": "harbor.jpg", "alt_text": "Sailboats beside weathered waterfront buildings in a quiet Maine harbor", "credit": "Trent Erwin, Unsplash"},
     {"key": "boat", "file": "boat.jpg", "alt_text": "Lobster boats tied alongside a wooden working wharf in Maine", "credit": "Jeana Bala, Unsplash"},
     {"key": "woods", "file": "woods.jpg", "alt_text": "Sunlight filtering between tall trees in a green woodland", "credit": "Sebastian Unrau, Unsplash"},
-    {"key": "select_agenda", "file": "select-board-agenda.pdf", "title": "{{day:select_board#0}} Select Board agenda"},
+    {"key": "select_packet", "file": "select-board-packet.pdf", "title": "{{day:select_board#0}} Select Board full agenda packet"},
     {"key": "select_minutes", "file": "select-board-minutes.pdf", "title": "{{day:last_select_board}} Select Board draft minutes"},
     {"key": "sidewalk_plan", "file": "harbor-street-sidewalk-plan.pdf", "title": "Harbor Street sidewalk plan"},
     {"key": "warrant", "file": "town-meeting-warrant.pdf", "title": "{{day:town_meeting}} Special Town Meeting warrant"},
+    {"key": "draft_articles", "file": "annual-meeting-draft-articles.pdf", "title": "Annual meeting draft articles"},
     {"key": "mooring_checklist", "file": "mooring-checklist.pdf", "title": "Mooring application checklist"},
     {"key": "mooring_map", "file": "harbor-mooring-map.pdf", "title": "Harbor mooring map"},
     {"key": "harbor_ordinance", "file": "harbor-ordinance.pdf", "title": "Harbor ordinance"},
@@ -602,7 +596,7 @@
       "content_type": "department",
       "sort": "title",
       "per_page": 20,
-      "fields": ["title", "summary", "f:phone", "f:location", "f:hours"]
+      "fields": ["title", "summary", "f:head", "f:phone", "f:email", "f:location", "f:hours"]
     },
     {
       "machine_name": "planning_board_members",
@@ -694,14 +688,6 @@
       "sort": "title",
       "per_page": 20,
       "fields": ["title", "summary"]
-    },
-    {
-      "machine_name": "all_pages",
-      "label": "Every page",
-      "content_type": "page",
-      "sort": "title",
-      "per_page": 100,
-      "fields": ["title"]
     }
   ],
   "menus": [
@@ -760,12 +746,15 @@
     {"from": "/news/autumn", "to": "/news/outside"},
     {"from": "/events/harvest", "to": "/events/market"},
     {"from": "/events/mystery", "to": "/events/reading-circle"},
-    {"from": "/departments/sheriffs-office", "to": "/departments/public-safety"}
+    {"from": "/departments/sheriffs-office", "to": "/departments/fire-rescue"},
+    {"from": "/departments/finance-office", "to": "/departments/tax-collector"},
+    {"from": "/departments/planning-permits", "to": "/departments/code-enforcement"}
   ],
   "retired": [
     {"from": "/events/select-board", "to": "/meetings/select-board"},
     {"from": "/payments", "to": "/services/pay-a-bill"},
     {"from": "/permits", "to": "/services/building-permit"},
-    {"from": "/trash-recycling", "to": "/services/trash-recycling"}
+    {"from": "/trash-recycling", "to": "/services/trash-recycling"},
+    {"from": "/departments/parks-recreation", "to": "/parks"}
   ]
 }

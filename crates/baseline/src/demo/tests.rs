@@ -215,35 +215,17 @@ fn every_page_gives_the_ferry_the_same_period() {
         for (what, words) in [("home", plain(&home)), ("the story", plain(&story))] {
             assert!(words.contains(&crossings), "{today}: {what}: {words}");
         }
-        let through = format!("from {start} through {end}");
-        for (what, words) in [("harbor", plain(&harbor)), ("the notices", plain(&listed))] {
-            assert!(
-                words.to_lowercase().contains(&through.to_lowercase()),
-                "{today}: {what}: {words}"
-            );
-        }
+        let (harbor, listed) = (plain(&harbor), plain(&listed));
+        assert!(
+            harbor.contains(&format!("This schedule runs {start}–{end}, ")),
+            "{today}: {harbor}"
+        );
+        assert!(
+            listed.contains(&format!("from {start} through {end}, ")),
+            "{today}: {listed}"
+        );
         today = today.succ_opt().unwrap();
     }
-}
-
-/// The home page dates the ferry's notice as the list of notices does, on any day.
-#[test]
-fn the_ferrys_notice_has_one_date() {
-    let pages = pages().unwrap();
-    let find = |path: &str| pages.iter().find(|p| p.path == path).unwrap();
-    let posted = find("/notices/ferry-east-landing").values["notice_date"]
-        .as_str()
-        .unwrap()
-        .replace("date:", "full:");
-    let home = find("/")
-        .sections
-        .iter()
-        .find_map(|s| s.section.values.get("body")?.as_str())
-        .unwrap();
-    assert!(
-        home.contains(&format!("Public notice, {posted}.")),
-        "{home}"
-    );
 }
 
 /// A page has one card at most (an office, or what to do next), and it comes after some words of
@@ -269,6 +251,196 @@ fn a_page_has_one_card_after_its_first_words() {
                 p.path
             );
         }
+    }
+}
+
+/// Every string in `v`, with the name of the field that holds it.
+fn strings<'a>(key: &'a str, v: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
+    match v {
+        Value::String(s) => out.push((key, s)),
+        Value::Array(a) => a.iter().for_each(|x| strings(key, x, out)),
+        Value::Object(o) => o.iter().for_each(|(k, x)| strings(k, x, out)),
+        _ => {}
+    }
+}
+
+/// The text of `s` between each `from` and the next `to`.
+fn between<'a>(s: &'a str, from: &'a str, to: &'a str) -> impl Iterator<Item = &'a str> {
+    s.split(from)
+        .skip(1)
+        .filter_map(move |r| r.split(to).next())
+}
+
+struct Office {
+    name: String,
+    head: String,
+    phone: String,
+    email: String,
+    address: String,
+    hours: String,
+}
+
+/// The offices, as the directory has them.
+fn offices(pages: &[PageIn]) -> Vec<Office> {
+    let text = |p: &PageIn, field: &str| p.values[field].as_str().unwrap().to_owned();
+    pages
+        .iter()
+        .filter(|p| p.type_name == "department")
+        .map(|p| Office {
+            name: text(p, "title"),
+            head: text(p, "head"),
+            phone: text(p, "phone"),
+            email: text(p, "email"),
+            address: text(p, "location"),
+            hours: text(p, "hours"),
+        })
+        .collect()
+}
+
+/// An office's phone, email, address, hours and head are the same wherever they are written.
+#[test]
+fn an_offices_facts_agree_on_every_page() {
+    let pages = pages().unwrap();
+    let offices = offices(&pages);
+    assert_eq!(offices.len(), 12);
+    let phones: BTreeSet<&str> = offices.iter().map(|o| o.phone.as_str()).collect();
+    assert_eq!(phones.len(), 12, "one number each");
+    let data: Vec<Value> = [STRUCTURE, PAGES, REVIEW]
+        .iter()
+        .map(|d| serde_json::from_str(d).unwrap())
+        .collect();
+    let mut words = Vec::new();
+    data.iter().for_each(|v| strings("", v, &mut words));
+    for (key, s) in words {
+        // A number is an office's, and the link dials what it says.
+        for (at, _) in s.match_indices("207-555-") {
+            let n = &s[at..at + 12];
+            assert!(phones.contains(n), "{key}: {n} is no office's: {s}");
+        }
+        for link in between(s, "<a href=\"tel:", "</a>") {
+            let (dials, says) = link.split_once("\">").unwrap();
+            assert!(says.replace('-', "").contains(dials), "{link}");
+        }
+        for o in &offices {
+            // "Harbor Office at 207-555-0146": that office's own number.
+            for dials in between(s, &format!("{} at <a href=\"tel:", o.name), "\"") {
+                assert_eq!(dials, o.phone.replace('-', ""), "{}: {s}", o.name);
+            }
+            // A row of a table: "Property tax | Tax Collector | 207-555-0122".
+            if let Some((_, phone)) = s.split_once(&format!("| {} | ", o.name)) {
+                assert_eq!(phone, o.phone, "{s}");
+            }
+        }
+        for email in s
+            .split(|c: char| !(c.is_ascii_alphanumeric() || "@.".contains(c)))
+            .filter(|w| w.contains("@cabotcove.example"))
+        {
+            // The Planning Board has a box of its own, which the Town Clerk reads.
+            assert!(
+                email == "planning@cabotcove.example" || offices.iter().any(|o| o.email == email),
+                "{email}"
+            );
+        }
+    }
+    let short = |hours: &str| {
+        [
+            ("Monday–Thursday", "Mon–Thu"),
+            ("Monday–Friday", "Mon–Fri"),
+            ("Tuesday–Saturday", "Tue–Sat"),
+            ("Tuesday and Saturday", "Tue & Sat"),
+        ]
+        .iter()
+        .fold(hours.to_owned(), |h, (long, day)| h.replace(long, day))
+    };
+    for p in &pages {
+        for s in p.sections.iter().map(|s| &s.section) {
+            if s.section_type != "contact" {
+                continue;
+            }
+            let v = &s.values;
+            let o = offices.iter().find(|o| v["heading"] == *o.name).unwrap();
+            let what = format!("{}: {}", p.path, o.name);
+            assert_eq!(v["name"], *o.head, "{what}");
+            assert_eq!(v["phone"], *o.phone, "{what}");
+            assert_eq!(v["email"], *o.email, "{what}");
+            let address = format!("{}\nCabot Cove, Maine", o.address);
+            assert_eq!(v["address"], address, "{what}");
+            assert_eq!(short(v["hours"].as_str().unwrap()), o.hours, "{what}");
+        }
+    }
+}
+
+/// Each board's meetings are at the time and place its row on /government gives, by the rule
+/// its dates follow.
+#[test]
+fn a_boards_meetings_agree_with_its_rule() {
+    use chrono::Weekday;
+    let pages = pages().unwrap();
+    let government = pages.iter().find(|p| p.path == "/government").unwrap();
+    let rows = government
+        .sections
+        .iter()
+        .find_map(|s| s.section.values.get("rows")?.as_array())
+        .unwrap();
+    assert_eq!(rows.len(), 1 + dates::BOARDS.len());
+    for row in &rows[1..] {
+        let cells: Vec<&str> = row.as_str().unwrap().split(" | ").collect();
+        let (day, time) = cells[1].split_once(", ").unwrap();
+        let rule: (&str, Weekday, &[u8]) = match day {
+            "Second and fourth Monday" => ("select_board", Weekday::Mon, &[2, 4]),
+            "Second Thursday" => ("planning_board", Weekday::Thu, &[2]),
+            "First Thursday" => ("harbor_committee", Weekday::Thu, &[1]),
+            "Second Wednesday" => ("school_committee", Weekday::Wed, &[2]),
+            other => panic!("{other}"),
+        };
+        assert!(dates::BOARDS.contains(&rule), "{row}");
+        let meetings: Vec<&PageIn> = pages
+            .iter()
+            .filter(|p| p.type_name == "meeting" && p.values["title"] == cells[0])
+            .collect();
+        assert!(meetings.len() >= 5, "{row}");
+        for m in meetings {
+            assert_eq!(m.values["time"], time, "{}", m.path);
+            assert_eq!(m.values["place"], cells[2], "{}", m.path);
+            let date = m.values["meeting_date"].as_str().unwrap();
+            assert!(date.contains(rule.0), "{}: {date}", m.path);
+        }
+    }
+}
+
+/// What a thing costs is the same on every page that says: its words and its price are in one
+/// sentence or one row.
+#[test]
+fn a_thing_has_one_price() {
+    let data: Value = serde_json::from_str(PAGES).unwrap();
+    let mut words = Vec::new();
+    strings("", &data, &mut words);
+    for (thing, price) in [
+        ("annual vehicle sticker", "$20"),
+        ("vehicle sticker, which costs", "$20"),
+        ("A sticker costs", "$20"),
+        ("roll of five 30-gallon bags", "$10"),
+        ("Late renewals add", "$25"),
+        ("Under 20 ft", "$50"),
+        ("20–30 ft", "$75"),
+        ("Over 30 to 40 ft", "$100"),
+        ("preliminary estimate", "$185,000"),
+        ("harbor reserve", "$48,000"),
+        ("First copy", "$15"),
+        ("Spayed or neutered |", "$6"),
+    ] {
+        let mut found = 0;
+        for part in words.iter().flat_map(|(_, s)| s.split(". ")) {
+            if let Some(at) = part.find('$').filter(|_| part.contains(thing)) {
+                let price_here: String = part[at..]
+                    .chars()
+                    .take_while(|c| *c == '$' || *c == ',' || c.is_ascii_digit())
+                    .collect();
+                assert_eq!(price_here.trim_end_matches(','), price, "{thing}: {part}");
+                found += 1;
+            }
+        }
+        assert!(found > 0, "{thing}");
     }
 }
 
@@ -435,7 +607,7 @@ async fn loads_once_and_then_changes_nothing() {
         [
             (
                 "Apply for a building permit",
-                "20 words changed in 1 section"
+                "18 words changed in 1 section"
             ),
             ("Snow & ice: who clears what", "New page"),
         ]
@@ -526,7 +698,14 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
     for path in &report.pages {
         let (s, html, _) = send(&t.router, "GET", path, None, "").await;
         assert_eq!(s, StatusCode::OK, "{path}");
-        for h in hrefs(&html) {
+        let mut pages = vec![html.clone()];
+        // The rest of a list that goes on: the second page of notices.
+        for next in hrefs(&html).filter(|h| h.starts_with("?page=")) {
+            let (s, more, _) = send(&t.router, "GET", &format!("{path}{next}"), None, "").await;
+            assert_eq!(s, StatusCode::OK, "{path}{next}");
+            pages.push(more);
+        }
+        for h in pages.iter().flat_map(|html| hrefs(html)) {
             if h.starts_with('/') && !h.starts_with("//") {
                 links.insert(h.split('#').next().unwrap_or(h).to_owned());
             }
@@ -552,6 +731,72 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
         "/meetings/harbor-committee",
     ] {
         assert!(found.contains(page), "{page}: {found}");
+    }
+}
+
+/// A time and its "p.m.", and the two ends of a range, stay on one line on every page; and the
+/// search reads them as they were typed.
+#[tokio::test]
+async fn times_stay_on_one_line_and_are_still_read() {
+    let t = installed().await;
+    load_on(&t.db, t.id, QUICK, day("2027-01-04"))
+        .await
+        .unwrap();
+    let pages: Vec<(String, String)> = sqlx::query_as("SELECT path, html FROM rendered_page")
+        .fetch_all(&t.db)
+        .await
+        .unwrap();
+    assert_eq!(pages.len(), total());
+    let mut ranges = 0;
+    for (path, html) in &pages {
+        // What visitors see: the description for search engines is plain words.
+        // A table's cells are tidied when the page is saved, no-break spaces included.
+        let mut html = html[html.find("<body").unwrap()..].to_owned();
+        while let Some(from) = html.find("<table") {
+            let to = html.find("</table>").unwrap() + "</table>".len();
+            html.replace_range(from..to, "");
+        }
+        for time in [" a.m.", " p.m."] {
+            for (at, _) in html.match_indices(time) {
+                let before: String = html[..at].chars().rev().take(12).collect();
+                assert!(
+                    !before.starts_with(|c: char| c.is_ascii_digit()),
+                    "{path}: {before}"
+                );
+            }
+        }
+        for (at, dash) in html.match_indices(".m.–") {
+            let after: String = html[at + dash.len()..].chars().take(8).collect();
+            assert!(after.starts_with('\u{2060}'), "{path}: {after}");
+            ranges += 1;
+        }
+    }
+    assert!(ranges > 40, "hours on many pages: {ranges}");
+    let get = async |uri: &str| {
+        let (s, body, _) = send(&t.router, "GET", uri, None, "").await;
+        assert_eq!(s, StatusCode::OK, "{uri}");
+        body
+    };
+    // The index is the same as for the words as typed.
+    let typed = "Tuesday and Saturday, 8 a.m.–3 p.m.";
+    let same: bool =
+        sqlx::query_scalar("SELECT to_tsvector('english', $1) = to_tsvector('english', $2)")
+            .bind(typed)
+            .bind(dates::keep_times(typed))
+            .fetch_one(&t.db)
+            .await
+            .unwrap();
+    assert!(same);
+    for (words, page) in [
+        ("livestream+5:50", "/meetings/select-board"),
+        ("Tuesdays+8", "/notices/transfer-station-hours"),
+        ("Quarry+3", "/services/transfer-station-hours"),
+    ] {
+        let found = get(&format!("/search?q={words}")).await;
+        assert!(
+            found.contains(&format!("href=\"{page}\"")),
+            "{words}: {found}"
+        );
     }
 }
 
@@ -810,7 +1055,7 @@ async fn dates_are_set_at_loading_and_moved_only_by_reset() {
     assert!(first.problems.is_empty(), "{}", first.problems.join("\n"));
     let notices = dates_of(&t.db, "notice", "notice_date").await;
     assert_eq!(
-        notices[5..],
+        notices[8..],
         ["2026-12-22", "2026-12-28", "2026-12-30", "2027-01-04"]
     );
     let january: Vec<String> = dates_of(&t.db, "meeting", "meeting_date")
@@ -840,13 +1085,13 @@ async fn dates_are_set_at_loading_and_moved_only_by_reset() {
         "{home}"
     );
     let board = words("/meetings/select-board").await;
-    assert!(board.contains("Monday, January 11, 2027 · Regular meeting"));
+    assert!(board.contains("Mon, Jan 11, 2027 · Regular"));
     assert!(board.contains("<title>Select Board meeting, January 11, 2027 | Cabot Cove</title>"));
     assert!(board.contains("December 28 Select Board draft minutes"));
-    let trash = words("/trash-recycling").await;
-    assert!(trash.contains("Holiday changes in 2027") && trash.contains("Saturday, June 19"));
+    let trash = words("/services/trash-recycling").await;
+    assert!(trash.contains("Holiday hours") && trash.contains("Sat Jun 19"));
     let mooring = words("/services/mooring-permit").await;
-    assert!(mooring.contains("Applications are due Monday, March 15, 2027"));
+    assert!(mooring.contains("Applications due Monday, March 15, 2027"));
 
     // A week on, loading again leaves every page as it is, dates included.
     let later = day("2027-01-11");
@@ -893,10 +1138,10 @@ async fn dates_are_set_at_loading_and_moved_only_by_reset() {
     assert_eq!(moved.made["files' words put back"], retitled);
     assert!(moved.problems.is_empty(), "{}", moved.problems.join("\n"));
     let board = words("/meetings/select-board").await;
-    assert!(board.contains("Monday, January 25, 2027 · Regular meeting"));
+    assert!(board.contains("Mon, Jan 25, 2027 · Regular"));
     assert!(board.contains("December 28 Select Board draft minutes"));
     let tonight = words("/meetings/select-board-earlier-1").await;
-    assert!(tonight.contains("Monday, January 11, 2027 · Regular meeting"));
+    assert!(tonight.contains("Mon, Jan 11, 2027 · Regular"));
     assert!(tonight.contains("Minutes will be posted after approval"));
     assert!(!tonight.contains("draft"), "{tonight}");
     assert!(
@@ -1087,7 +1332,7 @@ async fn make_earlier(t: &Site) {
     let actor = Actor::system(owner(&t.db).await.unwrap());
     for (now, before) in [
         ("/events/reading-circle", "/events/mystery"),
-        ("/departments/public-safety", "/departments/sheriffs-office"),
+        ("/departments/fire-rescue", "/departments/sheriffs-office"),
     ] {
         let id: Uuid = sqlx::query_scalar("SELECT id FROM content_item WHERE path = $1")
             .bind(now)
@@ -1259,7 +1504,7 @@ async fn reset_brings_a_site_loaded_by_an_earlier_version_up_to_date() {
     // The addresses the pages had send visitors on; every page and link still answers.
     for (before, now) in [
         ("/events/mystery", "/events/reading-circle"),
-        ("/departments/sheriffs-office", "/departments/public-safety"),
+        ("/departments/sheriffs-office", "/departments/fire-rescue"),
         ("/events/select-board", "/meetings/select-board"),
     ] {
         let res = t

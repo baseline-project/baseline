@@ -40,6 +40,7 @@
 //!   for a site whose pages are not to be loaded or put back.
 
 use crate::admin::content::checks;
+use crate::content::details::Details;
 use crate::content::items::{self, CreateInput, SaveInput, TransitionInput};
 use crate::content::schema::{ContentType, FieldDef, SectionType};
 use crate::content::validate::{self, Section, SectionInput};
@@ -107,10 +108,11 @@ const FILES: &[(&str, &[u8])] = &[
     built_in!("harbor.jpg"),
     built_in!("boat.jpg"),
     built_in!("woods.jpg"),
-    built_in!("select-board-agenda.pdf"),
+    built_in!("select-board-packet.pdf"),
     built_in!("select-board-minutes.pdf"),
     built_in!("harbor-street-sidewalk-plan.pdf"),
     built_in!("town-meeting-warrant.pdf"),
+    built_in!("annual-meeting-draft-articles.pdf"),
     built_in!("mooring-checklist.pdf"),
     built_in!("harbor-mooring-map.pdf"),
     built_in!("harbor-ordinance.pdf"),
@@ -1282,8 +1284,12 @@ async fn load_scoped(
         let item = items::view(&mut conn, *id).await.explain("a page")?;
         let values: Map<String, Value> = serde_json::from_value(item.latest_revision.values)?;
         let sections: Vec<Section> = serde_json::from_value(item.latest_revision.sections)?;
-        let (html, _) = crate::theme::CURRENT_ITEM
-            .scope(
+        let ct = content_types
+            .get(&item.type_name)
+            .ok_or_else(|| anyhow!("the demo has no content type called {}", item.type_name))?;
+        // Each section is drawn on its own, so it is told which page it is on.
+        let (html, _) = Details::new(*id, ct.clone(), values.clone())
+            .scope(crate::theme::CURRENT_ITEM.scope(
                 *id,
                 checks::render_sections(
                     &mut conn,
@@ -1293,7 +1299,7 @@ async fn load_scoped(
                     &sections,
                     &section_types,
                 ),
-            )
+            ))
             .await
             .explain(format_args!("drawing {} for the editor's check", item.path))?;
         let checked = checks::check_sections(&html);
