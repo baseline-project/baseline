@@ -82,6 +82,8 @@ export interface Data {
   sections: Section[];
   types: Record<string, SectionType>;
   allowed: string[];
+  /** The saved listings and content types a Listing section can show as a calendar. */
+  calendars: { listings: string[]; types: string[] };
   suggestions: Suggestion[];
   checks: Checks;
   presence: Other[];

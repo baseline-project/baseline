@@ -1821,3 +1821,144 @@ async fn the_header_follows_the_stylesheet() {
         }
     }
 }
+
+/// Puts a live item where a snapshot import would.
+async fn put_live(
+    admin: &PgPool,
+    ty: &str,
+    path: &str,
+    values: serde_json::Value,
+    sections: serde_json::Value,
+) -> uuid::Uuid {
+    let (item, rev) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let title = values["title"].as_str().unwrap().to_owned();
+    let mut tx = admin.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                                   published_revision_id, published_at, revision_count,
+                                   created_by, updated_by)
+         SELECT $1, id, $3, 'published', $4, $5, $2, $2, now(), 1, $1, $1 FROM site",
+    )
+    .bind(item)
+    .bind(rev)
+    .bind(ty)
+    .bind(&title)
+    .bind(path)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id)
+         VALUES ($1, $2, 1, $3, $4, $5, $2)",
+    )
+    .bind(rev)
+    .bind(item)
+    .bind(&title)
+    .bind(values)
+    .bind(sections)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    item
+}
+
+/// A `meeting` type with a date, a time and a place, in New York.
+async fn with_meetings(admin: &PgPool) {
+    sqlx::query("UPDATE site SET time_zone = 'America/New_York'")
+        .execute(admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO content_type (site_id, machine_name, label, fields)
+         SELECT id, 'meeting', 'Meeting', $1 FROM site",
+    )
+    .bind(serde_json::json!([
+        {"name": "title", "label": "Title", "kind": "text", "required": true},
+        {"name": "summary", "label": "Summary", "kind": "formatted_text"},
+        {"name": "meeting_date", "label": "Meeting date", "kind": "date"},
+        {"name": "time", "label": "Time", "kind": "text"},
+        {"name": "place", "label": "Place", "kind": "text"}]))
+    .execute(admin)
+    .await
+    .unwrap();
+}
+
+async fn text_at(app: &Router, now: &str, uri: &str) -> String {
+    let now: chrono::DateTime<chrono::Utc> = now.parse().unwrap();
+    let res = crate::listings::calendar::NOW
+        .scope(now, send(app, get(uri)))
+        .await;
+    assert_eq!(res.status(), 200, "{uri}");
+    let body = axum::body::to_bytes(res.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+/// A calendar turns over by itself where nothing can redraw it: the page the import stored is
+/// served until the site's midnight, and drawn for each visitor after that. Nothing is written.
+#[tokio::test]
+async fn a_calendar_turns_over_with_no_job_and_no_write() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    put_live(
+        &admin,
+        "meeting",
+        "/meetings/select-board",
+        serde_json::json!({"title": "Select Board", "meeting_date": "2027-02-01", "time": "6 p.m."}),
+        serde_json::json!([]),
+    )
+    .await;
+    let page = put_live(
+        &admin,
+        "page",
+        "/calendar",
+        serde_json::json!({"title": "Calendar"}),
+        serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "listing",
+            "values": {"content_type": "meeting", "display": "calendar"}}]),
+    )
+    .await;
+    // As the import stores it, on the last evening of January.
+    let evening = "2027-02-01T03:00:00Z";
+    let mut c = admin.acquire().await.unwrap();
+    crate::listings::calendar::NOW
+        .scope(evening.parse().unwrap(), async {
+            crate::content::render::render_item(&mut c, page)
+                .await
+                .unwrap();
+        })
+        .await;
+    sqlx::query(
+        "UPDATE rendered_page SET html = html || '<!-- stored -->' WHERE path = '/calendar'",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let html = text_at(&app, evening, "/calendar").await;
+    assert!(html.contains("January 2027</h2>") && html.contains("<!-- stored -->"));
+    let html = text_at(&app, "2027-02-01T05:00:00Z", "/calendar").await;
+    assert!(
+        html.contains("February 2027</h2>") && !html.contains("<!-- stored -->"),
+        "{html}"
+    );
+    assert!(html.contains("<td class=\"cal-today\" aria-current=\"date\"><time datetime=\"2027-02-01\">1</time><ul><li><a href=\"/meetings/select-board\">"));
+    assert!(
+        text_at(&app, evening, "/calendar?month=2027-03")
+            .await
+            .contains("March 2027</h2>")
+    );
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT path FROM rendered_page WHERE html LIKE '%<!-- stored -->' OR path LIKE '%calendar%'",
+    )
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    assert_eq!(kept, ["/calendar"], "nothing was written");
+    // Its addresses are this box's own.
+    assert!(
+        html.contains(&format!("href=\"{ORIGIN}/calendar/calendar.ics\"")),
+        "{html}"
+    );
+}

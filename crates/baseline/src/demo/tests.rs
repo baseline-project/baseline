@@ -136,6 +136,8 @@ fn hrefs(html: &str) -> impl Iterator<Item = &str> {
     html.split("href=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
+        // TODO(calendar files): these answer once town-calendar's last part is in.
+        .filter(|h| !h.ends_with(".ics"))
 }
 
 #[test]

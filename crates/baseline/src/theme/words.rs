@@ -2,6 +2,8 @@
 //! not-found page…), in the languages Baseline ships them in. A page in another language gets English,
 //! marked `lang="en"` where markup allows (WCAG 3.1.2).
 
+use chrono::{Datelike, NaiveDate};
+
 /// One language's set.
 pub struct Words {
     /// The words' own language.
@@ -40,6 +42,29 @@ pub struct Words {
     /// The header's menu button on phones, and the one that closes it.
     pub menu: &'static str,
     pub close: &'static str,
+    /// January to December, as in the middle of a sentence.
+    pub months: [&'static str; 12],
+    pub months_short: [&'static str; 12],
+    /// Sunday to Saturday.
+    pub weekdays: [&'static str; 7],
+    pub weekdays_short: [&'static str; 7],
+    /// How a date is put together from `{d}`, `{month}`, `{weekday}` and `{y}`
+    /// ([`Words::month_year`], [`Words::month_day`], [`Words::weekday_day`], [`Words::long_day`]).
+    pub month_year: &'static str,
+    pub month_day: &'static str,
+    pub weekday_day: &'static str,
+    pub long_day: &'static str,
+    /// A calendar's months (`listings::calendar`): the name of its links, the links, and what a
+    /// screen reader hears after each: "Previous" + " month, December 2026".
+    pub month: &'static str,
+    pub previous_month: &'static str,
+    pub next_month: &'static str,
+    pub to_month: &'static str,
+    /// "Nothing on the calendar in {month}."
+    pub calendar_empty: &'static str,
+    pub add_to_calendar: &'static str,
+    pub subscribe: &'static str,
+    pub calendar_file: &'static str,
 }
 
 pub const EN: Words = Words {
@@ -72,6 +97,45 @@ pub const EN: Words = Words {
     search: "Search",
     menu: "Menu",
     close: "Close",
+    months: [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ],
+    months_short: [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ],
+    weekdays: [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ],
+    weekdays_short: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+    month_year: "{month} {y}",
+    month_day: "{month} {d}",
+    weekday_day: "{weekday}, {month} {d}",
+    long_day: "{month} {d}, {y}",
+    month: "Month",
+    previous_month: "Previous",
+    next_month: "Next",
+    to_month: " month, {month}",
+    calendar_empty: "Nothing on the calendar in {month}.",
+    add_to_calendar: "Add to calendar",
+    subscribe: "Subscribe to this calendar",
+    calendar_file: "Calendar file (.ics)",
 };
 
 pub const ES: Words = Words {
@@ -104,6 +168,45 @@ pub const ES: Words = Words {
     search: "Buscar",
     menu: "Menú",
     close: "Cerrar",
+    months: [
+        "enero",
+        "febrero",
+        "marzo",
+        "abril",
+        "mayo",
+        "junio",
+        "julio",
+        "agosto",
+        "septiembre",
+        "octubre",
+        "noviembre",
+        "diciembre",
+    ],
+    months_short: [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
+    ],
+    weekdays: [
+        "domingo",
+        "lunes",
+        "martes",
+        "miércoles",
+        "jueves",
+        "viernes",
+        "sábado",
+    ],
+    weekdays_short: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
+    month_year: "{month} de {y}",
+    month_day: "{d} de {month}",
+    weekday_day: "{weekday}, {d} de {month}",
+    long_day: "{d} de {month} de {y}",
+    month: "Mes",
+    previous_month: "Anterior",
+    next_month: "Siguiente",
+    to_month: ": {month}",
+    calendar_empty: "No hay nada en el calendario en {month}.",
+    add_to_calendar: "Añadir al calendario",
+    subscribe: "Suscribirse a este calendario",
+    calendar_file: "Archivo de calendario (.ics)",
 };
 
 pub const PT: Words = Words {
@@ -136,6 +239,46 @@ pub const PT: Words = Words {
     search: "Pesquisar",
     menu: "Menu",
     close: "Fechar",
+    months: [
+        "janeiro",
+        "fevereiro",
+        "março",
+        "abril",
+        "maio",
+        "junho",
+        "julho",
+        "agosto",
+        "setembro",
+        "outubro",
+        "novembro",
+        "dezembro",
+    ],
+    months_short: [
+        "jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.",
+        "dez.",
+    ],
+    weekdays: [
+        "domingo",
+        "segunda-feira",
+        "terça-feira",
+        "quarta-feira",
+        "quinta-feira",
+        "sexta-feira",
+        "sábado",
+    ],
+    weekdays_short: ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."],
+    month_year: "{month} de {y}",
+    month_day: "{d} de {month}",
+    weekday_day: "{weekday}, {d} de {month}",
+    long_day: "{d} de {month} de {y}",
+    month: "Mês",
+    previous_month: "Anterior",
+    next_month: "Próximo",
+    to_month: ": {month}",
+    calendar_empty: "Não há nada no calendário em {month}.",
+    add_to_calendar: "Adicionar ao calendário",
+    subscribe: "Assinar este calendário",
+    calendar_file: "Arquivo de calendário (.ics)",
 };
 
 pub const FR: Words = Words {
@@ -168,6 +311,40 @@ pub const FR: Words = Words {
     search: "Rechercher",
     menu: "Menu",
     close: "Fermer",
+    months: [
+        "janvier",
+        "février",
+        "mars",
+        "avril",
+        "mai",
+        "juin",
+        "juillet",
+        "août",
+        "septembre",
+        "octobre",
+        "novembre",
+        "décembre",
+    ],
+    months_short: [
+        "janv.", "févr.", "mars", "avr.", "mai", "juin", "juill.", "août", "sept.", "oct.", "nov.",
+        "déc.",
+    ],
+    weekdays: [
+        "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi",
+    ],
+    weekdays_short: ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."],
+    month_year: "{month} {y}",
+    month_day: "{d} {month}",
+    weekday_day: "{weekday} {d} {month}",
+    long_day: "{d} {month} {y}",
+    month: "Mois",
+    previous_month: "Précédent",
+    next_month: "Suivant",
+    to_month: " : {month}",
+    calendar_empty: "Rien au calendrier en {month}.",
+    add_to_calendar: "Ajouter au calendrier",
+    subscribe: "S’abonner à ce calendrier",
+    calendar_file: "Fichier de calendrier (.ics)",
 };
 
 pub const DE: Words = Words {
@@ -200,7 +377,56 @@ pub const DE: Words = Words {
     search: "Suchen",
     menu: "Menü",
     close: "Schließen",
+    months: [
+        "Januar",
+        "Februar",
+        "März",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Dezember",
+    ],
+    months_short: [
+        "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.",
+        "Dez.",
+    ],
+    weekdays: [
+        "Sonntag",
+        "Montag",
+        "Dienstag",
+        "Mittwoch",
+        "Donnerstag",
+        "Freitag",
+        "Samstag",
+    ],
+    weekdays_short: ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
+    month_year: "{month} {y}",
+    month_day: "{d}. {month}",
+    weekday_day: "{weekday}, {d}. {month}",
+    long_day: "{d}. {month} {y}",
+    month: "Monat",
+    previous_month: "Zurück",
+    next_month: "Weiter",
+    to_month: ": {month}",
+    calendar_empty: "Im {month} steht nichts im Kalender.",
+    add_to_calendar: "Zum Kalender hinzufügen",
+    subscribe: "Diesen Kalender abonnieren",
+    calendar_file: "Kalenderdatei (.ics)",
 };
+
+/// `s` with a capital first letter, for the start of a heading or a line.
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
 
 /// The words for a page in `lang` (by its primary subtag), English when Baseline has none.
 pub fn for_lang(lang: &str) -> &'static Words {
@@ -220,6 +446,98 @@ impl Words {
             String::new()
         } else {
             format!(" lang=\"{}\"", self.lang)
+        }
+    }
+
+    /// A date in these words, from one of the patterns above. In French the first of the month
+    /// is "1er".
+    fn date(&self, pattern: &str, day: NaiveDate) -> String {
+        let d = match day.day() {
+            1 if self.lang == "fr" => "1er".to_owned(),
+            d => d.to_string(),
+        };
+        pattern
+            .replace(
+                "{weekday}",
+                self.weekdays[day.weekday().num_days_from_sunday() as usize],
+            )
+            .replace("{month}", self.months[day.month0() as usize])
+            .replace("{d}", &d)
+            .replace("{y}", &day.year().to_string())
+    }
+
+    /// "January 2027", "enero de 2027": as in the middle of a sentence ([`capital`] for a
+    /// heading).
+    pub fn month_year(&self, day: NaiveDate) -> String {
+        self.date(self.month_year, day)
+    }
+
+    /// "January 11", "11 de enero".
+    pub fn month_day(&self, day: NaiveDate) -> String {
+        self.date(self.month_day, day)
+    }
+
+    /// "Monday, January 11", "Lunes, 11 de enero".
+    pub fn weekday_day(&self, day: NaiveDate) -> String {
+        capital(&self.date(self.weekday_day, day))
+    }
+
+    /// "January 7, 2027", "7 de enero de 2027".
+    pub fn long_day(&self, day: NaiveDate) -> String {
+        self.date(self.long_day, day)
+    }
+
+    /// "Jan 7, 2027", "7 ene 2027", "7. Jan. 2027": the parts of [`Words::short_day`], for
+    /// markup that keeps them apart. The day, with what belongs to it ("7."), and the month.
+    pub fn short_parts(&self, day: NaiveDate) -> (String, &'static str) {
+        let d = match (self.lang, day.day()) {
+            ("de", d) => format!("{d}."),
+            ("fr", 1) => "1er".to_owned(),
+            (_, d) => d.to_string(),
+        };
+        (d, self.months_short[day.month0() as usize])
+    }
+
+    /// Whether a short date starts with its month.
+    pub fn month_first(&self) -> bool {
+        self.lang == "en"
+    }
+
+    /// A short date's year, with what comes before it: ", 2027" or " 2027".
+    pub fn short_year(&self, day: NaiveDate) -> String {
+        let comma = if self.month_first() { "," } else { "" };
+        format!("{comma} {}", day.year())
+    }
+
+    /// "Jan 7, 2027", "7 ene 2027".
+    pub fn short_day(&self, day: NaiveDate) -> String {
+        let (d, m) = self.short_parts(day);
+        let (a, b) = if self.month_first() {
+            (m, d.as_str())
+        } else {
+            (d.as_str(), m)
+        };
+        format!("{a} {b}{}", self.short_year(day))
+    }
+
+    /// A time of day (minutes after midnight) as text: "6 p.m.", "6:30 p.m."; on the 24-hour
+    /// clock in the other languages: "18:30", "18 h 30", "18:30 Uhr". Its spaces do not break.
+    pub fn time(&self, minutes: u16) -> String {
+        let (h, m) = (minutes / 60 % 24, minutes % 60);
+        match self.lang {
+            "en" => {
+                let half = if h < 12 { "a.m." } else { "p.m." };
+                let h = if h % 12 == 0 { 12 } else { h % 12 };
+                if m == 0 {
+                    format!("{h}\u{a0}{half}")
+                } else {
+                    format!("{h}:{m:02}\u{a0}{half}")
+                }
+            }
+            "fr" if m == 0 => format!("{h}\u{a0}h"),
+            "fr" => format!("{h}\u{a0}h\u{a0}{m:02}"),
+            "de" => format!("{h}:{m:02}\u{a0}Uhr"),
+            _ => format!("{h}:{m:02}"),
         }
     }
 
@@ -259,5 +577,80 @@ mod tests {
             for_lang("vi").html("Home", "vi"),
             "<span lang=\"en\">Home</span>"
         );
+    }
+
+    #[test]
+    fn dates_and_times_read_as_each_language_writes_them() {
+        let d = NaiveDate::from_ymd_opt(2027, 1, 11).unwrap();
+        for (lang, month, line, long, day, evening) in [
+            (
+                "en",
+                "January 2027",
+                "Monday, January 11",
+                "January 11, 2027",
+                "January 11",
+                "6:30 p.m.",
+            ),
+            (
+                "es",
+                "enero de 2027",
+                "Lunes, 11 de enero",
+                "11 de enero de 2027",
+                "11 de enero",
+                "18:30",
+            ),
+            (
+                "pt",
+                "janeiro de 2027",
+                "Segunda-feira, 11 de janeiro",
+                "11 de janeiro de 2027",
+                "11 de janeiro",
+                "18:30",
+            ),
+            (
+                "fr",
+                "janvier 2027",
+                "Lundi 11 janvier",
+                "11 janvier 2027",
+                "11 janvier",
+                "18 h 30",
+            ),
+            (
+                "de",
+                "Januar 2027",
+                "Montag, 11. Januar",
+                "11. Januar 2027",
+                "11. Januar",
+                "18:30 Uhr",
+            ),
+        ] {
+            let w = for_lang(lang);
+            assert_eq!(w.month_year(d), month);
+            assert_eq!(w.weekday_day(d), line);
+            assert_eq!(w.long_day(d), long);
+            assert_eq!(w.month_day(d), day);
+            assert_eq!(w.time(1110).replace('\u{a0}', " "), evening);
+        }
+        let short: Vec<String> = [&EN, &ES, &PT, &FR, &DE]
+            .iter()
+            .map(|w| w.short_day(d))
+            .collect();
+        assert_eq!(
+            short,
+            [
+                "Jan 11, 2027",
+                "11 ene 2027",
+                "11 jan. 2027",
+                "11 janv. 2027",
+                "11. Jan. 2027"
+            ]
+        );
+        let first = NaiveDate::from_ymd_opt(2027, 5, 1).unwrap();
+        assert_eq!(FR.long_day(first), "1er mai 2027");
+        assert_eq!(EN.time(0), "12\u{a0}a.m.");
+        assert_eq!(EN.time(720), "12\u{a0}p.m.");
+        assert_eq!(EN.time(1080), "6\u{a0}p.m.");
+        assert_eq!(FR.time(1080), "18\u{a0}h");
+        assert_eq!(capital("enero de 2027"), "Enero de 2027");
     }
 }

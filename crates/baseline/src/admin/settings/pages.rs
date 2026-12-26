@@ -427,21 +427,26 @@ pub async fn save_basics(
         );
         return basics_page(&s, f, form, errors, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
-    let r = crate::timing::db(
-        sqlx::query(
+    // Whether the address or the time zone is another one than before.
+    let r: Result<Option<bool>, sqlx::Error> = crate::timing::db(
+        sqlx::query_scalar(
             "UPDATE site SET name = $1, origin = $2, time_zone = $3
-              WHERE id = COALESCE($4::uuid, site_only())",
+               FROM (SELECT id, origin, time_zone FROM site
+                      WHERE id = COALESCE($4::uuid, site_only()) FOR UPDATE) was
+              WHERE site.id = was.id
+              RETURNING was.origin <> site.origin OR was.time_zone <> site.time_zone",
         )
         .bind(&name)
         .bind(&origin)
         .bind(&form.time_zone)
         .bind(crate::sites::current())
-        .execute(&s.db),
+        .fetch_optional(&s.db),
     )
     .await;
-    if let Err(e) = r {
-        return gate::internal(e);
-    }
+    let moved = match r {
+        Ok(m) => m.unwrap_or(false),
+        Err(e) => return gate::internal(e),
+    };
     let before: Basics = store::get(&s.db).await;
     let b = Basics {
         language: form.language.clone(),
@@ -463,16 +468,19 @@ pub async fn save_basics(
         return gate::internal(p.title);
     }
     fmt::set_site_zone(&form.time_zone);
+    let mut changed = Vec::new();
     if before.share_image != b.share_image {
         // Pages without their own sharing image show the site's.
+        changed.push(crate::theme::SITE_SHARE_KEY.to_owned());
+    }
+    if moved {
+        // Calendars, and lists of what is "today or later", follow the site's clock.
+        changed.push(crate::listings::calendar::SITE_KEY.to_owned());
+        changed.push(crate::listings::DAY_KEY.to_owned());
+    }
+    if !changed.is_empty() {
         match s.db.acquire().await {
-            Ok(mut c) => match crate::content::render::invalidate(
-                &mut c,
-                None,
-                &[crate::theme::SITE_SHARE_KEY.to_owned()],
-            )
-            .await
-            {
+            Ok(mut c) => match crate::content::render::invalidate(&mut c, None, &changed).await {
                 Ok(purge) => purge.send(),
                 Err(e) => return gate::internal(e.title),
             },

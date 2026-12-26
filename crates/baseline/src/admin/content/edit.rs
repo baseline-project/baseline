@@ -18,6 +18,7 @@ use crate::content::schema::{ContentType, FieldDef, FieldKind, RefTarget, Sectio
 use crate::content::validate::{Section, SectionInput};
 use crate::content::workflow::{Action, Status};
 use crate::content::{table, types};
+use crate::listings::calendar::{self, Calendars};
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
@@ -523,6 +524,22 @@ pub fn field_views(
     (title, rest)
 }
 
+/// The Listing section's "Show as": List or Calendar, only for a listing that can be a calendar
+/// (one content type, with a date field). Left empty it is a list.
+fn show_as(fields: &mut Vec<FieldView>, calendars: &Calendars, values: &Map<String, Value>) {
+    if !calendars.can(values) {
+        fields.retain(|f| !f.name.ends_with(".display"));
+        return;
+    }
+    let calendar = calendar::wanted(values);
+    for f in fields.iter_mut().filter(|f| f.name.ends_with(".display")) {
+        f.options = vec![
+            Choice::new("", "List", "", !calendar),
+            Choice::new("calendar", "Calendar", "", calendar),
+        ];
+    }
+}
+
 /// Term fields get the terms by name, as checkboxes (radios for a one-term field), never ids.
 /// One query for the site's terms; each field keeps to its own vocabularies.
 pub async fn fill_terms(
@@ -1014,6 +1031,15 @@ async fn draw(
     for (sv, x) in sections.iter_mut().zip(&d.sections) {
         if let Some(t) = l.sts.get(&x.section_type) {
             fill_terms(&s.db, item.site_id, &t.fields, &mut sv.fields, &x.values).await?;
+        }
+    }
+    if d.sections.iter().any(|x| x.section_type == "listing") {
+        let mut c = s.db.acquire().await?;
+        let calendars = calendar::calendars(&mut c, item.site_id).await?;
+        for (sv, x) in sections.iter_mut().zip(&d.sections) {
+            if x.section_type == "listing" {
+                show_as(&mut sv.fields, &calendars, &x.values);
+            }
         }
     }
 
@@ -1508,6 +1534,14 @@ async fn section_draw(
         notice = Some(picked_notice());
     }
     let mut fields = section_fields(&sec.section_type, &st.fields, &values, "f.", &errors);
+    if sec.section_type == "listing" {
+        let mut c = s.db.acquire().await?;
+        show_as(
+            &mut fields,
+            &calendar::calendars(&mut c, l.item.site_id).await?,
+            &values,
+        );
+    }
     with_return(
         fields.iter_mut(),
         &format!("/admin/content/{}/sections/{sid}", l.item.id),

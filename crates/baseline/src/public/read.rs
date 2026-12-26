@@ -202,11 +202,15 @@ pub async fn page(db: &PgPool, path: &str) -> Result<Option<Page>> {
     let Some(p) = live(&mut conn, path).await? else {
         return Ok(None);
     };
+    // Not one drawn on a day that is over (`content::render`).
     let stored: Option<String> = timing::db(
-        sqlx::query_scalar("SELECT html FROM rendered_page WHERE site_id = $1 AND path = $2")
-            .bind(p.site_id)
-            .bind(&p.path)
-            .fetch_optional(&mut *conn),
+        sqlx::query_scalar(
+            "SELECT html FROM rendered_page WHERE site_id = $1 AND path = $2
+                AND (fresh_until IS NULL OR fresh_until > now())",
+        )
+        .bind(p.site_id)
+        .bind(&p.path)
+        .fetch_optional(&mut *conn),
     )
     .await?;
     let html = match stored {

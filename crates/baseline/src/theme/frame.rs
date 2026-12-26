@@ -727,9 +727,17 @@ pub async fn view(
             "listing" => {
                 let Some(name) = listing else { continue };
                 v.kind = "listing";
-                v.html =
-                    crate::listings::public_html(conn, site, &name, &heading, &hid, None, deps)
-                        .await?;
+                v.html = crate::listings::public_html(
+                    conn,
+                    site,
+                    &name,
+                    crate::listings::Display::List,
+                    &heading,
+                    &hid,
+                    None,
+                    deps,
+                )
+                .await?;
                 v.heading = String::new(); // drawn inside the listing's own markup
             }
             "search" => {
