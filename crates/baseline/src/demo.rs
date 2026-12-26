@@ -1,8 +1,8 @@
 //! The Cabot Cove demo site (`baseline demo load`, docs/demo.md).
 //!
-//! Cabot Cove is a fictional town. Its content types, taxonomies, pictures, the agenda its
-//! meeting links to, form, listings, pages, menus and footer notice are in `demo/cabot/` and
-//! are built into the binary, so the command works wherever the server does.
+//! Cabot Cove is a fictional town. Its content types, section types, taxonomies, pictures,
+//! documents, forms, listings, pages, menus and page frame are in `demo/cabot/` and are built
+//! into the binary, so the command works wherever the server does.
 //!
 //! Everything is made through the functions the admin screens, the JSON API and the MCP tools
 //! call (`content::items`, `content::types`, `taxonomy`, `menus`, `listings`, `forms`,
@@ -23,12 +23,14 @@
 //!   first revision carries [`MARK`].
 //! - **`reset` brings a site loaded earlier up to date**: each of the demo's pages that
 //!   differs from the data gets a new revision, a page whose address has changed is moved (the
-//!   old address redirects), and the footer notice is put back.
-//! - **Its dates follow the day it is loaded.** The events, the meeting and the news stories
-//!   are dated in the data as the sample had them (late 2026); [`Dates`] moves them by whole
-//!   weeks so the first event is a few days ahead and the newest story is this week's. A date
-//!   in a sentence moves with them. Only `reset` moves the dates of pages that are there
-//!   already.
+//!   old address redirects), a page the demo no longer has goes to the trash, and the menus,
+//!   listings, forms, types, files' titles and page frame are put back.
+//! - **Its dates follow the day it is loaded** ([`dates`]). The data names a day ("the next
+//!   Select Board meeting") and the loader works it out. Only `reset` moves the dates of pages
+//!   that are there already.
+//! - **A board's meetings are a page each**, made from one entry of the data for as many
+//!   meetings as it names (`slots`). A section can be for a meeting that is still to come or
+//!   for one that has been held (`when`).
 //! - **Its look is a stylesheet, when there is one** ([`Theme`]). A build made with a
 //!   `demo/cabot/theme/` folder (`site.css`, and woff2 fonts in `fonts/`) carries it, and the
 //!   loader gives it to the site (`crate::theme::stylesheet`); so does a folder named at run
@@ -39,23 +41,25 @@
 
 use crate::admin::content::checks;
 use crate::content::items::{self, CreateInput, SaveInput, TransitionInput};
-use crate::content::schema::ContentType;
-use crate::content::schema::SectionType;
+use crate::content::schema::{ContentType, FieldDef, SectionType};
 use crate::content::validate::{self, Section, SectionInput};
 use crate::content::workflow::Action;
-use crate::content::{Actor, Problem, render, types};
+use crate::content::{Actor, Problem, page, redirects, render, types};
 use crate::theme::frame;
 use crate::{forms, jobs, listings, media, menus, sites, taxonomy};
 use anyhow::{Context, anyhow, bail};
 use axum::body::Bytes;
 use axum::http::StatusCode;
-use chrono::{Duration, NaiveDate};
+use chrono::NaiveDate;
+use dates::Dates;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
+
+mod dates;
 
 /// The message on the first revision of every page the demo makes.
 pub const MARK: &str = "Loaded from the Cabot Cove demo";
@@ -92,14 +96,24 @@ macro_rules! built_in {
     };
 }
 
-/// The demo's files, by file name: its pictures, and the agenda the Meeting page links to
-/// (where each came from is in `demo/cabot/CREDITS.md`).
+/// The demo's files, by file name: its pictures, and the documents its pages link to (where
+/// each came from is in `demo/cabot/CREDITS.md`).
 const FILES: &[(&str, &[u8])] = &[
+    built_in!("morning-harbor.jpg"),
+    built_in!("ferry-float.jpg"),
+    built_in!("east-landing.jpg"),
     built_in!("harbor.jpg"),
     built_in!("boat.jpg"),
-    built_in!("lighthouse.jpg"),
     built_in!("woods.jpg"),
     built_in!("select-board-agenda.pdf"),
+    built_in!("select-board-minutes.pdf"),
+    built_in!("harbor-street-sidewalk-plan.pdf"),
+    built_in!("town-meeting-warrant.pdf"),
+    built_in!("mooring-checklist.pdf"),
+    built_in!("planning-board-agenda.pdf"),
+    built_in!("planning-board-last-agenda.pdf"),
+    built_in!("planning-board-draft-minutes.pdf"),
+    built_in!("planning-board-approved-minutes.pdf"),
 ];
 
 /// A theme folder as `build.rs` writes it into the build: the stylesheet, and each font's file
@@ -211,14 +225,22 @@ impl Theme {
 struct Structure {
     vocabularies: Vec<VocabularyIn>,
     content_types: Vec<ContentType>,
+    section_types: Vec<SectionType>,
     media: Vec<MediaIn>,
     forms: Vec<forms::Form>,
     listings: Vec<Value>,
     menus: Vec<MenuIn>,
+    /// The default page frame: its header's blocks and its footer's. The footer's last block
+    /// says that the town is fictional.
+    frame: BTreeMap<String, Vec<frame::BlockInput>>,
+    /// How the footer notice began in earlier versions, to know a site loaded then.
+    earlier_notice: String,
     /// Addresses the demo used before, and where those pages are now.
     #[serde(default)]
     moved: Vec<MovedIn>,
-    footer_notice: String,
+    /// Pages the demo had before and has no longer, and the page that answers for each.
+    #[serde(default)]
+    retired: Vec<MovedIn>,
 }
 
 #[derive(Deserialize)]
@@ -240,8 +262,8 @@ struct MediaIn {
     key: String,
     /// The file in `demo/cabot/media/`.
     file: String,
-    /// A document's title: the words of the link to it (`media::html::file_link`). Left out,
-    /// it is worked out from the file's name, as for any upload.
+    /// A document's title: the words of the link to it (`media::html::file_link`). It can
+    /// hold a date, like a page's words.
     #[serde(default)]
     title: String,
     /// A picture's description.
@@ -254,20 +276,17 @@ struct MediaIn {
 #[derive(Deserialize)]
 struct MenuIn {
     machine_name: String,
+    label: String,
+    #[serde(default)]
+    description: String,
     links: Vec<LinkIn>,
 }
 
 #[derive(Deserialize)]
 struct LinkIn {
     label: String,
-    /// A page of the demo, by its address …
-    #[serde(default)]
-    path: Option<String>,
-    /// … or any address.
-    #[serde(default)]
-    url: Option<String>,
-    #[serde(default)]
-    children: Vec<LinkIn>,
+    /// A page of the demo, by its address.
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -275,8 +294,62 @@ struct PageIn {
     #[serde(rename = "type")]
     type_name: String,
     path: String,
+    /// The page's title for search engines and browser tabs, where its own is not enough to
+    /// tell it from another: every meeting of a board has the board's name.
+    #[serde(default)]
+    search_title: Option<String>,
     values: Map<String, Value>,
-    sections: Vec<SectionInput>,
+    sections: Vec<SectionIn>,
+}
+
+#[derive(Clone, Deserialize)]
+struct SectionIn {
+    /// Only while the page's meeting is still to come, or once it has been held.
+    #[serde(default)]
+    when: Option<When>,
+    #[serde(flatten)]
+    section: SectionInput,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum When {
+    ToCome,
+    Held,
+}
+
+/// Every page of the demo, in the order they are made. An entry with `slots` is a page for each
+/// number in it, with `{n}` in its words the number and `{place}` where that is from the page
+/// the numbers count from: `earlier-2`, `later-1`.
+fn pages() -> anyhow::Result<Vec<PageIn>> {
+    let entries: Vec<Value> = serde_json::from_str(PAGES).context("demo/cabot/pages.json")?;
+    let mut out = Vec::new();
+    for mut entry in entries {
+        let slots: Option<Vec<i64>> = entry
+            .as_object_mut()
+            .and_then(|e| e.remove("slots"))
+            .map(serde_json::from_value)
+            .transpose()
+            .context("slots in demo/cabot/pages.json")?;
+        let copies = match slots {
+            None => vec![entry],
+            Some(slots) => slots
+                .into_iter()
+                .map(|n| {
+                    let mut e = entry.clone();
+                    let side = if n < 0 { "earlier" } else { "later" };
+                    swap(&mut e, "{n}", &n.to_string());
+                    swap(&mut e, "{place}", &format!("{side}-{}", n.abs()));
+                    e
+                })
+                .collect(),
+        };
+        for e in copies {
+            let what = format!("demo/cabot/pages.json: {}", e["path"]);
+            out.push(serde_json::from_value(e).context(what)?);
+        }
+    }
+    Ok(out)
 }
 
 /// `demo/cabot/review.json`: the agent that asks for some of the reviews, changes to pages of
@@ -327,8 +400,8 @@ pub struct Options {
     /// is taken is left out.
     pub force: bool,
     /// Put the demo's own pages back to the words in `demo/cabot/`, with dates for the day it
-    /// is run: a new revision for each page that differs, none for a page that does not. The
-    /// footer notice is put back too.
+    /// is run: a new revision for each page that differs, none for a page that does not. Its
+    /// menus, listings, forms, types, files' titles and page frame are put back too.
     pub reset: bool,
     /// Make the pictures' derivatives now, rather than leaving them to the server's worker.
     pub derivatives: bool,
@@ -415,98 +488,16 @@ impl<T> Explain<T> for Result<T, Problem> {
     }
 }
 
-/// Days between loading and the first event, at least.
-const LEAD_DAYS: i64 = 3;
-
-/// How far the demo's dates are moved from the ones written in `demo/cabot/pages.json`, so a
-/// loaded demo is current. Always whole weeks: every date keeps its weekday, and the days
-/// between two dates stay the same.
-///
-/// The data marks each date: `{{date:2026-09-26}}` (an event's or meeting's date field) and,
-/// in sentences, `{{day:2026-10-05}}` ("October 5") and `{{weekday:2026-10-10}}` ("Saturday,
-/// October 10") move together; `{{news:2026-09-21}}` (a story's date field) moves on its own.
-///
-/// - Events and the meeting: the earliest `date` falls [`LEAD_DAYS`] to `LEAD_DAYS + 6` days
-///   after the day of loading, so everything on the calendar is still to come.
-/// - News: the latest `news` date is the day of loading or up to 6 days before it, so no
-///   story is dated in the future.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Dates {
-    events: Duration,
-    news: Duration,
-}
-
-/// Rewrites every `{{kind:YYYY-MM-DD}}` in `s` with what `f` gives for it.
-fn each_date(
-    s: &str,
-    mut f: impl FnMut(&str, NaiveDate) -> anyhow::Result<String>,
-) -> anyhow::Result<String> {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let end = after
-            .find("}}")
-            .ok_or_else(|| anyhow!("a date in the demo data is not closed with }}}}"))?;
-        let (kind, day) = after[..end]
-            .split_once(':')
-            .ok_or_else(|| anyhow!("{{{{{}}}}} is not a date the demo knows", &after[..end]))?;
-        let day = NaiveDate::parse_from_str(day, "%Y-%m-%d")
-            .with_context(|| format!("{{{{{}}}}} in the demo data", &after[..end]))?;
-        out.push_str(&f(kind, day)?);
-        rest = &after[end + 2..];
-    }
-    out.push_str(rest);
-    Ok(out)
-}
-
-impl Dates {
-    /// The moves for a demo loaded (or put back) on `today`.
-    fn on(today: NaiveDate) -> anyhow::Result<Dates> {
-        let (mut first_event, mut newest_story) = (None::<NaiveDate>, None::<NaiveDate>);
-        each_date(PAGES, |kind, day| {
-            match kind {
-                "date" => first_event = Some(first_event.map_or(day, |d| d.min(day))),
-                "news" => newest_story = Some(newest_story.map_or(day, |d| d.max(day))),
-                _ => {}
-            }
-            Ok(String::new())
-        })?;
-        let first_event = first_event.context("the demo data has no event date")?;
-        let newest_story = newest_story.context("the demo data has no news date")?;
-        // The fewest weeks that put the first event at least LEAD_DAYS ahead …
-        let ahead = (today + Duration::days(LEAD_DAYS) - first_event).num_days();
-        // … and the most weeks that keep the newest story no later than today.
-        let behind = (today - newest_story).num_days();
-        Ok(Dates {
-            events: Duration::weeks((ahead + 6).div_euclid(7)),
-            news: Duration::weeks(behind.div_euclid(7)),
-        })
-    }
-
-    /// `s` with its dates moved and written out: a date field's as `2026-12-19`, a sentence's
-    /// as `December 28` or `Saturday, December 26`.
-    fn fill(&self, s: &str) -> anyhow::Result<String> {
-        each_date(s, |kind, day| {
-            Ok(match kind {
-                "date" => (day + self.events).format("%Y-%m-%d").to_string(),
-                "day" => (day + self.events).format("%B %-d").to_string(),
-                "weekday" => (day + self.events).format("%A, %B %-d").to_string(),
-                "news" => (day + self.news).format("%Y-%m-%d").to_string(),
-                other => bail!("{{{{{other}:…}}}} is not a date the demo knows"),
-            })
-        })
-    }
-}
-
 /// What the data's references stand for: `media:harbor`, `term:topics/Services`,
-/// `item:/library`; and its dates, moved to follow the day of loading ([`Dates`]).
+/// `item:/library`; and its dates, worked out for the day of loading ([`Dates`]).
 struct Refs {
     dates: Dates,
     media: HashMap<String, Uuid>,
     terms: HashMap<String, Uuid>,
     items: HashMap<String, Uuid>,
+    /// Addresses of pages that were left out (someone else's page has the address): what points
+    /// at one is left empty.
+    left_out: HashSet<String>,
 }
 
 impl Refs {
@@ -526,12 +517,30 @@ impl Refs {
             .ok_or_else(|| anyhow!("the demo data points at {s}, which is not there"))
     }
 
-    /// Swaps every reference in `v` for the id it stands for, and every marked date for the
-    /// day it falls on.
+    /// Whether the meeting a page is about, by its `meeting_date`, has been held.
+    fn held_or_to_come(&self, values: &Map<String, Value>) -> anyhow::Result<When> {
+        let day = values
+            .get("meeting_date")
+            .and_then(Value::as_str)
+            .context("only a meeting's page has sections for before and after it")?;
+        let day = NaiveDate::parse_from_str(day, "%Y-%m-%d")?;
+        Ok(if day < self.dates.today {
+            When::Held
+        } else {
+            When::ToCome
+        })
+    }
+
+    /// Swaps every reference in `v` for the id it stands for, and every date for the day it
+    /// falls on.
     fn resolve(&self, v: &mut Value) -> anyhow::Result<()> {
         match v {
             Value::String(s) => {
-                if let Some(id) = self.one(s)? {
+                if s.strip_prefix("item:")
+                    .is_some_and(|path| self.left_out.contains(path))
+                {
+                    *v = Value::Null;
+                } else if let Some(id) = self.one(s)? {
                     *s = id.to_string();
                 } else if s.contains("{{") {
                     *s = self.dates.fill(s)?;
@@ -578,7 +587,7 @@ async fn owner(db: &PgPool) -> anyhow::Result<Uuid> {
 /// and `baseline-loadtest run` take it with `--manifest`, so the gates can be pointed at a
 /// site that has the demo loaded (docs/demo.md).
 pub fn routes() -> anyhow::Result<Value> {
-    let pages: Vec<PageIn> = serde_json::from_str(PAGES).context("demo/cabot/pages.json")?;
+    let pages = pages()?;
     let entry = |path: &str, sample: &str| {
         serde_json::json!({
             "method": "GET",
@@ -742,14 +751,15 @@ async fn load_scoped(
     theme: Option<&Theme>,
 ) -> anyhow::Result<Report> {
     let s: Structure = serde_json::from_str(STRUCTURE).context("demo/cabot/structure.json")?;
-    let pages: Vec<PageIn> = serde_json::from_str(PAGES).context("demo/cabot/pages.json")?;
+    let pages = pages()?;
     let actor = Actor::system(owner(db).await?);
     let mut report = Report::default();
     let mut refs = Refs {
-        dates: Dates::on(today)?,
+        dates: Dates::on(today),
         media: HashMap::new(),
         terms: HashMap::new(),
         items: HashMap::new(),
+        left_out: HashSet::new(),
     };
     let mut conn = db.acquire().await?;
 
@@ -769,6 +779,10 @@ async fn load_scoped(
              load it beside what is here, run again with --force"
         );
     }
+
+    // The site is the demo's own: what differs from the data can be put back.
+    let own = others == 0;
+    let put_back = opts.reset && own;
 
     // The site's look, before its pages are drawn: each is then drawn once, with it.
     if let Some(theme) = theme {
@@ -848,24 +862,48 @@ async fn load_scoped(
                 report.made("content types");
             }
             Some(mut current) => {
-                let missing: Vec<_> = ty
-                    .fields
-                    .iter()
-                    .filter(|f| !current.fields.iter().any(|c| c.name == f.name))
-                    .cloned()
-                    .collect();
-                if missing.is_empty() {
+                // The demo's fields in its order, then any the site has besides.
+                let has = |list: &[FieldDef], f: &FieldDef| list.iter().any(|x| x.name == f.name);
+                let missing = ty.fields.iter().any(|f| !has(&current.fields, f));
+                let mut fields = ty.fields.clone();
+                fields.extend(
+                    current
+                        .fields
+                        .iter()
+                        .filter(|f| !has(&ty.fields, f))
+                        .cloned(),
+                );
+                if !missing && !(put_back && current.fields != fields) {
                     report.kept("content types");
-                } else {
-                    report.made("content types given fields");
-                    current.fields.extend(missing);
-                    let (_, purge) = types::save_content_type(&mut conn, actor.id, current, true)
-                        .await
-                        .explain(format_args!("content type {}", ty.machine_name))?;
-                    purge.send();
+                    continue;
                 }
+                report.made(if missing {
+                    "content types given fields"
+                } else {
+                    "content types put back"
+                });
+                current.fields = fields;
+                let (_, purge) = types::save_content_type(&mut conn, actor.id, current, true)
+                    .await
+                    .explain(format_args!("content type {}", ty.machine_name))?;
+                purge.send();
             }
         }
+    }
+    // Section types made on the site: an agenda's items, files to open.
+    let have = types::section_types(&mut conn)
+        .await
+        .explain("section types")?;
+    for ty in &s.section_types {
+        if have.contains_key(&ty.machine_name) {
+            report.kept("section types");
+            continue;
+        }
+        let (_, purge) = types::save_section_type(&mut conn, actor.id, ty.clone(), false)
+            .await
+            .explain(format_args!("section type {}", ty.machine_name))?;
+        purge.send();
+        report.made("section types");
     }
 
     // Pictures and documents: uploaded like any file, then the pictures' derivatives from the
@@ -880,16 +918,35 @@ async fn load_scoped(
             Some(t) if t.kind == media::Kind::Image => "pictures",
             _ => "documents",
         };
-        let found: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM media WHERE site_id = $1 AND sha256 = $2 ORDER BY created_at LIMIT 1",
+        let title = refs.dates.fill(&m.title)?;
+        let found: Option<(Uuid, String, String, String)> = sqlx::query_as(
+            "SELECT id, title, alt_text, credit FROM media WHERE site_id = $1 AND sha256 = $2
+              ORDER BY created_at LIMIT 1",
         )
         .bind(site)
         .bind(sha256(bytes))
         .fetch_optional(&mut *conn)
         .await?;
         let id = match found {
-            Some(id) => {
-                report.kept(what);
+            Some((id, has_title, has_alt, has_credit)) => {
+                // The words with a file: a document's title moves with the meeting it names.
+                let differ = (what == "documents" && has_title != title)
+                    || has_alt != m.alt_text
+                    || has_credit != m.credit;
+                if put_back && differ {
+                    let input = media::UpdateInput {
+                        title: (what == "documents").then_some(title),
+                        alt_text: (what == "pictures").then(|| m.alt_text.clone()),
+                        credit: Some(m.credit.clone()),
+                        ..Default::default()
+                    };
+                    media::update(db, &actor, id, input)
+                        .await
+                        .explain(format_args!("the words with {}", m.file))?;
+                    report.made("files' words put back");
+                } else {
+                    report.kept(what);
+                }
                 id
             }
             None => {
@@ -899,7 +956,7 @@ async fn load_scoped(
                     &actor,
                     media::UploadInput {
                         filename: m.file.clone(),
-                        title: m.title.clone(),
+                        title,
                         bytes: axum::body::Bytes::from_static(bytes),
                         alt_text: m.alt_text.clone(),
                         credit: m.credit.clone(),
@@ -921,19 +978,28 @@ async fn load_scoped(
 
     // Forms.
     for f in &s.forms {
-        if forms::find(&mut conn, site, &f.machine_name)
+        let now = forms::find(&mut conn, site, &f.machine_name)
             .await
             .explain("form")?
-            .is_some()
-        {
-            report.kept("forms");
-            continue;
+            .map(|row| row.form());
+        if let Some(now) = &now {
+            let mut wanted = f.clone();
+            forms::tidy(&mut wanted);
+            wanted.id = now.id;
+            if !put_back || *now == wanted {
+                report.kept("forms");
+                continue;
+            }
         }
-        let (_, purge) = forms::save(&mut conn, site, &actor, f.clone(), false)
+        let (_, purge) = forms::save(&mut conn, site, &actor, f.clone(), now.is_some())
             .await
             .explain(format_args!("form {}", f.machine_name))?;
         purge.send();
-        report.made("forms");
+        report.made(if now.is_some() {
+            "forms put back"
+        } else {
+            "forms"
+        });
     }
 
     // Listings (their rules name terms).
@@ -941,20 +1007,29 @@ async fn load_scoped(
         let mut l = l.clone();
         refs.resolve(&mut l)?;
         let l: listings::Listing = serde_json::from_value(l).context("a listing")?;
-        if listings::find(&mut conn, site, &l.machine_name)
+        let now = listings::find(&mut conn, site, &l.machine_name)
             .await
-            .explain("listing")?
-            .is_some()
-        {
-            report.kept("listings");
-            continue;
+            .explain("listing")?;
+        if let Some(now) = &now {
+            let wanted = listings::Listing {
+                id: now.id,
+                ..l.clone()
+            };
+            if !put_back || serde_json::to_value(now)? == serde_json::to_value(&wanted)? {
+                report.kept("listings");
+                continue;
+            }
         }
         let name = l.machine_name.clone();
-        let (_, purge) = listings::save(&mut conn, site, &actor, l, false)
+        let (_, purge) = listings::save(&mut conn, site, &actor, l, now.is_some())
             .await
             .explain(format_args!("listing {name}"))?;
         purge.send();
-        report.made("listings");
+        report.made(if now.is_some() {
+            "listings put back"
+        } else {
+            "listings"
+        });
     }
     // What saving a page checks it against (to tell whether one needs putting back).
     let section_types = types::section_types(&mut conn)
@@ -997,6 +1072,13 @@ async fn load_scoped(
             report.made("pages moved");
         }
     }
+    if opts.reset {
+        for m in &s.retired {
+            if retire(db, site, &actor, m).await? {
+                report.made("pages retired");
+            }
+        }
+    }
 
     // Pages: created as a draft, then published, as an editor would.
     let mut ours: Vec<Uuid> = Vec::new();
@@ -1021,20 +1103,32 @@ async fn load_scoped(
             .ok_or_else(|| anyhow!("the demo has no content type called {}", page.type_name))?;
         // As a new page gets them, so a page put back is saved the same way.
         validate::apply_defaults(&ct.fields, &mut values);
-        let mut sections = page.sections;
-        for sec in &mut sections {
-            let mut v = Value::Object(std::mem::take(&mut sec.values));
+        let mut sections = Vec::new();
+        for SectionIn { when, mut section } in page.sections {
+            if let Some(when) = when
+                && when != refs.held_or_to_come(&values)?
+            {
+                continue;
+            }
+            let mut v = Value::Object(std::mem::take(&mut section.values));
             refs.resolve(&mut v)?;
             if let Value::Object(m) = v {
-                sec.values = m;
+                section.values = m;
             }
+            sections.push(section);
         }
+        let search_title = page
+            .search_title
+            .as_deref()
+            .map(|t| refs.dates.fill(t))
+            .transpose()?;
         let id = match existing {
             Some((_, message, _)) if message != MARK => {
                 report.notes.push(format!(
                     "{} is used by a page the demo did not make; the demo's page was left out",
                     page.path
                 ));
+                refs.left_out.insert(page.path);
                 continue;
             }
             Some((id, _, away)) if !opts.reset || away => {
@@ -1076,6 +1170,7 @@ async fn load_scoped(
                         .await
                         .explain(format_args!("publishing {}", page.path))?;
                 purge.send();
+                title_for_search(db, &actor, id, search_title).await?;
                 report.put_back += 1;
                 id
             }
@@ -1093,6 +1188,7 @@ async fn load_scoped(
                 )
                 .await
                 .explain(format_args!("page {}", page.path))?;
+                title_for_search(db, &actor, item.id, search_title).await?;
                 let (_, purge) = items::transition(
                     db,
                     &actor,
@@ -1110,109 +1206,21 @@ async fn load_scoped(
         ours.push(id);
     }
 
-    // Menus: the links that are not there yet, by their words.
     let mut conn = db.acquire().await?;
     for m in &s.menus {
-        let menu = menus::get(&mut conn, site, &m.machine_name)
-            .await
-            .explain(format_args!("menu {}", m.machine_name))?;
-        let have = menus::links(&mut conn, menu.id).await.explain("links")?;
-        let find = |label: &str, parent: Option<Uuid>| {
-            have.iter()
-                .find(|l| l.link.label == label && l.link.parent_id == parent)
-                .map(|l| l.link.id)
-        };
-        for top in &m.links {
-            let top_id = match find(&top.label, None) {
-                Some(id) => {
-                    report.kept("menu links");
-                    Some(id)
-                }
-                None => add_link(&mut conn, site, &actor, m, top, None, &refs, &mut report).await?,
-            };
-            let Some(top_id) = top_id else { continue };
-            for child in &top.children {
-                if find(&child.label, Some(top_id)).is_some() {
-                    report.kept("menu links");
-                } else {
-                    add_link(
-                        &mut conn,
-                        site,
-                        &actor,
-                        m,
-                        child,
-                        Some(top_id),
-                        &refs,
-                        &mut report,
-                    )
-                    .await?;
-                }
-            }
-        }
-    }
-
-    // The footer line that says what this site is.
-    let default = frame::get(&mut conn, site, "default")
-        .await
-        .explain("the default page frame")?;
-    let blocks = frame::blocks(&mut conn, default.id)
-        .await
-        .explain("the page frame's blocks")?;
-    // The demo's notice is the footer text that opens with the notice's first line; what
-    // follows that line has changed between versions of the demo.
-    let first_line = s
-        .footer_notice
-        .split_inclusive("</p>")
-        .next()
-        .unwrap_or(&s.footer_notice);
-    let ours_now = blocks
-        .iter()
-        .find(|b| b.region == "footer" && b.kind == "text" && b.body.starts_with(first_line));
-    if let Some(block) = ours_now {
-        if block.body == s.footer_notice {
-            report.kept("footer notices");
-        } else if opts.reset {
-            // An earlier version's words (or someone's edit): put back, like a page.
-            let purge = frame::update_block(
-                &mut conn,
-                site,
-                &actor,
-                block.id,
-                frame::BlockInput {
-                    kind: "text".into(),
-                    heading: block.heading.clone(),
-                    body: s.footer_notice.clone(),
-                    ..Default::default()
-                },
-            )
-            .await
-            .explain("the footer notice")?;
-            purge.send();
-            report.made("footer notices put back");
-        } else {
-            report.kept("footer notices");
-            report.notes.push(
-                "the footer notice is not as the demo ships it now; --reset puts it back".into(),
-            );
-        }
-    } else {
-        let (_, purge) = frame::add_block(
+        set_menu(
             &mut conn,
             site,
             &actor,
-            "default",
-            "footer",
-            frame::BlockInput {
-                kind: "text".into(),
-                body: s.footer_notice.clone(),
-                ..Default::default()
-            },
+            m,
+            &refs,
+            own,
+            put_back,
+            &mut report,
         )
-        .await
-        .explain("the footer notice")?;
-        purge.send();
-        report.made("footer notices");
+        .await?;
     }
+    set_frame(&mut conn, site, &actor, &s, own, put_back, &mut report).await?;
 
     // Something for the review queue: changes to a few pages, and a new one, sent for review.
     let sent = review_samples(db, &mut conn, site, &actor, &refs, &mut report).await?;
@@ -1453,7 +1461,13 @@ async fn review_samples(
             CreateInput {
                 type_name: new.page.type_name.clone(),
                 values,
-                sections: Some(new.page.sections.clone()),
+                sections: Some(
+                    new.page
+                        .sections
+                        .iter()
+                        .map(|s| s.section.clone())
+                        .collect(),
+                ),
                 path: Some(new.page.path.clone()),
                 // The demo's own page, like the rest: a later load does not count it as
                 // someone else's.
@@ -1472,49 +1486,239 @@ async fn review_samples(
     Ok(sent)
 }
 
+/// Gives a page its title for search engines and browser tabs, if the data has one.
+async fn title_for_search(
+    db: &PgPool,
+    actor: &Actor,
+    id: Uuid,
+    title: Option<String>,
+) -> anyhow::Result<()> {
+    if title.is_some() {
+        let input = page::SettingsInput {
+            search_title: title,
+            ..Default::default()
+        };
+        let (_, purge) = page::update(db, actor, id, input)
+            .await
+            .explain("a page's title for search")?;
+        purge.send();
+    }
+    Ok(())
+}
+
+/// Takes a page the demo no longer has off the site: it goes to the trash, and its address
+/// sends visitors to the page that answers for it now. `false` when there is no such page of
+/// the demo's.
+async fn retire(db: &PgPool, site: Uuid, actor: &Actor, m: &MovedIn) -> anyhow::Result<bool> {
+    let found: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT i.id, r.message FROM content_item i
+           JOIN content_revision r ON r.item_id = i.id AND r.number = 1
+          WHERE i.site_id = $1 AND i.path = $2 AND i.trashed_at IS NULL",
+    )
+    .bind(site)
+    .bind(&m.from)
+    .fetch_optional(db)
+    .await?;
+    let Some((id, message)) = found else {
+        return Ok(false);
+    };
+    if message != MARK {
+        return Ok(false);
+    }
+    // An address belongs to its page, in the trash too, so the page gives it up first.
+    let (_, purge) = items::set_path(db, actor, id, &format!("{}-retired", m.from))
+        .await
+        .explain(format_args!("retiring {}", m.from))?;
+    purge.send();
+    let (_, purge) = items::trash(db, actor, id)
+        .await
+        .explain(format_args!("retiring {}", m.from))?;
+    purge.send();
+    let input = redirects::CreateInput {
+        from_path: m.from.clone(),
+        to_path: m.to.clone(),
+        status_code: 301,
+    };
+    // Moving a live page left a redirect at its old address; a draft leaves none.
+    let left: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM redirect WHERE site_id = $1 AND from_path = $2")
+            .bind(site)
+            .bind(&m.from)
+            .fetch_optional(db)
+            .await?;
+    match left {
+        Some(r) => redirects::update(db, actor, r, input).await,
+        None => redirects::create(db, actor, input).await,
+    }
+    .explain(format_args!("sending {} to {}", m.from, m.to))?;
+    Ok(true)
+}
+
+/// Makes a menu's links. `own`: the site has no pages but the demo's. There a menu that has
+/// links already is kept, or put back as shipped (`put_back`); beside someone else's pages the
+/// demo's links are added to it.
 #[allow(clippy::too_many_arguments)]
-async fn add_link(
+async fn set_menu(
     conn: &mut sqlx::PgConnection,
     site: Uuid,
     actor: &Actor,
-    menu: &MenuIn,
-    link: &LinkIn,
-    parent: Option<Uuid>,
+    m: &MenuIn,
     refs: &Refs,
+    own: bool,
+    put_back: bool,
     report: &mut Report,
-) -> anyhow::Result<Option<Uuid>> {
-    let item_id = match &link.path {
-        Some(path) => match refs.items.get(path) {
-            Some(id) => Some(*id),
-            None => {
-                // Its page was left out (the address was taken): so is the link.
-                report.notes.push(format!(
-                    "the {} menu's link \"{}\" was left out: the demo has no page at {path} here",
-                    menu.machine_name, link.label
-                ));
-                return Ok(None);
-            }
-        },
-        None => None,
+) -> anyhow::Result<()> {
+    let what = format!("menu {}", m.machine_name);
+    let menu = match menus::get(conn, site, &m.machine_name).await {
+        Err(p) if p.status == StatusCode::NOT_FOUND => {
+            report.made("menus");
+            let input = menus::MenuInput {
+                machine_name: m.machine_name.clone(),
+                label: m.label.clone(),
+                description: m.description.clone(),
+            };
+            menus::create(conn, site, actor, input).await
+        }
+        found => found,
+    }
+    .explain(&what)?;
+    let mut links = Vec::new();
+    for l in &m.links {
+        match refs.items.get(&l.path) {
+            Some(id) => links.push((l.label.as_str(), *id)),
+            // Its page was left out (the address was taken): so is the link.
+            None => report.notes.push(format!(
+                "the {} menu's link \"{}\" was left out: the demo has no page at {} here",
+                m.machine_name, l.label, l.path
+            )),
+        }
+    }
+    let have = menus::links(conn, menu.id).await.explain(&what)?;
+    let same = have.len() == links.len()
+        && have.iter().zip(&links).all(|(h, (label, id))| {
+            h.depth == 0 && h.link.label == *label && h.link.item_id == Some(*id)
+        });
+    let mut kind = "menu links";
+    if same || (own && !have.is_empty() && !put_back) {
+        if !same {
+            report.notes.push(format!(
+                "the {} menu is not as the demo ships it now; --reset puts it back",
+                m.machine_name
+            ));
+        }
+        for _ in &have {
+            report.kept(kind);
+        }
+        return Ok(());
+    } else if put_back && !have.is_empty() {
+        for l in have.iter().filter(|l| l.depth == 0) {
+            let purge = menus::delete_link(conn, site, actor, l.link.id)
+                .await
+                .explain(&what)?;
+            purge.send();
+        }
+        kind = "menu links put back";
+    }
+    for (label, id) in links {
+        let there = have
+            .iter()
+            .any(|h| h.depth == 0 && h.link.label == label && h.link.item_id == Some(id));
+        if there && !put_back {
+            report.kept(kind);
+            continue;
+        }
+        let input = menus::LinkInput {
+            label: label.to_owned(),
+            item_id: Some(id),
+            ..Default::default()
+        };
+        let (_, purge) = menus::add_link(conn, site, actor, &m.machine_name, input)
+            .await
+            .explain(format_args!("menu link {label}"))?;
+        purge.send();
+        report.made(kind);
+    }
+    Ok(())
+}
+
+/// Sets the header and footer of the default page frame. On a site of the demo's own, one that
+/// is as the installer left it gets them, and `put_back` puts them back. Any other frame is
+/// left alone, but for the line that says the town is fictional, which every site with the
+/// demo's pages has at its foot.
+async fn set_frame(
+    conn: &mut sqlx::PgConnection,
+    site: Uuid,
+    actor: &Actor,
+    s: &Structure,
+    own: bool,
+    put_back: bool,
+    report: &mut Report,
+) -> anyhow::Result<()> {
+    type Row<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str);
+    let default = frame::get(conn, site, "default")
+        .await
+        .explain("the default page frame")?;
+    let blocks = frame::blocks(conn, default.id)
+        .await
+        .explain("the page frame's blocks")?;
+    let now: Vec<Row> = blocks
+        .iter()
+        .filter(|b| b.region != "side")
+        .map(|b| {
+            let shows = b.menu.as_deref().or(b.listing.as_deref()).unwrap_or("");
+            (&*b.region, &*b.kind, &*b.heading, &*b.body, shows)
+        })
+        .collect();
+    let mut wanted: Vec<Row> = Vec::new();
+    for region in ["header", "footer"] {
+        for b in s.frame.get(region).into_iter().flatten() {
+            let shows = b.menu.as_deref().or(b.listing.as_deref()).unwrap_or("");
+            wanted.push((region, &b.kind, &b.heading, &b.body, shows));
+        }
+    }
+    if now == wanted {
+        report.kept("page frames");
+        return Ok(());
+    }
+    let installed = now
+        == [
+            ("header", "menu", "", "", "main"),
+            ("footer", "menu", "", "", "footer"),
+        ];
+    if own && (installed || put_back) {
+        let purge = frame::replace(conn, site, actor, "default", &s.frame)
+            .await
+            .explain("the page frame")?;
+        purge.send();
+        report.made(if installed {
+            "page frames"
+        } else {
+            "page frames put back"
+        });
+        return Ok(());
+    }
+    report.kept("page frames");
+    report.notes.push(if own {
+        "the header and footer are not as the demo ships them now; --reset puts them back".into()
+    } else {
+        "the site has pages of its own, so its header and footer were left as they are".to_owned()
+    });
+    let notice = s
+        .frame
+        .get("footer")
+        .and_then(|f| f.last())
+        .context("the demo's footer ends with its notice")?;
+    let says = |b: &Row| {
+        b.0 == "footer" && (b.3 == notice.body || b.3.starts_with(s.earlier_notice.as_str()))
     };
-    let (made, purge) = menus::add_link(
-        conn,
-        site,
-        actor,
-        &menu.machine_name,
-        menus::LinkInput {
-            label: link.label.clone(),
-            item_id,
-            url: link.url.clone(),
-            parent_id: parent,
-            translations: None,
-        },
-    )
-    .await
-    .explain(format_args!("menu link {}", link.label))?;
-    purge.send();
-    report.made("menu links");
-    Ok(Some(made.id))
+    if !now.iter().any(says) {
+        let (_, purge) = frame::add_block(conn, site, actor, "default", "footer", notice.clone())
+            .await
+            .explain("the footer notice")?;
+        purge.send();
+        report.made("footer notices");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

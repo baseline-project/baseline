@@ -3,8 +3,1573 @@
     "type": "page",
     "path": "/",
     "values": {
-      "title": "Welcome to Cabot Cove",
-      "summary": "<p>A harbor to call home. Town services, local stories, and a warm welcome from Cabot Cove, Maine.</p>"
+      "title": "Cabot Cove",
+      "summary": "<p>From the town hall to the town wharf.</p>"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "image",
+        "values": {
+          "image": "media:morning_harbor",
+          "caption": "East Landing and the town wharf at first light."
+        }
+      },
+      {
+        "type": "search_box",
+        "values": {
+          "label": "Search services and information",
+          "hint": "For example: mooring"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Popular",
+          "links": [
+            {
+              "url": "/services",
+              "title": "Services"
+            },
+            {
+              "url": "/services/mooring-permit",
+              "title": "Mooring permits"
+            },
+            {
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry times"
+            }
+          ]
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Ferry times",
+          "intro": "Daily crossings · {{day:ferry}}–{{day:ferry_end}}",
+          "rows": [
+            "From East Landing | From Spruce Island",
+            "7:15 a.m. | 7:45 a.m.",
+            "12:15 p.m. | 12:45 p.m.",
+            "4:15 p.m. | 4:45 p.m."
+          ],
+          "row_headers": false,
+          "note": "<p><a href=\"/notices/ferry-east-landing\">View the full ferry schedule</a></p><p>For harbor conditions and weather cancellations, call the Harbor Office at <a href=\"tel:+12075550146\">207-555-0146</a>.</p>"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "This week in Cabot Cove",
+          "listing": "this_week"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Resident services",
+          "links": [
+            {
+              "url": "/services",
+              "title": "Browse all services"
+            },
+            {
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
+            },
+            {
+              "url": "/trash-recycling",
+              "title": "Trash & recycling"
+            },
+            {
+              "url": "/meetings",
+              "title": "Find agendas & minutes"
+            },
+            {
+              "url": "/departments",
+              "title": "Contact a town department"
+            },
+            {
+              "url": "/notices",
+              "title": "Read public notices"
+            }
+          ]
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Town meetings</h2><p>All meetings are open to the public. Times are local.</p><p><a href=\"/meetings\"><strong>Meetings calendar</strong></a></p>"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "listing": "next_meetings"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/services",
+    "values": {
+      "title": "Services",
+      "summary": "<p>Find a town service by name or browse by topic.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "search_box",
+        "values": {
+          "label": "Search services",
+          "hint": "For example: mooring permit"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Bills, permits & records",
+          "links": [
+            {
+              "url": "/payments",
+              "title": "Pay a bill"
+            },
+            {
+              "url": "/permits",
+              "title": "Apply for a building permit"
+            },
+            {
+              "url": "/services/dog-license",
+              "title": "License a dog"
+            },
+            {
+              "url": "/services/vital-records",
+              "title": "Request a vital record"
+            }
+          ]
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Harbor & waterfront",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
+            },
+            {
+              "url": "/notices/ferry-east-landing",
+              "title": "Check Spruce Island ferry times"
+            },
+            {
+              "url": "/harbor/landings",
+              "title": "Find public landings"
+            },
+            {
+              "url": "/departments/harbor-office",
+              "title": "Contact the harbormaster"
+            }
+          ]
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Around town",
+          "links": [
+            {
+              "url": "/trash-recycling",
+              "title": "Trash & recycling"
+            },
+            {
+              "url": "/departments/transfer-station",
+              "title": "Find transfer station hours"
+            },
+            {
+              "url": "/parks",
+              "title": "Explore parks & trails"
+            },
+            {
+              "url": "/library",
+              "title": "Visit the public library"
+            }
+          ]
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Town government",
+          "links": [
+            {
+              "url": "/meetings",
+              "title": "Find agendas & minutes"
+            },
+            {
+              "url": "/government",
+              "title": "Check when boards meet"
+            },
+            {
+              "url": "/notices",
+              "title": "Read public notices"
+            },
+            {
+              "url": "/departments",
+              "title": "Contact a town department"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/services/mooring-permit",
+    "values": {
+      "title": "Apply for a mooring permit",
+      "summary": "<p>Request a place on the harbor waiting list for the {{year:moorings}} season.</p>",
+      "topics": [
+        "term:topics/Services",
+        "term:topics/Harbor & Waterfront"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Applications are due {{long:moorings}}",
+          "message": "<p>The Harbor Office must have your application by then.</p>",
+          "tone": "notice"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who can apply</h2><p>Vessel owners seeking a seasonal mooring in Cabot Cove Harbor can join the waiting list.</p><h2>What you need</h2><ul><li>Your current vessel registration</li><li>Your vessel’s overall length, including extensions</li><li>Your preferred mooring area and contact details</li></ul>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "files": [
+            "media:mooring_checklist"
+          ]
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Harbor Office",
+          "name": "Harbormaster",
+          "address": "2 Wharf Lane, Cabot Cove, Maine",
+          "phone": "207-555-0146",
+          "hours": "Monday–Friday, 7 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "steps",
+        "values": {
+          "heading": "How to apply",
+          "steps": [
+            "Prepare your application\nUse the checklist to gather your vessel details and choose a mooring area.",
+            "File by {{full:moorings}}\nBring your application and registration to the Harbor Office at 2 Wharf Lane during office hours.",
+            "Watch for written confirmation\nThe harbormaster will confirm your place on the waiting list in writing."
+          ]
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "intro": "The permit fee is due when a mooring is assigned to you.",
+          "rows": [
+            "Item | Amount",
+            "Waiting-list application | $0",
+            "Annual permit, if assigned | $75"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p><a href=\"/services/mooring-permit/application\"><strong>Start the application</strong></a></p><p>Demo checklist only. It cannot submit or approve a permit.</p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/services/mooring-permit/application",
+    "values": {
+      "title": "Mooring application",
+      "summary": "<p>Try the questions the Harbor Office asks.</p>",
+      "topics": [
+        "term:topics/Services",
+        "term:topics/Harbor & Waterfront"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>This form is a demonstration. It cannot submit or approve a permit. Please use made-up details: answers are kept for seven days, then deleted.</p>"
+        }
+      },
+      {
+        "type": "form",
+        "values": {
+          "heading": "Your vessel",
+          "form": "mooring_application"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Before you start",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Who can apply and what it costs"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/services/dog-license",
+    "values": {
+      "title": "License a dog",
+      "summary": "<p>Every dog six months or older needs a town license each year.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What to bring</h2><ul><li>Your dog’s current rabies certificate</li><li>Proof that your dog is spayed or neutered, if it is</li><li>Your name, address and phone number</li></ul><h2>Where to go</h2><p>Come to the Town Clerk’s counter at Town Hall. You leave with the license and a tag.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Town Hall",
+          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Dog | Each year",
+            "Spayed or neutered | $6",
+            "Not spayed or neutered | $11"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/parks",
+              "title": "Where dogs can walk"
+            },
+            {
+              "url": "/services",
+              "title": "All town services"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/services/vital-records",
+    "values": {
+      "title": "Request a vital record",
+      "summary": "<p>Get a certified copy of a birth, marriage or death record.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Who can ask</h2><p>You can ask for your own record, or for a record of your spouse, parent, child or grandparent.</p><h2>How to ask</h2><ol><li>Find the full name and the date on the record.</li><li>Bring a photo ID to the Town Clerk at Town Hall.</li><li>Pay for the copies. Most are ready while you wait.</li></ol>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Town Hall",
+          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Fees",
+          "rows": [
+            "Copy | Amount",
+            "First certified copy | $15",
+            "Each extra copy | $6"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments/town-clerk",
+              "title": "Town Clerk"
+            },
+            {
+              "url": "/services",
+              "title": "All town services"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/harbor",
+    "values": {
+      "title": "Harbor & Waterfront",
+      "summary": "<p>Ferry landings, moorings and public access along the Cabot Cove shore.</p>",
+      "topics": [
+        "term:topics/Services",
+        "term:topics/Harbor & Waterfront"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "image",
+        "values": {
+          "image": "media:ferry",
+          "caption": "The ferry ties up alongside the timber pilings at East Landing."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "In this department",
+          "links": [
+            {
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry service"
+            },
+            {
+              "url": "/services/mooring-permit",
+              "title": "Mooring permits"
+            },
+            {
+              "url": "/harbor/landings",
+              "title": "Public landings"
+            }
+          ]
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Crossing to Spruce Island</h2><p>The town ferry carries foot passengers between the mainland and Spruce Island. From {{day:ferry}} through {{day:ferry_end}}, trips leave from East Landing at 8 Wharf Lane while crews repair the float at Fisherman’s Wharf.</p><p><a href=\"/notices/ferry-east-landing\"><strong>See ferry departures</strong></a></p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Harbor Office",
+          "name": "Harbormaster",
+          "address": "2 Wharf Lane, Cabot Cove, Maine",
+          "phone": "207-555-0146",
+          "hours": "Monday–Friday, 7 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Apply for a mooring</h2><p>File your application by March&nbsp;15 at the Harbor Office. Bring your vessel registration, overall length and preferred mooring area. The harbormaster will confirm your place on the waiting list in writing.</p><p><a href=\"/services/mooring-permit\">How to apply for a mooring permit</a></p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Public landings</h2><p>Use East Landing for ferry boarding and passenger drop-off. Launch hand-carried boats at Gull Point, 8 Beacon Lane. Keep the working pier clear for fishing crews.</p><p><a href=\"/harbor/landings\">Find a public landing</a></p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/harbor/landings",
+    "values": {
+      "title": "Public landings",
+      "summary": "<p>Where to board, launch and drop off along the shore.</p>",
+      "topics": [
+        "term:topics/Services",
+        "term:topics/Harbor & Waterfront"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "The town’s landings",
+          "rows": [
+            "Landing | Address | Use it for",
+            "East Landing | 8 Wharf Lane | Ferry boarding and passenger drop-off",
+            "Fisherman’s Wharf | Wharf Lane | Fishing crews. Keep the working pier clear",
+            "Gull Point | 8 Beacon Lane | Launching boats you carry by hand"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Visiting by boat</h2><p>Call the Harbor Office before you arrive to ask where you can tie up. Have your vessel’s name, length and draft ready, and say how long you plan to stay.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Harbor Office",
+          "name": "Harbormaster",
+          "address": "2 Wharf Lane, Cabot Cove, Maine",
+          "phone": "207-555-0146",
+          "hours": "Monday–Friday, 7 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry times"
+            },
+            {
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
+            },
+            {
+              "url": "/parks",
+              "title": "Walk along the shore"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/meetings",
+    "values": {
+      "title": "Meetings calendar",
+      "summary": "<p>Find meeting dates, agendas and locations for Cabot Cove’s boards and committees.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "listing",
+        "values": {
+          "listing": "meetings",
+          "display": "calendar"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>All times are Eastern. Open a meeting to read its agenda. Minutes are added once the board approves them.</p><p><a href=\"/government\">See when each board meets</a></p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/meetings/watch",
+    "values": {
+      "title": "Watch a meeting",
+      "summary": "<p>See the Select Board at work without leaving home.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>The town streams each Select Board meeting from Town Hall. The stream opens at 5:50&nbsp;p.m. on meeting day and stays up until the board adjourns.</p><p>There is no live video on this demonstration site.</p><h2>Come in person</h2><p>Every board meeting is open to the public. Enter Town Hall through the Harbor Street entrance, which has no steps.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            },
+            {
+              "url": "/government",
+              "title": "How to take part"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/notices",
+    "values": {
+      "title": "Public notices",
+      "summary": "<p>Hearings, town meeting warrants and service changes from the Town of Cabot Cove.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Latest notices",
+          "listing": "notices"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/government",
+    "values": {
+      "title": "Town government",
+      "summary": "<p>Who decides what in Cabot Cove, when they meet and how to take part.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "When boards meet",
+          "rows": [
+            "Board | Meets | Where",
+            "Select Board | Second and fourth Monday, 6 p.m. | Town Hall, 12 Harbor Street",
+            "Planning Board | Second Thursday, 6:30 p.m. | Town Hall, 12 Harbor Street",
+            "Harbor Committee | First Thursday, 5:30 p.m. | Harbor Office, 2 Wharf Lane",
+            "School Committee | Second Wednesday, 6 p.m. | Grange Hall, 4 Mill Road"
+          ],
+          "row_headers": true,
+          "note": "<p>The <a href=\"/meetings\">meetings calendar</a> has the dates and agendas.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Town Hall",
+          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>How decisions are made</h2><p>Voters elect a three-member Select Board. The board sets priorities, and town staff do the day-to-day work. Voters decide on spending and ordinances at town meeting.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>How to take part</h2><ul><li>Come to a meeting. Town Hall’s Harbor Street entrance has no steps.</li><li>Speak during public comment. Sign in at the door to get a turn.</li><li>Send a written question to the Town Clerk before the meeting.</li><li>Call the Town Clerk at <a href=\"tel:+12075550120\">207-555-0120</a> to ask for an interpreter or help with access.</li></ul>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Boards and records",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/notices",
+              "title": "Public notices"
+            },
+            {
+              "url": "/departments",
+              "title": "Department directory"
+            },
+            {
+              "url": "/meetings/watch",
+              "title": "Watch a meeting"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/government/planning-board",
+    "values": {
+      "title": "Planning Board",
+      "summary": "<p>The board reviews subdivision plans, site plans and changes to land use in Cabot Cove.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Meeting schedule</h2><p>The board meets on the second Thursday of each month at 6:30&nbsp;p.m. at Town Hall, 12 Harbor Street.</p><h3>{{long:planning_board#0}}</h3>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "files": [
+            "media:planning_agenda"
+          ]
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Board correspondence",
+          "name": "Planning Board, care of the Town Clerk",
+          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "phone": "207-555-0120"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Board members",
+          "listing": "planning_board_members"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>The board has one open seat. <a href=\"/notices/planning-board-seat\">Find out how to apply</a>.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Recent agendas and minutes</h2>"
+        }
+      },
+      {
+        "type": "meeting_files",
+        "values": {
+          "date": "{{date:planning_board#0}}",
+          "files": [
+            "media:planning_agenda"
+          ]
+        }
+      },
+      {
+        "type": "meeting_files",
+        "values": {
+          "date": "{{date:planning_board#-1}}",
+          "files": [
+            "media:planning_last_agenda",
+            "media:planning_draft_minutes"
+          ]
+        }
+      },
+      {
+        "type": "meeting_files",
+        "values": {
+          "date": "{{date:planning_board#-2}}",
+          "files": [
+            "media:planning_approved_minutes"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/departments",
+    "values": {
+      "title": "Department directory",
+      "summary": "<p>Find the right town office, call ahead or plan a visit.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>In an emergency, call <a href=\"tel:911\">911</a>.</p>"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "listing": "departments"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/trash-recycling",
+    "values": {
+      "title": "Trash & recycling",
+      "summary": "<p>Bring household trash and sorted recyclables to the transfer station at 36 Quarry Road.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Before you go</h2><p>Separate trash from recyclables before you leave home. At the station, follow the signs to the unloading area and ask the attendant if you are unsure about an item.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Transfer station",
+          "name": "Station attendant",
+          "address": "36 Quarry Road, Cabot Cove, Maine",
+          "phone": "207-555-0136",
+          "hours": "Tuesday and Saturday, 8 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "What goes where",
+          "rows": [
+            "What you have | What to do",
+            "Bagged household trash | Tie bags closed and take them to the trash hopper.",
+            "Paper and cardboard | Keep paper dry. Flatten boxes and place them in the paper bin.",
+            "Bottles, cans and jars | Empty and rinse containers. Place them loose in the marked bins."
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "disclosure",
+        "values": {
+          "heading": "Batteries, paint and electronics",
+          "open": true,
+          "body": "<p>Keep these items out of both bins. Call the transfer station at <a href=\"tel:+12075550136\">207-555-0136</a> before bringing them in to confirm drop-off arrangements.</p>"
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Holiday changes in {{year:closures}}",
+          "intro": "When a holiday closes the station, use the next open day listed below. Hours are 8 a.m.–3 p.m. as usual.",
+          "rows": [
+            "Station closed | Next open day",
+            "{{closures}}"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments/transfer-station",
+              "title": "Transfer station"
+            },
+            {
+              "url": "/services",
+              "title": "All town services"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/payments",
+    "values": {
+      "title": "Bills & payments",
+      "summary": "<p>Which office handles your bill, and how to pay it.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Who handles each bill",
+          "rows": [
+            "Bill | Office | Phone",
+            "Property tax | Finance office | 207-555-0120",
+            "Mooring fee | Harbor Office | 207-555-0146",
+            "Building permit fee | Planning & permits | 207-555-0120",
+            "Dog license | Town Clerk | 207-555-0120"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>How to pay</h2><p>Pay at the office that sent the bill, by check, card or cash. Bring your statement or account reference when discussing a bill. This demonstration site cannot show a balance or take a payment.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Finance office",
+          "name": "Town Hall",
+          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Mooring permits"
+            },
+            {
+              "url": "/permits",
+              "title": "Building permits"
+            },
+            {
+              "url": "/services",
+              "title": "All town services"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/permits",
+    "values": {
+      "title": "Permits & applications",
+      "summary": "<p>Start here to build something, hold a public event or put up a sign.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "What to bring",
+          "rows": [
+            "Permit | Bring | Review time",
+            "Building project | A description, the address and drawings | 10 business days",
+            "Public event | The date, the place, how many people, and an access plan | 15 business days",
+            "Business sign | The size, the materials and a site sketch | 10 business days"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "steps",
+        "values": {
+          "heading": "How to apply",
+          "steps": [
+            "Describe the project\nSay what you want to do and where.",
+            "Gather plans or sketches\nThey can be simple, as long as they show the size and the place.",
+            "Talk to us early\nCall if the site is near the water. The Planning Board may need to review it.",
+            "Wait for a decision\nPlease do not start work until you have it in writing."
+          ]
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Planning & permits",
+          "name": "Town Hall",
+          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
+            },
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/payments",
+              "title": "Pay a permit fee"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/contact",
+    "values": {
+      "title": "Contact the town",
+      "summary": "<p>Call, stop by Town Hall or try our sample form.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Not sure who to ask? Start with the Town Clerk. The public counter at Town Hall is on the ground floor, and the Harbor Street entrance has no steps.</p><p>In an emergency, call <a href=\"tel:911\">911</a>.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Town Clerk",
+          "name": "Town Hall",
+          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "form",
+        "values": {
+          "heading": "Send a message",
+          "form": "contact_town"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>This form is a demonstration. Nobody will reply. Please use made-up details: answers are kept for seven days, then deleted.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments",
+              "title": "Department directory"
+            },
+            {
+              "url": "/public-safety",
+              "title": "Public safety"
+            },
+            {
+              "url": "/accessibility",
+              "title": "Accessibility and credits"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/accessibility",
+    "values": {
+      "title": "Accessibility and credits",
+      "summary": "<p>How this site is built to work for everyone, and where its pictures come from.</p>",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Built to be used by everyone</h2><ul><li>A skip link takes keyboard users straight to the main content.</li><li>Pages have clear headings, labeled forms and descriptions for pictures.</li><li>Pages fit small screens and larger text.</li><li>PDFs are tagged, so a screen reader can follow them.</li></ul>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Need another way?",
+          "message": "<p>Tell the Town Clerk which page or file is hard to use, and what would help.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/contact",
+            "title": "Contact the town"
+          }
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>About this site</h2><p>Cabot Cove is not a real town. Its people, offices, dates and prices are made up, and you cannot pay, apply or call for help here. The site shows what a town can do with Baseline.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Words used on this site</h2><ul><li><strong>Float:</strong> A platform on the water that rises and falls with the tide.</li><li><strong>Mooring:</strong> A place where a boat is secured in the water.</li><li><strong>Draft:</strong> The depth of water a boat needs to float.</li><li><strong>Select Board:</strong> The people elected to run a town’s affairs.</li><li><strong>Warrant:</strong> The list of articles voters decide at a town meeting.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Picture credits</h2><p>The pictures of the harbor at first light, the ferry and East Landing were made with an image generator. They show no real place.</p><p>The other photographs show real places, not Cabot Cove. They are used under the <a href=\"https://unsplash.com/license\">Unsplash License</a>.</p><ul><li><a href=\"https://unsplash.com/photos/a-boat-docked-at-a-pier-wzHLQbwQ7Zs\">Harbor photo by Trent Erwin</a>. Boats in Kennebunkport, Maine.</li><li><a href=\"https://unsplash.com/photos/white-boat-on-dock-near-building-during-daytime-oJWjldYWJUs\">Working wharf photo by Jeana Bala</a>. Boats in Portland, Maine.</li><li><a href=\"https://unsplash.com/photos/sp-p7uuT0tw\">Woods photo by Sebastian Unrau</a>. Sunlight between tall trees.</li></ul>"
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Every page on this site",
+          "listing": "all_pages"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/community",
+    "values": {
+      "title": "Community",
+      "summary": "<p>What’s on, where to go and how to lend a hand.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Around town",
+          "links": [
+            {
+              "url": "/events",
+              "title": "Community calendar"
+            },
+            {
+              "url": "/news",
+              "title": "Town news"
+            },
+            {
+              "url": "/library",
+              "title": "Public library"
+            },
+            {
+              "url": "/parks",
+              "title": "Parks & trails"
+            },
+            {
+              "url": "/history",
+              "title": "Local history"
+            },
+            {
+              "url": "/visit",
+              "title": "Visit Cabot Cove"
+            }
+          ]
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>New in town?</h2><ul><li>Find <a href=\"/trash-recycling\">transfer station hours</a>.</li><li>Get a card at the <a href=\"/library\">public library</a>.</li><li>Register to vote with the <a href=\"/departments/town-clerk\">Town Clerk</a>.</li><li>See what is on the <a href=\"/events\">community calendar</a>.</li></ul>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Lend a hand</h2><p>Neighbors run the shoreline cleanup, the book sale and the Harbor Market. Some jobs are outdoors and some are done sitting down. <a href=\"/contact\">Ask the Town Clerk</a> where help is needed.</p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/events",
+    "values": {
+      "title": "Community calendar",
+      "summary": "<p>Markets, library programs and volunteer days.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Coming up",
+          "listing": "events"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>All times are Eastern. Board meetings are on the <a href=\"/meetings\">meetings calendar</a>.</p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/news",
+    "values": {
+      "title": "Town news",
+      "summary": "<p>Stories from Town Hall, the library and the waterfront.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Latest news",
+          "listing": "news"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Hearings, warrants and service changes are under <a href=\"/notices\">public notices</a>.</p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/library",
+    "values": {
+      "title": "Public library",
+      "summary": "<p>Borrow a book, join a program or explore local history.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What you can do here</h2><ul><li>Borrow books, large print and audiobooks.</li><li>Use a computer or the Wi-Fi.</li><li>Bring the children to story hour, every Thursday at 10&nbsp;a.m.</li><li>Look through photographs and town records in the local history room.</li></ul><h2>Get a library card</h2><p>Come to the desk with a photo ID and proof of your address in Cabot Cove. Cards are free.</p>"
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Public library",
+          "name": "Front desk",
+          "address": "6 Elm Street, Cabot Cove, Maine",
+          "phone": "207-555-0116",
+          "hours": "Tuesday–Saturday, 10 a.m.–5 p.m."
+        }
+      },
+      {
+        "type": "listing",
+        "values": {
+          "heading": "Library programs",
+          "listing": "library_events"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Access</h2><p>The Elm Street entrance has no steps. There are two reading tables at wheelchair height, and a quiet room at the back. Call ahead if you would like help on your visit.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/history",
+              "title": "Local history"
+            },
+            {
+              "url": "/literary-trail",
+              "title": "A walk for readers"
+            },
+            {
+              "url": "/events",
+              "title": "Community calendar"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/parks",
+    "values": {
+      "title": "Parks & trails",
+      "summary": "<p>Four places to walk, and what the ground is like.</p>",
+      "topics": [
+        "term:topics/Community"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Where to walk",
+          "rows": [
+            "Route | Length | Surface",
+            "Harbor Walk | 0.6 mile, one way | Mostly level pavement, no steps, benches",
+            "Woodland Loop | 1.4 miles | Packed earth, roots and short slopes",
+            "Lighthouse Point | 0.8 mile, out and back | Gravel, uneven near the overlook",
+            "Harbor Green | Short paths | Paved, with a picnic table at wheelchair height"
+          ],
+          "row_headers": true
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Please</h2><ul><li>Take your litter home, or use the bins at the entrances.</li><li>Keep dogs on a lead and clean up after them.</li><li>Stay on the marked paths.</li></ul>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Shoreline cleanup",
+          "message": "<p>The next one is {{weekday:market+14}} at Lighthouse Point. Bags and litter pickers are provided.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/events/shore",
+            "title": "Join the shoreline cleanup"
+          }
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Parks & recreation",
+          "name": "Town Hall",
+          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "phone": "207-555-0120",
+          "hours": "Monday–Thursday, 8 a.m.–4 p.m."
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/harbor/landings",
+              "title": "Public landings"
+            },
+            {
+              "url": "/literary-trail",
+              "title": "A walk for readers"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/public-safety",
+    "values": {
+      "title": "Public safety",
+      "summary": "<p>Police, fire and rescue, and who to call when it can wait.</p>",
+      "topics": [
+        "term:topics/Services"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "In an emergency, call 911",
+          "message": "<p>Say where you are and what is happening. This demonstration site is not watched and cannot send help.</p>",
+          "tone": "warning"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>When it can wait</h2><p>For lost property, noise or a question that is not urgent, call the Town Clerk at <a href=\"tel:+12075550120\">207-555-0120</a>. The clerk will pass it to the right person.</p><h2>Volunteer fire and rescue</h2><p>The crew trains at the station on Main Street and welcomes new members. No experience is needed.</p><h2>Good neighbors</h2><ul><li>Keep sidewalks and building entrances clear.</li><li>Follow the signs around road work and at the landings.</li><li>Check on a neighbor who may need a hand.</li></ul>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/departments/public-safety",
+              "title": "Public safety office"
+            },
+            {
+              "url": "/notices",
+              "title": "Road work and closures"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "page",
+    "path": "/history",
+    "values": {
+      "title": "Local history",
+      "summary": "<p>A harbor, a wharf and the people who kept them going.</p>",
+      "topics": [
+        "term:topics/Visit Cabot Cove"
+      ]
     },
     "sections": [
       {
@@ -20,710 +1585,25 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Rooted in the coast. Connected by community.</p>"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "Around town",
-          "message": "<p>Harbor cleanup · {{weekday:2026-10-10}} · Everyone’s welcome.</p>",
-          "tone": "notice",
-          "link": {
-            "url": "/events/shore",
-            "title": "Join your neighbors"
-          }
+          "body": "<h2>The working waterfront</h2><p>Cabot Cove grew up around a sheltered harbor. Fishing families tied up at the wharf, boats were built on the shore, and the ferry to Spruce Island carried the mail.</p><h2>A village gathers</h2><p>Shops, a library and the Grange Hall followed. Town meetings filled the hall, as they do now.</p><h2>A poet of the tides</h2><p>Ada Wendlow mended nets by day and wrote poems at night. Her notebooks are in the library’s local history room.</p>"
         }
       },
       {
         "type": "related_links",
         "values": {
-          "heading": "What brings you by?",
-          "links": [
-            {
-              "url": "/payments",
-              "title": "Pay a bill"
-            },
-            {
-              "url": "/permits",
-              "title": "Permits & applications"
-            },
-            {
-              "url": "/trash-recycling",
-              "title": "Trash & recycling"
-            },
-            {
-              "url": "/harbor",
-              "title": "Harbor & moorings"
-            },
-            {
-              "url": "/library",
-              "title": "Library services"
-            },
-            {
-              "url": "/contact",
-              "title": "Contact the town"
-            },
-            {
-              "url": "/services",
-              "title": "All town services"
-            }
-          ]
-        }
-      },
-      {
-        "type": "listing",
-        "values": {
-          "heading": "Around the Cove",
-          "listing": "latest_news"
-        }
-      },
-      {
-        "type": "listing",
-        "values": {
-          "heading": "Good things are on the calendar.",
-          "listing": "events"
-        }
-      },
-      {
-        "type": "image",
-        "values": {
-          "image": "media:lighthouse"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>A small town. A thousand stories.</h2><p>Follow the shoreline. Browse a bookshelf. Get to know the neighbors. There’s more to the Cove than meets the eye—and that’s part of its charm.</p><ul><li><a href=\"/visit\">Discover Cabot Cove</a></li><li><a href=\"/literary-trail\">Or follow in a storyteller’s footsteps</a></li></ul><p>Our harbor is our heritage. Our neighbors are our heart.</p>"
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/services",
-    "values": {
-      "title": "How can we help?",
-      "summary": "<p>Everyday town services, all in one place. Find what you need and get on with your day.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Find a town service</h2><ul><li><a href=\"/payments\">Pay a bill</a>. Property taxes, harbor fees &amp; more</li><li><a href=\"/permits\">Permits &amp; applications</a>. Your next project starts here</li><li><a href=\"/trash-recycling\">Trash &amp; recycling</a>. Pickup days &amp; what goes where</li><li><a href=\"/harbor\">Harbor &amp; moorings</a>. A place on the waterfront</li><li><a href=\"/library\">Library services</a>. Books, programs &amp; a little inspiration</li><li><a href=\"/contact\">Contact the town</a>. We’ll help you find your way</li><li><a href=\"/public-safety\">Public safety</a>. Meet the sheriff &amp; volunteer crew</li><li><a href=\"/parks\">Parks &amp; recreation</a>. Trails, shoreline &amp; open spaces</li><li><a href=\"/departments\">Town departments</a>. Find the right person to ask</li></ul><p>New to the Cove? <a href=\"/community\">Our community guide</a> is a good place to begin.</p>"
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/government",
-    "values": {
-      "title": "Your town. Your voice.",
-      "summary": "<p>Meet your local government, follow town decisions, and take a seat at the next public meeting.</p>",
-      "topics": [
-        "term:topics/Government"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Small-town government. Open doors.</h2><p>In Cabot Cove, local decisions happen around a table. There is always room for another chair. In this imagined town, an elected Select Board sets priorities. Town staff handle the day-to-day work.</p><p>The board’s chair is a familiar face at ribbon cuttings and town gatherings. The Select Board’s public meetings are the place to hear proposals, ask questions, and share ideas.</p>"
-        }
-      },
-      {
-        "type": "listing",
-        "values": {
-          "heading": "The next town meeting",
-          "listing": "meetings"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>How to take part</h2><ul><li>Attend a public meeting. The Town Hall meeting room has a step-free entrance from Harbor Square.</li><li>Use the public comment period to speak about a town issue. The chair will explain the order at the start of the meeting.</li><li>Share a written question with the Town Clerk before the meeting. Try the sample form on our contact page.</li><li>Ask about communication or access needs when planning your visit.</li></ul>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Town priorities for the season</h2><p>Illustrative work plan</p><ul><li><strong>Public wharf:</strong> Deck and handrail improvements (Harbor office)</li><li><strong>Library programs:</strong> Evening reading circle and local history talks (Public library)</li><li><strong>Open spaces:</strong> Trail signs and shoreline cleanup (Parks &amp; recreation)</li></ul>"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "A note about this town",
-          "message": "<p>Cabot Cove and these civic arrangements are fictional. The sample uses invented people, departments, dates, and town business.</p>",
-          "tone": "notice"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "name": "Town Hall, 1 Harbor Square, Cabot Cove, Maine",
-          "hours": "Monday–Thursday, 8:30 am–4:30 pm; Friday, 8:30 am–noon"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/contact",
-              "title": "Contact the town"
-            },
-            {
-              "url": "/departments",
-              "title": "Department directory"
-            },
-            {
-              "url": "/events",
-              "title": "Meeting calendar"
-            },
-            {
-              "url": "/news",
-              "title": "Town notices"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/departments",
-    "values": {
-      "title": "Town departments",
-      "summary": "<p>Good neighbors, here to help. Find the people who keep Cabot Cove running.</p>",
-      "topics": [
-        "term:topics/Government"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "listing",
-        "values": {
-          "heading": "Find your town team",
-          "listing": "departments"
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/contact",
-    "values": {
-      "title": "Let’s point you in the right direction.",
-      "summary": "<p>Stop by Town Hall, find a department, or try our sample contact form. There’s always someone who can help.</p>",
-      "topics": [
-        "term:topics/Government"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Come say hello</h2><p>Town Hall is the starting point for general questions, records, meetings, and finding a department. Our imagined building has a step-free entrance from Harbor Square, with the public counter on the ground floor.</p>"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "Sample service",
-          "message": "<p>This is a demonstration. Your message is saved so the people running this demo can see how forms work, then deleted after seven days. Nobody will reply. Please use made-up details.</p>",
-          "tone": "notice"
-        }
-      },
-      {
-        "type": "form",
-        "values": {
-          "heading": "Try a message to the town",
-          "form": "contact_town"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "name": "Town Hall, 1 Harbor Square, Cabot Cove, Maine",
-          "hours": "Mon–Thu 8:30 am–4:30 pm; Friday 8:30 am–noon; Sat–Sun closed"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<p>Sample address and hours. There is no staffed office behind this site.</p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/departments",
-              "title": "Find a department"
-            },
-            {
-              "url": "/accessibility",
-              "title": "Accessibility information"
-            },
-            {
-              "url": "/public-safety",
-              "title": "Public safety"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/accessibility",
-    "values": {
-      "title": "A Cove for everyone.",
-      "summary": "<p>A town website should be welcoming and easy to use. Here’s how this sample site is built and how to explore it.</p>",
-      "topics": [
-        "term:topics/Government"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Words used on this site</h2><ul><li><strong>Wharf:</strong> A platform beside the water where boats load and unload.</li><li><strong>Mooring:</strong> A place where a boat is secured in the water.</li><li><strong>Berth:</strong> A space where a boat can stay at a dock.</li><li><strong>Draft:</strong> The depth of water a boat needs to float.</li><li><strong>Select Board:</strong> A group of elected people who make decisions for a town.</li><li><strong>Step-free:</strong> A route or entrance that does not require using stairs.</li><li><strong>WCAG:</strong> Web Content Accessibility Guidelines, a set of standards for making websites accessible.</li></ul>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Built to be welcoming</h2><ul><li>A skip link takes keyboard users directly to the main content.</li><li>Pages use descriptive headings, labeled forms, and text alternatives for meaningful images.</li><li>Layouts adapt to narrow screens and larger text settings.</li></ul>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>About this sample</h2><p>Cabot Cove is a made-up town on the Maine coast. This sample imagines its harbor, its library, and the people who live there. It is not a real town, and no real town runs this site.</p><p>Every address, office, schedule, amount, trail, and event here is made up. You cannot pay a bill, ask for a service, book a place, or call for help here.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Photography credits</h2><p>The photos are used under the <a href=\"https://unsplash.com/license\">Unsplash License</a>. They show real places on the coast, not Cabot Cove.</p><ul><li><a href=\"https://unsplash.com/photos/a-boat-docked-at-a-pier-wzHLQbwQ7Zs\">Harbor photo by Trent Erwin</a>. Boats in Kennebunkport, Maine.</li><li><a href=\"https://unsplash.com/photos/white-boat-on-dock-near-building-during-daytime-oJWjldYWJUs\">Working wharf photo by Jeana Bala</a>. Boats in Portland, Maine.</li><li><a href=\"https://unsplash.com/photos/white-lighthouse-Sah7aFQzZOM\">Lighthouse photo by Adam Bixby</a>. A winter view of the Maine coast.</li><li><a href=\"https://unsplash.com/photos/sp-p7uuT0tw\">Woods photo by Sebastian Unrau</a>. Sunlight between tall trees.</li></ul>"
-        }
-      },
-      {
-        "type": "listing",
-        "values": {
-          "heading": "Every page in the Cove",
-          "listing": "all_pages"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "Need another way?",
-          "message": "<p>The contact demonstration includes a website accessibility topic. Please use made-up details.</p>",
-          "tone": "notice",
-          "link": {
-            "url": "/contact",
-            "title": "Try the contact form"
-          }
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/search",
-              "title": "Search all pages"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/community",
-    "values": {
-      "title": "There’s a place for you here.",
-      "summary": "<p>From the first cup of coffee to the last chapter of book club, this is a town that brings people together.</p>",
-      "topics": [
-        "term:topics/Community"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Find your kind of gathering</h2><ul><li><a href=\"/library\">Your public library</a>. Find a favorite author, join the reading circle, or explore the local history shelves.</li><li><a href=\"/events\">A date with your neighbors</a>. Markets, meetings, volunteer mornings, and plenty of excuses to say hello.</li><li><a href=\"/parks\">Room to get outside</a>. Walk with a friend, take the children to Harbor Green, or join a shoreline cleanup.</li></ul>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>New in town? Welcome aboard.</h2><p>Start with the essentials: find your collection day, explore the library, and say hello to the Town Clerk. Then take a little time to get to know your neighbors. That’s how most good things begin here.</p><ul><li>Browse <a href=\"/services\">town services</a> for everyday questions.</li><li>Find the <a href=\"/trash-recycling\">sample trash and recycling schedule</a> for your neighborhood.</li><li>Drop in at the <a href=\"/library\">public library</a> and discover what’s on.</li><li>Put a <a href=\"/events\">community gathering</a> on your calendar.</li></ul>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Give a little time. Make a real connection.</h2><p>The Cove runs on neighborly effort. Our imagined volunteer program includes shoreline cleanups, book-sale sorting, trail stewardship, and helping at the harbor market. There are seated tasks and outdoor roles, so people can choose what works for them.</p><p><a href=\"/contact\">Ask about volunteering</a></p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>A town of good neighbors</h2><p>The spirit of a small harbor town is all here: a library with an excellent mystery shelf, a working harbor, and neighbors who notice when someone needs a hand. Longtime residents would likely remind us that a walk and a good conversation are fine ways to spend an afternoon.</p>"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "Community noticeboard",
-          "message": "<p>Have an idea for a gathering or a neighborhood project? The Town Clerk can point you toward the right team.</p>",
-          "tone": "notice",
-          "link": {
-            "url": "/contact",
-            "title": "Try the contact form"
-          }
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/events",
-              "title": "Community calendar"
-            },
-            {
-              "url": "/permits",
-              "title": "Plan a public event"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/events",
-    "values": {
-      "title": "Meet you in the Cove.",
-      "summary": "<p>Mark your calendar for town meetings, harbor traditions, and evenings well spent with a good story.</p>",
-      "topics": [
-        "term:topics/Community"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "Sample service",
-          "message": "<p>All dates and gatherings are fictional examples.</p>",
-          "tone": "notice"
-        }
-      },
-      {
-        "type": "listing",
-        "values": {
-          "heading": "Community calendar",
-          "listing": "events"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<p>All event times are Eastern Time. “am” means before noon; “pm” means after noon.</p>"
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/news",
-    "values": {
-      "title": "Around the Cove",
-      "summary": "<p>The latest from Town Hall, the waterfront, and your neighbors. A little local knowledge goes a long way.</p>",
-      "topics": [
-        "term:topics/Community"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "listing",
-        "values": {
-          "heading": "News & notices",
-          "listing": "news"
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/harbor",
-    "values": {
-      "title": "At the heart of the Cove.",
-      "summary": "<p>Our working waterfront connects us to the sea. Find information about moorings, the public wharf, and visiting by boat.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>A working harbor, a welcoming shore</h2><p>Before the shops open and the first kettle boils, the harbor is already at work. Our waterfront is shared by fishing families, visiting boaters, and neighbors out for a morning walk.</p><p>Keep loading areas clear, follow signs near active repairs, and enjoy the public promenade. A working wharf can have uneven surfaces. The shore-side Harbor Walk offers a firmer, more level route.</p>"
-        }
-      },
-      {
-        "type": "steps",
-        "values": {
-          "heading": "Arriving by boat",
-          "steps": [
-            "Start with the harbor office. In our imagined harbor, visitors check berth availability with the harbor team before arrival. No reservation system is connected to this demonstration.",
-            "Prepare your boat details. Have the vessel name, length, draft, arrival date, and intended stay ready for the harbor team.",
-            "Check in at the wharf. The sample office is at 2 Wharf Street, beside the public landing. Follow the team’s directions for berth access and shoreside facilities."
-          ]
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Moorings &amp; the waterfront</h2><h3>How do I request a seasonal mooring?</h3><p>Contact the harbor office to ask about the waiting list and the information required for your vessel. The sample contact form can show how. It cannot add you to a real list.</p><h3>Where can I walk along the water?</h3><p>The fictional Harbor Walk connects Harbor Green to the public wharf, with benches and a mostly level paved surface. See the parks guide for the complete sample route description.</p><h3>Are there public facilities?</h3><p>In this imagined layout, accessible restrooms and drinking water are beside Harbor Green. The public wharf has a loading area. Ask harbor staff about overnight parking.</p>"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "Wharf improvements",
-          "message": "<p>Sample deck and handrail repairs begin {{day:2026-10-05}}. Follow the signed pedestrian route and leave room for the crew. See the town news page for details.</p>",
-          "tone": "notice",
-          "link": {
-            "url": "/news/wharf",
-            "title": "Read the wharf repair news"
-          }
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "name": "Harbor office, 2 Wharf Street",
-          "hours": "May–October: daily, 8:00 am–4:00 pm"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<p>These are fictional facilities and services, not navigation guidance.</p><p><a href=\"/contact\">Ask the harbor team</a></p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/news",
-              "title": "Waterfront updates"
-            },
-            {
-              "url": "/parks",
-              "title": "Harbor Walk"
-            },
-            {
-              "url": "/events",
-              "title": "Harbor gatherings"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/history",
-    "values": {
-      "title": "Every town has a story.",
-      "summary": "<p>Ours is written in salt-weathered wharves, well-loved books, and generations of neighbors who chose to call this harbor home.</p>",
-      "topics": [
-        "term:topics/Visit Cabot Cove"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>A story shaped by the sea</h2><p>Imagine a sheltered harbor, a cluster of homes above the shore, and a wharf that never quite stands still. Fishing, boatbuilding, and neighborly exchange form the backdrop to our version of Cabot Cove.</p><p>This is an invented local history for a fictional place. Its spirit comes from the small harbor towns of the Maine coast. There, everyday life and good stories share the same streets.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>The chapters of a town</h2><h3>The working waterfront</h3><p>Generations of imagined fishing families bring their boats alongside weathered wharves. The harbor becomes the town’s center of work and conversation.</p><h3>A village gathers</h3><p>Main Street grows into a place for shops, civic life, and a library. Neighbors build the traditions that turn a settlement into a community.</p><h3>A storyteller calls it home</h3><p>Ada Wendlow, our imagined local author, gives the Cove its best-known link to books. Her curiosity and care for her neighbors shape the voice of this sample site.</p><h3>The next chapter</h3><p>Today’s imagined town keeps its working waterfront and invests in public places. It makes room for new neighbors and new stories.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Explore the local history room</h2><p>The sample public library has a local history corner. Imagine wharf photos, family albums, and oral histories. Our community calendar has a made-up afternoon of waterfront memories.</p><p><a href=\"/library\">Visit the library</a></p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Follow the story</h2><p>Take a gentle walk through the imagined places in Ada Wendlow’s stories.</p><p><a href=\"/literary-trail\">Explore the literary trail</a></p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
+          "heading": "Related",
           "links": [
             {
               "url": "/library",
-              "title": "Local history at the library"
+              "title": "The local history room"
+            },
+            {
+              "url": "/literary-trail",
+              "title": "A walk for readers"
             },
             {
               "url": "/visit",
-              "title": "Discover the Cove"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/library",
-    "values": {
-      "title": "A good story starts here.",
-      "summary": "<p>Welcome to Cabot Cove Public Library. Books, curious minds, and a comfortable chair are always in good company.</p>",
-      "topics": [
-        "term:topics/Community"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Your next chapter is waiting</h2><p>There are mysteries on the shelf, local stories in the archive, and a warm welcome at the desk. Cabot Cove Public Library is a place to borrow, learn, work, and spend a little unhurried time.</p><p>Our imagined Ada Wendlow reading corner honors the town’s most curious writer. Settle in with a classic whodunit. Or find a new voice to keep you up past bedtime.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Something for every curious mind</h2><ul><li>Books to borrow: fiction, nonfiction, large print, and audiobooks.</li><li>Public computers, Wi-Fi, and a quiet place to work.</li><li>Children’s story time and a family reading nook.</li><li>A local history room with waterfront photos and town memories.</li><li>Reading circles, talks with authors, and friendly tips on what to read.</li></ul>"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "An evening of mystery",
-          "message": "<p>{{weekday:2026-10-02}} · 6:00 pm</p><p>Bring your curiosity. We’ll put the kettle on.</p><p>Join our sample reading circle for favorite openings, well-kept secrets, and the pleasures of a cleverly told story. No registration is required for this fictional event.</p>",
-          "tone": "notice",
-          "link": {
-            "url": "/events/mystery",
-            "title": "Read about the evening of mystery"
-          }
-        }
-      },
-      {
-        "type": "listing",
-        "values": {
-          "heading": "Library & arts events",
-          "listing": "library_events"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Your library questions</h2><h3>How would I get a library card?</h3><p>In this sample, residents would visit the desk with ID and proof of a local address. A staff member would explain borrowing and help choose a format. This site does not issue cards or collect documents.</p><h3>Can I search or reserve a real book?</h3><p>This demonstration has no live library catalog. The town search finds pages on this website. It does not look up books or place holds.</p><h3>What access features are available?</h3><p>The fictional library has a step-free entrance and accessible reading tables. It also has large-print books and a quieter reading area. Ask the library team about other needs before a real visit.</p>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "name": "Cabot Cove Public Library, 12 Main Street",
-          "hours": "Tue & Thu 10 am–7 pm; Wed & Fri 10 am–5 pm; Saturday 10 am–2 pm; Sun & Mon closed"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<p>Sample library hours.</p><p><a href=\"/contact\">Ask the library</a></p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/literary-trail",
-              "title": "The literary trail"
-            },
-            {
-              "url": "/history",
-              "title": "Local history"
-            },
-            {
-              "url": "/events",
-              "title": "Upcoming programs"
+              "title": "Visit Cabot Cove"
             }
           ]
         }
@@ -734,8 +1614,8 @@
     "type": "page",
     "path": "/literary-trail",
     "values": {
-      "title": "In the footsteps of a storyteller.",
-      "summary": "<p>Take a leisurely turn around Ada Wendlow’s Cabot Cove. A fictional walking trail for readers, daydreamers, and the delightfully curious.</p>",
+      "title": "A walk for readers",
+      "summary": "<p>Five stops in the town that Ada Wendlow wrote about.</p>",
       "topics": [
         "term:topics/Visit Cabot Cove"
       ]
@@ -748,394 +1628,38 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>A walk best taken with curiosity</h2><p>A keen eye, a comfortable pair of shoes, and time for a detour: that’s all our imaginary literary trail asks of you. This self-guided route celebrates Ada Wendlow’s love of books and her interest in the people around her.</p>"
+          "body": "<h2>The stops</h2><ol><li><strong>The library, 6 Elm Street.</strong> See Ada Wendlow’s notebooks in the <a href=\"/library\">local history room</a>.</li><li><strong>Harbor Street.</strong> She wrote about the shop windows here on a foggy morning.</li><li><strong>East Landing, 8 Wharf Lane.</strong> Watch the <a href=\"/notices/ferry-east-landing\">ferry</a> come in.</li><li><strong>The working wharf.</strong> Listen from the Harbor Walk, and keep the pier clear for the crews.</li><li><strong>Harbor Green.</strong> Finish on a bench with a view of the boats.</li></ol>"
         }
       },
       {
-        "type": "callout",
+        "type": "table",
         "values": {
-          "heading": "An imagined itinerary",
-          "message": "<p>Ada Wendlow and her books are invented for this sample. Stops and distances are fictional and are not directions to a real place or a private home.</p>",
-          "tone": "notice"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Five stops. Plenty of stories.</h2><ol><li><strong>The library reading corner.</strong> Begin at the public library and browse the imaginary mystery display. Think about the clues a writer leaves in a first sentence. <a href=\"/library\">Explore the library</a>.</li><li><strong>Main Street.</strong> Picture the shop windows, chance encounters, and familiar faces of a close-knit town. Even an ordinary errand might begin a story.</li><li><strong>The garden gate.</strong> Pause at an imagined cottage garden, a nod to the writer’s quiet home life and busy typewriter. There is no real address or private property to visit.</li><li><strong>The working wharf.</strong> Listen to the rhythm of the harbor. A conversation between old friends can be as absorbing as the best chapter. <a href=\"/harbor\">Meet the waterfront</a>.</li><li><strong>A seat on Harbor Green.</strong> Finish with a bench, a harbor view, and a writing prompt: a neighbor finds a letter that was never sent. What happens next?</li></ol>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Make it your own</h2><p>Our imagined full loop is about 1.5 miles, allowing 60–90 minutes with stops. A shorter step-free version connects the library, Main Street, and Harbor Green on paved paths. Read at your own pace; there is no mystery to solve before going home.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>The trail at a glance</h2><ul><li><strong>Start:</strong> Public library</li><li><strong>Length:</strong> About 1.5 fictional miles</li><li><strong>Allow:</strong> 60–90 minutes</li><li><strong>Best companion:</strong> A good book</li></ul>"
+          "heading": "The walk at a glance",
+          "rows": [
+            "About | Details",
+            "Length | 1.5 miles",
+            "Time | 60 to 90 minutes with stops",
+            "Surface | Paved, with no steps between the library and Harbor Green"
+          ],
+          "row_headers": true
         }
       },
       {
         "type": "related_links",
         "values": {
-          "heading": "You might also need",
+          "heading": "Related",
           "links": [
             {
               "url": "/history",
-              "title": "The story of Cabot Cove"
+              "title": "Local history"
             },
             {
               "url": "/parks",
-              "title": "More places to wander"
+              "title": "More places to walk"
             },
             {
               "url": "/events",
-              "title": "Read with your neighbors"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/parks",
-    "values": {
-      "title": "A little room to wander.",
-      "summary": "<p>Follow the shore, find a quiet bench, or take the long way home. Our outdoor spaces belong to everyone.</p>",
-      "topics": [
-        "term:topics/Community"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Choose your own pace</h2><p>Some days call for a long walk. Others call for a quiet bench and a view of the boats. These imagined routes give every kind of afternoon a place to begin.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Sample walks and access notes</h2><ul><li><strong>Harbor Walk:</strong> 0.6 mile, one way. Mostly level pavement; benches; step-free.</li><li><strong>Woodland Loop:</strong> 1.4 mile loop. Packed earth, roots, and short slopes.</li><li><strong>Lighthouse Point:</strong> 0.8 mile, out and back. Gravel; uneven near the overlook.</li><li><strong>Harbor Green:</strong> Short paths around the lawn. Paved perimeter; accessible picnic table.</li></ul>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Make yourself at home</h2><p>Harbor Green is the town’s open-air living room. Bring a picnic, meet a friend, or stop by on market morning. The paved perimeter connects to the public restroom and water fountain in our fictional town layout.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Leave it lovely</h2><ul><li>Take litter home or use the bins near public entrances.</li><li>Keep dogs on a lead and clean up after them.</li><li>Stay on marked paths and give wildlife space.</li><li>Choose a route suited to the weather, surface, and your comfort.</li></ul>"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "Lend the shore a hand",
-          "message": "<p>Our next sample shoreline cleanup is {{day:2026-10-10}} at Lighthouse Point. Choose a paved section or an uneven shore route, work at your own pace, and enjoy some time outdoors with the neighbors.</p>",
-          "tone": "notice",
-          "link": {
-            "url": "/events/shore",
-            "title": "Find the cleanup on the calendar"
-          }
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Parks &amp; recreation</h2><p>Program and access questions are handled through Town Hall.</p><p><a href=\"/contact\">Ask about parks</a></p><p>Routes and facilities are fictional examples, not real trail directions.</p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/literary-trail",
-              "title": "A walk for book lovers"
-            },
-            {
-              "url": "/events",
-              "title": "Outdoor gatherings"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/payments",
-    "values": {
-      "title": "Bills & payments",
-      "summary": "<p>Understand town bills. Simple, clear, and all in one place.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Understand your town bill</h2><p>A statement usually identifies the account, the billing period, the amount due, and the office to contact with a question. Check the property or service address and keep a copy for your records.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Who handles each bill?</h2><ul><li><strong>Property tax statement:</strong> Finance office</li><li><strong>Mooring or visitor berth fee:</strong> Harbor office</li><li><strong>Permit application fee:</strong> Planning &amp; permits</li></ul>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Need a hand?</h2><p>If a statement looks unfamiliar or you need a different format, start with the finance office. The team can explain the line items and tell you what information to bring. This sample website cannot provide a real balance or take a payment.</p><p><a href=\"/contact\">Contact the finance office</a></p>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "name": "Finance office, Town Hall, 1 Harbor Square",
-          "hours": "Monday–Thursday, 8:30 am–4:30 pm; Friday, 8:30 am–noon"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<p>Bring your statement or account reference when discussing a bill.</p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/harbor",
-              "title": "Harbor services"
-            },
-            {
-              "url": "/permits",
-              "title": "Permit guide"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/permits",
-    "values": {
-      "title": "Permits & applications",
-      "summary": "<p>Planning something new? Start here for building projects, community gatherings, and doing business in the Cove.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Find the right starting point</h2><p>Sample permit guide</p><ul><li><strong>Building project:</strong> Bring along a project description, location, and drawings. Sample review time: 10 business days.</li><li><strong>Community event:</strong> Bring along date, location, attendance, and access plan. Sample review time: 15 business days.</li><li><strong>Business sign:</strong> Bring along dimensions, materials, and a site sketch. Sample review time: 10 business days.</li></ul>"
-        }
-      },
-      {
-        "type": "steps",
-        "values": {
-          "heading": "Before you apply",
-          "steps": [
-            "Describe the project and where it will take place.",
-            "Gather plans or sketches that explain what you want to do.",
-            "Contact the planning team early if the site is near the water or in the historic village.",
-            "Wait for an actual town decision before beginning work. This demonstration does not issue approvals."
-          ]
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Common questions</h2><h3>How much does a permit cost?</h3><p>Fees depend on the type and scale of a project. This sample does not publish a legal fee schedule or collect payment. In a real town, confirm the current fee with the planning office before submitting.</p>"
-        }
-      },
-      {
-        "type": "contact",
-        "values": {
-          "name": "Planning & permits, Town Hall",
-          "hours": "Consultations by appointment"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<p>A quick conversation at the start can save a lot of work later.</p><p><a href=\"/contact\">Ask a planning question</a></p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/government",
-              "title": "Town government"
-            },
-            {
-              "url": "/harbor",
-              "title": "Waterfront information"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/public-safety",
-    "values": {
-      "title": "Looking out for one another.",
-      "summary": "<p>Meet the neighbors behind the badge and the volunteer crew who help care for the Cove.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>A familiar face when you need one</h2><p>The sheriff and the imagined Cabot Cove team keep the town safe in a neighborly way. They answer everyday questions, look after lost property, and help people find the right town service.</p><p>You may meet a deputy on a walk down Main Street. Stop and say hello. This page describes everyday help. It is not a record of real cases.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Sheriff’s office</h2><p>The fictional office is at 4 Main Street. For a sample non-emergency question, use the contact page and choose the Town Clerk. The form is a demonstration only; it is not monitored and does not dispatch help.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Volunteer fire &amp; rescue</h2><p>Our imagined volunteer crew gathers for training, community open houses, and seasonal preparedness events. Interested neighbors can use the contact-form demonstration to try a question about volunteering.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Looking after the community</h2><ul><li>Keep shared sidewalks and building entrances clear.</li><li>Follow posted signs around road work and wharf repairs.</li><li>Return found items through the town office rather than posting personal information.</li><li>Check in with a neighbor who may need a hand getting to a gathering.</li></ul>"
-        }
-      },
-      {
-        "type": "callout",
-        "values": {
-          "heading": "This is a fictional website",
-          "message": "<p>There are no emergency services behind this sample. For an actual emergency, contact your local emergency service directly; do not use these demo forms.</p>",
-          "tone": "warning"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Community connections</h2><p>Good information and a familiar face can make a difference. Find the town team for an everyday question.</p><p><a href=\"/departments\">Find a department</a></p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/contact",
-              "title": "Sample contact form"
-            },
-            {
-              "url": "/community",
-              "title": "Community guide"
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "type": "page",
-    "path": "/trash-recycling",
-    "values": {
-      "title": "Trash & recycling",
-      "summary": "<p>Pickup days, what goes in each bin, and a few small ways to keep our corner of the coast beautiful.</p>",
-      "topics": [
-        "term:topics/Services"
-      ]
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Find your collection day</h2><p>In this sample schedule, household trash and mixed recycling are collected on the same weekday. Place separate, closed bins at the curb by 7:00 am, with space for pedestrians to pass.</p><p>Illustrative weekly collection routes</p><ul><li><strong>Harbor village &amp; Main Street:</strong> Monday</li><li><strong>Lighthouse Point &amp; coastal road:</strong> Tuesday</li><li><strong>Woodland lanes &amp; north village:</strong> Thursday</li></ul>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>A little sorting makes a difference</h2><h3>Recycling bin</h3><p>Empty paper and cardboard, metal cans, and clean bottles and jars. Keep items loose; flatten cardboard.</p><h3>Household trash</h3><p>Bag household waste and close the lid. Keep batteries, paint, and electrical items out of curbside bins.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Transfer station</h2><p>The imagined transfer station is at 40 Old Mill Road. It is open Wednesday and Saturday, 8:00 am–3:00 pm. There is a separate area for flat cardboard, yard waste, and booked drop-offs of bulky items.</p><p>Ask public works before you bring furniture, batteries, paint, electronics, or other special items. This sample does not set real rules or fees.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Common questions</h2><h3>What if collection falls on a holiday?</h3><p>In this sample, collection moves one day later for the rest of that week. A real town website would publish a holiday calendar. Do not use this made-up schedule for a real pickup.</p><h3>My bin was missed. What should I do?</h3><p>Check the route and set-out time. Then use the sample contact form to see how you would report a missed pickup. No actual service request is created here.</p><h3>Can plastic bags go in recycling?</h3><p>This sample collection guide asks residents to keep plastic bags out of mixed recycling. For real rules, check with the service that collects your trash.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Public works</h2><p>Questions about routes, road work, or a missed pickup? Start with the Town Clerk.</p><p><a href=\"/contact\">Contact public works</a></p>"
-        }
-      },
-      {
-        "type": "related_links",
-        "values": {
-          "heading": "You might also need",
-          "links": [
-            {
-              "url": "/services",
-              "title": "All town services"
-            },
-            {
-              "url": "/parks",
-              "title": "Help care for our open spaces"
+              "title": "Community calendar"
             }
           ]
         }
@@ -1146,8 +1670,8 @@
     "type": "page",
     "path": "/visit",
     "values": {
-      "title": "Stay a little longer.",
-      "summary": "<p>Salt air. A good book. Nowhere you need to be. Discover a little corner of the Maine coast with a story around every bend.</p>",
+      "title": "Visit Cabot Cove",
+      "summary": "<p>Spend a day by the water.</p>",
       "topics": [
         "term:topics/Visit Cabot Cove"
       ]
@@ -1158,51 +1682,1280 @@
         "values": {}
       },
       {
-        "type": "text",
+        "type": "image",
         "values": {
-          "body": "<h2>Make a day of it</h2><ul><li><a href=\"/harbor\">Start at the waterfront</a>. Watch the fishing boats come home and enjoy a quiet turn along the public wharf.</li><li><a href=\"/parks\">Take the scenic route</a>. A coastal stroll, a woodland loop, or a bench with a very good view.</li><li><a href=\"/literary-trail\">Follow a good story</a>. Explore the imagined places and literary spirit of Ada Wendlow’s hometown.</li></ul>"
+          "image": "media:woods",
+          "caption": "The Woodland Loop."
         }
       },
       {
         "type": "text",
         "values": {
-          "body": "<h2>Your perfectly unhurried itinerary</h2><h3>Morning · Meet the harbor</h3><p>Begin on Harbor Green with a warm drink. Walk the promenade and watch the working waterfront wake up.</p><h3>Midday · Browse Main Street</h3><p>Leave time for a bookshop browse and a bowl of chowder. A fictional inn on Main Street is our nod to classic small-town hospitality.</p><h3>Afternoon · One more chapter</h3><p>Visit the library’s local history corner, then follow our literary trail. End with a shoreline view and no particular plans.</p>"
+          "body": "<h2>A day in town</h2><h3>Morning</h3><p>Walk the <a href=\"/parks\">Harbor Walk</a> and watch the fishing boats come home.</p><h3>Midday</h3><p>Take the <a href=\"/notices/ferry-east-landing\">ferry to Spruce Island</a>. The crossing takes about 20 minutes.</p><h3>Afternoon</h3><p>Follow <a href=\"/literary-trail\">the walk for readers</a> from the library to Harbor Green.</p>"
         }
       },
       {
         "type": "text",
         "values": {
-          "body": "<h2>A place for every season</h2><p>Spring brings fresh air to the wharf; summer fills the green with neighbors and visitors. Autumn is for woodland walks and market baskets. In winter, the best view may be from a library window with a novel in your lap.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>Before you go</h2><h3>Is Cabot Cove a real destination?</h3><p>Cabot Cove is a fictional town on the Maine coast. This is an imagined civic website, not a travel booking service. The photographs show real places used to evoke the coast; they are not photographs of Cabot Cove.</p><h3>Are the walks accessible?</h3><p>Each route on the parks page includes a sample surface and access description. The literary trail includes a shorter, step-free imagined route. These are fictional routes, not real navigation instructions.</p><h3>Where can I find things to do?</h3><p>Browse the community calendar for sample markets, reading circles, talks, and volunteer days.</p>"
-        }
-      },
-      {
-        "type": "text",
-        "values": {
-          "body": "<h2>A good place to begin</h2><p>Visitor information desk. Inside Town Hall, 1 Harbor Square.</p><p>Start with a harbor walk, leave room for a good story.</p>"
+          "body": "<h2>Good to know</h2><ul><li>The Harbor Walk and Harbor Green are paved and have no steps.</li><li>Boaters can call the Harbor Office to ask where to tie up.</li><li>Town Hall, 12 Harbor Street, has maps at the counter.</li></ul>"
         }
       },
       {
         "type": "related_links",
         "values": {
-          "heading": "You might also need",
+          "heading": "Related",
           "links": [
             {
               "url": "/events",
-              "title": "What’s on"
+              "title": "Community calendar"
             },
             {
               "url": "/history",
-              "title": "The story of the Cove"
+              "title": "Local history"
             },
             {
-              "url": "/literary-trail",
-              "title": "The literary trail"
+              "url": "/harbor/landings",
+              "title": "Public landings"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/ferry-east-landing",
+    "values": {
+      "title": "Ferry moves to East Landing",
+      "summary": "<p>Spruce Island passengers board at 8 Wharf Lane from {{day:ferry}} through {{full:ferry_end}}.</p>",
+      "notice_date": "{{date:ferry-13}}",
+      "notice_type": "term:notice_types/Service change",
+      "show_on": "term:home_page/This week"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Starting {{weekday:ferry}}, board at 8 Wharf Lane for all trips to Spruce Island. The crossing takes about 20 minutes. Fares and island boarding arrangements stay the same during repairs at Fisherman’s Wharf.</p>"
+        }
+      },
+      {
+        "type": "image",
+        "values": {
+          "image": "media:east_landing",
+          "caption": "The East Landing ramp connects Wharf Lane to the boarding float."
+        }
+      },
+      {
+        "type": "contact",
+        "values": {
+          "heading": "Before you travel",
+          "name": "Call for weather cancellations",
+          "address": "Harbor Office, 2 Wharf Lane",
+          "phone": "207-555-0146",
+          "hours": "Monday–Friday, 7 a.m.–3 p.m."
+        }
+      },
+      {
+        "type": "table",
+        "values": {
+          "heading": "Ferry departures",
+          "intro": "Daily crossings · {{day:ferry}}–{{day:ferry_end}}",
+          "rows": [
+            "Leave East Landing | Leave Spruce Island",
+            "7:15 a.m. | 7:45 a.m.",
+            "12:15 p.m. | 12:45 p.m.",
+            "4:15 p.m. | 4:45 p.m."
+          ],
+          "row_headers": false
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Getting to the boat</h2><p>Follow the East Landing signs from Harbor Street. The step-free entrance is beside the ticket shed. Arrive 10 minutes before departure and leave the turning circle free for passenger drop-off.</p><p><a href=\"/harbor\">Harbor &amp; Waterfront</a></p>"
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/harbor-street-sidewalks",
+    "values": {
+      "title": "Public hearing: Harbor Street sidewalk reconstruction",
+      "summary": "<p>The Select Board will hear comments on {{day:select_board#0}} on sidewalk work between Town Hall and Wharf Lane.</p>",
+      "notice_date": "{{date:hearing_notice}}",
+      "notice_type": "term:notice_types/Public hearing",
+      "show_on": "term:home_page/This week"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>What the plan covers</h2><p>The proposed work would replace uneven sidewalk panels and rebuild curb ramps along Harbor Street between Town Hall and Wharf Lane.</p><p>The board wants to hear where walking is difficult and how residents and businesses reach their entrances along this stretch.</p>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Public hearing",
+          "message": "<p><strong>When</strong><br>{{weekday:select_board#0}} at 6&nbsp;p.m.</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/meetings/select-board",
+            "title": "View the meeting agenda"
+          }
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>How to comment</h2><p>Speak at the {{day:select_board#0}} hearing, or deliver written comments to the Town Clerk at Town Hall by 4&nbsp;p.m. on {{weekday:select_board#0}}.</p><p>Address written comments to the Select Board and include “Harbor Street sidewalks” on the first page.</p><p>Call the Town Clerk at <a href=\"tel:+12075550120\">207-555-0120</a>.</p>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "heading": "Attached plan",
+          "files": [
+            "media:sidewalk_plan"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/town-meeting-warrant",
+    "values": {
+      "title": "Special Town Meeting warrant",
+      "summary": "<p>Read the articles for the {{day:town_meeting}} meeting at Grange Hall, 4 Mill Road.</p>",
+      "notice_date": "{{date:warrant_notice}}",
+      "notice_type": "term:notice_types/Town meeting"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>The Select Board has signed the warrant for a Special Town Meeting on {{weekday:town_meeting}} at 7&nbsp;p.m. Voters will decide four articles:</p><ol><li>Choose a moderator.</li><li>Repair the float at Fisherman’s Wharf.</li><li>Accept a state grant for Harbor Street sidewalks.</li><li>Change the parking rules on Wharf Lane.</li></ol><p>The Select Board will take questions on the articles at its meeting on {{weekday:select_board#0}}.</p>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "heading": "The warrant",
+          "files": [
+            "media:warrant"
+          ]
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings/special-town-meeting",
+              "title": "Special Town Meeting"
+            },
+            {
+              "url": "/meetings/select-board",
+              "title": "The Select Board meeting before it"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/harbor-street-lane",
+    "values": {
+      "title": "Harbor Street lane restriction",
+      "summary": "<p>Expect one-lane traffic near Wharf Lane on {{day:lane}}, from 9 a.m. to noon.</p>",
+      "notice_date": "{{date:lane-8}}",
+      "notice_type": "term:notice_types/Road work"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Crews will measure the sidewalk on {{weekday:lane}} for the Harbor Street plan. One lane stays open, and a flagger will wave traffic through. Shops, Town Hall and East Landing stay open.</p><p>Drivers can use Elm Street to go around.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/harbor-street-sidewalks",
+              "title": "The Harbor Street sidewalk hearing"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/wharf-lane-parking",
+    "values": {
+      "title": "Proposed change: parking on Wharf Lane",
+      "summary": "<p>Voters will decide on {{day:town_meeting}} whether to keep the East Landing turning circle for drop-off only.</p>",
+      "notice_date": "{{date:ferry-14}}",
+      "notice_type": "term:notice_types/Ordinance"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>The parking ordinance now lets cars stop beside the turning circle for two hours. The change would keep that space for passenger drop-off, so the ferry can load on time.</p><p>It is Article 4 at the Special Town Meeting on {{weekday:town_meeting}}.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/town-meeting-warrant",
+              "title": "Special Town Meeting warrant"
+            },
+            {
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry moves to East Landing"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/mooring-applications",
+    "values": {
+      "title": "{{year:moorings}} mooring applications due March 15",
+      "summary": "<p>The Harbor Office is accepting applications for the coming season.</p>",
+      "notice_date": "{{date:ferry-18}}",
+      "notice_type": "term:notice_types/Deadline"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Bring your application and vessel registration to the Harbor Office, 2 Wharf Lane, by {{weekday:moorings}}. The harbormaster will confirm your place on the waiting list in writing.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/mill-road-site-plan",
+    "values": {
+      "title": "Site plan review: 40 Mill Road",
+      "summary": "<p>The Planning Board will review a storage building for a boat repair shop on {{day:planning_board#0}}.</p>",
+      "notice_date": "{{date:ferry-19}}",
+      "notice_type": "term:notice_types/Planning"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>The owner asks to add a storage building and eight parking spaces. The board will take comments at its meeting on {{weekday:planning_board#0}} at 6:30&nbsp;p.m. at Town Hall.</p><p>To see the drawings before then, call the Town Clerk at <a href=\"tel:+12075550120\">207-555-0120</a>.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings/planning-board",
+              "title": "The meeting and its agenda"
+            },
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/gull-point-clam-flats",
+    "values": {
+      "title": "Clam flats closed at Gull Point",
+      "summary": "<p>Do not dig or gather shellfish at Gull Point until the town posts that the flats are open.</p>",
+      "notice_date": "{{date:ferry-25}}",
+      "notice_type": "term:notice_types/Closure"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>A water test at Gull Point came back high. The flats stay closed until two tests in a row are clean. You can still launch a boat by hand at 8 Beacon Lane.</p><p>Call the Harbor Office at <a href=\"tel:+12075550146\">207-555-0146</a> for the latest result.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/harbor/landings",
+              "title": "Public landings"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "path": "/notices/planning-board-seat",
+    "values": {
+      "title": "Open seat on the Planning Board",
+      "summary": "<p>The Select Board is looking for a resident to fill one open seat.</p>",
+      "notice_date": "{{date:ferry-28}}",
+      "notice_type": "term:notice_types/Boards"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>The board meets one evening a month and visits sites when it needs to. You do not need experience. You do need to live in Cabot Cove.</p><p>Send a short letter to the Select Board, care of the Town Clerk, 12 Harbor Street. Say why you would like to serve and how to reach you.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/departments/town-clerk",
+              "title": "Town Clerk"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/select-board",
+    "search_title": "Select Board meeting, {{full:select_board#0}}",
+    "values": {
+      "title": "Select Board",
+      "summary": "<p>{{long:select_board#0}} · Regular meeting</p>",
+      "meeting_date": "{{date:select_board#0}}",
+      "time": "6 p.m.",
+      "place": "Town Hall, 12 Harbor Street",
+      "board": "term:boards/Select Board",
+      "agenda": "media:select_agenda"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#0}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment or the sidewalk hearing. Sign in at the door; each person has three minutes.</p><p>For an interpreter or help with access, call the Town Clerk at <a href=\"tel:+12075550120\">207-555-0120</a> by {{day:select_board#0-4}}.</p>"
+        }
+      },
+      {
+        "type": "callout",
+        "values": {
+          "heading": "Watch online",
+          "message": "<p>The town stream opens at 5:50&nbsp;p.m. on meeting day.</p>",
+          "tone": "notice",
+          "link": {
+            "url": "/meetings/watch",
+            "title": "Watch the Select Board"
+          }
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Call to order and approve minutes",
+          "files": [
+            "media:select_minutes"
+          ]
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Public comment"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Public hearing on Harbor Street sidewalks",
+          "files": [
+            "media:sidewalk_plan"
+          ]
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Review the Special Town Meeting warrant",
+          "note": "<p>The board takes questions on the articles before the vote.</p>",
+          "files": [
+            "media:warrant"
+          ]
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Adjourn"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>Minutes will be posted after approval by the Select Board.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/harbor-street-sidewalks",
+              "title": "Public hearing: Harbor Street sidewalks"
+            },
+            {
+              "url": "/notices/town-meeting-warrant",
+              "title": "Special Town Meeting warrant"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/select-board-earlier-1",
+    "search_title": "Select Board meeting, {{full:select_board#-1}}",
+    "values": {
+      "title": "Select Board",
+      "summary": "<p>{{long:select_board#-1}} · Regular meeting</p>",
+      "meeting_date": "{{date:select_board#-1}}",
+      "time": "6 p.m.",
+      "place": "Town Hall, 12 Harbor Street",
+      "board": "term:boards/Select Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#-1}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
+        }
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2><p>The agenda is posted by the Thursday before the meeting.</p>"
+        }
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>Minutes will be posted after approval by the Select Board.</p>"
+        }
+      },
+      {
+        "when": "held",
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>These minutes are a draft until the board approves them.</p>"
+        }
+      },
+      {
+        "when": "held",
+        "type": "documents",
+        "values": {
+          "files": [
+            "media:select_minutes"
+          ]
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings/select-board",
+              "title": "The next regular meeting"
+            },
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/select-board-{place}",
+    "slots": [
+      -4,
+      -3,
+      -2,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "search_title": "Select Board meeting, {{full:select_board#{n}}}",
+    "values": {
+      "title": "Select Board",
+      "summary": "<p>{{long:select_board#{n}}} · Regular meeting</p>",
+      "meeting_date": "{{date:select_board#{n}}}",
+      "time": "6 p.m.",
+      "place": "Town Hall, 12 Harbor Street",
+      "board": "term:boards/Select Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:select_board#{n}}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
+        }
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2><p>The agenda is posted by the Thursday before the meeting.</p>"
+        }
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>Minutes will be posted after approval by the Select Board.</p>"
+        }
+      },
+      {
+        "when": "held",
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>The Town Clerk keeps the approved minutes. Call <a href=\"tel:+12075550120\">207-555-0120</a> for a copy.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            },
+            {
+              "url": "/government",
+              "title": "How to take part"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/planning-board",
+    "search_title": "Planning Board meeting, {{full:planning_board#0}}",
+    "values": {
+      "title": "Planning Board",
+      "summary": "<p>{{long:planning_board#0}} · Regular meeting</p>",
+      "meeting_date": "{{date:planning_board#0}}",
+      "time": "6:30 p.m.",
+      "place": "Town Hall, 12 Harbor Street",
+      "board": "term:boards/Planning Board",
+      "agenda": "media:planning_agenda"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:planning_board#0}} at 6:30&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Call to order and approve minutes",
+          "files": [
+            "media:planning_draft_minutes"
+          ]
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Site plan review: 40 Mill Road",
+          "note": "<p>A boat repair shop asks to add a storage building and eight parking spaces.</p>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Public comment"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Open seat on the board"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Adjourn"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>Minutes will be posted after approval by the Planning Board.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/notices/mill-road-site-plan",
+              "title": "Site plan review: 40 Mill Road"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/planning-board-earlier-1",
+    "search_title": "Planning Board meeting, {{full:planning_board#-1}}",
+    "values": {
+      "title": "Planning Board",
+      "summary": "<p>{{long:planning_board#-1}} · Regular meeting</p>",
+      "meeting_date": "{{date:planning_board#-1}}",
+      "time": "6:30 p.m.",
+      "place": "Town Hall, 12 Harbor Street",
+      "board": "term:boards/Planning Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda and draft minutes</h2><p>The minutes are a draft until the board approves them.</p>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "files": [
+            "media:planning_last_agenda",
+            "media:planning_draft_minutes"
+          ]
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/planning-board-earlier-2",
+    "search_title": "Planning Board meeting, {{full:planning_board#-2}}",
+    "values": {
+      "title": "Planning Board",
+      "summary": "<p>{{long:planning_board#-2}} · Regular meeting</p>",
+      "meeting_date": "{{date:planning_board#-2}}",
+      "time": "6:30 p.m.",
+      "place": "Town Hall, 12 Harbor Street",
+      "board": "term:boards/Planning Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>The board approved these minutes at the meeting that followed.</p>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "files": [
+            "media:planning_approved_minutes"
+          ]
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/planning-board-{place}",
+    "slots": [
+      1,
+      2
+    ],
+    "search_title": "Planning Board meeting, {{full:planning_board#{n}}}",
+    "values": {
+      "title": "Planning Board",
+      "summary": "<p>{{long:planning_board#{n}}} · Regular meeting</p>",
+      "meeting_date": "{{date:planning_board#{n}}}",
+      "time": "6:30 p.m.",
+      "place": "Town Hall, 12 Harbor Street",
+      "board": "term:boards/Planning Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:planning_board#{n}}} at 6:30&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Town Hall, 12 Harbor Street</p><p>Enter through the Harbor Street entrance. Residents may speak during public comment.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2><p>The agenda is posted by the Thursday before the meeting.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/harbor-committee",
+    "search_title": "Harbor Committee meeting, {{full:harbor_committee#0}}",
+    "values": {
+      "title": "Harbor Committee",
+      "summary": "<p>{{long:harbor_committee#0}} · Mooring applications and the waiting list are on the agenda.</p>",
+      "meeting_date": "{{date:harbor_committee#0}}",
+      "time": "5:30 p.m.",
+      "place": "Harbor Office, 2 Wharf Lane",
+      "board": "term:boards/Harbor Committee"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:harbor_committee#0}} at 5:30&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Harbor Office, 2 Wharf Lane</p><p>Come in by the Wharf Lane door, which has no steps. There is time for public comment.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Call to order"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Mooring applications",
+          "note": "<p>The harbormaster reports on applications and the waiting list.</p>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Ferry boarding at East Landing",
+          "note": "<p>How the move is going, and progress on the float at Fisherman’s Wharf.</p>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Public comment"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Adjourn"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>Minutes will be posted after approval by the Harbor Committee.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
+            },
+            {
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry moves to East Landing"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/school-committee",
+    "search_title": "School Committee meeting, {{full:school_committee#0}}",
+    "values": {
+      "title": "School Committee",
+      "summary": "<p>{{long:school_committee#0}} · Regular meeting</p>",
+      "meeting_date": "{{date:school_committee#0}}",
+      "time": "6 p.m.",
+      "place": "Grange Hall, 4 Mill Road",
+      "board": "term:boards/School Committee"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:school_committee#0}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. There is time for public comment.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Call to order"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Principal’s report"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Ferry times for island students",
+          "note": "<p>Island students board at East Landing while the float is repaired.</p>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Public comment"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Adjourn"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>Minutes will be posted after approval by the School Committee.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry moves to East Landing"
+            },
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/harbor-committee-{place}",
+    "slots": [
+      -2,
+      -1,
+      1,
+      2
+    ],
+    "search_title": "Harbor Committee meeting, {{full:harbor_committee#{n}}}",
+    "values": {
+      "title": "Harbor Committee",
+      "summary": "<p>{{long:harbor_committee#{n}}} · Regular meeting</p>",
+      "meeting_date": "{{date:harbor_committee#{n}}}",
+      "time": "5:30 p.m.",
+      "place": "Harbor Office, 2 Wharf Lane",
+      "board": "term:boards/Harbor Committee"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:harbor_committee#{n}}} at 5:30&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Harbor Office, 2 Wharf Lane</p><p>Come in by the Wharf Lane door, which has no steps. There is time for public comment.</p>"
+        }
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2><p>The agenda is posted by the Thursday before the meeting.</p>"
+        }
+      },
+      {
+        "when": "held",
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>The Town Clerk keeps the approved minutes. Call <a href=\"tel:+12075550120\">207-555-0120</a> for a copy.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            },
+            {
+              "url": "/government",
+              "title": "How to take part"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/school-committee-{place}",
+    "slots": [
+      -2,
+      -1,
+      1,
+      2
+    ],
+    "search_title": "School Committee meeting, {{full:school_committee#{n}}}",
+    "values": {
+      "title": "School Committee",
+      "summary": "<p>{{long:school_committee#{n}}} · Regular meeting</p>",
+      "meeting_date": "{{date:school_committee#{n}}}",
+      "time": "6 p.m.",
+      "place": "Grange Hall, 4 Mill Road",
+      "board": "term:boards/School Committee"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:school_committee#{n}}} at 6&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. There is time for public comment.</p>"
+        }
+      },
+      {
+        "when": "to_come",
+        "type": "text",
+        "values": {
+          "body": "<h2>Agenda</h2><p>The agenda is posted by the Thursday before the meeting.</p>"
+        }
+      },
+      {
+        "when": "held",
+        "type": "text",
+        "values": {
+          "body": "<h2>Minutes</h2><p>The Town Clerk keeps the approved minutes. Call <a href=\"tel:+12075550120\">207-555-0120</a> for a copy.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/meetings",
+              "title": "Meetings calendar"
+            },
+            {
+              "url": "/government",
+              "title": "How to take part"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "meeting",
+    "path": "/meetings/special-town-meeting",
+    "search_title": "Special Town Meeting, {{full:town_meeting}}",
+    "values": {
+      "title": "Special Town Meeting",
+      "summary": "<p>{{long:town_meeting}} · Voters decide four articles</p>",
+      "meeting_date": "{{date:town_meeting}}",
+      "time": "7 p.m.",
+      "place": "Grange Hall, 4 Mill Road",
+      "board": "term:boards/Town Meeting"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Attend the meeting</h2><p><strong>When</strong><br>{{weekday:town_meeting}} at 7&nbsp;p.m. Eastern</p><p><strong>Where</strong><br>Grange Hall, 4 Mill Road</p><p>The Mill Road entrance has a ramp. Any registered voter in Cabot Cove can vote. You can register at the door.</p>"
+        }
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<h2>Articles</h2>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Choose a moderator"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Repair the float at Fisherman’s Wharf",
+          "note": "<p>Spend up to $48,000 from the harbor reserve.</p>"
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Accept a state grant for Harbor Street sidewalks",
+          "files": [
+            "media:sidewalk_plan"
+          ]
+        }
+      },
+      {
+        "type": "agenda_item",
+        "values": {
+          "item": "Change the parking rules on Wharf Lane",
+          "note": "<p>Keep the East Landing turning circle for passenger drop-off.</p>"
+        }
+      },
+      {
+        "type": "documents",
+        "values": {
+          "heading": "The warrant",
+          "files": [
+            "media:warrant"
+          ]
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/town-meeting-warrant",
+              "title": "Special Town Meeting warrant"
+            },
+            {
+              "url": "/notices/wharf-lane-parking",
+              "title": "Proposed change: parking on Wharf Lane"
             }
           ]
         }
@@ -1213,9 +2966,9 @@
     "type": "news",
     "path": "/news/wharf",
     "values": {
-      "title": "A little care for our working waterfront",
-      "summary": "<p>Repairs to the public wharf begin {{day:2026-10-05}}. The project will replace worn deck boards and improve the handrail along the shore entrance. The harbor office will keep a signed pedestrian route open during the work.</p>",
-      "date": "{{news:2026-09-21}}",
+      "title": "Repairs start on the Fisherman’s Wharf float",
+      "summary": "<p>Crews are replacing worn timbers and the hinges that let the float move with the tide.</p>",
+      "date": "{{date:ferry}}",
       "category": "term:news_categories/Town improvements"
     },
     "sections": [
@@ -1232,7 +2985,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Work is scheduled for weekdays, 8:00 am–4:00 pm, and is expected to take two weeks in this sample schedule. Please follow the temporary signs and give the crew room to work. Visiting boaters can find arrival information on the harbor page.</p>"
+          "body": "<p>The harbormaster closed the float after an inspection found worn timbers. Until {{day:ferry_end}}, the Spruce Island ferry boards at East Landing. The working pier stays open to fishing crews.</p><p>Voters will be asked to pay for the repair from the harbor reserve at the Special Town Meeting on {{day:town_meeting}}.</p>"
         }
       },
       {
@@ -1241,8 +2994,12 @@
           "heading": "Related",
           "links": [
             {
-              "url": "/harbor",
-              "title": "Harbor information"
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry moves to East Landing"
+            },
+            {
+              "url": "/notices/town-meeting-warrant",
+              "title": "Special Town Meeting warrant"
             }
           ]
         }
@@ -1253,9 +3010,9 @@
     "type": "news",
     "path": "/news/reading",
     "values": {
-      "title": "Get lost in a good mystery at the library",
-      "summary": "<p>Any day is a good day for a book. The library’s reading circle opens {{day:2026-10-02}}. The first evening is devoted to the art of a very good mystery. Come and hear how one begins.</p>",
-      "date": "{{news:2026-09-18}}",
+      "title": "Reading circle opens at the library",
+      "summary": "<p>The first evening is {{weekday:market+6}}. Bring a page you like, or just come to listen.</p>",
+      "date": "{{date:ferry-3}}",
       "category": "term:news_categories/Library & community"
     },
     "sections": [
@@ -1266,7 +3023,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Everyone is welcome. Your reading pile may be towering, or you may not have picked up a novel in years. Bring a favorite passage, borrow something from the display, or enjoy a cup of tea. The evening is part of our made-up Ada Wendlow season of books.</p>"
+          "body": "<p>Everyone is welcome, whether your reading pile is towering or you have not picked up a book in years. The circle meets in the reading room at 6&nbsp;p.m. There will be tea.</p>"
         }
       },
       {
@@ -1275,8 +3032,12 @@
           "heading": "Related",
           "links": [
             {
+              "url": "/events/reading-circle",
+              "title": "Evening reading circle"
+            },
+            {
               "url": "/library",
-              "title": "Explore the library"
+              "title": "Public library"
             }
           ]
         }
@@ -1287,9 +3048,9 @@
     "type": "news",
     "path": "/news/outside",
     "values": {
-      "title": "An invitation to get outside",
-      "summary": "<p>The woodland loop is looking its best, and the parks team has refreshed the wayfinding signs. It’s a lovely time to explore a familiar path or discover a new bench by the water.</p>",
-      "date": "{{news:2026-09-15}}",
+      "title": "New signs on the Woodland Loop",
+      "summary": "<p>The parks crew has put up clear signs at every turn, with the distance back to the road.</p>",
+      "date": "{{date:ferry-6}}",
       "category": "term:news_categories/Parks & recreation"
     },
     "sections": [
@@ -1306,7 +3067,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>The Harbor Walk has a firm, mostly level surface. The woodland loop has roots and short slopes and can be muddy after rain. Find route lengths, facilities, and access notes in our parks guide before choosing your walk.</p>"
+          "body": "<p>The loop has roots and short slopes, and it can be muddy after rain. For a level walk with no steps, try the Harbor Walk.</p>"
         }
       },
       {
@@ -1316,7 +3077,7 @@
           "links": [
             {
               "url": "/parks",
-              "title": "Find your next walk"
+              "title": "Parks & trails"
             }
           ]
         }
@@ -1324,15 +3085,16 @@
     ]
   },
   {
-    "type": "meeting",
-    "path": "/meetings/select-board",
+    "type": "event",
+    "path": "/events/story-hour",
     "values": {
-      "title": "Sample Select Board meeting agenda",
-      "summary": "<p>On the agenda: public wharf repairs, road maintenance, and the library’s next program.</p>",
-      "meeting_date": "{{date:2026-09-29}}",
-      "time": "6:30–8:00 pm Eastern",
-      "place": "Town Hall meeting room, 1 Harbor Square (fictional address)",
-      "agenda": "media:agenda"
+      "title": "Library story hour",
+      "summary": "<p>Join us {{weekday:story_hour}} at 10 a.m. in the children’s room. Families can drop in.</p>",
+      "event_date": "{{date:story_hour}}",
+      "time": "10 a.m.",
+      "place": "Public library, 6 Elm Street",
+      "category": "term:event_categories/Library & arts",
+      "show_on": "term:home_page/This week"
     },
     "sections": [
       {
@@ -1342,7 +3104,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Fictional demonstration document. Not an official public notice.</p><h2>Agenda</h2><ol><li>Call to order and introductions, 6:30 pm</li><li>Review of previous sample meeting notes, 6:35 pm</li><li>Public comment, 6:40 pm</li><li>Public wharf deck and handrail repair plan, 6:55 pm</li><li>Road maintenance schedule, 7:20 pm</li><li>Public library programming, 7:40 pm</li><li>Closing comments and adjournment, 8:00 pm</li></ol><p>Sample access information: the entrance from Harbor Square is step-free. Seats are kept for people who need them. Large-print agendas are at the door. All times, locations, and town business are illustrative.</p>"
+          "body": "<p>Story hour is every Thursday. It suits children from two to six, and younger brothers and sisters are welcome.</p>"
         }
       },
       {
@@ -1351,12 +3113,8 @@
           "heading": "Related",
           "links": [
             {
-              "url": "/events/select-board",
-              "title": "Select Board meeting on the calendar"
-            },
-            {
-              "url": "/government",
-              "title": "Town government"
+              "url": "/library",
+              "title": "Public library"
             }
           ]
         }
@@ -1368,9 +3126,9 @@
     "path": "/events/market",
     "values": {
       "title": "Harbor Market",
-      "summary": "<p>Gather by the water for fresh produce, local makers, and something warm from the bakery. Bring a basket and linger for live acoustic music. Step-free access is from Wharf Street. Seating and an accessible restroom are beside the green.</p>",
-      "event_date": "{{date:2026-09-26}}",
-      "time": "9:00 am–1:00 pm Eastern",
+      "summary": "<p>Fresh produce, local makers and something warm from the bakery.</p>",
+      "event_date": "{{date:market}}",
+      "time": "9 a.m.–1 p.m.",
       "place": "Harbor Green",
       "category": "term:event_categories/Community"
     },
@@ -1378,24 +3136,12 @@
       {
         "type": "page_head",
         "values": {}
-      }
-    ]
-  },
-  {
-    "type": "event",
-    "path": "/events/select-board",
-    "values": {
-      "title": "Select Board meeting",
-      "summary": "<p>Join the conversation about the public wharf repair plan, road work, and the library’s next program. Public comment begins after the opening business. The room has step-free access and reserved accessible seating.</p>",
-      "event_date": "{{date:2026-09-29}}",
-      "time": "6:30–8:00 pm Eastern",
-      "place": "Town Hall meeting room",
-      "category": "term:event_categories/Town meetings"
-    },
-    "sections": [
+      },
       {
-        "type": "page_head",
-        "values": {}
+        "type": "text",
+        "values": {
+          "body": "<p>There is seating beside the green, and a restroom at wheelchair height. The paths are paved.</p>"
+        }
       },
       {
         "type": "related_links",
@@ -1403,8 +3149,12 @@
           "heading": "Related",
           "links": [
             {
-              "url": "/meetings/select-board",
-              "title": "Read the meeting information and sample agenda"
+              "url": "/parks",
+              "title": "Parks & trails"
+            },
+            {
+              "url": "/visit",
+              "title": "Visit Cabot Cove"
             }
           ]
         }
@@ -1413,19 +3163,37 @@
   },
   {
     "type": "event",
-    "path": "/events/mystery",
+    "path": "/events/reading-circle",
     "values": {
-      "title": "An evening of mystery",
-      "summary": "<p>Pull up a chair for a mystery reading circle in our Ada Wendlow reading corner. Bring a favorite first chapter or simply listen. No spoilers, no homework, and plenty of tea. Free to attend in this fictional program; the library reading room is step-free.</p>",
-      "event_date": "{{date:2026-10-02}}",
-      "time": "6:00–7:30 pm Eastern",
-      "place": "Cabot Cove Public Library",
+      "title": "Evening reading circle",
+      "summary": "<p>Bring a page you like, or just come to listen.</p>",
+      "event_date": "{{date:market+6}}",
+      "time": "6 p.m.–7:30 p.m.",
+      "place": "Public library, 6 Elm Street",
       "category": "term:event_categories/Library & arts"
     },
     "sections": [
       {
         "type": "page_head",
         "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>No homework and no registration. The Elm Street entrance has no steps.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/library",
+              "title": "Public library"
+            }
+          ]
+        }
       }
     ]
   },
@@ -1433,10 +3201,10 @@
     "type": "event",
     "path": "/events/shore",
     "values": {
-      "title": "Love your shoreline",
-      "summary": "<p>Neighbors of all ages join the parks team for a shoreline cleanup. Bags and litter pickers are provided. Wear sturdy shoes and bring water. Choose the paved promenade or the uneven shore path; children should come with an adult.</p>",
-      "event_date": "{{date:2026-10-10}}",
-      "time": "10:00 am–noon Eastern",
+      "title": "Shoreline cleanup",
+      "summary": "<p>Help clear the shore at Lighthouse Point. Bags and litter pickers are provided.</p>",
+      "event_date": "{{date:market+14}}",
+      "time": "10 a.m.–noon",
       "place": "Lighthouse Point trailhead",
       "category": "term:event_categories/Community"
     },
@@ -1444,6 +3212,24 @@
       {
         "type": "page_head",
         "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Wear sturdy shoes and bring water. Choose the paved walk or the uneven shore. Children should come with an adult.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/parks",
+              "title": "Parks & trails"
+            }
+          ]
+        }
       }
     ]
   },
@@ -1452,31 +3238,11 @@
     "path": "/events/history",
     "values": {
       "title": "Stories from the working waterfront",
-      "summary": "<p>The historical society opens its photo albums for an afternoon of boatbuilding memories and family stories. Bring a photo to talk about, or come to listen. Large-print notes are at the table.</p>",
-      "event_date": "{{date:2026-10-17}}",
-      "time": "2:00–3:00 pm Eastern",
-      "place": "Library local history room",
+      "summary": "<p>The local history room opens its photo albums for an afternoon.</p>",
+      "event_date": "{{date:market+21}}",
+      "time": "2 p.m.–3 p.m.",
+      "place": "Public library, 6 Elm Street",
       "category": "term:event_categories/Library & arts"
-    },
-    "sections": [
-      {
-        "type": "page_head",
-        "values": {}
-      }
-    ]
-  },
-  {
-    "type": "department",
-    "path": "/departments/town-clerk",
-    "values": {
-      "title": "Town Clerk",
-      "summary": "<p>Records, town meetings, general questions, and help finding the right office.</p>",
-      "services_page": "item:/contact",
-      "topics": [
-        "term:topics/Government"
-      ],
-      "location": "Town Hall",
-      "hours": "Monday–Thursday 8:30–4:30; Friday 8:30–noon"
     },
     "sections": [
       {
@@ -1484,17 +3250,19 @@
         "values": {}
       },
       {
+        "type": "text",
+        "values": {
+          "body": "<p>Bring a photo to talk about, or come to listen. Large-print notes are on the table.</p>"
+        }
+      },
+      {
         "type": "related_links",
         "values": {
           "heading": "Related",
           "links": [
             {
-              "url": "/departments",
-              "title": "Town departments"
-            },
-            {
-              "url": "/contact",
-              "title": "Contact & hours"
+              "url": "/history",
+              "title": "Local history"
             }
           ]
         }
@@ -1503,11 +3271,18 @@
   },
   {
     "type": "department",
-    "path": "/departments/planning-permits",
+    "path": "/departments/town-clerk",
     "values": {
-      "title": "Planning & permits",
-      "summary": "<p>Building projects, event permits, and questions before you begin.</p>",
-      "services_page": "item:/permits",
+      "title": "Town Clerk",
+      "summary": "<p>Permits, records and town meetings</p>",
+      "phone": {
+        "url": "tel:+12075550120",
+        "title": "207-555-0120"
+      },
+      "email": "clerk@cabotcove.example",
+      "location": "12 Harbor Street",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
+      "services_page": "item:/services",
       "topics": [
         "term:topics/Government"
       ]
@@ -1520,7 +3295,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Consultations by appointment through the Town Clerk.</p>"
+          "body": "<p>The clerk’s counter is the place to start with any question. Come here to register to vote, license a dog or get a copy of a record.</p>"
         }
       },
       {
@@ -1529,12 +3304,16 @@
           "heading": "Related",
           "links": [
             {
-              "url": "/departments",
-              "title": "Town departments"
+              "url": "/services/dog-license",
+              "title": "License a dog"
             },
             {
-              "url": "/contact",
-              "title": "Contact & hours"
+              "url": "/services/vital-records",
+              "title": "Request a vital record"
+            },
+            {
+              "url": "/departments",
+              "title": "Department directory"
             }
           ]
         }
@@ -1545,14 +3324,19 @@
     "type": "department",
     "path": "/departments/harbor-office",
     "values": {
-      "title": "Harbor office",
-      "summary": "<p>Moorings, visitor berths, and care of the public wharf.</p>",
+      "title": "Harbor Office",
+      "summary": "<p>Harbormaster, moorings and ferry service</p>",
+      "phone": {
+        "url": "tel:+12075550146",
+        "title": "207-555-0146"
+      },
+      "email": "harbor@cabotcove.example",
+      "location": "2 Wharf Lane",
+      "hours": "Monday–Friday, 7 a.m.–3 p.m.",
       "services_page": "item:/harbor",
       "topics": [
         "term:topics/Government"
-      ],
-      "location": "On the waterfront",
-      "hours": "Daily 8:00–4:00, May–October"
+      ]
     },
     "sections": [
       {
@@ -1560,17 +3344,27 @@
         "values": {}
       },
       {
+        "type": "text",
+        "values": {
+          "body": "<p>The harbormaster looks after the town’s landings, assigns moorings and runs the Spruce Island ferry.</p>"
+        }
+      },
+      {
         "type": "related_links",
         "values": {
           "heading": "Related",
           "links": [
             {
-              "url": "/departments",
-              "title": "Town departments"
+              "url": "/services/mooring-permit",
+              "title": "Apply for a mooring permit"
             },
             {
-              "url": "/contact",
-              "title": "Contact & hours"
+              "url": "/notices/ferry-east-landing",
+              "title": "Ferry times"
+            },
+            {
+              "url": "/departments",
+              "title": "Department directory"
             }
           ]
         }
@@ -1579,10 +3373,17 @@
   },
   {
     "type": "department",
-    "path": "/departments/public-works",
+    "path": "/departments/transfer-station",
     "values": {
-      "title": "Public works",
-      "summary": "<p>Curbside collection, roads, and the transfer station.</p>",
+      "title": "Transfer station",
+      "summary": "<p>Household trash and recycling</p>",
+      "phone": {
+        "url": "tel:+12075550136",
+        "title": "207-555-0136"
+      },
+      "email": "recycling@cabotcove.example",
+      "location": "36 Quarry Road",
+      "hours": "Tuesday and Saturday, 8 a.m.–3 p.m.",
       "services_page": "item:/trash-recycling",
       "topics": [
         "term:topics/Government"
@@ -1596,7 +3397,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Collection crews begin at 7:00 am; office inquiries go through Town Hall.</p>"
+          "body": "<p>Bring bagged trash and sorted recyclables. The attendant can tell you where an item goes.</p>"
         }
       },
       {
@@ -1605,12 +3406,12 @@
           "heading": "Related",
           "links": [
             {
-              "url": "/departments",
-              "title": "Town departments"
+              "url": "/trash-recycling",
+              "title": "What goes where"
             },
             {
-              "url": "/contact",
-              "title": "Contact & hours"
+              "url": "/departments",
+              "title": "Department directory"
             }
           ]
         }
@@ -1622,13 +3423,18 @@
     "path": "/departments/public-library",
     "values": {
       "title": "Public library",
-      "summary": "<p>Books, reading circles, public computers, and local history.</p>",
+      "summary": "<p>Borrowing, programs and local history</p>",
+      "phone": {
+        "url": "tel:+12075550116",
+        "title": "207-555-0116"
+      },
+      "email": "library@cabotcove.example",
+      "location": "6 Elm Street",
+      "hours": "Tuesday–Saturday, 10 a.m.–5 p.m.",
       "services_page": "item:/library",
       "topics": [
         "term:topics/Government"
-      ],
-      "location": "12 Main Street",
-      "hours": "Tuesday–Saturday"
+      ]
     },
     "sections": [
       {
@@ -1636,17 +3442,23 @@
         "values": {}
       },
       {
+        "type": "text",
+        "values": {
+          "body": "<p>Borrow a book, use a computer or ask about the town’s past in the local history room.</p>"
+        }
+      },
+      {
         "type": "related_links",
         "values": {
           "heading": "Related",
           "links": [
             {
-              "url": "/departments",
-              "title": "Town departments"
+              "url": "/events",
+              "title": "Library programs and other events"
             },
             {
-              "url": "/contact",
-              "title": "Contact & hours"
+              "url": "/departments",
+              "title": "Department directory"
             }
           ]
         }
@@ -1655,20 +3467,79 @@
   },
   {
     "type": "department",
-    "path": "/departments/sheriffs-office",
+    "path": "/departments/planning-permits",
     "values": {
-      "title": "Sheriff’s office",
-      "summary": "<p>The sheriff and the team help keep the town safe. They answer questions that are not urgent.</p>",
-      "services_page": "item:/public-safety",
+      "title": "Planning & permits",
+      "summary": "<p>Building permits, site plans and signs</p>",
+      "phone": {
+        "url": "tel:+12075550120",
+        "title": "207-555-0120"
+      },
+      "email": "planning@cabotcove.example",
+      "location": "12 Harbor Street",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
+      "services_page": "item:/permits",
       "topics": [
         "term:topics/Government"
-      ],
-      "location": "4 Main Street"
+      ]
     },
     "sections": [
       {
         "type": "page_head",
         "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Call before you start a project. A short talk at the start can save a lot of work later.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/departments",
+              "title": "Department directory"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/finance-office",
+    "values": {
+      "title": "Finance office",
+      "summary": "<p>Property tax bills and town fees</p>",
+      "phone": {
+        "url": "tel:+12075550120",
+        "title": "207-555-0120"
+      },
+      "email": "finance@cabotcove.example",
+      "location": "12 Harbor Street",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
+      "services_page": "item:/payments",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Bring your statement if you have a question about a bill.</p>"
+        }
       },
       {
         "type": "related_links",
@@ -1677,11 +3548,54 @@
           "links": [
             {
               "url": "/departments",
-              "title": "Town departments"
+              "title": "Department directory"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "department",
+    "path": "/departments/public-works",
+    "values": {
+      "title": "Public works",
+      "summary": "<p>Roads, sidewalks and town buildings</p>",
+      "phone": {
+        "url": "tel:+12075550120",
+        "title": "207-555-0120"
+      },
+      "email": "works@cabotcove.example",
+      "location": "12 Harbor Street",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
+      "services_page": "item:/notices",
+      "topics": [
+        "term:topics/Government"
+      ]
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Tell us about a pothole, a broken curb or a light that is out.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/notices/harbor-street-sidewalks",
+              "title": "The Harbor Street sidewalk plan"
             },
             {
-              "url": "/contact",
-              "title": "Contact & hours"
+              "url": "/departments",
+              "title": "Department directory"
             }
           ]
         }
@@ -1693,7 +3607,14 @@
     "path": "/departments/parks-recreation",
     "values": {
       "title": "Parks & recreation",
-      "summary": "<p>Walking routes, Harbor Green, and seasonal volunteer days.</p>",
+      "summary": "<p>Trails, Harbor Green and volunteer days</p>",
+      "phone": {
+        "url": "tel:+12075550120",
+        "title": "207-555-0120"
+      },
+      "email": "parks@cabotcove.example",
+      "location": "12 Harbor Street",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/parks",
       "topics": [
         "term:topics/Government"
@@ -1707,7 +3628,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>Program questions are handled through Town Hall.</p>"
+          "body": "<p>Ask about a trail, book Harbor Green or join a volunteer day.</p>"
         }
       },
       {
@@ -1716,12 +3637,12 @@
           "heading": "Related",
           "links": [
             {
-              "url": "/departments",
-              "title": "Town departments"
+              "url": "/events/shore",
+              "title": "Shoreline cleanup"
             },
             {
-              "url": "/contact",
-              "title": "Contact & hours"
+              "url": "/departments",
+              "title": "Department directory"
             }
           ]
         }
@@ -1730,21 +3651,32 @@
   },
   {
     "type": "department",
-    "path": "/departments/finance-office",
+    "path": "/departments/public-safety",
     "values": {
-      "title": "Finance office",
-      "summary": "<p>Help with a property tax bill or a town fee.</p>",
-      "services_page": "item:/payments",
+      "title": "Public safety",
+      "summary": "<p>Police, fire and rescue</p>",
+      "phone": {
+        "url": "tel:+12075550120",
+        "title": "207-555-0120"
+      },
+      "email": "safety@cabotcove.example",
+      "location": "4 Main Street",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
+      "services_page": "item:/public-safety",
       "topics": [
         "term:topics/Government"
-      ],
-      "location": "Town Hall",
-      "hours": "Same hours as the Town Clerk"
+      ]
     },
     "sections": [
       {
         "type": "page_head",
         "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>In an emergency, call 911. This number is for questions that can wait.</p>"
+        }
       },
       {
         "type": "related_links",
@@ -1753,11 +3685,163 @@
           "links": [
             {
               "url": "/departments",
-              "title": "Town departments"
+              "title": "Department directory"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "person",
+    "path": "/government/planning-board/maren-ledge",
+    "values": {
+      "title": "Maren Ledge",
+      "role": "Chair",
+      "term_ends": "June {{year:june#1}}",
+      "since": "2019-06-12",
+      "board": "term:boards/Planning Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Write to board members care of the Town Clerk, 12 Harbor Street, or call <a href=\"tel:+12075550120\">207-555-0120</a>.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
             },
             {
-              "url": "/contact",
-              "title": "Contact & hours"
+              "url": "/meetings/planning-board",
+              "title": "The board’s next meeting"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "person",
+    "path": "/government/planning-board/ellis-bracken",
+    "values": {
+      "title": "Ellis Bracken",
+      "role": "Vice chair",
+      "term_ends": "June {{year:june#0}}",
+      "since": "2021-06-10",
+      "board": "term:boards/Planning Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Write to board members care of the Town Clerk, 12 Harbor Street, or call <a href=\"tel:+12075550120\">207-555-0120</a>.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/meetings/planning-board",
+              "title": "The board’s next meeting"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "person",
+    "path": "/government/planning-board/tessa-wrenlow",
+    "values": {
+      "title": "Tessa Wrenlow",
+      "role": "Member",
+      "term_ends": "June {{year:june#2}}",
+      "since": "2023-06-14",
+      "board": "term:boards/Planning Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Write to board members care of the Town Clerk, 12 Harbor Street, or call <a href=\"tel:+12075550120\">207-555-0120</a>.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/meetings/planning-board",
+              "title": "The board’s next meeting"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "person",
+    "path": "/government/planning-board/owen-saltmarsh",
+    "values": {
+      "title": "Owen Saltmarsh",
+      "role": "Member",
+      "term_ends": "June {{year:june#1}}",
+      "since": "2025-06-12",
+      "board": "term:boards/Planning Board"
+    },
+    "sections": [
+      {
+        "type": "page_head",
+        "values": {}
+      },
+      {
+        "type": "text",
+        "values": {
+          "body": "<p>Write to board members care of the Town Clerk, 12 Harbor Street, or call <a href=\"tel:+12075550120\">207-555-0120</a>.</p>"
+        }
+      },
+      {
+        "type": "related_links",
+        "values": {
+          "heading": "Related",
+          "links": [
+            {
+              "url": "/government/planning-board",
+              "title": "Planning Board"
+            },
+            {
+              "url": "/meetings/planning-board",
+              "title": "The board’s next meeting"
             }
           ]
         }
