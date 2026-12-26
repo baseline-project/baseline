@@ -7,6 +7,7 @@ import { announce, h, icon, plural } from "./dom";
 import { paragraphs, unparagraph } from "./format";
 import { HEAD, S, data, fieldsOf, label, section, typeOf, type Checks, type Field, type Values } from "./model";
 import { edited, flush, leave } from "./save";
+import { lines, tableNote } from "./table";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -20,6 +21,9 @@ const INLINE: Record<string, string[]> = {
   contact: ["name", "email", "phone", "hours"],
   related_links: ["heading"],
   listing: ["heading"],
+  table: ["heading", "intro", "note"],
+  disclosure: ["heading", "body"],
+  search_box: ["heading"],
 };
 
 function settingFields(id: string): Field[] {
@@ -55,6 +59,10 @@ function rowNote(id: string): [string, boolean] {
       return [plural((v.links as unknown[] | undefined)?.length ?? 0, "link", "links"), false];
     case "contact":
       return [String(v.name ?? ""), false];
+    case "table":
+      return [tableNote(v.rows), false];
+    case "disclosure":
+      return [String(v.heading ?? ""), false];
     default:
       return [data.types[typeOf(id)]?.description ?? "", false];
   }
@@ -205,6 +213,7 @@ function control(id: string, f: Field): HTMLElement {
       return wrap;
     }
     default: {
+      if (typeOf(id) === "table" && f.name === "rows") return tableRows(id, f, wrap);
       if (f.many) {
         const ta = h(document, "textarea", { class: "area ie-grow", id: fid, rows: "3", "aria-describedby": `${fid}-many` }) as HTMLTextAreaElement;
         ta.value = ((v as string[] | undefined) ?? []).join("\n");
@@ -217,6 +226,25 @@ function control(id: string, f: Field): HTMLElement {
       return wrap;
     }
   }
+}
+
+/** A table's rows: a box to paste them into, and what they come to. The page draws the table
+ *  again as it changes, so what was pasted can be seen at once. */
+function tableRows(id: string, f: Field, wrap: HTMLElement): HTMLElement {
+  const fid = `ie-f-${f.name}`;
+  const v = section(id)?.values[f.name];
+  const ta = h(document, "textarea", { class: "area ie-grow", id: fid, rows: "6", spellcheck: "false", "aria-describedby": `${fid}-help ${fid}-note` }) as HTMLTextAreaElement;
+  ta.value = Array.isArray(v) ? v.join("\n") : String(v ?? "");
+  const note = h(document, "p", { class: "help", id: `${fid}-note`, "aria-live": "polite" }, tableNote(v));
+  ta.addEventListener("input", () => {
+    grow(ta);
+    setValue(id, f.name, lines(ta.value));
+    const words = tableNote(lines(ta.value));
+    if (note.textContent !== words) note.textContent = words;
+  });
+  wrap.append(h(document, "label", { class: "lbl-text", for: fid }, f.label), h(document, "p", { class: "help", id: `${fid}-help` }, f.help), ta, note);
+  requestAnimationFrame(() => grow(ta));
+  return wrap;
 }
 
 /** The media picker (M06), coming back to this editor with the chosen file. */

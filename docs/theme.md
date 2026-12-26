@@ -192,11 +192,50 @@ above it has `aria-current="true"`. Style those, there is no class.
 | `aside.callout`, `.callout-notice`, `.callout-warning`, `.callout-good_news` | A callout. `p.tone` holds "Warning" or "Good news" |
 | `section.contact` | A person or office: name in `<strong>`, then a `ul` of email, phone and hours |
 | `nav.related-links` | A short list of links |
+| `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
 | `section.details` | The item's other fields, as a `<dl>` |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
 | `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
 | `ul.files` › `li` | Several files in one field: one `a.file` in each `li` |
 | `div.section-<extension>-<type>` | A section drawn by an extension |
+
+### Tables
+
+A Table section draws one table, with the column names in `<thead>` and a name for each row in
+its first cell:
+
+```html
+<section class="table-section" aria-labelledby="s-0193a…">
+<h2 id="s-0193a…">Fees</h2>
+<p class="table-intro">Due when a mooring is assigned.</p>
+<div class="table-wrap"><table role="table">
+<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader">Amount</th></tr></thead>
+<tbody role="rowgroup"><tr role="row"><th scope="row" role="rowheader" data-label="Item">Annual permit</th><td role="cell" data-label="Amount">$75</td></tr></tbody>
+</table></div>
+<div class="table-note"><p><a href="/harbor/fees">Every harbor fee</a></p></div>
+</section>
+```
+
+- **`data-label`** is the cell's column name. On a narrow screen a stylesheet can stack each row
+  and show the name beside its value:
+
+  ```css
+  @media (width < 48rem) {
+    .table-section thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+    .table-section tr, .table-section th, .table-section td { display: block }
+    .table-section td::before { content: attr(data-label) ": " / "" }
+  }
+  ```
+
+- **The roles are written out** because a browser may stop reading an element as part of its
+  table once `display` changes. Keep the column names in the page (clip them, as above, never
+  `display: none`), so a screen reader still says them.
+- With **The first column names each row** off, the first cell of a row is a `<td>`.
+- A column or row left without a name has an empty `<td>` where its heading would be.
+- A cell that is a phone number and nothing else is a `tel:` link. Everything else in a cell is
+  text.
+- `div.table-wrap` is there to scroll a wide table sideways. If yours does, that is the box to
+  give `overflow-x: auto`.
 
 ### Files
 

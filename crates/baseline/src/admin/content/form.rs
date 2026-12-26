@@ -12,6 +12,7 @@
 //! Fields that hold several values (steps, emails) are one textarea, one value per line.
 
 use crate::content::schema::{FieldDef, FieldKind, RefTarget};
+use crate::content::table;
 use serde_json::{Map, Value, json};
 
 /// `application/x-www-form-urlencoded` pairs, in order, repeats kept.
@@ -158,6 +159,32 @@ fn link(p: &Posted, at: &str) -> Option<Value> {
     Some(Value::Object(v))
 }
 
+/// Reads a section's fields, as [`read_values`] does; a table's rows as they were typed or
+/// pasted, since a line can start with the tab after an empty cell.
+pub fn read_section(
+    p: &Posted,
+    prefix: &str,
+    section_type: &str,
+    defs: &[FieldDef],
+) -> Map<String, Value> {
+    let mut out = read_values(p, prefix, defs);
+    if table::is_table(section_type, defs) {
+        let rows: Vec<Value> = p
+            .str(&format!("{prefix}{}", table::ROWS))
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| Value::String(l.to_owned()))
+            .collect();
+        if rows.is_empty() {
+            out.remove(table::ROWS);
+        } else {
+            out.insert(table::ROWS.to_owned(), Value::Array(rows));
+            table::tidy(&mut out);
+        }
+    }
+    out
+}
+
 /// Reads every field in `defs` under `prefix`; empty fields are left out.
 pub fn read_values(p: &Posted, prefix: &str, defs: &[FieldDef]) -> Map<String, Value> {
     defs.iter()
@@ -211,6 +238,27 @@ mod tests {
         assert_eq!(v["links"], json!([{"url": "/a", "title": "A"}]));
         assert_eq!(v["ok"], json!(true));
         assert!(!v.contains_key("gone"));
+    }
+
+    #[test]
+    fn reads_a_tables_rows_as_pasted() {
+        let p = Posted::parse(
+            "s.0.rows=%09Resident%09Visitor%0D%0ALaunch%09%245%09%2410%0D%0A%0D%0A&s.1.rows=+a+%7C+b+",
+        );
+        let defs = vec![def(
+            json!({"name": "rows", "label": "R", "kind": "text", "cardinality": 0}),
+        )];
+        assert_eq!(
+            read_section(&p, "s.0.", "table", &defs)["rows"],
+            json!(["| Resident | Visitor", "Launch | $5 | $10"]),
+            "the empty corner is kept"
+        );
+        assert_eq!(
+            read_section(&p, "s.1.", "hours", &defs)["rows"],
+            json!(["a | b"]),
+            "another type's lines are its own"
+        );
+        assert!(read_section(&p, "s.2.", "table", &defs).is_empty());
     }
 
     #[test]

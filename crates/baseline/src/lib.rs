@@ -46,6 +46,7 @@
 //! revisions only.
 //! 1080–1099 listings (`listings`): the published title on the item, which a public listing
 //! sorted by title orders by.
+//! 1200–1219 parts of a public page every town can use: the Table section (`content::table`).
 //!
 //! **Editions.** The `manage` feature (on by default) is everything above: the `baseline`
 //! binary. Without it the library is the read-only public edition (`baseline-public`,

@@ -21,6 +21,7 @@ use super::error::{Problem, Result};
 use super::html::escape;
 use super::path;
 use super::schema::{FieldDef, FieldKind, RefTarget};
+use super::table;
 use super::types;
 use super::validate::Section;
 use crate::AppState;
@@ -807,6 +808,29 @@ pub async fn render_section(
                 super::html::trusted(str_of(v, "message"))
             )
         }
+        t if table::is_table(t, fields) => {
+            let intro = str_of(v, "intro");
+            let intro = if intro.trim().is_empty() {
+                String::new()
+            } else {
+                format!("<p class=\"table-intro\">{}</p>\n", escape(intro))
+            };
+            let note = str_of(v, "note");
+            let note = if note.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<div class=\"table-note\">{}</div>\n",
+                    super::html::trusted(note)
+                )
+            };
+            // On unless it was turned off.
+            let row_headers = v.get("row_headers").and_then(Value::as_bool) != Some(false);
+            let table = table::html(&table::read(v.get(table::ROWS)), row_headers);
+            format!(
+                "<section class=\"table-section\"{labelled}>\n{h2}{intro}{table}{note}</section>\n"
+            )
+        }
         "contact" => {
             let (labelled, h2) = heading_lang(s.id, w.contact, &w.attr(&page_lang));
             let mut lines = format!(
@@ -823,14 +847,10 @@ pub async fn render_section(
             }
             let phone = str_of(v, "phone");
             if !phone.is_empty() {
-                let digits: String = phone
-                    .chars()
-                    .filter(|c| c.is_ascii_digit() || *c == '+')
-                    .collect();
                 lines.push_str(&format!(
                     "<li>{}: <a href=\"tel:{}\">{}</a></li>\n",
                     w.html(w.phone, &page_lang),
-                    escape(&digits),
+                    escape(&table::tel(phone)),
                     escape(phone)
                 ));
             }
