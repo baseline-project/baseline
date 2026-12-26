@@ -1083,7 +1083,7 @@ async fn not_published(db: &PgPool, id: Uuid, p: &Problem) -> Result<()> {
     if p.status.is_server_error() && now - due < chrono::Duration::minutes(KEEP_TRYING) {
         return Ok(());
     }
-    missed_schedule(&mut tx, &item, &reason(p)).await?;
+    missed_schedule(&mut tx, &item, Why::Problem(p)).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -1092,7 +1092,7 @@ async fn not_published(db: &PgPool, id: Uuid, p: &Problem) -> Result<()> {
 /// A problem in a sentence or two, for the person who has to do something about it.
 fn reason(p: &Problem) -> String {
     let words = if p.status.is_server_error() {
-        "Something went wrong on the server".to_owned()
+        SERVER.to_owned()
     } else if p.errors.is_empty() {
         p.title.clone()
     } else {
@@ -1112,14 +1112,169 @@ fn reason(p: &Problem) -> String {
 }
 
 #[cfg(feature = "manage")]
+const SERVER: &str = "Something went wrong on the server";
+
+#[cfg(feature = "manage")]
+/// The labels of the fields a publish found empty ("Contact"), when that is all it found;
+/// empty when something else was wrong.
+fn empty_fields(p: &Problem) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in &p.errors {
+        // As `validate` words a required field with nothing in it.
+        let Some(label) = e
+            .message
+            .strip_suffix(" is required.")
+            .filter(|_| e.code == "required")
+        else {
+            return Vec::new();
+        };
+        if !out.iter().any(|l| l == label) {
+            out.push(label.to_owned());
+        }
+    }
+    out
+}
+
+#[cfg(feature = "manage")]
+/// Why a scheduled publish did not happen ([`missed_schedule`]).
+pub(crate) enum Why<'a> {
+    /// What publishing it answered.
+    Problem(&'a Problem),
+    /// It was somewhere it could not be published from: "it was in the trash". It is back, so
+    /// there is nothing to put right.
+    Away(&'static str),
+}
+
+#[cfg(feature = "manage")]
+/// A scheduled publish that did not happen, as its audit entry keeps it, in words for the
+/// notification and for the item itself.
+#[derive(Debug, Default)]
+pub struct Missed {
+    /// When it was to go live.
+    due: Option<DateTime<Utc>>,
+    /// The fields that were empty, when that is what stopped it.
+    empty: Vec<String>,
+    /// What stopped it otherwise, without a capital or a full stop.
+    why: String,
+    /// There is something to put right before it is scheduled again.
+    fix: bool,
+    /// An earlier version is still up.
+    live: bool,
+}
+
+#[cfg(feature = "manage")]
+impl Missed {
+    fn new(item: &ItemRow, why: &Why<'_>) -> Self {
+        let (empty, words, fix) = match why {
+            Why::Problem(p) => {
+                let empty = empty_fields(p);
+                let words = reason(p);
+                (empty, lower_first(words.trim_end_matches('.')), true)
+            }
+            Why::Away(words) => (Vec::new(), (*words).to_owned(), false),
+        };
+        Missed {
+            due: item.publish_at,
+            empty,
+            why: words,
+            fix,
+            live: item.published_revision_id.is_some(),
+        }
+    }
+
+    /// From the audit entry (`content.schedule_failed`, its `after`).
+    pub fn read(after: &Value) -> Self {
+        let text = |k: &str| after[k].as_str().unwrap_or_default().to_owned();
+        Missed {
+            due: after["publish_at"].as_str().and_then(|s| s.parse().ok()),
+            empty: after["empty"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+            why: text("why"),
+            fix: after["fix"].as_bool().unwrap_or(true),
+            live: after["live"].as_bool().unwrap_or(false),
+        }
+    }
+
+    /// The audit entry's `after`.
+    fn entry(&self, message: &str) -> Value {
+        json!({"status": "draft", "publish_at": self.due, "message": message, "empty": self.empty,
+               "why": self.why, "fix": self.fix, "live": self.live})
+    }
+
+    /// "Budget hearing didn't go live on Jan 12: its Contact field is empty."
+    pub fn sentence(&self, title: &str, now: DateTime<Utc>) -> String {
+        let title = if title.trim().is_empty() {
+            "Untitled"
+        } else {
+            title.trim()
+        };
+        let when = self.due.map_or("on schedule".to_owned(), |at| {
+            format!("on {}", crate::fmt::day(at, now))
+        });
+        let why = match self.empty.len() {
+            0 => self.why.clone(),
+            1 => format!("its {} field is empty", self.empty[0]),
+            _ => format!("its {} fields are empty", listed(&self.empty)),
+        };
+        if why.is_empty() {
+            format!("{title} didn't go live {when}.")
+        } else {
+            format!("{title} didn't go live {when}: {why}.")
+        }
+    }
+
+    /// Where it is now, for the notification.
+    pub fn now_in(&self) -> &'static str {
+        if self.live {
+            "The live version is still up, and this one is back in drafts."
+        } else {
+            "It's back in drafts."
+        }
+    }
+
+    /// What to do about it, for the item itself.
+    pub fn next(&self) -> String {
+        match (self.empty.len(), self.fix) {
+            (1..=3, _) => format!("Fill in {} and schedule it again.", listed(&self.empty)),
+            (4.., _) => "Fill them in and schedule it again.".into(),
+            (0, true) => "Schedule it again when that's fixed.".into(),
+            (0, false) => "Schedule it again.".into(),
+        }
+    }
+}
+
+#[cfg(feature = "manage")]
+/// "Contact", "Contact and Summary", "A, B and C", "A, B, C and 2 more".
+fn listed(labels: &[String]) -> String {
+    match labels {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] if labels.len() <= 3 => format!("{} and {last}", first.join(", ")),
+        _ => format!("{} and {} more", labels[..3].join(", "), labels.len() - 3),
+    }
+}
+
+#[cfg(feature = "manage")]
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_lowercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(feature = "manage")]
 /// Takes an item off a schedule that passed without it going live: its revision is a draft
-/// again, and what visitors see does not change. `why` is a sentence or two. The audit entry
-/// keeps it; from there `notifications::sweep` tells the person who scheduled it, and the
-/// editor says it on the item ([`missed_note`]).
+/// again, and what visitors see does not change. The audit entry keeps why ([`Missed`]); from
+/// there `notifications::sweep` tells the person who scheduled it, and the editor says it on
+/// the item ([`missed_note`]).
 pub(crate) async fn missed_schedule(
     conn: &mut PgConnection,
     item: &ItemRow,
-    why: &str,
+    why: Why<'_>,
 ) -> Result<()> {
     crate::timing::db(
         sqlx::query(
@@ -1138,18 +1293,27 @@ pub(crate) async fn missed_schedule(
         "content_item",
         item.id,
         Some(item.summary()),
-        Some(json!({"status": "draft", "publish_at": item.publish_at, "message": why})),
+        Some(Missed::new(item, &why).entry(&match why {
+            Why::Problem(p) => reason(p),
+            Why::Away(words) => {
+                let mut c = words.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().chain(c).chain(['.']).collect())
+                    .unwrap_or_default()
+            }
+        })),
     )
     .await
 }
 
 #[cfg(feature = "manage")]
-/// "It did not go live on schedule. Summary is required.", for an item that last came off its
-/// schedule that way and has not been published, scheduled or archived since; empty otherwise.
-pub async fn missed_note(conn: &mut PgConnection, id: Uuid) -> Result<String> {
-    let last: Option<(String, Option<String>)> = crate::timing::db(
+/// "Budget hearing didn't go live on Jan 12: its Contact field is empty. Fill in Contact and
+/// schedule it again.", for an item that last came off its schedule that way and has not been
+/// published, scheduled or archived since; empty otherwise.
+pub async fn missed_note(conn: &mut PgConnection, id: Uuid, title: &str) -> Result<String> {
+    let last: Option<(String, Option<Value>)> = crate::timing::db(
         sqlx::query_as(
-            "SELECT action, after->>'message' FROM audit_event
+            "SELECT action, after FROM audit_event
               WHERE target_type = 'content_item' AND target_id = $1
                 AND action IN ('content.schedule_failed', 'content.schedule', 'content.publish',
                                'content.archive')
@@ -1160,12 +1324,10 @@ pub async fn missed_note(conn: &mut PgConnection, id: Uuid) -> Result<String> {
     )
     .await?;
     Ok(match last {
-        Some((action, why)) if action == SCHEDULE_FAILED => format!(
-            "It did not go live on schedule. {}",
-            why.unwrap_or_default()
-        )
-        .trim_end()
-        .to_owned(),
+        Some((action, after)) if action == SCHEDULE_FAILED => {
+            let missed = Missed::read(&after.unwrap_or_default());
+            format!("{} {}", missed.sentence(title, Utc::now()), missed.next())
+        }
         _ => String::new(),
     })
 }
@@ -1413,7 +1575,7 @@ pub async fn untrash(db: &PgPool, actor: &Actor, id: Uuid) -> Result<(ItemView, 
     item.publisher_only(actor, "restoring it")?;
     let actor = actor.id;
     if item.status() == Status::Scheduled && item.publish_at.is_some_and(|at| at <= Utc::now()) {
-        missed_schedule(&mut tx, &item, "It was in the trash when its time came.").await?;
+        missed_schedule(&mut tx, &item, Why::Away("it was in the trash")).await?;
     }
     crate::timing::db(sqlx::query("UPDATE content_item SET trashed_at = NULL, trashed_by = NULL, updated_by = $2, updated_at = now()
           WHERE id = $1").bind(id).bind(actor).execute(&mut *tx)).await?;
@@ -1669,4 +1831,78 @@ pub async fn trash_list(db: &PgPool, actor: &Actor) -> Result<Vec<TrashRow>> {
         .fetch_all(&mut *conn),
     )
     .await?)
+}
+
+#[cfg(all(test, feature = "manage"))]
+mod missed_tests {
+    use super::super::error::FieldError;
+    use super::*;
+
+    fn missed(empty: &[&str], why: &str, fix: bool, live: bool) -> Missed {
+        let m = Missed {
+            due: DateTime::from_timestamp(1_799_755_200, 0), // Jan 12, 2027
+            empty: empty.iter().map(|s| (*s).to_owned()).collect(),
+            why: why.into(),
+            fix,
+            live,
+        };
+        // Through the audit entry and back.
+        Missed::read(&m.entry("kept as it was"))
+    }
+
+    #[test]
+    fn it_says_what_happened_and_what_to_do() {
+        let now = DateTime::from_timestamp(1_799_841_600, 0).unwrap();
+        let of = |m: &Missed| (m.sentence("Budget hearing 2027", now), m.now_in(), m.next());
+        assert_eq!(
+            of(&missed(&["Contact"], "x", true, false)),
+            (
+                "Budget hearing 2027 didn't go live on Jan 12: its Contact field is empty.".into(),
+                "It's back in drafts.",
+                "Fill in Contact and schedule it again.".into()
+            )
+        );
+        assert_eq!(
+            of(&missed(&["Contact", "Summary"], "x", true, true)),
+            (
+                "Budget hearing 2027 didn't go live on Jan 12: its Contact and Summary fields are empty.".into(),
+                "The live version is still up, and this one is back in drafts.",
+                "Fill in Contact and Summary and schedule it again.".into()
+            )
+        );
+        let four = missed(&["A", "B", "C", "D"], "x", true, false);
+        assert!(
+            four.sentence("T", now)
+                .ends_with("its A, B, C and 1 more fields are empty.")
+        );
+        assert_eq!(four.next(), "Fill them in and schedule it again.");
+        let server = missed(&[], "something went wrong on the server", true, false);
+        assert_eq!(
+            server.sentence("", now),
+            "Untitled didn't go live on Jan 12: something went wrong on the server."
+        );
+        assert_eq!(server.next(), "Schedule it again when that's fixed.");
+        assert_eq!(
+            missed(&[], "it was in the trash", false, false).next(),
+            "Schedule it again."
+        );
+    }
+
+    #[test]
+    fn only_empty_fields_are_named() {
+        let required =
+            |l: &str| FieldError::new("values.x", "required", format!("{l} is required."));
+        let of = |e: Vec<FieldError>| empty_fields(&Problem::validation(e));
+        assert_eq!(
+            of(vec![
+                required("Contact"),
+                required("Summary"),
+                required("Contact")
+            ]),
+            ["Contact", "Summary"]
+        );
+        let other = FieldError::new("values.y", "too_long", "Keep it to 10 characters.");
+        assert!(of(vec![required("Contact"), other]).is_empty());
+        assert!(empty_fields(&Problem::not_found("Content type")).is_empty());
+    }
 }

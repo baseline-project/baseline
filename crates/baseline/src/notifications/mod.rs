@@ -384,16 +384,22 @@ async fn tell(db: &PgPool, row: &AuditRow, who: &mut Listeners) -> sqlx::Result<
             } else {
                 people_on(db, site, permissions::CONTENT_PUBLISH).await?
             };
+            let missed =
+                crate::content::items::Missed::read(after.as_ref().unwrap_or(&Value::Null));
+            // The day on the site's own calendar.
+            let words = async { missed.sentence(title, chrono::Utc::now()) };
+            let said = match site {
+                Some(site) => crate::sites::scope(site, words).await,
+                None => words.await,
+            };
             written += notify_on(
                 db,
                 site,
                 &to,
                 &New {
                     kind: "check",
-                    title: format!("{title} did not go live on schedule"),
-                    body: format!(
-                        "{type_label}. {note} It is a draft now. Publish it or set a new time when it is ready."
-                    ),
+                    title: said,
+                    body: missed.now_in().into(),
                     href,
                     action: "Open page",
                     actor: None,

@@ -1044,7 +1044,7 @@ async fn draw(
     let status_note = match status {
         Status::Draft | Status::InReview => {
             let mut c = s.db.acquire().await?;
-            let missed = items::missed_note(&mut c, item.id).await?;
+            let missed = items::missed_note(&mut c, item.id, &item.title).await?;
             format!("{missed} {status_note}").trim_start().to_owned()
         }
         _ => status_note,

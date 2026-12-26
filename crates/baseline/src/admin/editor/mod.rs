@@ -1189,7 +1189,7 @@ pub async fn page(
     let status_note = match l.item.status.as_str() {
         "draft" | "in_review" => {
             let mut c = s.db.acquire().await?;
-            let missed = items::missed_note(&mut c, id).await?;
+            let missed = items::missed_note(&mut c, id, &title).await?;
             format!("{missed} {status_note}").trim_start().to_owned()
         }
         _ => status_note,
