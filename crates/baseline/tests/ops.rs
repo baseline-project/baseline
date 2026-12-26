@@ -609,8 +609,8 @@ async fn database_without(versions: &[i64]) -> PgPool {
 #[tokio::test]
 async fn an_upgraded_index_is_corrected_by_the_update_and_one_sync() {
     // A site before the update: a page as published, and one with a newer draft.
-    // Update 1221 adds to the table that 1060 makes, so it waits too.
-    let db = database_without(&[1060, 1221]).await;
+    // Updates 1221 and 1228 change the table that 1060 makes, so they wait too.
+    let db = database_without(&[1060, 1221, 1228]).await;
     let a = app(db).await;
     let (title, summary, _) = FERRY_PUBLISHED;
     let live = vec![(title.to_owned(), summary.to_owned())];

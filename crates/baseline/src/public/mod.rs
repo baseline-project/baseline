@@ -219,6 +219,7 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
                     limits::rate,
                 )),
         )
+        .sample(crate::search::terms::ONE_TYPE)
         .sample(crate::search::terms::NARROWED);
     let r = api::routes(r, limits);
     let r = mcp::routes(r, limits);

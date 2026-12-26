@@ -133,12 +133,14 @@ macro_rules! files_matching {
 }
 
 /// The type of each page visitors would see among the matches `m`, and of each pinned one
-/// (`$3`) that is not among them.
+/// (`$3`) that is not among them. `m` has each match's page beside it, looked up
+/// once for the counts and the results: its `type`, `site_id` and `trashed_at`, and `live`, its
+/// published revision.
 macro_rules! hits {
     () => {
-        "SELECT i.type FROM m JOIN content_item i
-             ON i.id = m.item_id AND i.published_revision_id = m.revision_id
-          WHERE i.trashed_at IS NULL AND i.site_id = COALESCE($1::uuid, site_only())
+        "SELECT m.type FROM m
+          WHERE m.live = m.revision_id AND m.trashed_at IS NULL
+            AND m.site_id = COALESCE($1::uuid, site_only())
          UNION ALL
          SELECT i.type FROM (SELECT DISTINCT id FROM unnest($3::uuid[]) AS u(id)) u
            JOIN content_item i ON i.id = u.id
@@ -175,18 +177,28 @@ macro_rules! ranked {
         concat!(
     "WITH tq AS (SELECT CASE WHEN $2 = '' THEN NULL ELSE to_tsquery('english', $2) END AS tq),
          m AS MATERIALIZED (
-         SELECT x.*, row_number() OVER () AS nth
-           FROM (SELECT item_id, tsv, title, revision_id FROM search_published, tq
-                  WHERE tsv @@ tq.tq AND site_id = COALESCE($1::uuid, site_only())
-                    AND ($7::text IS NULL OR type = $7)
-                  LIMIT $10) x),
+         SELECT x.*, i.type, i.path, i.calendar_date AS date, i.site_id, i.trashed_at,
+                i.published_revision_id AS live
+           FROM (SELECT y.*, row_number() OVER () AS nth
+                   FROM (SELECT item_id, tsv, title, revision_id FROM search_published, tq
+                          WHERE tsv @@ tq.tq AND site_id = COALESCE($1::uuid, site_only())
+                            AND ($7::text IS NULL OR type = $7)
+                          LIMIT $10) y) x
+           LEFT JOIN content_item i ON i.id = x.item_id),
          f AS (SELECT m.item_id AS id, (1 + ts_rank(m.tsv, tq.tq))::real AS s, m.title,
-                      m.revision_id AS rev
+                      m.revision_id AS rev, m.type, m.path, m.date, m.site_id, m.trashed_at, m.live
                  FROM m, tq WHERE m.nth <= $6),
-         p AS (SELECT DISTINCT u.id, d.title, d.revision_id AS rev
-                 FROM unnest($3::uuid[]) AS u(id) LEFT JOIN search_published d ON d.item_id = u.id),
+         p AS (SELECT DISTINCT u.id, d.title, d.revision_id AS rev, i.type, i.path,
+                      i.calendar_date AS date, i.site_id, i.trashed_at,
+                      i.published_revision_id AS live
+                 FROM unnest($3::uuid[]) AS u(id) JOIN content_item i ON i.id = u.id
+                 LEFT JOIN search_published d ON d.item_id = u.id),
          c AS (SELECT coalesce(f.id, p.id) AS id, f.s AS matched, p.id IS NOT NULL AS pinned,
-                      coalesce(f.title, p.title) AS title, coalesce(f.rev, p.rev) AS rev
+                      coalesce(f.title, p.title) AS title, coalesce(f.rev, p.rev) AS rev,
+                      coalesce(f.type, p.type) AS type, coalesce(f.path, p.path) AS path,
+                      coalesce(f.date, p.date) AS date, coalesce(f.site_id, p.site_id) AS site_id,
+                      coalesce(f.trashed_at, p.trashed_at) AS trashed_at,
+                      coalesce(f.live, p.live) AS live
                  FROM f FULL JOIN p ON p.id = f.id),
          files AS (SELECT m.id, ",
     file_title!(),
@@ -199,21 +211,17 @@ macro_rules! ranked {
     hits!(),
     "),
          found AS (
-         SELECT i.id, false AS file, i.type AS type_name, coalesce(ct.label, i.type) AS label,
-                i.path, c.pinned,
+         SELECT c.id, false AS file, c.type AS type_name, c.path, c.pinned,
                 (CASE WHEN c.pinned THEN 100 ELSE 0 END
-                 + CASE WHEN c.rev = i.published_revision_id THEN coalesce(c.matched, 0) ELSE 0 END
-                )::real AS s,
-                CASE WHEN c.rev = i.published_revision_id THEN c.title END AS indexed,
-                i.published_revision_id AS live, i.calendar_date AS date
-           FROM c JOIN content_item i ON i.id = c.id
-           LEFT JOIN content_type ct ON ct.machine_name = i.type AND ct.site_id = i.site_id
-          WHERE i.site_id = COALESCE($1::uuid, site_only())
-            AND i.trashed_at IS NULL AND i.published_revision_id IS NOT NULL
-            AND ($7::text IS NULL OR i.type = $7)
-            AND (c.pinned OR c.rev = i.published_revision_id)
+                 + CASE WHEN c.rev = c.live THEN coalesce(c.matched, 0) ELSE 0 END)::real AS s,
+                CASE WHEN c.rev = c.live THEN c.title END AS indexed, c.live, c.date
+           FROM c
+          WHERE c.site_id = COALESCE($1::uuid, site_only())
+            AND c.trashed_at IS NULL AND c.live IS NOT NULL
+            AND ($7::text IS NULL OR c.type = $7)
+            AND (c.pinned OR c.rev = c.live)
          UNION ALL
-         SELECT id, true, 'document', '', '', false, s, title, NULL, NULL FROM files),
+         SELECT id, true, 'document', '', false, s, title, NULL, NULL FROM files),
          page AS (
          SELECT found.*, count(*) OVER () AS total,
                 bool_or(date IS NOT NULL) OVER () AS dated FROM found
@@ -221,7 +229,9 @@ macro_rules! ranked {
     $order,
     "
           LIMIT $4 OFFSET $5)
-         SELECT p.id, p.file, p.type_name, p.label, p.path, p.pinned, p.s, p.total, p.date,
+         SELECT p.id, p.file, p.type_name,
+                coalesce(t.label, CASE WHEN p.file THEN '' ELSE p.type_name END) AS label,
+                p.path, p.pinned, p.s, p.total, p.date,
                 p.dated, r.title, r.field_values AS fields,
                 (SELECT count(*) FROM m) >= $10 AS more,
                 CASE WHEN $9 THEN coalesce((
@@ -235,6 +245,8 @@ macro_rules! ranked {
                             ELSE '[]' END
                 END AS types
            FROM page p LEFT JOIN content_revision r ON r.id = p.live
+           LEFT JOIN content_type t ON NOT p.file AND t.machine_name = p.type_name
+                                   AND t.site_id = COALESCE($1::uuid, site_only())
           ORDER BY ",
     $outer
         )
@@ -310,8 +322,11 @@ const NEWEST_OF_MANY: &str = concat!(
 const COUNTS: &str = concat!(
     "WITH tq AS (SELECT CASE WHEN $2 = '' THEN NULL ELSE to_tsquery('english', $2) END AS tq),
          m AS MATERIALIZED (
-         SELECT p.item_id, p.revision_id FROM search_published p, tq
-          WHERE p.tsv @@ tq.tq AND p.site_id = COALESCE($1::uuid, site_only()) LIMIT $4),
+         SELECT x.*, i.type, i.site_id, i.trashed_at, i.published_revision_id AS live
+           FROM (SELECT p.item_id, p.revision_id FROM search_published p, tq
+                  WHERE p.tsv @@ tq.tq AND p.site_id = COALESCE($1::uuid, site_only())
+                  LIMIT $4) x
+           LEFT JOIN content_item i ON i.id = x.item_id),
          hits AS (",
     hits!(),
     ")
@@ -329,7 +344,8 @@ const COUNTS: &str = concat!(
 /// For a search that matches more than were read: each type whose number is not settled yet
 /// (all but `$3`), counted from its own documents, up to `$4`. A type with a few of the matches
 /// has few documents, and a type with many of them reaches `$4` soon. `OFFSET 0` keeps Postgres
-/// reading a type's documents one after another until then, not every match of every type.
+/// reading a type's documents one after another until then, not every match of every type: which
+/// they are from the index of migration 1228 alone, then each by its key.
 const REST: &str =
     "WITH tq AS (SELECT CASE WHEN $2 = '' THEN NULL ELSE to_tsquery('english', $2) END AS tq)
      SELECT ct.machine_name, ct.label, c.n
@@ -337,12 +353,14 @@ const REST: &str =
       CROSS JOIN LATERAL (
             SELECT count(*) AS n FROM (
                 SELECT 1
-                  FROM (SELECT item_id, revision_id, tsv FROM search_published
-                         WHERE site_id = ct.site_id AND type = ct.machine_name OFFSET 0) p
-                  JOIN tq ON p.tsv @@ tq.tq
-                  JOIN content_item i
-                    ON i.id = p.item_id AND i.published_revision_id = p.revision_id
-                 WHERE i.trashed_at IS NULL
+                  FROM (SELECT item_id FROM search_published
+                         WHERE site_id = ct.site_id AND type = ct.machine_name OFFSET 0) d
+                 CROSS JOIN LATERAL (
+                       SELECT 1 FROM search_published p
+                         JOIN content_item i
+                           ON i.id = p.item_id AND i.published_revision_id = p.revision_id
+                        WHERE p.item_id = d.item_id AND p.tsv @@ (SELECT tq FROM tq)
+                          AND i.trashed_at IS NULL OFFSET 0) live
                  LIMIT $4) x) c
       WHERE ct.site_id = COALESCE($1::uuid, site_only()) AND ct.machine_name <> ALL ($3)
         AND c.n > 0";
