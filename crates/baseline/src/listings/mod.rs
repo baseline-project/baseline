@@ -33,7 +33,7 @@
 pub mod api;
 pub mod calendar;
 #[cfg(all(test, feature = "manage"))]
-mod calendar_tests;
+pub(crate) mod calendar_tests;
 #[cfg(feature = "manage")]
 pub mod ops;
 
@@ -1456,10 +1456,13 @@ pub async fn new_day(db: &sqlx::PgPool) -> anyhow::Result<usize> {
     Ok(n)
 }
 
-/// How a Listing section shows its listing (its `display`).
+/// How a Listing section shows its listing (its `display` and `first_only`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Display {
+    /// A page of it, with links to the others.
     List,
+    /// Its first page and no more, whatever page an address asks for.
+    First,
     /// One month at a time ([`calendar`]), for a listing that can be one; a list otherwise.
     Calendar,
 }
@@ -1498,12 +1501,15 @@ pub async fn public_html(
         return Ok(html);
     }
     let per = limit.unwrap_or(l.per_page as i64).max(1);
-    let page = i64::from(crate::theme::listing_page());
+    let page = match display {
+        Display::First => 1,
+        _ => i64::from(crate::theme::listing_page()),
+    };
     let res = run(conn, site, &l, Status::Published, per, (page - 1) * per).await?;
     deps.extend(res.term_ids.iter().map(|t| format!("term:{t}")));
     let mut html = list_html(&res, heading, heading_id, l.content_type.as_deref());
     let pages = (res.total + per - 1) / per;
-    if pages > 1 {
+    if pages > 1 && display != Display::First {
         // Relative to the page itself; page 1 is the stored page (`?page=1` serves it).
         let href = |n: i64| format!("?page={n}");
         // In the page's language (`theme::words`).

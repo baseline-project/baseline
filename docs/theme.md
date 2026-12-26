@@ -250,7 +250,7 @@ Several files in one field are a list. One file is the link alone, with no list 
 | `p.listing-meta` | Date, type or author, with ` · ` between |
 | `div.listing-summary` | Its summary |
 | `dl.listing-fields` | Other fields the listing shows. A date is in parts, [below](#dates) |
-| `nav.pager` | "Page 2 of 5" in a `<p>`, then `ul` › `li` › Previous and Next (`a[rel="prev"]`, `a[rel="next"]`). The search page's pager is the same |
+| `nav.pager` | "Page 2 of 5" in a `<p>`, then `ul` › `li` › Previous and Next (`a[rel="prev"]`, `a[rel="next"]`). The search page's pager is the same. A Listing section set to **Show only the first items** has none, and shows the listing's first page whatever `?page=` says |
 
 #### Dates
 

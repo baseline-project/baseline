@@ -822,6 +822,8 @@ pub async fn render_section(
     let (w, page_lang) = crate::theme::words::current();
     let display = if calendar::wanted(v) {
         crate::listings::Display::Calendar
+    } else if v.get("first_only").and_then(Value::as_bool) == Some(true) {
+        crate::listings::Display::First
     } else {
         crate::listings::Display::List
     };

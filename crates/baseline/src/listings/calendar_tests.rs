@@ -925,3 +925,47 @@ pub(crate) fn same_words(html: &str) -> Vec<String> {
         .map(|i| i.message.clone())
         .collect()
 }
+
+/// "Show only the first items": the listing's first page, whatever page an address asks for,
+/// and no links to more. Another listing on the page keeps its pager.
+#[tokio::test]
+async fn a_list_can_show_its_first_items_alone() {
+    let a = town().await;
+    for n in 1..=5 {
+        a.meeting(&format!("Meeting {n}"), &format!("2027-01-0{n}"), "")
+            .await;
+    }
+    a.ok(
+        "PUT",
+        "/api/v1/listings/meetings",
+        json!({"label": "Meetings", "content_type": "meeting", "sort": "f:meeting_date",
+               "per_page": 2, "fields": ["title", "f:meeting_date"]}),
+    )
+    .await;
+    let list = |values: Value| json!({"type": "listing", "values": values});
+    let first = list(json!({"heading": "Next", "listing": "meetings", "first_only": true}));
+    let whole = list(json!({"heading": "All", "listing": "meetings", "first_only": false}));
+    a.publish("page", "/home", json!({"title": "Home"}), json!([first]))
+        .await;
+    a.publish(
+        "page",
+        "/both",
+        json!({"title": "Both"}),
+        json!([first, whole]),
+    )
+    .await;
+    for path in ["/home", "/home?page=2"] {
+        let body = a.page(path).await.body;
+        assert!(
+            body.contains(">Meeting 1</a>") && body.contains(">Meeting 2</a>"),
+            "{body}"
+        );
+        assert!(
+            !body.contains(">Meeting 3</a>") && !body.contains("class=\"pager\""),
+            "{path}"
+        );
+    }
+    let body = a.page("/both?page=2").await.body;
+    assert_eq!(body.matches("class=\"pager\"").count(), 1);
+    assert!(body.contains(">Meeting 1</a>") && body.contains(">Meeting 3</a>"));
+}
