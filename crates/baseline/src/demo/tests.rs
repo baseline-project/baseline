@@ -537,7 +537,14 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
             }
         }
     }
-    assert!(links.len() > TOTAL, "{links:?}");
+    // And every page is linked from another, but for the meetings of other months, which are a
+    // click away on the calendar.
+    for path in &report.pages {
+        assert!(
+            links.contains(path) || path.starts_with("/meetings/"),
+            "no page links to {path}"
+        );
+    }
     for link in &links {
         let (s, _, _) = send(&t.router, "GET", link, None, "").await;
         assert_eq!(s, StatusCode::OK, "{link}");

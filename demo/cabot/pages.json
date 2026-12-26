@@ -3666,7 +3666,7 @@
     "type": "department",
     "path": "/departments/public-safety",
     "values": {
-      "title": "Public safety",
+      "title": "Public safety office",
       "summary": "<p>Police, fire and rescue.</p>",
       "phone": {
         "url": "tel:2075550120",
