@@ -60,3 +60,10 @@ On a site whose stylesheet has the rules for it, the header's menus and search b
 **Menu** button on phones. There is nothing to set: it is what the site's designer asks for in
 the stylesheet ([theme.md](theme.md#a-menu-button-on-phones)). Change what is in it as before, in
 Structure › Menus and Structure › Page frame.
+
+## Pages that are not in the menu
+
+Most pages need no menu link of their own. A page belongs to the nearest page above it, by
+address, that is in the menu: with **Meetings** (`/meetings`) in the menu, the page
+`/meetings/select-board` shows Home, Meetings, Select Board above its title, and Meetings is
+marked in the header. So give a page the address of the part of the site it belongs to.

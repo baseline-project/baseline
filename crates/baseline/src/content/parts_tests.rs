@@ -498,3 +498,242 @@ async fn an_example_search_does_not_find_the_page_it_is_on() {
     let none = visit(&t, A, "/search?q=mooring").await.text();
     assert!(none.contains("Nothing found"), "{none}");
 }
+
+// ---- Breadcrumbs of a page that is not in the menu --------------------------------------------
+
+/// The trail, and the header menu's links with their marks.
+fn trail(html: &str) -> (String, Vec<String>) {
+    let part = |from: &str, to: &str| {
+        html.split_once(from)
+            .and_then(|(_, r)| r.split_once(to))
+            .map_or(String::new(), |(x, _)| x.to_owned())
+    };
+    let crumbs = part("<nav class=\"crumbs\"", "</nav>");
+    let mut words = Vec::new();
+    for li in crumbs.split("<li>").skip(1) {
+        let li = li.split("</li>").next().unwrap();
+        let href = li
+            .split_once("href=\"")
+            .map_or("", |(_, r)| r.split('"').next().unwrap());
+        let label = li.rsplit_once("</").unwrap().0.rsplit_once('>').unwrap().1;
+        words.push(if href.is_empty() {
+            label.to_owned()
+        } else {
+            format!("{label} ({href})")
+        });
+    }
+    let nav = part("<nav class=\"head-nav\"", "</nav>");
+    let marked = nav
+        .split("<a ")
+        .skip(1)
+        .filter(|a| a.contains("aria-current"))
+        .map(|a| {
+            let mark = a
+                .split_once("aria-current=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            let label = a.split_once('>').unwrap().1.split("</a>").next().unwrap();
+            format!("{label}: {mark}")
+        })
+        .collect();
+    (words.join(" / "), marked)
+}
+
+async fn plain_page(t: &Two, title: &str, path: &str) -> String {
+    let v = ok(
+        t,
+        "POST",
+        "/api/v1/content",
+        json!({"type": "page", "path": path, "values": {"title": title},
+               "sections": [{"type": "text", "values": {"body": "<p>Words.</p>"}}]}),
+    )
+    .await;
+    let id = v["id"].as_str().unwrap().to_owned();
+    assert_eq!(publish(t, &id).await.0, StatusCode::OK);
+    id
+}
+
+async fn link(t: &Two, body: Value) -> String {
+    ok(t, "POST", "/api/v1/menus/main/links", body).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn the_trail_of_a_page_that_is_not_in_the_menu() {
+    let t = two().await;
+    plain_page(&t, "Welcome", "/").await;
+    let meetings = plain_page(&t, "Meetings", "/meetings").await;
+    let boards = plain_page(&t, "Boards", "/meetings/boards").await;
+    plain_page(&t, "Select Board", "/meetings/boards/select").await;
+    plain_page(&t, "January", "/meetings/january").await;
+    plain_page(&t, "Archive", "/meetings-archive").await;
+    plain_page(&t, "Alone", "/alone/page").await;
+    link(&t, json!({"label": "Home", "url": "/"})).await;
+    let top = link(&t, json!({"label": "Meetings", "item_id": meetings})).await;
+    // Links that are not places above a page of this site.
+    link(
+        &t,
+        json!({"label": "State", "url": "https://maine.gov/meetings"}),
+    )
+    .await;
+    link(
+        &t,
+        json!({"label": "Agendas", "url": "/meetings/january#agenda"}),
+    )
+    .await;
+    link(&t, json!({"label": "Search", "url": "/alone?q=x"})).await;
+    let at = async |path: &str| trail(&visit(&t, A, path).await.text());
+    let marks = |m: &[&str]| m.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+
+    // Under a link by its address.
+    assert_eq!(
+        at("/meetings/january").await,
+        (
+            "Home (/) / Meetings (/meetings) / January".into(),
+            marks(&["Meetings: true"])
+        )
+    );
+    assert_eq!(
+        at("/meetings/boards/select").await,
+        (
+            "Home (/) / Meetings (/meetings) / Select Board".into(),
+            marks(&["Meetings: true"])
+        )
+    );
+    // In the menu, unchanged; and nothing above it: the home page heads the trail already.
+    assert_eq!(
+        at("/meetings").await,
+        ("Home (/) / Meetings".into(), marks(&["Meetings: page"]))
+    );
+    assert_eq!(at("/").await, (String::new(), marks(&["Home: page"])));
+    for path in ["/meetings-archive", "/alone/page"] {
+        let (words, marked) = at(path).await;
+        assert!(
+            words.starts_with("Home (/) / A") && !words.contains("Meetings"),
+            "{words}"
+        );
+        assert_eq!(marked, marks(&[]), "{path}");
+    }
+    // The section menu is for pages the menu holds, as before.
+    assert!(
+        !visit(&t, A, "/meetings/january")
+            .await
+            .text()
+            .contains("section-nav")
+    );
+
+    // A nearer page joins the menu, under the first: the nearest wins, and the trail goes
+    // through both. Stored pages follow.
+    let under = link(
+        &t,
+        json!({"label": "Our boards", "item_id": boards, "parent_id": top}),
+    )
+    .await;
+    assert_eq!(
+        at("/meetings/boards/select").await,
+        (
+            "Home (/) / Meetings (/meetings) / Our boards (/meetings/boards) / Select Board".into(),
+            marks(&["Meetings: true"])
+        )
+    );
+    assert_eq!(
+        at("/meetings/january").await.0,
+        "Home (/) / Meetings (/meetings) / January",
+        "not under the boards"
+    );
+    assert_eq!(
+        at("/meetings/boards").await,
+        (
+            "Home (/) / Meetings (/meetings) / Boards".into(),
+            marks(&["Meetings: true"])
+        ),
+        "in the menu: as before"
+    );
+    assert!(
+        !visit(&t, A, "/meetings/boards/select")
+            .await
+            .text()
+            .contains("section-nav")
+    );
+
+    // The address above changes: the trail does too.
+    ok(
+        &t,
+        "PUT",
+        &format!("/api/v1/content/{boards}/path"),
+        json!({"path": "/committees"}),
+    )
+    .await;
+    assert_eq!(
+        at("/meetings/boards/select").await.0,
+        "Home (/) / Meetings (/meetings) / Select Board"
+    );
+    ok(
+        &t,
+        "PUT",
+        &format!("/api/v1/content/{boards}/path"),
+        json!({"path": "/meetings/boards"}),
+    )
+    .await;
+    assert!(at("/meetings/boards/select").await.0.contains("Our boards"));
+    // Taken off the site, or out of the menu.
+    ok(
+        &t,
+        "POST",
+        &format!("/api/v1/content/{boards}/transitions"),
+        json!({"action": "unpublish"}),
+    )
+    .await;
+    assert!(!at("/meetings/boards/select").await.0.contains("Our boards"));
+    ok(
+        &t,
+        "POST",
+        &format!("/api/v1/content/{boards}/transitions"),
+        json!({"action": "publish"}),
+    )
+    .await;
+    assert!(at("/meetings/boards/select").await.0.contains("Our boards"));
+    let (s, b) = t
+        .send("DELETE", A, &format!("/api/v1/menu-links/{under}"), None)
+        .await;
+    assert!(s.is_success(), "{s} {b}");
+    assert!(!at("/meetings/boards/select").await.0.contains("Our boards"));
+}
+
+#[tokio::test]
+async fn the_trail_of_a_translated_page() {
+    let t = two().await;
+    ok(
+        &t,
+        "POST",
+        "/api/v1/languages",
+        json!({"code": "es", "live": true}),
+    )
+    .await;
+    let meetings = plain_page(&t, "Meetings", "/meetings").await;
+    let january = plain_page(&t, "January", "/meetings/january").await;
+    link(
+        &t,
+        json!({"label": "Meetings", "item_id": meetings, "translations": {"es": "Reuniones"}}),
+    )
+    .await;
+    for (id, title) in [(&meetings, "Reuniones del pueblo"), (&january, "Enero")] {
+        let base = format!("/api/v1/content/{id}/translations/es");
+        ok(&t, "PUT", &base, json!({"values": {"title": title}})).await;
+        ok(
+            &t,
+            "POST",
+            &format!("{base}/transitions"),
+            json!({"action": "publish"}),
+        )
+        .await;
+    }
+    let (words, marked) = trail(&visit(&t, A, "/es/meetings/january").await.text());
+    assert_eq!(words, "Inicio (/es) / Reuniones (/es/meetings) / Enero");
+    assert_eq!(marked, ["Reuniones: true"]);
+}

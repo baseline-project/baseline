@@ -6,7 +6,7 @@
     <nav class="head-nav" aria-label="{{ b.nav_label }}">
       <ul>
         {%- for l in nav.links %}
-        <li><a href="{{ l.href }}"{% if !l.lang.is_empty() %} lang="{{ l.lang }}"{% endif %}{% if l.current %} aria-current="page"{% else if l.active %} aria-current="true"{% endif %}>{{ l.label }}</a></li>
+        <li><a href="{{ l.href }}"{% if !l.lang.is_empty() %} lang="{{ l.lang }}"{% endif %}{% if l.current %} aria-current="page"{% else if l.active || l.above %} aria-current="true"{% endif %}>{{ l.label }}</a></li>
         {%- endfor %}
       </ul>
     </nav>

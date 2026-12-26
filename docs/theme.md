@@ -183,6 +183,11 @@ the page's title is the only `<h1>`.
 The link for the page being read has `aria-current="page"`; in the header menu, the link
 above it has `aria-current="true"`. Style those, there is no class.
 
+A page that is not in the menu belongs to the nearest page above it, by address, that is:
+`/meetings/select-board` to the link to `/meetings`. That link has `aria-current="true"`, and the
+breadcrumbs go through it: Home, Meetings, Select Board. The links under the current top-level
+link (`nav.section-nav`) show only on pages the menu holds.
+
 ### A menu button on phones
 
 **To get a menu button on phones, style `.head-menus`.** The header then holds a button, and a

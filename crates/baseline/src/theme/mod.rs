@@ -372,7 +372,9 @@ pub struct DefaultPage<'a> {
     pub notice: Option<(&'a str, &'a str)>,
 }
 
-/// Breadcrumbs from the main menu: Home, the link above this page, this page.
+/// Breadcrumbs from the main menu: Home, the link above this page, this page. For a page that is
+/// not in the menu the links above it are the nearest one by address and, when that sits under
+/// another link, that one first (`menus::NavLink::above`).
 fn crumbs(nav: Option<&Nav>, path: &str, title: &str) -> Vec<Crumb> {
     if path == "/" {
         return Vec::new();
@@ -395,6 +397,16 @@ fn crumbs(nav: Option<&Nav>, path: &str, title: &str) -> Vec<Crumb> {
                     href: top.href.clone(),
                     lang: top.lang.clone(),
                 });
+                break;
+            }
+            if top.above {
+                let link = |l: &NavLink| Crumb {
+                    label: l.label.clone(),
+                    href: l.href.clone(),
+                    lang: l.lang.clone(),
+                };
+                out.push(link(top));
+                out.extend(top.children.iter().find(|c| c.above).map(link));
                 break;
             }
         }
