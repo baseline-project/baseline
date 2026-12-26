@@ -816,6 +816,7 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     let types: Option<Vec<String>> = types.and_then(|v| serde_json::from_value(v).ok());
     type Item = (
         Uuid,
+        String,
         Uuid,
         String,
         serde_json::Value,
@@ -823,7 +824,7 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
         chrono::DateTime<chrono::Utc>,
     );
     let rows: Vec<Item> = sqlx::query_as(concat!(
-        "SELECT i.id, r.id, r.title, r.field_values, r.sections,
+        "SELECT i.id, i.type, r.id, r.title, r.field_values, r.sections,
                 coalesce(i.published_at, i.created_at)
            FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
           WHERE i.site_id = $1 AND ($2::text[] IS NULL OR i.type = ANY ($2)) AND ",
@@ -835,15 +836,17 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     .fetch_all(&mut *conn)
     .await?;
     let mut ids = Vec::with_capacity(rows.len());
+    let mut kinds = Vec::with_capacity(rows.len());
     let mut revs = Vec::with_capacity(rows.len());
     let mut titles = Vec::with_capacity(rows.len());
     let mut bodies = Vec::with_capacity(rows.len());
     let mut at = Vec::with_capacity(rows.len());
-    for (id, rev, title, fields, sections, when) in rows {
+    for (id, kind, rev, title, fields, sections, when) in rows {
         let mut body = String::new();
         crate::search::index::words(&fields, &mut body);
         crate::search::index::words(&sections, &mut body);
         ids.push(id);
+        kinds.push(kind);
         revs.push(rev);
         titles.push(title);
         bodies.push(body);
@@ -853,9 +856,10 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     Ok(sqlx::query_as(
         "SELECT d.item_id::text, d.item_id, to_jsonb(d)::text
            FROM (SELECT u.item_id, $1::uuid AS site_id, u.revision_id, u.title, u.body,
-                        u.indexed_at
-                   FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::timestamptz[])
-                        AS u(item_id, revision_id, title, body, indexed_at)) d
+                        u.indexed_at, u.type
+                   FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::timestamptz[],
+                               $7::text[])
+                        AS u(item_id, revision_id, title, body, indexed_at, type)) d
           ORDER BY 1",
     )
     .bind(site)
@@ -864,6 +868,7 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     .bind(&titles)
     .bind(&bodies)
     .bind(&at)
+    .bind(&kinds)
     .fetch_all(&mut *conn)
     .await?)
 }

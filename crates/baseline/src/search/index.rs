@@ -282,9 +282,10 @@ async fn index(
         }
         if !live.ids.is_empty() {
             sqlx::query(
-                "INSERT INTO search_published (item_id, site_id, revision_id, title, body)
-                 SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[])
-                 ON CONFLICT (item_id) DO UPDATE SET site_id = excluded.site_id,
+                "INSERT INTO search_published (item_id, site_id, revision_id, title, body, type)
+                 SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[],
+                                      $6::text[])
+                 ON CONFLICT (item_id) DO UPDATE SET site_id = excluded.site_id, type = excluded.type,
                     revision_id = excluded.revision_id, title = excluded.title, body = excluded.body,
                     indexed_at = now()",
             )
@@ -293,6 +294,7 @@ async fn index(
             .bind(&live.revs)
             .bind(&live.titles)
             .bind(&live.bodies)
+            .bind(&live.kinds)
             .execute(db)
             .await?;
         }

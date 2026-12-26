@@ -33,6 +33,7 @@ pub mod api;
 pub mod frame;
 #[cfg(feature = "manage")]
 pub mod ops;
+pub mod popular;
 pub mod stylesheet;
 pub mod words;
 

@@ -385,6 +385,7 @@ impl Public {
         let db = self.db().await;
         let cq = crate::search::ContentQuery {
             q,
+            type_name: None,
             published_only: true,
             limit: 20,
             offset: 0,

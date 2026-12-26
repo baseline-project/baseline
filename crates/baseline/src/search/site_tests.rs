@@ -13,6 +13,7 @@ const B: &str = "parks.portalder.gov";
 async fn titles(db: &sqlx::PgPool, site: Uuid, q: &str) -> Vec<String> {
     let cq = ContentQuery {
         q,
+        type_name: None,
         published_only: false,
         limit: 20,
         offset: 0,

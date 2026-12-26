@@ -339,9 +339,39 @@ drawn as a list.
 | Selector | What |
 |---|---|
 | `form.site-search` | The search form: a `<label>`, `input#site-search-q`, a `<button>` |
-| `p.site-search-count` | "3 pages found for …" |
-| `ol.site-search-results` › `li` | A result: a link, then a `<p>` of summary |
+| `p.site-search-count` | "4 results for …" |
+| `nav.search-types` | The types found, each a link that keeps only its results: a `<p>` ("Show"), then `ul` › `li` › `a`, its number in `span.n`. "All" is first, and the one chosen has `aria-current="true"`. It is there when there is more than one type |
+| `ol.site-search-results` › `li` | A result: `p.result-type` (for a file its kind and size too: "Document · PDF, 180 KB"), a link, `p.result-date` when its type has a date, then a `<p>` of summary |
+| `div.search-help` | When nothing is found: an `<h2>`, tips in a `ul`, a `<p>`, and the site's `popular` menu |
+| `nav.related-links.popular` | The menu with the machine name `popular`, if the site has one: its name as `<h2>`, then `ul` › `li` › `a` |
 | `nav.pager` | The pages of results, drawn as a listing's: "Page 2 of 5" in a `<p>`, then `ul` › `li` › `a[rel="prev"]`, `a[rel="next"]` |
+
+```html
+<nav class="search-types" aria-labelledby="search-types">
+<p id="search-types">Show</p>
+<ul>
+<li><a href="?q=mooring" aria-current="true">All <span class="n">4</span></a></li>
+<li><a href="?q=mooring&amp;type=document">Documents <span class="n">1</span></a></li>
+<li><a href="?q=mooring&amp;type=notice">Notices <span class="n">3</span></a></li>
+</ul>
+</nav>
+<ol class="site-search-results">
+<li><p class="result-type">Notice</p>
+<a href="/notices/mooring-applications">Mooring applications due March 15</a>
+<p class="result-date"><time datetime="2027-01-02">January 2, 2027</time></p>
+<p>The Harbor Office is accepting applications for the coming season.</p></li>
+<li><p class="result-type">Document · PDF, 180 KB</p>
+<a class="file" href="/media/o/3f/3f9c….pdf" data-media-id="0193a…">Mooring application checklist<span class="sr-only"> (PDF, 180 KB)</span></a></li>
+</ol>
+```
+
+- **The type** is the content type's name, and the links to one type say it in the plural on a
+  site in English. **The date** is the type's first date field, as in a
+  [calendar](#calendars).
+- **Files are found by their title**, the words pages show as their link ([Files](#files)), as
+  long as a published page shows them. They are of the type "Document".
+- Two results with the same title end their links with their dates, in `.sr-only`.
+- The words around the results are in the site's default language, as the search is.
 
 ### The not-found page
 

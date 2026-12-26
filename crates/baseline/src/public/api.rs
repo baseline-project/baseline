@@ -7,7 +7,7 @@
 //! | `GET /api/public/v1/page?path=/about` | one page: those, plus its main content as HTML and as text |
 //! | `GET /api/public/v1/sections?path=/about` | a page's sections, each as drawn |
 //! | `GET /api/public/v1/media?cursor&limit` | files shown on published pages |
-//! | `GET /api/public/v1/search?q&page` | the site search: 20 results a page |
+//! | `GET /api/public/v1/search?q&type&page` | the site search: 20 results a page, each with its type and date; `type` keeps one content type, or `document`: files on published pages, by title |
 //!
 //! `limit` is 1 to 50 (default 20). Every route is held to the API's rate per address, and
 //! search to the search rate as well (`limits`). Each takes one of the database connections
@@ -111,6 +111,8 @@ pub struct SearchQ {
     #[serde(default)]
     q: String,
     page: Option<i64>,
+    #[serde(rename = "type")]
+    type_name: Option<String>,
 }
 
 fn path_of(q: &PathQ) -> Result<&str, Problem> {
@@ -150,7 +152,8 @@ async fn media(State(s): State<AppState>, Query(q): Query<ListQ>) -> Result<Resp
 
 async fn search(State(s): State<AppState>, Query(q): Query<SearchQ>) -> Result<Response, Problem> {
     let page = q.page.unwrap_or(1);
-    let (items, total) = read::search(&s.db, &q.q, page).await.map_err(|e| {
+    let found = read::search(&s.db, &q.q, q.type_name.as_deref(), page).await;
+    let (items, total) = found.map_err(|e| {
         tracing::warn!(error = %e, "public: API search failed");
         Problem::new(
             StatusCode::INTERNAL_SERVER_ERROR,

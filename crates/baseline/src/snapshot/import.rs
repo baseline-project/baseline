@@ -996,6 +996,7 @@ pub async fn smoke(db: &PgPool, site: Uuid) -> Result<()> {
                 db,
                 &crate::search::ContentQuery {
                     q: word,
+                    type_name: None,
                     published_only: true,
                     limit: 5,
                     offset: 0,

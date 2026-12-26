@@ -63,8 +63,8 @@ const STEPS: &[(&str, &str)] = &[
         // As the sync job would leave it, so a server started on the seed has nothing to index
         // while the load test measures it.
         "search_published",
-        "INSERT INTO search_published (item_id, site_id, revision_id, title, body)
-         SELECT i.id, i.site_id, i.published_revision_id, r.title,
+        "INSERT INTO search_published (item_id, site_id, type, revision_id, title, body)
+         SELECT i.id, i.site_id, i.type, i.published_revision_id, r.title,
                 left(regexp_replace(r.field_values::text || ' ' || r.sections::text,
                      '<[^>]+>|\"[a-z_]+\":|[{}\\[\\],\"]|[0-9a-f]{8}-[0-9a-f-]{27}', ' ', 'g'), 20000)
            FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id

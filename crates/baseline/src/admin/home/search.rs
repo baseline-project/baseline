@@ -135,6 +135,7 @@ async fn all_content(
         &s.db,
         &ContentQuery {
             q: &q,
+            type_name: None,
             published_only: false,
             limit: PER_PAGE,
             offset: (page as i64 - 1) * PER_PAGE,

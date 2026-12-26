@@ -1919,3 +1919,135 @@ async fn a_calendar_turns_over_with_no_job_and_no_write() {
         "{html}"
     );
 }
+
+/// The search page, the API and MCP say each result's type and date, find the files on
+/// published pages when asked for documents, and leave today's answers as they were. Each works
+/// on one connection, as the share they have of the server's allows for.
+#[tokio::test]
+async fn search_says_types_and_dates_on_one_connection() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    sqlx::query(
+        "UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'meeting'",
+    )
+    .bind(serde_json::json!([{"name": "agenda", "label": "Agenda", "kind": "media"}]))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let agenda = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by, title)
+         SELECT $1, id, 'document', $1::text || '.pdf', 'application/pdf', 'pdf', 240000,
+                repeat('ab', 32), $1, 'Quillwort agenda' FROM site",
+    )
+    .bind(agenda)
+    .execute(&admin)
+    .await
+    .unwrap();
+    put_live(
+        &admin,
+        "meeting",
+        "/meetings/quillwort",
+        serde_json::json!({"title": "Quillwort committee", "summary": "<p>On the marsh.</p>",
+            "meeting_date": "2027-01-07", "agenda": agenda}),
+        serde_json::json!([]),
+    )
+    .await;
+    // As an import leaves the index.
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    crate::sites::scope(site, crate::search::index::sync(&admin))
+        .await
+        .unwrap();
+
+    // One connection and no more: a query that waits for a second would never get it.
+    let db = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::sites::set_public_origin(ORIGIN);
+    let app = router(
+        AppState {
+            db,
+            config: Arc::new(config(&url)),
+        },
+        limits::Limits::default(),
+    );
+    let html = text_at(&app, "2027-01-04T17:00:00Z", "/search?q=quillwort").await;
+    assert!(
+        html.contains("<p class=\"result-type\">Meeting</p>\n<a href=\"/meetings/quillwort\">"),
+        "{html}"
+    );
+    assert!(html.contains("<time datetime=\"2027-01-07\">January 7, 2027</time>"));
+    assert!(html.contains("<p class=\"result-type\">Document · PDF, 240\u{a0}KB</p>"));
+    assert!(
+        html.contains(">Quillwort agenda<span class=\"sr-only\"> (PDF, 240\u{a0}KB)</span></a>")
+    );
+    assert!(html.contains("Documents <span class=\"n\">1</span>"));
+    let html = text_at(
+        &app,
+        "2027-01-04T17:00:00Z",
+        "/search?q=quilwort&type=meeting",
+    )
+    .await;
+    assert!(
+        html.contains("Quillwort committee") && !html.contains("Quillwort agenda"),
+        "a typo too"
+    );
+    assert!(
+        text_at(&app, "2027-01-04T17:00:00Z", "/search?q=zzqxyw")
+            .await
+            .contains("search-help")
+    );
+
+    let api = async |query: &str| {
+        let v = json_of(send(&app, get(&format!("/api/public/v1/search?{query}"))).await).await;
+        assert!(v["items"].is_array(), "{v}");
+        v
+    };
+    let v = api("q=quillwort").await;
+    assert_eq!(
+        v["total"], 1,
+        "pages alone, unless files are asked for: {v}"
+    );
+    assert_eq!(
+        v["items"][0],
+        serde_json::json!({"path": "/meetings/quillwort", "title": "Quillwort committee",
+            "summary": "On the marsh.\n", "type": "meeting", "type_label": "Meeting", "date": "2027-01-07"})
+    );
+    assert_eq!(api("q=quillwort&type=meeting").await["total"], 1);
+    assert_eq!(api("q=quillwort&type=page").await["total"], 0);
+    let v = api("q=quillwort&type=document").await;
+    assert_eq!(
+        v["items"][0],
+        serde_json::json!({"path": format!("/media/o/ab/{}.pdf", "ab".repeat(32)), "title": "Quillwort agenda",
+            "summary": "", "type": "document", "type_label": "Document", "date": null})
+    );
+    let v = api("q=pub").await;
+    assert!(
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["date"].is_null() && i["type"].is_string()),
+        "{v}"
+    );
+
+    let mcp = async |args: serde_json::Value| {
+        let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "search", "arguments": args}});
+        json_of(send(&app, mcp_post(&call.to_string())).await).await["result"]["structuredContent"]
+            .clone()
+    };
+    let v = mcp(serde_json::json!({"query": "quillwort"})).await;
+    assert_eq!(
+        (&v["total"], &v["items"][0]["date"]),
+        (&1.into(), &"2027-01-07".into())
+    );
+    let v = mcp(serde_json::json!({"query": "quillwort", "type": "document"})).await;
+    assert_eq!(v["items"][0]["title"], "Quillwort agenda", "{v}");
+}
