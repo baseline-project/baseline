@@ -312,6 +312,18 @@
       ]
     },
     {
+      "machine_name": "card",
+      "label": "Card",
+      "description": "A few words beside the page, with a link",
+      "icon": "panel-right",
+      "allowed_everywhere": true,
+      "fields": [
+        {"name": "heading", "label": "Heading", "kind": "text", "max_length": 80, "required": true},
+        {"name": "body", "label": "Text", "kind": "formatted_text", "max_length": 500},
+        {"name": "link", "label": "Link", "kind": "link"}
+      ]
+    },
+    {
       "machine_name": "documents",
       "label": "Documents",
       "description": "Files to open or print",
@@ -600,7 +612,6 @@
       {"kind": "search"}
     ],
     "footer": [
-      {"kind": "text", "heading": "Cabot Cove", "body": "<p>Town of Cabot Cove, Maine</p>"},
       {"kind": "text", "heading": "Town Hall", "body": "<p>12 Harbor Street</p><p>Monday–Thursday, 8&nbsp;a.m.–4&nbsp;p.m.</p>"},
       {"kind": "text", "heading": "Town Clerk", "body": "<p><a href=\"tel:2075550120\">207-555-0120</a></p>"},
       {"kind": "text", "heading": "Harbor Office", "body": "<p>2 Wharf Lane</p><p><a href=\"tel:2075550146\">207-555-0146</a></p>"},

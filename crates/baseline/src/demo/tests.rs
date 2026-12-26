@@ -237,28 +237,29 @@ fn the_ferrys_notice_has_one_date() {
     );
 }
 
-/// Directly after the page head, or after the picture under it, a notice is the card beside the
-/// page: an office and how to reach it, or what to do next. So each has a number to call or a
-/// link.
+/// A page has one card at most (an office, or what to do next), and it comes after some words of
+/// the page's own: a stylesheet can put it beside them, and without one it reads in its place.
 #[test]
-fn a_notice_under_the_page_head_is_a_card() {
+fn a_page_has_one_card_after_its_first_words() {
     for p in pages().unwrap() {
-        let notice = |s: &&SectionIn| {
-            s.section.section_type == "callout" && s.section.values["tone"] == "notice"
-        };
-        let card = p
+        let kinds: Vec<&str> = p
             .sections
             .iter()
-            .skip(1)
-            .find(|s| s.section.section_type != "image")
-            .filter(notice);
-        let Some(card) = card else { continue };
-        let words = serde_json::to_string(&card.section.values).unwrap();
-        assert!(
-            words.contains("tel:") || card.section.values.contains_key("link"),
-            "{}: {words}",
-            p.path
-        );
+            .map(|s| s.section.section_type.as_str())
+            .collect();
+        let cards = kinds
+            .iter()
+            .filter(|k| ["contact", "card"].contains(k))
+            .count();
+        assert!(cards <= 1, "{}: {kinds:?}", p.path);
+        if let Some(at) = kinds.iter().position(|k| ["contact", "card"].contains(k)) {
+            let words = ["text", "steps", "table"];
+            assert!(
+                kinds[..at].iter().any(|k| words.contains(k)),
+                "{}: {kinds:?}",
+                p.path
+            );
+        }
     }
 }
 
@@ -301,7 +302,7 @@ async fn loads_once_and_then_changes_nothing() {
     // Event, Meeting, Department, Notice and Person are new; Page and News come with the site.
     assert_eq!(made("content types"), 5);
     assert_eq!(made("content types given fields"), 2);
-    assert_eq!(made("section types"), 4);
+    assert_eq!(made("section types"), 5);
     assert_eq!(made("pictures"), 6);
     assert_eq!(made("documents"), 9);
     assert_eq!(made("forms"), 2);

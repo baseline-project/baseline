@@ -28,7 +28,7 @@ Baseline by Rudder"). Its two forms say that they submit and approve nothing.
    ```
 
    ```text
-   made: 1 agents, 5 content types, 2 content types given fields, 9 documents, 2 forms, 9 listings, 19 menu links, 1 menus, 1 page frames, 84 pages, 6 pictures, 4 review samples, 4 section types, 5 taxonomies, 24 terms
+   made: 1 agents, 5 content types, 2 content types given fields, 9 documents, 2 forms, 9 listings, 19 menu links, 1 menus, 1 page frames, 84 pages, 6 pictures, 4 review samples, 5 section types, 5 taxonomies, 24 terms
    published pages: 84
    accessibility: no problems
    ```
@@ -85,16 +85,16 @@ index up to date.
 | | |
 |---|---|
 | Content types | **Meeting** (date, time, place, board, agenda as a file), **Notice** (the day it was posted, type), **Department** (phone, email, address, hours, a reference to its services page), **Person** (role, term, board) and **Event** (date, time, place, category) are new. **Page** gets a Topics field; **News** gets a Date and a Category. |
-| Section types | Four made on the site: **Action** (a link drawn as a button, with a line about it), **Agenda item** (item, note, files), **Documents** and **Meeting files**. |
+| Section types | Five made on the site: **Action** (a link drawn as a button, with a line about it), **Card** (a few words beside the page, with a link), **Agenda item** (item, note, files), **Documents** and **Meeting files**. |
 | Pages | 84, all published: 28 pages, 26 meetings, 9 notices, 9 departments, 5 events, 4 members of the Planning Board, 3 news stories. |
 | Taxonomies | Topics, News categories, Event categories, Notice types and Boards. |
 | Listings | `next_meetings` (the next three, on the home page), `meetings` (the calendar on `/meetings`), `notices`, `departments`, `planning_board_members`, `events`, `library_events`, `news`, `all_pages`. |
 | Forms | `contact_town` on `/contact` and `mooring_application` on `/services/mooring-permit/application`. Answers are kept for 7 days and emailed to no one. The pages say so and ask for made-up details. |
 | Menus | Main menu: 4 links. Footer menu: 9. `popular`: 6, for the not-found page and a search that finds nothing. |
-| Page frame | The header (two lines of text, the main menu, search) and the footer (four offices, the footer menu, the line that says the town is fictional). |
+| Page frame | The header (two lines of text, the main menu, search) and the footer (three offices, the footer menu, the line that says the town is fictional). |
 | Pictures | 6, each with a description (alt text) and a credit. Three are generated, three are photographs of real places ([CREDITS.md](../demo/cabot/CREDITS.md)). |
 | Documents | 9 PDFs: agendas, minutes, the sidewalk plan, the town meeting's warrant and the mooring checklist. Pages link to each by its title in Media, with its type and size ([theme.md](theme.md#files)). Each is tagged, with a title and a language, and passes Reports › PDFs. |
-| Sections used | Page head, Text, Image, Steps, Callout, Contact, Table, Fold-out, Search box, Listing (as a list and as a calendar), Form, Related links, and the four above. |
+| Sections used | Page head, Text, Image, Steps, Callout, Contact, Table, Fold-out, Search box, Listing (as a list and as a calendar), Form, Related links, and the five above. |
 
 Not in it: the alert bar (off until someone sets one), a second language, redirects on a new
 site, and people who can sign in other than the administrator.
@@ -105,8 +105,9 @@ story say so, with the same dates. The Select Board hears comments on the Harbor
 plan at its next regular meeting: the notice, the agenda and the plan itself go with it. A week
 later a Special Town Meeting votes on the articles in the warrant, which pay for both.
 
-**A callout directly after the page head** (or after the picture under it) is meant to stand
-beside the page: the office to call, or what to do next. A stylesheet can place it there.
+**A page's Contact section, or its Card**, is meant to stand beside the page: the office to call,
+or what to do next. It comes after the page's first words, so it reads in its place without a
+stylesheet, and there is one on a page at most.
 
 ## The review queue
 
