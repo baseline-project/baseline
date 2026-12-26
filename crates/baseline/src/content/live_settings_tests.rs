@@ -705,7 +705,15 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
         "{}",
         dialog.body
     );
-    assert!(dialog.body.contains("/services/hours") && dialog.body.contains("Move them under"));
+    // The title and the button count the one that moves.
+    for has in [
+        "/services/hours",
+        "Move \u{201c}Hours\u{201d}?",
+        "Move it under",
+        "<span class=\"btn-label\">Move page</span>",
+    ] {
+        assert!(dialog.body.contains(has), "{has}: {}", dialog.body);
+    }
     assert!(!dialog.body.contains("/services/permit-fees"));
     let publisher = a
         .get(
@@ -714,6 +722,11 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
         )
         .await;
     assert!(!publisher.body.contains("where it is:"));
+    assert!(
+        publisher.body.contains("Move 2 pages?") && publisher.body.contains("Move them under"),
+        "{}",
+        publisher.body
+    );
     assert!(publisher.body.contains("/services/permit-fees"));
     // Only live pages chosen: nothing to confirm.
     let only = a
