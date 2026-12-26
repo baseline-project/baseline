@@ -294,13 +294,15 @@
       "url_pattern": "/people/{title}",
       "fields": [
         {"name": "title", "label": "Name", "kind": "text", "max_length": 80, "required": true},
+        {"name": "summary", "label": "Summary", "kind": "formatted_text", "max_length": 300},
         {"name": "role", "label": "Role", "kind": "text", "max_length": 80},
         {"name": "term_ends", "label": "Term ends", "kind": "text", "max_length": 40},
         {
           "name": "since",
           "label": "On the board since",
-          "kind": "date",
-          "help": "Lists of members put the longest serving first."
+          "kind": "text",
+          "max_length": 40,
+          "help": "A month and a year, like the term: June 2019."
         },
         {
           "name": "board",
@@ -487,6 +489,7 @@
           "id": "resident",
           "kind": "single",
           "label": "Do you live in Cabot Cove?",
+          "required": true,
           "options": ["Yes", "No"],
           "help": "Residents and non-residents have separate waiting lists."
         },
@@ -514,6 +517,7 @@
           "id": "registration",
           "kind": "single",
           "label": "Is your vessel registration current?",
+          "required": true,
           "options": ["Yes", "No"]
         }
       ],
@@ -607,7 +611,7 @@
           {"kind": "term", "term": "term:boards/Planning Board"}
         ]
       },
-      "sort": "f:since",
+      "sort": "oldest",
       "per_page": 12,
       "fields": ["title", "f:role", "f:term_ends"]
     },
@@ -719,9 +723,9 @@
         {"label": "Pay a bill", "path": "/services/pay-a-bill"},
         {"label": "Apply for a mooring permit", "path": "/services/mooring-permit"},
         {"label": "Contact a town department", "path": "/departments"},
-        {"label": "Find ferry times", "path": "/services/ferry-times"},
-        {"label": "Check transfer station hours", "path": "/services/transfer-station-hours"},
-        {"label": "Find a meeting", "path": "/meetings"}
+        {"label": "Check Spruce Island ferry times", "path": "/services/ferry-times"},
+        {"label": "Find transfer station hours", "path": "/services/transfer-station-hours"},
+        {"label": "Check meeting dates", "path": "/services/meeting-dates"}
       ]
     }
   ],

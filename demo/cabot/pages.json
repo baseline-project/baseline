@@ -90,7 +90,7 @@
     "path": "/services/mooring-permit/application",
     "values": {
       "title": "Mooring application form",
-      "summary": "<p>Try the questions the Harbor Office asks.</p>",
+      "summary": "<p>Fill in the mooring application online. Demo only, it doesn’t submit.</p>",
       "topics": [
         "term:topics/Services"
       ]
@@ -358,7 +358,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Alternate seats</h2><p>Robin Alder · Alternate, term ends June {{year:june#1}}</p><p>One alternate seat is vacant. Send a letter of interest to the Town Clerk at 12 Harbor Street. Include your contact details and the seat you are applying for.</p><p><a href=\"/contact\">Request a board application</a></p>"
+          "body": "<h2>Alternate seats</h2><p>Robin Alder · Alternate, term ends June {{year:june#1}}</p><p>One alternate seat is vacant. Send a letter of interest to the Town Clerk at 12 Harbor Street. Include your contact details and the seat you want.</p><p><a href=\"/contact\">Ask the Town Clerk about the seat</a></p>"
         }
       },
       {
@@ -449,7 +449,7 @@
           "heading": "Ferry times",
           "intro": "Daily crossings · {{day:ferry}}–{{day:ferry_end}}",
           "rows": [
-            "From East Landing | From Spruce Island",
+            "Leave East Landing | Leave Spruce Island",
             "7:15 a.m. | 7:45 a.m.",
             "12:15 p.m. | 12:45 p.m.",
             "4:15 p.m. | 4:45 p.m."
@@ -497,21 +497,16 @@
         }
       },
       {
-        "type": "listing",
+        "type": "text",
         "values": {
-          "heading": "Town meetings",
-          "listing": "next_meetings",
-          "first_only": true
+          "body": "<h2>Town meetings</h2><p>The next three meetings are open to the public. All times are Eastern.</p><p><strong><a href=\"/meetings\">Meetings calendar</a></strong></p>"
         }
       },
       {
-        "type": "action",
+        "type": "listing",
         "values": {
-          "link": {
-            "url": "/meetings",
-            "title": "Meetings calendar"
-          },
-          "note": "<p>The next three meetings are open to the public. All times are Eastern.</p>"
+          "listing": "next_meetings",
+          "first_only": true
         }
       }
     ]
@@ -3288,7 +3283,7 @@
     "path": "/notices/transfer-station-hours",
     "values": {
       "title": "Transfer station hours",
-      "summary": "<p>The Quarry Road station opens Tuesdays and Saturdays, 8 a.m.–3 p.m.</p>",
+      "summary": "<p>The Quarry Road station is open Tuesdays and Saturdays, 8 a.m.–3 p.m.</p>",
       "notice_date": "{{date:ferry-18}}",
       "notice_type": "term:notice_types/Service change"
     },
@@ -3359,7 +3354,7 @@
     "type": "notice",
     "path": "/notices/budget-hearing",
     "values": {
-      "title": "Town budget hearing",
+      "title": "Road maintenance budget hearing",
       "summary": "<p>Give comments on the draft road maintenance budget at the {{day:select_board#1}} Select Board meeting.</p>",
       "notice_date": "{{date:ferry-21}}",
       "notice_type": "term:notice_types/Public hearing"
@@ -3397,7 +3392,7 @@
     "type": "notice",
     "path": "/notices/library-returns",
     "values": {
-      "title": "Library returns move to Elm Street",
+      "title": "Library book return moves to the main entrance",
       "summary": "<p>Use the book return beside the main entrance at 6 Elm Street.</p>",
       "notice_date": "{{date:ferry-24}}",
       "notice_type": "term:notice_types/Service change"
@@ -3410,7 +3405,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>The old return slot at Town Hall is closed. The new one is open day and night, and you can reach it without a step. For help with a return, call the library at <a href=\"tel:2075550116\">207-555-0116</a>.</p>"
+          "body": "<p>The slot on the side of the library is closed. The one at the main entrance is open day and night, and you can reach it without a step. For help with a return, call the library at <a href=\"tel:2075550116\">207-555-0116</a>.</p>"
         }
       },
       {
@@ -3478,7 +3473,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<p>An alternate sits with the board when a member is away. You do not need experience, but you do need to live in Cabot Cove.</p><p>Write to the Town Clerk at 12 Harbor Street. Include your contact details and the seat you are applying for.</p>"
+          "body": "<p>An alternate sits with the board when a member is away. You do not need experience, but you do need to live in Cabot Cove.</p><p>Write to the Town Clerk at 12 Harbor Street. Include your contact details and the seat you want.</p>"
         }
       },
       {
@@ -3492,7 +3487,7 @@
             },
             {
               "url": "/contact",
-              "title": "Request a board application"
+              "title": "Contact the town"
             }
           ]
         }
@@ -3504,7 +3499,7 @@
     "path": "/meetings/select-board",
     "search_title": "Select Board meeting, {{full:select_board#0}} | Cabot Cove",
     "values": {
-      "title": "Select Board",
+      "title": "Select Board meeting",
       "summary": "<p>{{short:select_board#0}} · Regular</p>",
       "meeting_date": "{{date:select_board#0}}",
       "time": "6 p.m.",
@@ -3601,7 +3596,7 @@
     "path": "/meetings/select-board-earlier-1",
     "search_title": "Select Board meeting, {{full:select_board#-1}} | Cabot Cove",
     "values": {
-      "title": "Select Board",
+      "title": "Select Board meeting",
       "summary": "<p>{{short:select_board#-1}} · Regular</p>",
       "meeting_date": "{{date:select_board#-1}}",
       "time": "6 p.m.",
@@ -3679,7 +3674,7 @@
     "path": "/meetings/select-board-later-1",
     "search_title": "Select Board meeting, {{full:select_board#1}} | Cabot Cove",
     "values": {
-      "title": "Select Board",
+      "title": "Select Board meeting",
       "summary": "<p>{{short:select_board#1}} · Regular</p>",
       "meeting_date": "{{date:select_board#1}}",
       "time": "6 p.m.",
@@ -3716,7 +3711,7 @@
           "links": [
             {
               "url": "/notices/budget-hearing",
-              "title": "Town budget hearing"
+              "title": "Road maintenance budget hearing"
             },
             {
               "url": "/meetings",
@@ -3741,7 +3736,7 @@
     ],
     "search_title": "Select Board meeting, {{full:select_board#{n}}} | Cabot Cove",
     "values": {
-      "title": "Select Board",
+      "title": "Select Board meeting",
       "summary": "<p>{{short:select_board#{n}}} · Regular</p>",
       "meeting_date": "{{date:select_board#{n}}}",
       "time": "6 p.m.",
@@ -3803,7 +3798,7 @@
     "path": "/meetings/planning-board-next",
     "search_title": "Planning Board meeting, {{full:planning_board#0}} | Cabot Cove",
     "values": {
-      "title": "Planning Board",
+      "title": "Planning Board meeting",
       "summary": "<p>{{short:planning_board#0}} · Regular</p>",
       "meeting_date": "{{date:planning_board#0}}",
       "time": "6:30 p.m.",
@@ -3905,7 +3900,7 @@
     "path": "/meetings/planning-board-earlier-1",
     "search_title": "Planning Board meeting, {{full:planning_board#-1}} | Cabot Cove",
     "values": {
-      "title": "Planning Board",
+      "title": "Planning Board meeting",
       "summary": "<p>{{short:planning_board#-1}} · Regular</p>",
       "meeting_date": "{{date:planning_board#-1}}",
       "time": "6:30 p.m.",
@@ -3961,7 +3956,7 @@
     "path": "/meetings/planning-board-earlier-2",
     "search_title": "Planning Board meeting, {{full:planning_board#-2}} | Cabot Cove",
     "values": {
-      "title": "Planning Board",
+      "title": "Planning Board meeting",
       "summary": "<p>{{short:planning_board#-2}} · Regular</p>",
       "meeting_date": "{{date:planning_board#-2}}",
       "time": "6:30 p.m.",
@@ -4020,7 +4015,7 @@
     ],
     "search_title": "Planning Board meeting, {{full:planning_board#{n}}} | Cabot Cove",
     "values": {
-      "title": "Planning Board",
+      "title": "Planning Board meeting",
       "summary": "<p>{{short:planning_board#{n}}} · Regular</p>",
       "meeting_date": "{{date:planning_board#{n}}}",
       "time": "6:30 p.m.",
@@ -4073,8 +4068,8 @@
     "path": "/meetings/harbor-committee",
     "search_title": "Harbor Committee meeting, {{full:harbor_committee#0}} | Cabot Cove",
     "values": {
-      "title": "Harbor Committee",
-      "summary": "<p>{{short:harbor_committee#0}} · Mooring applications and the waiting list are on the agenda</p>",
+      "title": "Harbor Committee meeting",
+      "summary": "<p>{{medium:harbor_committee#0}} · Mooring applications and the waiting list are on the agenda</p>",
       "meeting_date": "{{date:harbor_committee#0}}",
       "time": "5:30 p.m.",
       "place": "Harbor Office, 2 Wharf Lane",
@@ -4100,7 +4095,7 @@
       {
         "type": "text",
         "values": {
-          "body": "<h2>Agenda</h2><p>Agenda posted {{full:hearing_notice}}</p>"
+          "body": "<h2>Agenda</h2><p>Agenda posted {{medium:hearing_notice}}</p>"
         }
       },
       {
@@ -4177,8 +4172,8 @@
     ],
     "search_title": "Harbor Committee meeting, {{full:harbor_committee#{n}}} | Cabot Cove",
     "values": {
-      "title": "Harbor Committee",
-      "summary": "<p>{{short:harbor_committee#{n}}} · Regular</p>",
+      "title": "Harbor Committee meeting",
+      "summary": "<p>{{medium:harbor_committee#{n}}} · Regular</p>",
       "meeting_date": "{{date:harbor_committee#{n}}}",
       "time": "5:30 p.m.",
       "place": "Harbor Office, 2 Wharf Lane",
@@ -4239,7 +4234,7 @@
     "path": "/meetings/school-committee",
     "search_title": "School Committee meeting, {{full:school_committee#0}} | Cabot Cove",
     "values": {
-      "title": "School Committee",
+      "title": "School Committee meeting",
       "summary": "<p>{{short:school_committee#0}} · Regular</p>",
       "meeting_date": "{{date:school_committee#0}}",
       "time": "6 p.m.",
@@ -4304,7 +4299,7 @@
     ],
     "search_title": "School Committee meeting, {{full:school_committee#{n}}} | Cabot Cove",
     "values": {
-      "title": "School Committee",
+      "title": "School Committee meeting",
       "summary": "<p>{{short:school_committee#{n}}} · Regular</p>",
       "meeting_date": "{{date:school_committee#{n}}}",
       "time": "6 p.m.",
@@ -4758,7 +4753,7 @@
       "phone": "207-555-0123",
       "email": "assessor@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/services",
       "topics": [
         "term:topics/Government"
@@ -4774,6 +4769,10 @@
         "values": {
           "body": "<p>Ask for a property’s card, a tax map or a review of its value.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -4803,7 +4802,7 @@
       "phone": "207-555-0124",
       "email": "code@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/services",
       "topics": [
         "term:topics/Government"
@@ -4819,6 +4818,10 @@
         "values": {
           "body": "<p>Call before you start a project. A short talk at the start can save a lot of work later.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -4856,7 +4859,7 @@
       "phone": "207-555-0128",
       "email": "elections@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/services",
       "topics": [
         "term:topics/Government"
@@ -4872,6 +4875,10 @@
         "values": {
           "body": "<p>Register to vote, ask for an absentee ballot or find your polling place.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -4901,7 +4908,7 @@
       "phone": "207-555-0126",
       "email": "fire@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/public-safety",
       "topics": [
         "term:topics/Government"
@@ -4917,6 +4924,10 @@
         "values": {
           "body": "<p>This number is for questions that can wait. In an emergency, call 911.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -4946,7 +4957,7 @@
       "phone": "207-555-0146",
       "email": "harbor@cabotcove.example",
       "location": "2 Wharf Lane",
-      "hours": "Mon–Fri, 7 a.m.–3 p.m.",
+      "hours": "Monday–Friday, 7 a.m.–3 p.m.",
       "services_page": "item:/harbor",
       "topics": [
         "term:topics/Government"
@@ -4962,6 +4973,10 @@
         "values": {
           "body": "<p>The harbormaster assigns moorings, looks after the landings and runs the Spruce Island ferry.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -4995,7 +5010,7 @@
       "phone": "207-555-0116",
       "email": "library@cabotcove.example",
       "location": "6 Elm Street",
-      "hours": "Tue–Sat, 10 a.m.–5 p.m.",
+      "hours": "Tuesday–Saturday, 10 a.m.–5 p.m.",
       "services_page": "item:/library",
       "topics": [
         "term:topics/Government"
@@ -5011,6 +5026,10 @@
         "values": {
           "body": "<p>Borrow a book, use a computer or ask about the town’s past in the local history room.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5044,7 +5063,7 @@
       "phone": "207-555-0125",
       "email": "roads@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/services",
       "topics": [
         "term:topics/Government"
@@ -5060,6 +5079,10 @@
         "values": {
           "body": "<p>Tell us about a pothole, a blocked drain or a light that is out.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5093,7 +5116,7 @@
       "phone": "207-555-0127",
       "email": "selectboard@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/government",
       "topics": [
         "term:topics/Government"
@@ -5109,6 +5132,10 @@
         "values": {
           "body": "<p>Write to the Select Board here, or ask how to take part in a meeting.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5142,7 +5169,7 @@
       "phone": "207-555-0122",
       "email": "tax@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/services",
       "topics": [
         "term:topics/Government"
@@ -5158,6 +5185,10 @@
         "values": {
           "body": "<p>Bring your bill if you have a question about it.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5191,7 +5222,7 @@
       "phone": "207-555-0121",
       "email": "administrator@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/government",
       "topics": [
         "term:topics/Government"
@@ -5207,6 +5238,10 @@
         "values": {
           "body": "<p>Ask about the town’s budget, or arrange a private visit for general assistance.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5240,7 +5275,7 @@
       "phone": "207-555-0120",
       "email": "clerk@cabotcove.example",
       "location": "12 Harbor Street",
-      "hours": "Mon–Thu, 8 a.m.–4 p.m.",
+      "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
       "services_page": "item:/services",
       "topics": [
         "term:topics/Government"
@@ -5256,6 +5291,10 @@
         "values": {
           "body": "<p>The clerk’s counter is the place to start with any question.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5289,7 +5328,7 @@
       "phone": "207-555-0136",
       "email": "station@cabotcove.example",
       "location": "36 Quarry Road",
-      "hours": "Tue & Sat, 8 a.m.–3 p.m.",
+      "hours": "Tuesday and Saturday, 8 a.m.–3 p.m.",
       "services_page": "item:/services",
       "topics": [
         "term:topics/Government"
@@ -5305,6 +5344,10 @@
         "values": {
           "body": "<p>The attendant can tell you where an item goes and what it costs.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5333,9 +5376,10 @@
     "path": "/meetings/planning-board/maren-ledge",
     "values": {
       "title": "Maren Ledge",
+      "summary": "<p>Chair, Planning Board</p>",
       "role": "Chair",
       "term_ends": "June {{year:june#1}}",
-      "since": "2019-06-12",
+      "since": "June 2019",
       "board": "term:boards/Planning Board"
     },
     "sections": [
@@ -5348,6 +5392,10 @@
         "values": {
           "body": "<p>Write to board members care of the Town Clerk, 12 Harbor Street, or call <a href=\"tel:2075550120\">207-555-0120</a>.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5372,9 +5420,10 @@
     "path": "/meetings/planning-board/ellis-bracken",
     "values": {
       "title": "Ellis Bracken",
+      "summary": "<p>Vice chair, Planning Board</p>",
       "role": "Vice chair",
       "term_ends": "June {{year:june#0}}",
-      "since": "2021-06-10",
+      "since": "June 2021",
       "board": "term:boards/Planning Board"
     },
     "sections": [
@@ -5387,6 +5436,10 @@
         "values": {
           "body": "<p>Write to board members care of the Town Clerk, 12 Harbor Street, or call <a href=\"tel:2075550120\">207-555-0120</a>.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5411,9 +5464,10 @@
     "path": "/meetings/planning-board/tessa-wrenlow",
     "values": {
       "title": "Tessa Wrenlow",
+      "summary": "<p>Member, Planning Board</p>",
       "role": "Member",
       "term_ends": "June {{year:june#2}}",
-      "since": "2023-06-14",
+      "since": "June 2023",
       "board": "term:boards/Planning Board"
     },
     "sections": [
@@ -5426,6 +5480,10 @@
         "values": {
           "body": "<p>Write to board members care of the Town Clerk, 12 Harbor Street, or call <a href=\"tel:2075550120\">207-555-0120</a>.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",
@@ -5450,9 +5508,10 @@
     "path": "/meetings/planning-board/owen-saltmarsh",
     "values": {
       "title": "Owen Saltmarsh",
+      "summary": "<p>Member, Planning Board</p>",
       "role": "Member",
       "term_ends": "June {{year:june#1}}",
-      "since": "2025-06-12",
+      "since": "June 2025",
       "board": "term:boards/Planning Board"
     },
     "sections": [
@@ -5465,6 +5524,10 @@
         "values": {
           "body": "<p>Write to board members care of the Town Clerk, 12 Harbor Street, or call <a href=\"tel:2075550120\">207-555-0120</a>.</p>"
         }
+      },
+      {
+        "type": "details",
+        "values": {}
       },
       {
         "type": "related_links",

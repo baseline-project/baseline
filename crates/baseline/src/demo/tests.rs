@@ -340,16 +340,6 @@ fn an_offices_facts_agree_on_every_page() {
             );
         }
     }
-    let short = |hours: &str| {
-        [
-            ("Monday–Thursday", "Mon–Thu"),
-            ("Monday–Friday", "Mon–Fri"),
-            ("Tuesday–Saturday", "Tue–Sat"),
-            ("Tuesday and Saturday", "Tue & Sat"),
-        ]
-        .iter()
-        .fold(hours.to_owned(), |h, (long, day)| h.replace(long, day))
-    };
     for p in &pages {
         for s in p.sections.iter().map(|s| &s.section) {
             if s.section_type != "contact" {
@@ -363,7 +353,7 @@ fn an_offices_facts_agree_on_every_page() {
             assert_eq!(v["email"], *o.email, "{what}");
             let address = format!("{}\nCabot Cove, Maine", o.address);
             assert_eq!(v["address"], address, "{what}");
-            assert_eq!(short(v["hours"].as_str().unwrap()), o.hours, "{what}");
+            assert_eq!(v["hours"], *o.hours, "{what}");
         }
     }
 }
@@ -392,9 +382,11 @@ fn a_boards_meetings_agree_with_its_rule() {
             other => panic!("{other}"),
         };
         assert!(dates::BOARDS.contains(&rule), "{row}");
+        // A meeting is called for its board, and cannot be taken for the board's own page.
+        let title = format!("{} meeting", cells[0]);
         let meetings: Vec<&PageIn> = pages
             .iter()
-            .filter(|p| p.type_name == "meeting" && p.values["title"] == cells[0])
+            .filter(|p| p.type_name == "meeting" && p.values["title"] == *title)
             .collect();
         assert!(meetings.len() >= 5, "{row}");
         for m in meetings {
@@ -721,6 +713,12 @@ async fn visitors_get_every_page_and_every_link_goes_somewhere() {
         let (s, _, _) = send(&t.router, "GET", link, None, "").await;
         assert_eq!(s, StatusCode::OK, "{link}");
     }
+    // The Planning Board's chair is first, then the vice chair, as the pages were made.
+    let (_, board, _) = send(&t.router, "GET", "/meetings/planning-board", None, "").await;
+    let at = |name: &str| board.find(&format!(">{name}</a>")).unwrap();
+    assert!(at("Maren Ledge") < at("Ellis Bracken"));
+    assert!(at("Ellis Bracken") < at("Tessa Wrenlow"));
+    assert!(at("Tessa Wrenlow") < at("Owen Saltmarsh"));
     // Public notices can be narrowed to one kind.
     assert!(links.contains("/notices?type=road-work"));
     let (s, roads, _) = send(&t.router, "GET", "/notices?type=road-work", None, "").await;

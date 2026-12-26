@@ -47,6 +47,7 @@ pub(super) const FORMATS: &[(&str, &str)] = &[
     ("weekday", "%A, %B %-d"),
     ("full", "%B %-d, %Y"),
     ("long", "%A, %B %-d, %Y"),
+    ("medium", "%b %-d, %Y"),
     ("short", "%a, %b %-d, %Y"),
     ("year", "%Y"),
 ];

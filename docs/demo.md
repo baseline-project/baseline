@@ -294,6 +294,7 @@ earlier in the file).
 | `{{full:ferry-13}}` | December 22, 2026 |
 | `{{long:planning_board#0}}` | Thursday, January 14, 2027 |
 | `{{short:select_board#0}}` | Mon, Jan 11, 2027 |
+| `{{medium:select_board#0}}` | Jan 11, 2027, as a page writes a date field |
 | `{{year:moorings}}` | 2027 |
 
 `#n` counts a board's meetings from the next one (`#-1` is the last), and `+n` or `-n` adds days.
@@ -307,7 +308,8 @@ that answers for it.
 `{n}` in it is the number, and `{place}` is `earlier-2` or `later-1`, for the address. A section
 of a meeting's page can have `"when": "to_come"` or `"when": "held"`, so a page does not promise
 an agenda for a meeting that is over. **`search_title`** is a page's title for search engines and
-browser tabs: every Select Board meeting is called "Select Board", so each has its date there.
+browser tabs: every one of the board's is called "Select Board meeting", so each has its date
+there.
 
 The last block of the footer is the line that says the town is fictional. Keep it last.
 
