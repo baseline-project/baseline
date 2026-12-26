@@ -31,9 +31,13 @@
 
 #[cfg(feature = "manage")]
 pub mod api;
+pub mod calendar;
+#[cfg(all(test, feature = "manage"))]
+mod calendar_tests;
 #[cfg(feature = "manage")]
 pub mod ops;
 
+use crate::content::dates::{self, When};
 use crate::content::error::{FieldError, Problem, Result};
 use crate::content::html::escape;
 use crate::content::render::{self, Purge};
@@ -767,6 +771,10 @@ pub struct ResultRow {
     pub live: bool,
     /// In `fields` order.
     pub cells: Vec<Cell>,
+    /// The link to it, for the public page (safe HTML): its title, and for screen readers its
+    /// date where another row has the same title ([`calendar::told_apart`]).
+    #[serde(skip)]
+    pub link: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -792,6 +800,7 @@ struct ItemRow {
     live: bool,
     published_day: Option<String>,
     updated_day: String,
+    zone: String,
 }
 
 /// Adds the shared `FROM … WHERE …` for a listing.
@@ -1064,7 +1073,8 @@ pub async fn run(
         "SELECT i.id, i.path, i.type AS type_name, i.status, i.created_by,
                 r.title, r.field_values, (i.published_revision_id IS NOT NULL) AS live,
                 to_char(i.published_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS published_day,
-                to_char({changed} AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day
+                to_char({changed} AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day,
+                s.time_zone AS zone
            FROM content_item i
            JOIN site s ON s.id = i.site_id
            JOIN content_revision r ON r.id = {}
@@ -1159,7 +1169,11 @@ async fn rows_to_results(
             (k.clone(), label)
         })
         .collect();
-    let out = rows
+    let zone = rows
+        .first()
+        .map_or(jiff::tz::TimeZone::UTC, |r| crate::fmt::tz(&r.zone));
+    let mut whens: Vec<Option<When>> = Vec::with_capacity(rows.len());
+    let mut out: Vec<ResultRow> = rows
         .into_iter()
         .map(|r| {
             let values: Map<String, Value> = match &r.field_values {
@@ -1176,7 +1190,8 @@ async fn rows_to_results(
                 .map(|k| match k.as_str() {
                     "title" => Cell {
                         text: r.title.clone(),
-                        html: format!("<a href=\"{}\">{}</a>", escape(&r.path), escape(&r.title)),
+                        // `ResultRow::link`, once every row is known.
+                        html: String::new(),
                     },
                     "published" => day_cell(r.published_day.as_deref()),
                     "updated" => day_cell(Some(&r.updated_day)),
@@ -1197,12 +1212,20 @@ async fn rows_to_results(
                     other => {
                         let name = other.strip_prefix("f:").unwrap_or(other);
                         match fields.iter().find(|f| f.name == name) {
-                            Some(f) => field_cell(f, values.get(name), &terms),
+                            Some(f) => field_cell(f, values.get(name), &terms, &zone),
                             None => Cell::default(),
                         }
                     }
                 })
                 .collect();
+            // The day of the first date field the listing shows.
+            whens.push(l.fields.iter().find_map(|k| {
+                let name = k.strip_prefix("f:")?;
+                let f = fields
+                    .iter()
+                    .find(|f| f.name == name && matches!(f.kind, FieldKind::Date { .. }))?;
+                dates::with_date(fields, f).read(&values, &zone)
+            }));
             ResultRow {
                 id: r.id,
                 title: r.title,
@@ -1210,9 +1233,25 @@ async fn rows_to_results(
                 status: r.status,
                 live: r.live,
                 cells,
+                link: String::new(),
             }
         })
         .collect();
+    let (w, lang) = crate::theme::words::current();
+    let titles: Vec<(&str, Option<&When>)> = out
+        .iter()
+        .zip(&whens)
+        .map(|(r, d)| (r.title.as_str(), d.as_ref()))
+        .collect();
+    let tails = calendar::told_apart(&titles, calendar::Tell::Shared, w);
+    for (r, tail) in out.iter_mut().zip(tails) {
+        r.link = calendar::item_link(&r.path, &r.title, &tail, w, &lang);
+        for ((key, _), cell) in columns.iter().zip(&mut r.cells) {
+            if key == "title" {
+                cell.html = r.link.clone();
+            }
+        }
+    }
     Ok(Results {
         columns,
         rows: out,
@@ -1257,11 +1296,17 @@ fn day_cell(d: Option<&str>) -> Cell {
     match d {
         Some(d) => Cell {
             text: human_day(d),
-            html: format!(
-                "<time datetime=\"{}\">{}</time>",
-                escape(d),
-                escape(&human_day(d))
-            ),
+            html: match NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+                Ok(day) => {
+                    let (w, lang) = crate::theme::words::current();
+                    format!(
+                        "<time datetime=\"{day}\"{}>{}</time>",
+                        w.attr(&lang),
+                        escape(&w.short_day(day))
+                    )
+                }
+                Err(_) => escape(d),
+            },
         },
         None => Cell {
             text: "Not published".into(),
@@ -1281,10 +1326,31 @@ fn formatted(v: Option<&Value>) -> Cell {
     }
 }
 
-fn field_cell(f: &FieldDef, v: Option<&Value>, terms: &HashMap<Uuid, String>) -> Cell {
+/// A date field's value as visitors see it, in the page's language: "Jan 7, 2027", its month,
+/// day and year each in an element of its own, so a stylesheet can make a tile of it.
+fn date_parts(day: NaiveDate) -> String {
+    let (w, lang) = crate::theme::words::current();
+    let (day_words, month) = w.short_parts(day);
+    let d = format!("<span class=\"day\">{}</span>", escape(&day_words));
+    let m = format!("<span class=\"mon\">{}</span>", escape(month));
+    let (first, second) = if w.month_first() { (m, d) } else { (d, m) };
+    format!(
+        "<time datetime=\"{day}\"{}>{first} {second}<span class=\"yr\">{}</span></time>",
+        w.attr(&lang),
+        escape(&w.short_year(day))
+    )
+}
+
+fn field_cell(
+    f: &FieldDef,
+    v: Option<&Value>,
+    terms: &HashMap<Uuid, String>,
+    zone: &jiff::tz::TimeZone,
+) -> Cell {
     let Some(v) = v.filter(|v| !v.is_null()) else {
         return Cell::default();
     };
+    let day = |x: &Value| crate::content::dates::day_of(x.as_str().unwrap_or(""), zone);
     let one = |x: &Value| -> String {
         match &f.kind {
             FieldKind::Number { decimals, .. } => x
@@ -1297,10 +1363,10 @@ fn field_cell(f: &FieldDef, v: Option<&Value>, terms: &HashMap<Uuid, String>) ->
                 "No"
             }
             .into(),
-            FieldKind::Date { .. } => {
-                let s = x.as_str().unwrap_or("");
-                human_day(s.get(..10).unwrap_or(s))
-            }
+            FieldKind::Date { .. } => match day(x) {
+                Some((d, _)) => human_day(&d.to_string()),
+                None => x.as_str().unwrap_or("").to_owned(),
+            },
             FieldKind::Link => x
                 .get("title")
                 .and_then(Value::as_str)
@@ -1334,10 +1400,19 @@ fn field_cell(f: &FieldDef, v: Option<&Value>, terms: &HashMap<Uuid, String>) ->
             .join(", "),
         x => one(x),
     };
-    Cell {
-        text,
-        html: String::new(),
-    }
+    let html = match &f.kind {
+        FieldKind::Date { .. } => match v {
+            Value::Array(a) => a.iter().collect(),
+            x => vec![x],
+        }
+        .into_iter()
+        .filter_map(day)
+        .map(|(d, _)| date_parts(d))
+        .collect::<Vec<_>>()
+        .join(", "),
+        _ => String::new(),
+    };
+    Cell { text, html }
 }
 
 /// The dependency keys of a page that shows `l`.
@@ -1381,12 +1456,22 @@ pub async fn new_day(db: &sqlx::PgPool) -> anyhow::Result<usize> {
     Ok(n)
 }
 
-/// A listing as visitors see it: a list of the first `per_page` live items. `heading` is the
-/// section's own (or the listing's name when the section has none and `named` is set).
+/// How a Listing section shows its listing (its `display`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Display {
+    List,
+    /// One month at a time ([`calendar`]), for a listing that can be one; a list otherwise.
+    Calendar,
+}
+
+/// A listing as visitors see it: a list of the first `per_page` live items, or a month of them.
+/// `heading` is the section's own.
+#[allow(clippy::too_many_arguments)]
 pub async fn public_html(
     conn: &mut PgConnection,
     site: Uuid,
     name: &str,
+    display: Display,
     heading: &str,
     heading_id: &str,
     limit: Option<i64>,
@@ -1406,6 +1491,11 @@ pub async fn public_html(
                 .iter()
                 .map(|t| format!("term:{t}")),
         );
+    }
+    if display == Display::Calendar
+        && let Some(html) = calendar::html(conn, site, &l, heading, heading_id, deps).await?
+    {
+        return Ok(html);
     }
     let per = limit.unwrap_or(l.per_page as i64).max(1);
     let page = i64::from(crate::theme::listing_page());
@@ -1521,15 +1611,19 @@ pub fn list_html(
                 }
                 "published" | "updated" | "type" | "author" => meta.push(html),
                 "summary" => body.push_str(&format!("<div class=\"listing-summary\">{html}</div>")),
-                _ => extra.push_str(&format!("<dt>{}</dt><dd>{html}</dd>", escape(label))),
+                _ => {
+                    // Only a date field's cell has the parts of a date (`date_parts`).
+                    let class = if cell.html.starts_with("<time ") {
+                        " class=\"listing-date\""
+                    } else {
+                        ""
+                    };
+                    extra.push_str(&format!("<dt>{}</dt><dd{class}>{html}</dd>", escape(label)));
+                }
             }
         }
         if !has_title {
-            li.push_str(&format!(
-                "<p class=\"listing-title\"><a href=\"{}\">{}</a></p>",
-                escape(&r.path),
-                escape(&r.title)
-            ));
+            li.push_str(&format!("<p class=\"listing-title\">{}</p>", r.link));
         }
         if !meta.is_empty() {
             li.push_str(&format!(

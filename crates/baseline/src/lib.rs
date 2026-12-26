@@ -46,6 +46,8 @@
 //! revisions only.
 //! 1080–1099 listings (`listings`): the published title on the item, which a public listing
 //! sorted by title orders by.
+//! 1220–1239 calendars (`listings::calendar`): an item's date where an index holds it in order,
+//! and until when a stored page that says which day it is stays right.
 //!
 //! **Editions.** The `manage` feature (on by default) is everything above: the `baseline`
 //! binary. Without it the library is the read-only public edition (`baseline-public`,

@@ -51,7 +51,8 @@ snapshots, one way (docs/public-edition-snapshots.md).
   - The role defaults to read-only transactions.
   - Every connection sets `default_transaction_read_only = on`.
 
-  Pages missing from the page store are drawn on request and not kept. Redirects are followed
+  Pages missing from the page store are drawn on request and not kept. So are stored pages that
+  say which day it is (a calendar, a list of what is "today or later") once that day is over. Redirects are followed
   but not counted. Searches are not logged.
 - **No migrations.** At start it compares the database's schema version (its newest migration)
   with its own and refuses to start on a mismatch. Run the release that matches the management

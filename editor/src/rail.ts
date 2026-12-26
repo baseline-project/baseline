@@ -28,10 +28,18 @@ function settingFields(id: string): Field[] {
   return fieldsOf(id).filter((f) => {
     if (inline.includes(f.name)) return false;
     if (type === "page_head") return false; // the item's other fields are page settings (C10)
+    if (type === "listing" && f.name === "display") return canBeCalendar(id);
     // Site-built sections: single text and formatted fields are edited on the page.
     if (!(type in INLINE) && !f.many && (f.kind === "text" || f.kind === "formatted")) return !wrapperOf(id)?.querySelector(`.field-${CSS.escape(f.name)}`);
     return true;
   });
+}
+
+/** Whether a Listing section lists one content type with a date field, so it can be a calendar. */
+function canBeCalendar(id: string): boolean {
+  const v = section(id)?.values ?? {};
+  const named = String(v.listing ?? "").trim();
+  return named ? data.calendars.listings.includes(named) : data.calendars.types.includes(String(v.content_type ?? "").trim());
 }
 
 // --- Sections ---------------------------------------------------------------------------------
@@ -145,8 +153,17 @@ function drawSettings(id: string | null) {
 function setValue(id: string, name: string, v: unknown) {
   const vals = section(id)?.values;
   if (!vals) return;
+  const could = typeOf(id) === "listing" && canBeCalendar(id);
   if (v === "" || v === null || v === undefined || (Array.isArray(v) && !v.length)) delete vals[name];
   else vals[name] = v;
+  // Another listing: "Show as" comes or goes. The focus stays where the person left it.
+  if (typeOf(id) === "listing" && canBeCalendar(id) !== could) {
+    requestAnimationFrame(() => {
+      const at = document.activeElement?.id;
+      drawSettings(id);
+      if (at) document.getElementById(at)?.focus();
+    });
+  }
   S.rerender.add(id);
   edited();
   drawRows();
@@ -168,8 +185,10 @@ function control(id: string, f: Field): HTMLElement {
   switch (f.kind) {
     case "list": {
       const sel = h(document, "select", { class: "sel", id: fid, "aria-describedby": described }) as HTMLSelectElement;
-      if (!f.required) sel.append(h(document, "option", { value: "" }, "None"));
-      for (const [val, text] of f.options ?? []) sel.append(h(document, "option", { value: val, selected: v === val }, text));
+      // A listing left as it is shows as a list.
+      const showAs = typeOf(id) === "listing" && f.name === "display";
+      if (!f.required) sel.append(h(document, "option", { value: "" }, showAs ? "List" : "None"));
+      for (const [val, text] of (f.options ?? []).filter(([o]) => !showAs || o !== "list")) sel.append(h(document, "option", { value: val, selected: v === val }, text));
       sel.addEventListener("change", () => setValue(id, f.name, sel.value));
       wrap.append(lbl, helpEl ?? "", sel);
       return wrap;

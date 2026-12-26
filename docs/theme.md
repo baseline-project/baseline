@@ -246,11 +246,79 @@ Several files in one field are a list. One file is the link alone, with no list 
 |---|---|
 | `section.listing` | A listing, with its `<h2>`. A listing of one content type also has `listing-<type>`, the type named as on `<body>` (`listing-news`, `listing-event`); one of every type has none |
 | `ul.listing-items` › `li` | One page in it |
-| `p.listing-title` | Its title, a link |
+| `p.listing-title` | Its title, a link. When another row of the listing has the same title and the listing shows a date, the link ends with its date in `.sr-only` ("Select Board, January 11, 2027"), and with its time when the date is the same too |
 | `p.listing-meta` | Date, type or author, with ` · ` between |
 | `div.listing-summary` | Its summary |
-| `dl.listing-fields` | Other fields the listing shows |
+| `dl.listing-fields` | Other fields the listing shows. A date is in parts, [below](#dates) |
 | `nav.pager` | "Page 2 of 5" in a `<p>`, then `ul` › `li` › Previous and Next (`a[rel="prev"]`, `a[rel="next"]`). The search page's pager is the same |
+
+#### Dates
+
+A date field in a listing is a `dd.listing-date`, its month, day and year each in a `<span>`, so
+a stylesheet can make a tile of it. It reads as one date with no stylesheet, and the parts are
+in the order of the page's language ("7 ene 2027", "7. Jan. 2027").
+
+```html
+<dt>Meeting date</dt><dd class="listing-date"><time datetime="2027-01-07"><span class="mon">Jan</span> <span class="day">7</span><span class="yr">, 2027</span></time></dd>
+```
+
+### Calendars
+
+A Listing section can show its listing as a calendar, one month at a time: **Show as ›
+Calendar** in the section's settings (`"display": "calendar"` in the API). The choice is there
+for a listing of one content type that has a date field. Set the same way, any other listing is
+drawn as a list.
+
+```html
+<section class="listing listing-meeting listing-calendar" aria-labelledby="s-1">
+<h2 id="s-1">January 2027</h2>
+<nav class="cal-nav" aria-label="Month"><ul><li><a rel="prev" href="?month=2026-12">Previous<span class="sr-only"> month, December 2026</span></a></li><li><a rel="next" href="?month=2027-02">Next<span class="sr-only"> month, February 2027</span></a></li></ul></nav>
+<table class="cal"><caption class="sr-only">January 2027</caption>
+<thead><tr><th scope="col"><abbr title="Sunday">Sun</abbr></th>…</tr></thead>
+<tbody>
+<tr><td class="cal-empty"></td>…<td><time datetime="2027-01-01">1</time></td>…</tr>
+<tr>…<td class="cal-today" aria-current="date"><time datetime="2027-01-04">4</time></td>…</tr>
+<tr>…<td><time datetime="2027-01-11">11</time><ul><li><a href="/meetings/select-board-9">Select Board<span class="sr-only">, January 11</span></a> <span class="cal-time">6 p.m.</span></li></ul></td>…</tr>
+…
+</tbody></table>
+<ol class="cal-list">
+<li><div class="cal-when"><time datetime="2027-01-11">Monday, January 11</time> <span class="cal-time">6 p.m.</span></div><div class="cal-what"><a href="/meetings/select-board-9">Select Board<span class="sr-only">, January 11</span></a><p class="cal-where">Town Hall, 12 Harbor Street</p><a class="cal-add" href="/meetings/select-board-9.ics">Add to calendar<span class="sr-only">: Select Board, January 11</span></a></div></li>
+</ol>
+<p class="cal-feed"><a class="cal-subscribe" href="webcal://…/meetings/calendar.ics">Subscribe to this calendar</a> <a class="cal-feed-url" href="https://…/meetings/calendar.ics">Calendar file (.ics)</a></p>
+</section>
+```
+
+| Selector | What |
+|---|---|
+| `section.listing-calendar` | The calendar, beside the classes every listing has |
+| `h2` | The month. When the section has a heading: "Harbor events: January 2027" |
+| `nav.cal-nav` | Previous and Next |
+| `table.cal` | The month as a grid, weeks from Sunday to Saturday |
+| `td.cal-empty` | A place in the first or last week that is not in the month |
+| `td.cal-today` | Today, by the site's clock (`aria-current="date"`) |
+| `.cal-time` | An item's time, in the grid and in the list |
+| `ol.cal-list` | The same month as a list. `div.cal-when` holds the day and time, `div.cal-what` the title, the place and the link to its calendar file |
+| `p.cal-where` | The item's place |
+| `a.cal-add` | The item's calendar file |
+| `p.cal-none` | In the list's place when the month has nothing in it |
+| `p.cal-feed` | `a.cal-subscribe` subscribes to the calendar in an app, `a.cal-feed-url` is the same feed's plain address |
+
+- **The grid and the list say the same**, so a stylesheet can show one of them on phones and
+  the other on wide screens, or both. Hide the one you leave out with `display: none`.
+- **The date** is the content type's first date field (one that holds a single date). **The
+  time** is that field's when it has one, else the type's text field named `time` (or
+  `start_time`), shown as an editor wrote it. **The place** is its text field named `place` or
+  `location`.
+- **Items of a day are in order of time.** A time is read when it says one thing: "6 p.m.",
+  "6:30–8:00 pm Eastern", "18:30", "10 a.m. to noon". Anything else ("After the regular
+  meeting", "6:30" with no a.m. or p.m.) is shown as it is, and the item comes first on its day,
+  as one with no time does.
+- **The listing's rules hold**: a listing of what is "today or later" is empty before today. Its
+  sort, its fields and its number per page are for lists.
+- **Previous and Next** lead two years back and two years ahead. An address further out still
+  answers, and tells search engines not to index it.
+- **It turns over by itself** at the site's midnight, and is drawn again when an item of its
+  type is published, changed or taken off the site.
 
 ### Forms
 

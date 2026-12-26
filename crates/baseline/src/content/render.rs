@@ -8,6 +8,9 @@
 //! - **Invalidation.** A change deletes exactly the pages whose keys overlap the change's keys
 //!   (one GIN-indexed `&&`), then tells the [`EdgePurger`]. The changed item itself is
 //!   re-rendered at once; other pages are rebuilt on their next request.
+//! - **The day.** A page that says which day it is (a calendar, a list of what is "today or
+//!   later": `listings::DAY_KEY`) is right until the site's next midnight. It keeps that moment
+//!   (`rendered_page.fresh_until`), and after it counts as a miss.
 //! - **Serving.** A public GET is one primary-key lookup on `(site_id, path)` returning the
 //!   stored HTML. Misses fall through to on-demand rendering, then redirects, then 404.
 //!   On-demand rendering never runs extension code: their sections come from stored fragments,
@@ -24,6 +27,7 @@ use super::schema::{FieldDef, FieldKind, RefTarget};
 use super::types;
 use super::validate::Section;
 use crate::AppState;
+use crate::listings::calendar::{self, Month};
 use crate::timing;
 use axum::{
     body::Body,
@@ -31,6 +35,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
 use std::collections::BTreeSet;
@@ -184,6 +189,8 @@ pub struct Rendered {
     pub html: String,
     pub etag: String,
     pub dependencies: Vec<String>,
+    /// Until when the page is right, when it says which day it is.
+    pub fresh_until: Option<DateTime<Utc>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -199,6 +206,8 @@ struct LiveRow {
     origin: String,
     search_title: String,
     share_image: Option<Uuid>,
+    time_zone: String,
+    now: DateTime<Utc>,
 }
 
 /// What drawing a page in a language came to.
@@ -224,7 +233,11 @@ impl Outcome {
 /// Renders the published revision of an item and stores it. Returns `None` (and stores
 /// nothing) when the item has nothing visitors can see.
 pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Option<Rendered>> {
-    Ok(render_item_inner(conn, item_id, true, None).await?.page())
+    Ok(
+        render_item_inner(conn, item_id, true, View::default(), None)
+            .await?
+            .page(),
+    )
 }
 
 /// The item's page in another language (`/es/about`), stored at that address. Parts with no
@@ -235,7 +248,7 @@ pub async fn render_translated(
     item_id: Uuid,
     lang: &str,
 ) -> Result<Outcome> {
-    render_item_inner(conn, item_id, true, Some(lang)).await
+    render_item_inner(conn, item_id, true, View::default(), Some(lang)).await
 }
 
 /// The page a visitor's request missed in the store: drawn and kept, as [`render_item`] and
@@ -246,19 +259,52 @@ pub(crate) async fn draw_for_visitor(
     item_id: Uuid,
     lang: Option<&str>,
 ) -> Result<Outcome> {
-    render_item_inner(conn, item_id, cfg!(feature = "manage"), lang).await
+    render_item_inner(
+        conn,
+        item_id,
+        cfg!(feature = "manage"),
+        View::default(),
+        lang,
+    )
+    .await
 }
 
-/// A later page of a page's listings (`?page=2`): drawn on request, never stored, so the store
-/// keeps one copy per address.
+/// What part of a page's listings an address asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct View {
+    /// `?page=2`: a later page of its lists.
+    pub page: Option<u32>,
+    /// `?month=2027-01`: that month of its calendars.
+    pub month: Option<Month>,
+}
+
+impl View {
+    fn asked(query: Option<&str>) -> View {
+        View {
+            page: query
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("page="))
+                .and_then(|n| n.parse().ok())
+                .filter(|n| (2..=10_000).contains(n)),
+            month: Month::asked(query),
+        }
+    }
+}
+
+/// A later page of a page's listings, or another month of its calendars ([`View`]): drawn on
+/// request, never stored, so the store keeps one copy per address.
 pub async fn render_item_page(
     conn: &mut PgConnection,
     item_id: Uuid,
-    page: u32,
+    view: View,
     lang: Option<&str>,
 ) -> Result<Option<Rendered>> {
     Ok(crate::theme::LISTING_PAGE
-        .scope(page, render_item_inner(conn, item_id, false, lang))
+        .scope(
+            view.page.unwrap_or(1),
+            render_item_inner(conn, item_id, false, view, lang),
+        )
         .await?
         .page())
 }
@@ -267,6 +313,7 @@ async fn render_item_inner(
     conn: &mut PgConnection,
     item_id: Uuid,
     store: bool,
+    view: View,
     lang: Option<&str>,
 ) -> Result<Outcome> {
     // Related-content listings on the page run against this item; its first picture is set
@@ -276,7 +323,10 @@ async fn render_item_inner(
             item_id,
             crate::theme::FIRST_PICTURE.scope(
                 std::cell::Cell::new(None),
-                render_item_body(conn, item_id, store, lang),
+                calendar::DRAWING.scope(
+                    calendar::Drawing::new(view.month),
+                    render_item_body(conn, item_id, store, lang),
+                ),
             ),
         )
         .await
@@ -292,7 +342,7 @@ async fn render_item_body(
         sqlx::query_as(
             "SELECT i.site_id, i.type AS type_name, i.path, r.id AS revision_id, r.title,
                     r.field_values, r.sections, s.name AS site_name,
-                    s.origin, i.search_title, i.share_image
+                    s.origin, i.search_title, i.share_image, s.time_zone, now() AS now
                FROM content_item i
                JOIN content_revision r ON r.id = i.published_revision_id
                JOIN site s ON s.id = i.site_id
@@ -604,6 +654,9 @@ async fn render_item_body(
         )
         .await?;
         let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
+        let fresh_until = deps.contains(crate::listings::DAY_KEY).then(|| {
+            calendar::next_midnight(calendar::now_or(row.now), &crate::fmt::tz(&row.time_zone))
+        });
         let deps: Vec<String> = deps.into_iter().collect();
         #[cfg(feature = "manage")]
         if store && crate::extensions::missed() {
@@ -617,6 +670,7 @@ async fn render_item_body(
                 html,
                 etag,
                 dependencies: deps,
+                fresh_until,
             }));
         }
         // The stored page's language: '' for the default address.
@@ -635,12 +689,12 @@ async fn render_item_body(
         .await?;
         timing::db(
             sqlx::query(
-                "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang, fresh_until)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                  ON CONFLICT (site_id, path) DO UPDATE SET
                     item_id = excluded.item_id, revision_id = excluded.revision_id, html = excluded.html,
                     etag = excluded.etag, dependencies = excluded.dependencies, lang = excluded.lang,
-                    rendered_at = now()",
+                    fresh_until = excluded.fresh_until, rendered_at = now()",
             )
             .bind(row.site_id)
             .bind(&public_path)
@@ -650,6 +704,7 @@ async fn render_item_body(
             .bind(&etag)
             .bind(&deps)
             .bind(&page_lang)
+            .bind(fresh_until)
             .execute(&mut *conn),
         )
         .await?;
@@ -671,6 +726,7 @@ async fn render_item_body(
             html,
             etag,
             dependencies: deps,
+            fresh_until,
         }))
         })
         .await
@@ -764,6 +820,11 @@ pub async fn render_section(
         heading(s.id, head)
     };
     let (w, page_lang) = crate::theme::words::current();
+    let display = if calendar::wanted(v) {
+        crate::listings::Display::Calendar
+    } else {
+        crate::listings::Display::List
+    };
     Ok(match s.section_type.as_str() {
         "text" => format!(
             "<div class=\"text\">{}</div>\n",
@@ -852,6 +913,7 @@ pub async fn render_section(
                 conn,
                 site_id,
                 str_of(v, "listing"),
+                display,
                 head,
                 &hid,
                 None,
@@ -867,6 +929,18 @@ pub async fn render_section(
                 .unwrap_or(5)
                 .clamp(1, 50);
             deps.insert(format!("listing:{type_name}"));
+            if display == crate::listings::Display::Calendar {
+                let hid = format!("s-{}", &s.id.simple().to_string()[20..]);
+                let of_type = crate::listings::Listing {
+                    content_type: Some(type_name.to_owned()),
+                    ..Default::default()
+                };
+                if let Some(html) =
+                    calendar::html(conn, site_id, &of_type, head, &hid, deps).await?
+                {
+                    return Ok(html);
+                }
+            }
             let rows: Vec<(String, String)> = timing::db(
                 sqlx::query_as(
                     "SELECT i.path, r.title FROM content_item i
@@ -1150,7 +1224,24 @@ async fn render_one(
 // ---------------------------------------------------------------------------------------------
 // Serving
 
-fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
+/// `max-age` and `s-maxage` of a `Cache-Control`, at most `secs`: a cache in front of the site
+/// must not keep a page past the moment it stops being right.
+fn capped(control: &str, secs: i64) -> String {
+    control
+        .split(", ")
+        .map(|part| match part.split_once('=') {
+            Some((k @ ("max-age" | "s-maxage"), n)) => {
+                let n: i64 = n.parse().unwrap_or(0);
+                format!("{k}={}", n.min(secs.max(0)))
+            }
+            _ => part.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `left`: the seconds the page is still right for, when it says which day it is.
+fn page_response(html: String, etag: &str, left: Option<i64>, headers: &HeaderMap) -> Response {
     #[cfg(not(feature = "manage"))]
     let html = without_forms(html);
     let mut res = if headers
@@ -1172,13 +1263,23 @@ fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
         h.insert(header::ETAG, v);
     }
     // Settings › Speed and cache, once saved; until then, revalidate every time.
-    h.insert(
-        header::CACHE_CONTROL,
-        crate::settings::runtime::page_cache_control().unwrap_or(HeaderValue::from_static(
-            "public, max-age=0, must-revalidate",
-        )),
+    let control = crate::settings::runtime::page_cache_control().unwrap_or(
+        HeaderValue::from_static("public, max-age=0, must-revalidate"),
     );
+    let control = match (left, control.to_str()) {
+        (Some(secs), Ok(c)) => HeaderValue::from_str(&capped(c, secs)).unwrap_or(control),
+        _ => control,
+    };
+    h.insert(header::CACHE_CONTROL, control);
     res
+}
+
+/// A page just drawn, as a response.
+fn drawn_response(p: Rendered, headers: &HeaderMap) -> Response {
+    let left = p
+        .fresh_until
+        .map(|t| (t - calendar::now_or(Utc::now())).num_seconds());
+    page_response(p.html, &p.etag, left, headers)
 }
 
 /// The public edition takes no submissions: a stored page's forms (`<!--form:…-->` to
@@ -1380,19 +1481,13 @@ pub async fn serve(
     if let Some(r) = crate::forms::public::sent(&state, &uri).await {
         return r;
     }
-    // `?page=N` (N ≥ 2): a later page of the page's listings.
-    let page: u32 = uri
-        .query()
-        .unwrap_or("")
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("page="))
-        .and_then(|n| n.parse().ok())
-        .filter(|n| (2..=10_000).contains(n))
-        .unwrap_or(1);
+    // `?page=N` (N ≥ 2): a later page of the page's listings; `?month=YYYY-MM`: a month of its
+    // calendars.
+    let view = View::asked(uri.query());
     // Extension code never runs while a visitor waits (`crate::extensions`).
     let res = crate::extensions::on_request_path(async {
-        if page > 1 {
-            serve_listing_page(&state, uri.path(), page, &headers).await
+        if view != View::default() {
+            serve_listing_page(&state, uri.path(), view, &headers).await
         } else {
             serve_inner(&state, uri.path(), &headers).await
         }
@@ -1415,7 +1510,7 @@ pub async fn serve(
 async fn serve_listing_page(
     state: &AppState,
     req_path: &str,
-    page: u32,
+    view: View,
     headers: &HeaderMap,
 ) -> Result<Response> {
     let mut conn = state.db.acquire().await?;
@@ -1437,9 +1532,9 @@ async fn serve_listing_page(
     )
     .await?;
     if let Some(id) = item
-        && let Some(p) = render_item_page(&mut conn, id, page, lang.as_deref()).await?
+        && let Some(p) = render_item_page(&mut conn, id, view, lang.as_deref()).await?
     {
-        return Ok(page_response(p.html, &p.etag, headers));
+        return Ok(drawn_response(p, headers));
     }
     drop(conn);
     Ok(not_found_page(state, site, lang.as_deref()).await)
@@ -1447,9 +1542,10 @@ async fn serve_listing_page(
 
 async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> Result<Response> {
     // Hot path: one indexed lookup, on the request's site (`crate::sites`).
-    let hit: Option<(String, String)> = timing::db(
+    #[allow(clippy::type_complexity)]
+    let hit: Option<(String, String, Option<DateTime<Utc>>, DateTime<Utc>)> = timing::db(
         sqlx::query_as(
-            "SELECT html, etag FROM rendered_page
+            "SELECT html, etag, fresh_until, now() FROM rendered_page
               WHERE site_id = COALESCE($2::uuid, site_only()) AND path = $1",
         )
         .bind(req_path)
@@ -1457,8 +1553,17 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
         .fetch_optional(&state.db),
     )
     .await?;
-    if let Some((html, etag)) = hit {
-        return Ok(page_response(html, &etag, headers));
+    if let Some((html, etag, fresh_until, now)) = hit {
+        let left = fresh_until.map(|t| (t - calendar::now_or(now)).num_milliseconds());
+        // Drawn on a day that is over: a miss.
+        if left.is_none_or(|ms| ms > 0) {
+            return Ok(page_response(
+                html,
+                &etag,
+                left.map(|ms| ms / 1000),
+                headers,
+            ));
+        }
     }
     // Slow path: render on demand, then redirects, then the canonical form of the address.
     let mut tx = state.db.begin().await?;
@@ -1494,7 +1599,7 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
         && let Some(page) = draw_for_visitor(&mut tx, id, None).await?.page()
     {
         tx.commit().await?;
-        return Ok(page_response(page.html, &page.etag, headers));
+        return Ok(drawn_response(page, headers));
     }
     if crate::extensions::builtin::on(crate::extensions::builtin::REDIRECTS)
         && let Ok(from) = path::normalise_legacy(req_path)
@@ -1548,7 +1653,7 @@ async fn serve_translated(
         let out = draw_for_visitor(&mut tx, id, Some(code)).await?;
         tx.commit().await?;
         return Ok(match out {
-            Outcome::Page(p) => page_response(p.html, &p.etag, headers),
+            Outcome::Page(p) => drawn_response(p, headers),
             Outcome::Redirect(to) => redirect(&to, 302),
             Outcome::Gone => not_found_page(state, site_id, Some(code)).await,
         });
@@ -1596,6 +1701,30 @@ mod tests {
             "<main><p>Before</p><p>After</p></main>"
         );
         assert_eq!(without_forms("<!--form:x-->".into()), "<!--form:x-->");
+    }
+
+    #[test]
+    fn a_cache_keeps_a_page_no_longer_than_it_is_right() {
+        let c = "public, max-age=0, s-maxage=900, must-revalidate";
+        assert_eq!(capped(c, 3600), c);
+        assert_eq!(
+            capped(c, 60),
+            "public, max-age=0, s-maxage=60, must-revalidate"
+        );
+        assert_eq!(
+            capped(c, -5),
+            "public, max-age=0, s-maxage=0, must-revalidate"
+        );
+        assert_eq!(capped("no-cache", 60), "no-cache");
+    }
+
+    #[test]
+    fn an_address_asks_for_a_page_or_a_month() {
+        let v = View::asked(Some("page=3&month=2027-01"));
+        assert_eq!((v.page, v.month), (Some(3), Month::parse("2027-01")));
+        for plain in ["page=1", "page=0", "month=soon", "q=x", ""] {
+            assert_eq!(View::asked(Some(plain)), View::default(), "{plain}");
+        }
     }
 
     #[test]

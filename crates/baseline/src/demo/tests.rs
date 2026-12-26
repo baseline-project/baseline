@@ -746,7 +746,12 @@ async fn dates_are_set_at_loading_and_moved_only_by_reset() {
         home.contains("Harbor cleanup · Saturday, March 20 ·"),
         "{home}"
     );
-    assert!(home.contains("<dd>Mar 6, 2027</dd>"), "{home}");
+    assert!(
+        home.contains(
+            "<time datetime=\"2027-03-06\"><span class=\"mon\">Mar</span> <span class=\"day\">6</span>"
+        ),
+        "{home}"
+    );
 
     // Reset again the same day: the dates are the same, so nothing is written.
     let before = counts(&t.db).await;

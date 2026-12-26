@@ -347,7 +347,8 @@ pub struct DefaultPage<'a> {
     pub description: &'a str,
     /// Empty for the not-found page: no canonical link, no `og:url`.
     pub canonical: String,
-    /// `<meta name="robots" content="noindex">`: the not-found page.
+    /// `<meta name="robots" content="noindex">`: the not-found page, and a month of a calendar
+    /// out of the reach of its links.
     pub noindex: bool,
     pub share: Option<ShareImage>,
     pub alert: Option<alert::AlertView>,
@@ -493,6 +494,7 @@ pub fn draw(
         _ => &[],
     };
     let (w, _) = words::current();
+    let month = crate::listings::calendar::other_month();
     let page = DefaultPage {
         w,
         w_lang: w.attr(parts.lang),
@@ -512,16 +514,29 @@ pub fn draw(
         share,
         alert,
         description: parts.description,
-        canonical: match listing_page() {
-            _ if parts.not_found => String::new(),
-            1 => format!("{}{}", parts.origin.trim_end_matches('/'), public_path),
-            n => format!(
-                "{}{}?page={n}",
+        canonical: if parts.not_found {
+            String::new()
+        } else {
+            // A later page of its lists and another month of its calendars are pages of their
+            // own.
+            let mut query = Vec::new();
+            if listing_page() > 1 {
+                query.push(format!("page={}", listing_page()));
+            }
+            if let Some((m, _)) = month {
+                query.push(format!("month={m}"));
+            }
+            format!(
+                "{}{}{}{}",
                 parts.origin.trim_end_matches('/'),
-                public_path
-            ),
+                public_path,
+                if query.is_empty() { "" } else { "?" },
+                query.join("&")
+            )
         },
-        noindex: parts.not_found,
+        // A calendar's months go on for ever: the ones no link leads to are not for search
+        // engines.
+        noindex: parts.not_found || month.is_some_and(|(_, far)| far),
         body: parts.body,
         home,
         body_class: body_class(home, parts.type_name),

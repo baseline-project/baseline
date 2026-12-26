@@ -2315,3 +2315,99 @@ async fn an_export_to_a_missing_folder_names_it() {
         .to_string();
     assert!(e.contains("no-such-folder"), "{e}");
 }
+
+/// A calendar crosses: the type's date field, each item's day and the page's stored copy with
+/// the moment it stops being right; and a delta in which only the type changed gives the items
+/// their other day, though it carries none of them.
+#[tokio::test]
+async fn a_calendar_and_its_days_cross_in_every_kind_of_snapshot() {
+    let m = manage().await;
+    let p = public().await;
+    let mut ty = json!({"machine_name": "meeting", "label": "Meeting", "url_pattern": "/meetings/{title}",
+        "fields": [{"name": "title", "label": "Title", "kind": "text", "required": true},
+                   {"name": "meeting_date", "label": "Meeting date", "kind": "date"},
+                   {"name": "posted", "label": "Posted", "kind": "date"},
+                   {"name": "time", "label": "Time", "kind": "text"}]});
+    m.ok("POST", "/api/v1/content-types", Some(ty.clone()))
+        .await;
+    let put = async |path: &str, values: Value, sections: Value, ty: &str| {
+        let v = m
+            .ok(
+                "POST",
+                "/api/v1/content",
+                Some(json!({"type": ty, "path": path, "values": values, "sections": sections})),
+            )
+            .await;
+        let id = v["id"].as_str().unwrap().to_owned();
+        m.act(&id, "publish").await;
+        id
+    };
+    let board = put(
+        "/meetings/select-board",
+        json!({"title": "Select Board", "meeting_date": "2027-01-11", "posted": "2027-02-03", "time": "6 p.m."}),
+        json!([]),
+        "meeting",
+    )
+    .await;
+    put(
+        "/calendar",
+        json!({"title": "Calendar"}),
+        json!([{"type": "listing", "values": {"content_type": "meeting", "display": "calendar"}}]),
+        "page",
+    )
+    .await;
+    p.import(&m.export(None, &key()).await.0).await.unwrap();
+    assert_same(&m, &p).await;
+    let shows = async |month: &str, day: &str| {
+        let (s, body) = p.page(&format!("/calendar?month={month}")).await;
+        assert_eq!(s, StatusCode::OK);
+        body.contains(&format!(
+            "<time datetime=\"{day}\">{}</time><ul><li><a href=\"/meetings/select-board\">Select Board<",
+            day[8..].trim_start_matches('0')
+        ))
+    };
+    assert!(shows("2027-01", "2027-01-11").await);
+    let db = p.db().await;
+    let until: Option<bool> = sqlx::query_scalar(
+        "SELECT fresh_until > now() FROM rendered_page WHERE path = '/calendar'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        until,
+        Some(true),
+        "the import's copy says until when it is right"
+    );
+    db.close().await;
+
+    // A delta with the item: its new day, not a draft's.
+    let since = m.seq().await;
+    for (date, publish) in [("2027-01-25", true), ("2027-01-26", false)] {
+        m.ok(
+            "PUT",
+            &format!("/api/v1/content/{board}/draft"),
+            Some(json!({"values": {"title": "Select Board", "meeting_date": date, "posted": "2027-02-03"}, "sections": []})),
+        )
+        .await;
+        if publish {
+            m.act(&board, "publish").await;
+        }
+    }
+    p.import(&m.export(Some(since), &key()).await.0)
+        .await
+        .unwrap();
+    assert_same(&m, &p).await;
+    assert!(shows("2027-01", "2027-01-25").await);
+    assert!(!shows("2027-01", "2027-01-26").await && !shows("2027-01", "2027-01-11").await);
+
+    // A delta with only the type: `posted` is its first date now.
+    let since = m.seq().await;
+    ty["fields"].as_array_mut().unwrap().swap(1, 2);
+    m.ok("PUT", "/api/v1/content-types/meeting", Some(ty)).await;
+    p.import(&m.export(Some(since), &key()).await.0)
+        .await
+        .unwrap();
+    assert_same(&m, &p).await;
+    assert!(shows("2027-02", "2027-02-03").await && !shows("2027-01", "2027-01-25").await);
+}
