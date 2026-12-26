@@ -871,14 +871,10 @@ async fn push_where(
                 q.push("to_char(now() AT TIME ZONE s.time_zone, 'YYYY-MM-DD'))");
             }
             Rule::Has { field, value } => {
-                // One value, or one of several.
-                q.push(" AND EXISTS (SELECT 1 FROM content_revision r WHERE r.id = ")
-                    .push(revision(status))
-                    .push(" AND (r.field_values -> ")
-                    .push_bind(field.clone())
-                    .push(") @> to_jsonb(")
-                    .push_bind(value.clone())
-                    .push("::text))");
+                // Of the published revision, which is the one visitors choose from.
+                q.push(" AND i.live_choices @> ARRAY[")
+                    .push_bind(filter::kept(field, value))
+                    .push("]");
             }
             Rule::Related => {
                 let page = crate::theme::current_item();
@@ -1045,6 +1041,19 @@ pub async fn run(
     limit: i64,
     offset: i64,
 ) -> Result<Results> {
+    run_counted(conn, site, l, status, limit, offset, None).await
+}
+
+/// [`run`], for a listing whose items somebody counted already (`total`).
+async fn run_counted(
+    conn: &mut PgConnection,
+    site: Uuid,
+    l: &Listing,
+    status: Status,
+    limit: i64,
+    offset: i64,
+    total: Option<i64>,
+) -> Result<Results> {
     let nulls = if status == Status::Any {
         " NULLS LAST"
     } else {
@@ -1101,7 +1110,10 @@ pub async fn run(
     );
     let rows: Vec<ItemRow> =
         timing::db(sqlx::query_as(&sql).bind(&ids).fetch_all(&mut *conn)).await?;
-    let total = count(conn, site, l, status).await?;
+    let total = match total {
+        Some(n) => n,
+        None => count(conn, site, l, status).await?,
+    };
     rows_to_results(conn, site, l, rows, total).await
 }
 
@@ -1585,7 +1597,9 @@ pub async fn public_html(
         Display::First => 1,
         _ => i64::from(crate::theme::listing_page()),
     };
-    let res = run(conn, site, &l, Status::Published, per, (page - 1) * per).await?;
+    let total = filter.as_ref().map(filter::Filter::total);
+    let offset = (page - 1) * per;
+    let res = run_counted(conn, site, &l, Status::Published, per, offset, total).await?;
     deps.extend(res.term_ids.iter().map(|t| format!("term:{t}")));
     let mut html = list_html(&res, heading, heading_id, l.content_type.as_deref());
     if let Some(f) = &filter {

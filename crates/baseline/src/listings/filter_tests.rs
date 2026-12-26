@@ -299,3 +299,194 @@ async fn terms_narrow_a_listing_too() {
         "{html}"
     );
 }
+
+/// `listings::filter::field` and `content_choice_fields` (migration 1227) mean the same fields.
+#[tokio::test]
+async fn the_database_keeps_the_values_of_the_fields_a_list_is_narrowed_by() {
+    let a = notices().await;
+    let fields = json!([
+        {"name": "title", "label": "Title", "kind": "text"},
+        {"name": "kind", "label": "Kind", "kind": "list", "options": [{"value": "a", "label": "A"}]},
+        {"name": "kinds", "label": "Kinds", "kind": "list", "cardinality": 0,
+         "options": [{"value": "a", "label": "A"}]},
+        {"name": "topics", "label": "Topics", "kind": "reference", "target": "term",
+         "vocabularies": ["topics"], "cardinality": 3},
+        {"name": "office", "label": "Office", "kind": "reference", "target": "content"},
+        {"name": "posted", "label": "Posted", "kind": "date"}]);
+    let kept: Vec<String> = sqlx::query_scalar("SELECT unnest(content_choice_fields($1))")
+        .bind(&fields)
+        .fetch_all(&a.db)
+        .await
+        .unwrap();
+    let defs: Vec<crate::content::schema::FieldDef> = serde_json::from_value(fields).unwrap();
+    let ours: Vec<&str> = defs
+        .iter()
+        .filter(|f| super::filter::field(&defs, &f.name).is_some())
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(ours, ["kind", "kinds", "topics"]);
+    assert_eq!(kept, ours);
+    // One value, several, one twice, none and nothing that is a value.
+    let of = async |values: Value| -> Option<Vec<String>> {
+        sqlx::query_scalar("SELECT content_choices(ARRAY['kind', 'kinds'], $1)")
+            .bind(values)
+            .fetch_one(&a.db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(
+        of(json!({"kind": "a", "kinds": ["b", "a", "b"], "title": "x"})).await,
+        Some(vec!["kind=a".into(), "kinds=a".into(), "kinds=b".into()])
+    );
+    for none in [
+        json!({}),
+        json!({"kind": "", "kinds": []}),
+        json!({"kind": null, "kinds": {"a": 1}}),
+    ] {
+        assert_eq!(of(none.clone()).await, None, "{none}");
+    }
+}
+
+#[tokio::test]
+async fn an_items_values_are_the_published_ones_whatever_changes() {
+    let a = notices().await;
+    let kept = async |path: &str| -> Option<Vec<String>> {
+        sqlx::query_scalar("SELECT live_choices FROM content_item WHERE path = $1")
+            .bind(path)
+            .fetch_one(&a.db)
+            .await
+            .unwrap()
+    };
+    let hearing = Some(vec!["notice_type=hearing".to_owned()]);
+    assert_eq!(kept("/notices/1").await, hearing);
+    // A draft: not until it is published. A live page's new draft changes nothing.
+    let id = a
+        .draft(
+            "notice",
+            "/notices/new",
+            json!({"title": "New", "notice_type": "hearing"}),
+            json!([]),
+        )
+        .await;
+    assert_eq!(kept("/notices/new").await, None);
+    a.act(&id, "publish").await;
+    assert_eq!(kept("/notices/new").await, hearing);
+    a.save(&id, json!({"title": "New", "notice_type": "bid"}))
+        .await;
+    assert_eq!(kept("/notices/new").await, hearing);
+    a.act(&id, "publish").await;
+    assert_eq!(
+        kept("/notices/new").await,
+        Some(vec!["notice_type=bid".to_owned()])
+    );
+    a.act(&id, "unpublish").await;
+    assert_eq!(kept("/notices/new").await, None);
+
+    // The type loses the field, and gets it back.
+    let set = async |fields: &str| {
+        sqlx::query(&format!(
+            "UPDATE content_type SET fields = {fields} WHERE machine_name = 'notice'"
+        ))
+        .execute(&a.db)
+        .await
+        .unwrap();
+    };
+    set("fields - 2 || jsonb_build_array(jsonb_set(fields -> 2, '{kind}', '\"text\"'))").await;
+    assert_eq!(kept("/notices/1").await, None);
+    set("fields - 2 || jsonb_build_array(jsonb_set(fields -> 2, '{kind}', '\"list\"'))").await;
+    assert_eq!(kept("/notices/1").await, hearing);
+}
+
+/// The pager's numbers come with the values, in one pass: they are what counting the list says,
+/// for an item with several values and for one with none.
+#[tokio::test]
+async fn the_values_come_with_how_many_items_have_them() {
+    let a = town().await;
+    a.ok(
+        "POST",
+        "/api/v1/content-types",
+        json!({"machine_name": "job", "label": "Job", "url_pattern": "/jobs/{title}", "fields": [
+            {"name": "title", "label": "Title", "kind": "text", "required": true},
+            {"name": "kinds", "label": "Kind", "kind": "list", "cardinality": 0, "options": [
+                {"value": "full", "label": "Full time"},
+                {"value": "summer", "label": "Summer"},
+                {"value": "night", "label": "Nights"}]},
+            {"name": "kinds2", "label": "Other", "kind": "list", "options": [
+                {"value": "full", "label": "Full"}]}]}),
+    )
+    .await;
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        json!({"label": "Jobs", "content_type": "job", "sort": "title", "per_page": 1, "fields": ["title"]}),
+    )
+    .await;
+    for (n, kinds) in [
+        json!(["full"]),
+        json!(["full", "summer"]),
+        json!(["summer", "full", "night"]),
+        json!([]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.publish(
+            "job",
+            &format!("/jobs/{n}"),
+            json!({"title": format!("Job {n}"), "kinds": kinds, "kinds2": "full"}),
+            json!([]),
+        )
+        .await;
+    }
+    let mut c = a.db.acquire().await.unwrap();
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&mut *c)
+        .await
+        .unwrap();
+    let l = super::find(&mut c, site, "jobs").await.unwrap().unwrap();
+    let fields: Value =
+        sqlx::query_scalar("SELECT fields FROM content_type WHERE machine_name = 'job'")
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+    let fields: Vec<crate::content::schema::FieldDef> = serde_json::from_value(fields).unwrap();
+    let field = super::filter::field(&fields, "kinds").unwrap();
+    let mut said = Vec::new();
+    for asked in [
+        None,
+        Some("full-time"),
+        Some("summer"),
+        Some("nights"),
+        Some("x"),
+    ] {
+        let f = super::filter::load(&mut c, site, &l, field, asked)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut narrowed = l.clone();
+        narrowed.filters.rules.extend(f.rule("kinds"));
+        let counted = super::count(&mut c, site, &narrowed, super::Status::Published)
+            .await
+            .unwrap();
+        assert_eq!(f.total(), counted, "{asked:?}");
+        said.push(counted);
+    }
+    assert_eq!(said, [4, 3, 2, 1, 4]);
+    // On the page: as many pages as items.
+    a.publish(
+        "page",
+        "/jobs",
+        json!({"title": "Jobs"}),
+        section(json!({"listing": "jobs", "filter": "kinds"})),
+    )
+    .await;
+    for (path, pages) in [
+        ("/jobs", "Page 1 of 4"),
+        ("/jobs?page=4", "Page 4 of 4"),
+        ("/jobs?type=summer", "Page 1 of 2"),
+        ("/jobs?type=full-time&page=3", "Page 3 of 3"),
+    ] {
+        let html = a.page(path).await.body;
+        assert!(html.contains(pages), "{path}: {html}");
+    }
+}

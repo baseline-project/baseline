@@ -238,7 +238,7 @@ background and a color.
 | `section.steps` | Numbered steps: `<h2>`, `ol` › `li`. A step with a title starts with it: `strong.step-title`, a space, then its text |
 | `figure.image` | A picture: `<picture>` or `<img>` with its width and height, and `<figcaption>`. The page's first one loads at once (`fetchpriority="high"`), the rest lazily. On the home page that first one is the hero: its `sizes` is `100vw`, so give it the window's width. If the file chosen for the section is not a picture, the figure holds an `a.file` link to it in the picture's place |
 | `aside.callout`, `.callout-notice`, `.callout-warning`, `.callout-good_news` | A callout. `p.tone` holds "Warning" or "Good news" |
-| `section.contact` | A person or office: its `<h2>` ("Contact" unless it has a heading of its own), the name in `<strong>`, then a `ul` of address (`li.contact-address`, a `<br>` between its lines), email, phone and hours |
+| `section.contact` | A person or office: its `<h2>` ("Contact" unless it has a heading of its own), the name in `<strong>`, then a `ul` of address (`li.contact-address`, a `<br>` between its lines), email, phone and hours. Each starts with its label in `span.contact-label` ("Email:"): to show a label to screen readers alone, take it out of view, not out of the page (`display: none` does that) |
 | `nav.related-links` | A short list of links |
 | `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
 | `details.disclosure` | A fold-out: its line in `<summary>`, its text in `div.text`. It has `open` when the page loads with it open. Leave the text to the browser to hide, so find in page can open it |

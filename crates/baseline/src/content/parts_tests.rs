@@ -619,8 +619,8 @@ async fn a_contact_with_a_heading_and_an_address() {
     assert!(
         html.contains(
             ">Harbor Office</h2>\n<p><strong>Harbormaster</strong></p>\n<ul>\n\
-        <li class=\"contact-address\">Address: 2 Wharf Lane<br>Cabot Cove, Maine</li>\n\
-        <li>Phone: <a href=\"tel:2075550146\">207-555-0146</a></li>\n</ul>\n"
+        <li class=\"contact-address\"><span class=\"contact-label\">Address:</span> 2 Wharf Lane<br>Cabot Cove, Maine</li>\n\
+        <li><span class=\"contact-label\">Phone:</span> <a href=\"tel:2075550146\">207-555-0146</a></li>\n</ul>\n"
         ),
         "{html}"
     );
@@ -628,7 +628,7 @@ async fn a_contact_with_a_heading_and_an_address() {
     assert!(
         html.contains(
             ">Contact</h2>\n<p><strong>Town Clerk</strong></p>\n<ul>\n\
-        <li>Phone: <a href=\"tel:2075550120\">207-555-0120</a></li>\n</ul>\n"
+        <li><span class=\"contact-label\">Phone:</span> <a href=\"tel:2075550120\">207-555-0120</a></li>\n</ul>\n"
         ),
         "{html}"
     );
