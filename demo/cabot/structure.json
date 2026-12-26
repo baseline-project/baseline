@@ -193,8 +193,9 @@
         {
           "name": "phone",
           "label": "Phone",
-          "kind": "link",
-          "help": "The address is tel: and the number, like tel:2075550120. The words are the number."
+          "kind": "text",
+          "max_length": 40,
+          "help": "A number like 207-555-0120 is a link to call it."
         },
         {"name": "email", "label": "Email", "kind": "email"},
         {"name": "location", "label": "Address", "kind": "text", "max_length": 120},

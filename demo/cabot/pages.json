@@ -272,7 +272,7 @@
         "values": {
           "heading": "Harbor Office",
           "name": "Harbormaster",
-          "address": "2 Wharf Lane, Cabot Cove, Maine",
+          "address": "2 Wharf Lane\nCabot Cove, Maine",
           "phone": "207-555-0146",
           "hours": "Monday–Friday, 7 a.m.–3 p.m."
         }
@@ -390,7 +390,7 @@
         "values": {
           "heading": "Town Clerk",
           "name": "Town Hall",
-          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
           "phone": "207-555-0120",
           "hours": "Monday–Thursday, 8 a.m.–4 p.m."
         }
@@ -451,7 +451,7 @@
         "values": {
           "heading": "Town Clerk",
           "name": "Town Hall",
-          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
           "phone": "207-555-0120",
           "hours": "Monday–Thursday, 8 a.m.–4 p.m."
         }
@@ -549,7 +549,7 @@
         "values": {
           "heading": "Harbor Office",
           "name": "Harbormaster",
-          "address": "2 Wharf Lane, Cabot Cove, Maine",
+          "address": "2 Wharf Lane\nCabot Cove, Maine",
           "phone": "207-555-0146",
           "hours": "Monday–Friday, 7 a.m.–3 p.m."
         }
@@ -608,7 +608,7 @@
         "values": {
           "heading": "Harbor Office",
           "name": "Harbormaster",
-          "address": "2 Wharf Lane, Cabot Cove, Maine",
+          "address": "2 Wharf Lane\nCabot Cove, Maine",
           "phone": "207-555-0146",
           "hours": "Monday–Friday, 7 a.m.–3 p.m."
         }
@@ -769,7 +769,7 @@
         "values": {
           "heading": "Town Clerk",
           "name": "Town Hall",
-          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
           "phone": "207-555-0120",
           "hours": "Monday–Thursday, 8 a.m.–4 p.m."
         }
@@ -832,7 +832,7 @@
         "values": {
           "heading": "Board correspondence",
           "name": "Planning Board, care of the Town Clerk",
-          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
           "phone": "207-555-0120"
         }
       },
@@ -948,7 +948,7 @@
         "values": {
           "heading": "Transfer station",
           "name": "Station attendant",
-          "address": "36 Quarry Road, Cabot Cove, Maine",
+          "address": "36 Quarry Road\nCabot Cove, Maine",
           "phone": "207-555-0136",
           "hours": "Tuesday and Saturday, 8 a.m.–3 p.m."
         }
@@ -1044,7 +1044,7 @@
         "values": {
           "heading": "Finance office",
           "name": "Town Hall",
-          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
           "phone": "207-555-0120",
           "hours": "Monday–Thursday, 8 a.m.–4 p.m."
         }
@@ -1116,7 +1116,7 @@
         "values": {
           "heading": "Planning & permits",
           "name": "Town Hall",
-          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
           "phone": "207-555-0120",
           "hours": "Monday–Thursday, 8 a.m.–4 p.m."
         }
@@ -1169,7 +1169,7 @@
         "values": {
           "heading": "Town Clerk",
           "name": "Town Hall",
-          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
           "email": "clerk@cabotcove.example",
           "phone": "207-555-0120",
           "hours": "Monday–Thursday, 8 a.m.–4 p.m."
@@ -1417,7 +1417,7 @@
         "values": {
           "heading": "Public library",
           "name": "Front desk",
-          "address": "6 Elm Street, Cabot Cove, Maine",
+          "address": "6 Elm Street\nCabot Cove, Maine",
           "phone": "207-555-0116",
           "hours": "Tuesday–Saturday, 10 a.m.–5 p.m."
         }
@@ -1497,7 +1497,7 @@
         "values": {
           "heading": "Parks & recreation",
           "name": "Town Hall",
-          "address": "12 Harbor Street, Cabot Cove, Maine",
+          "address": "12 Harbor Street\nCabot Cove, Maine",
           "phone": "207-555-0120",
           "hours": "Monday–Thursday, 8 a.m.–4 p.m."
         }
@@ -3288,10 +3288,7 @@
     "values": {
       "title": "Town Clerk",
       "summary": "<p>Permits, records and town meetings.</p>",
-      "phone": {
-        "url": "tel:2075550120",
-        "title": "207-555-0120"
-      },
+      "phone": "207-555-0120",
       "email": "clerk@cabotcove.example",
       "location": "12 Harbor Street",
       "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
@@ -3339,10 +3336,7 @@
     "values": {
       "title": "Harbor Office",
       "summary": "<p>Harbormaster, moorings and ferry service.</p>",
-      "phone": {
-        "url": "tel:2075550146",
-        "title": "207-555-0146"
-      },
+      "phone": "207-555-0146",
       "email": "harbor@cabotcove.example",
       "location": "2 Wharf Lane",
       "hours": "Monday–Friday, 7 a.m.–3 p.m.",
@@ -3390,10 +3384,7 @@
     "values": {
       "title": "Transfer station",
       "summary": "<p>Household trash and recycling.</p>",
-      "phone": {
-        "url": "tel:2075550136",
-        "title": "207-555-0136"
-      },
+      "phone": "207-555-0136",
       "email": "recycling@cabotcove.example",
       "location": "36 Quarry Road",
       "hours": "Tuesday and Saturday, 8 a.m.–3 p.m.",
@@ -3437,10 +3428,7 @@
     "values": {
       "title": "Public library",
       "summary": "<p>Borrowing, programs and local history.</p>",
-      "phone": {
-        "url": "tel:2075550116",
-        "title": "207-555-0116"
-      },
+      "phone": "207-555-0116",
       "email": "library@cabotcove.example",
       "location": "6 Elm Street",
       "hours": "Tuesday–Saturday, 10 a.m.–5 p.m.",
@@ -3484,10 +3472,7 @@
     "values": {
       "title": "Planning & permits",
       "summary": "<p>Building permits, site plans and signs.</p>",
-      "phone": {
-        "url": "tel:2075550120",
-        "title": "207-555-0120"
-      },
+      "phone": "207-555-0120",
       "email": "planning@cabotcove.example",
       "location": "12 Harbor Street",
       "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
@@ -3531,10 +3516,7 @@
     "values": {
       "title": "Finance office",
       "summary": "<p>Property tax bills and town fees.</p>",
-      "phone": {
-        "url": "tel:2075550120",
-        "title": "207-555-0120"
-      },
+      "phone": "207-555-0120",
       "email": "finance@cabotcove.example",
       "location": "12 Harbor Street",
       "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
@@ -3574,10 +3556,7 @@
     "values": {
       "title": "Public works",
       "summary": "<p>Roads, sidewalks and town buildings.</p>",
-      "phone": {
-        "url": "tel:2075550120",
-        "title": "207-555-0120"
-      },
+      "phone": "207-555-0120",
       "email": "works@cabotcove.example",
       "location": "12 Harbor Street",
       "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
@@ -3621,10 +3600,7 @@
     "values": {
       "title": "Parks & recreation",
       "summary": "<p>Trails, Harbor Green and volunteer days.</p>",
-      "phone": {
-        "url": "tel:2075550120",
-        "title": "207-555-0120"
-      },
+      "phone": "207-555-0120",
       "email": "parks@cabotcove.example",
       "location": "12 Harbor Street",
       "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
@@ -3668,10 +3644,7 @@
     "values": {
       "title": "Public safety office",
       "summary": "<p>Police, fire and rescue.</p>",
-      "phone": {
-        "url": "tel:2075550120",
-        "title": "207-555-0120"
-      },
+      "phone": "207-555-0120",
       "email": "safety@cabotcove.example",
       "location": "4 Main Street",
       "hours": "Monday–Thursday, 8 a.m.–4 p.m.",
