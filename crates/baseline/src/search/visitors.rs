@@ -39,6 +39,8 @@ pub struct VisitorQuery<'a> {
     pub documents: bool,
     /// Count what there is of each type.
     pub counts: bool,
+    /// By date, the newest first and those without one last, not best first.
+    pub newest: bool,
     pub limit: i64,
     pub offset: i64,
 }
@@ -85,6 +87,8 @@ pub struct Results {
     pub total: i64,
     /// When asked for: every type found, whatever type was asked for, by name.
     pub types: Vec<TypeCount>,
+    /// Whether any of the results has a date to sort by.
+    pub dated: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -100,6 +104,7 @@ struct Row {
     date: Option<String>,
     title: Option<String>,
     fields: Option<Value>,
+    dated: bool,
     more: bool,
     types: Option<Value>,
 }
@@ -165,7 +170,9 @@ macro_rules! hits {
 /// With `$9` it counts each type too, in the same pass: `types` is `[type, label, n]` for each,
 /// among the first `$10` matches, and `more` says there are others ([`COUNTS`] is the same
 /// count alone, for a search of one type). Without, `$10` is `$6`: no more is read than ranked.
-const RANKED: &str = concat!(
+macro_rules! ranked {
+    ($order:literal, $outer:literal) => {
+        concat!(
     "WITH tq AS (SELECT CASE WHEN $2 = '' THEN NULL ELSE to_tsquery('english', $2) END AS tq),
          m AS MATERIALIZED (
          SELECT x.*, row_number() OVER () AS nth
@@ -208,11 +215,14 @@ const RANKED: &str = concat!(
          UNION ALL
          SELECT id, true, 'document', '', '', false, s, title, NULL, NULL FROM files),
          page AS (
-         SELECT found.*, count(*) OVER () AS total FROM found
-          ORDER BY s DESC, length(indexed), indexed, id
+         SELECT found.*, count(*) OVER () AS total,
+                bool_or(date IS NOT NULL) OVER () AS dated FROM found
+          ORDER BY ",
+    $order,
+    "
           LIMIT $4 OFFSET $5)
          SELECT p.id, p.file, p.type_name, p.label, p.path, p.pinned, p.s, p.total, p.date,
-                r.title, r.field_values AS fields,
+                p.dated, r.title, r.field_values AS fields,
                 (SELECT count(*) FROM m) >= $10 AS more,
                 CASE WHEN $9 THEN coalesce((
                     SELECT jsonb_agg(jsonb_build_array(h.type, coalesce(ct.label, h.type), h.n))
@@ -225,7 +235,72 @@ const RANKED: &str = concat!(
                             ELSE '[]' END
                 END AS types
            FROM page p LEFT JOIN content_revision r ON r.id = p.live
-          ORDER BY p.s DESC, length(p.indexed), p.indexed, p.id"
+          ORDER BY ",
+    $outer
+        )
+    };
+}
+
+/// Best first.
+const RANKED: &str = ranked!(
+    "s DESC, length(indexed), indexed, id",
+    "p.s DESC, length(p.indexed), p.indexed, p.id"
+);
+
+/// The newest first, of a search whose every match is read (`$6` is [`COUNTED`]).
+const NEWEST: &str = ranked!(
+    "date DESC NULLS LAST, s DESC, length(indexed), indexed, id",
+    "p.date DESC NULLS LAST, p.s DESC, length(p.indexed), p.indexed, p.id"
+);
+
+/// The newest first, of a search with more matches than that: the pages with a date, from the
+/// newest on, until `$6` match (`content_item_live_by_date`, migration 1224, reads them in
+/// order; each is looked up in turn, so the first `$6` are the newest). With fewer, the pages without a date follow, and the files. The same rules,
+/// and the same parameters up to `$8`, as [`RANKED`].
+const NEWEST_OF_MANY: &str = concat!(
+    "WITH tq AS (SELECT CASE WHEN $2 = '' THEN NULL ELSE to_tsquery('english', $2) END AS tq),
+         dated AS MATERIALIZED (
+         SELECT i.id, i.type AS type_name, i.path, i.published_revision_id AS live,
+                i.calendar_date AS date
+           FROM (SELECT * FROM content_item
+                  WHERE site_id = COALESCE($1::uuid, site_only()) AND trashed_at IS NULL
+                    AND published_revision_id IS NOT NULL AND calendar_date IS NOT NULL
+                    AND ($7::text IS NULL OR type = $7)
+                  ORDER BY calendar_date DESC, id OFFSET 0) i
+          CROSS JOIN LATERAL (
+                SELECT 1 FROM search_published p
+                 WHERE p.item_id = i.id AND p.revision_id = i.published_revision_id
+                   AND p.tsv @@ (SELECT tq FROM tq) OFFSET 0) matching
+          LIMIT $6),
+         undated AS (
+         SELECT i.id, i.type AS type_name, i.path, i.published_revision_id AS live
+           FROM search_published p
+           JOIN tq ON p.tsv @@ tq.tq
+           JOIN content_item i ON i.id = p.item_id AND i.published_revision_id = p.revision_id
+          WHERE (SELECT count(*) FROM dated) < $6
+            AND p.site_id = COALESCE($1::uuid, site_only()) AND i.trashed_at IS NULL
+            AND i.calendar_date IS NULL AND ($7::text IS NULL OR p.type = $7)
+          LIMIT $6),
+         files AS (SELECT m.id FROM media m, tq
+                    WHERE $8 AND (SELECT count(*) FROM dated) < $6 AND ",
+    files_matching!(),
+    " LIMIT $6),
+         found AS (
+         SELECT id, false AS file, type_name, path, live, date FROM dated
+         UNION ALL SELECT id, false, type_name, path, live, NULL FROM undated
+         UNION ALL SELECT id, true, 'document', '', NULL, NULL FROM files),
+         page AS (
+         SELECT found.*, count(*) OVER () AS total,
+                bool_or(date IS NOT NULL) OVER () AS dated FROM found
+          ORDER BY date DESC NULLS LAST, file, id
+          LIMIT $4 OFFSET $5)
+         SELECT p.id, p.file, p.type_name, coalesce(ct.label, CASE WHEN p.file THEN '' ELSE p.type_name END) AS label,
+                p.path, coalesce(p.id = ANY ($3), false) AS pinned, 1::real AS s, p.total, p.date,
+                p.dated, r.title, r.field_values AS fields, true AS more, NULL::jsonb AS types
+           FROM page p LEFT JOIN content_revision r ON r.id = p.live
+           LEFT JOIN content_type ct ON NOT p.file AND ct.machine_name = p.type_name
+                                    AND ct.site_id = COALESCE($1::uuid, site_only())
+          ORDER BY p.date DESC NULLS LAST, p.file, p.id"
 );
 
 /// How many live pages and files match, by type, among the first `$4` matches read; and whether
@@ -311,6 +386,7 @@ async fn ranked(
     count: bool,
     (limit, offset): (i64, i64),
 ) -> sqlx::Result<Vec<Row>> {
+    let types = type_name.is_none_or(|t| t == DOCUMENT);
     crate::timing::db(
         sqlx::query_as(RANKED)
             .bind(crate::sites::current())
@@ -320,12 +396,63 @@ async fn ranked(
             .bind(offset)
             .bind(CANDIDATES)
             .bind(type_name)
-            .bind(documents && type_name.is_none_or(|t| t == DOCUMENT))
+            .bind(documents && types)
             .bind(count)
             .bind(if count { COUNTED } else { CANDIDATES })
             .fetch_all(conn),
     )
     .await
+}
+
+/// One page of the results by date. `more`: there are more matches than [`COUNTED`].
+async fn newest(
+    conn: &mut PgConnection,
+    a: &Asked,
+    vq: &VisitorQuery<'_>,
+    more: bool,
+) -> sqlx::Result<Vec<Row>> {
+    let documents = vq.documents && vq.type_name.is_none_or(|t| t == DOCUMENT);
+    let q = sqlx::query_as(if more { NEWEST_OF_MANY } else { NEWEST })
+        .bind(crate::sites::current())
+        .bind(&a.tsq)
+        .bind(&a.pins)
+        .bind(vq.limit)
+        .bind(vq.offset)
+        .bind(if more { CANDIDATES } else { COUNTED })
+        .bind(vq.type_name)
+        .bind(documents);
+    let q = if more { q } else { q.bind(false).bind(COUNTED) };
+    crate::timing::db(q.fetch_all(conn)).await
+}
+
+/// One page of what a visitor's search finds, in the order it asks for, and what there is of
+/// each type when that is to be known.
+async fn run(
+    conn: &mut PgConnection,
+    a: &Asked,
+    vq: &VisitorQuery<'_>,
+) -> sqlx::Result<(Vec<Row>, Vec<TypeCount>)> {
+    if vq.newest {
+        // How many there are says how to find the newest of them.
+        let (counted, more) = count(conn, a, vq.documents).await?;
+        if counted.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let types = settled(conn, a, counted, more).await?;
+        return Ok((newest(conn, a, vq, more).await?, types));
+    }
+    // A search of every type counts them as it reads them.
+    let along = vq.counts && vq.type_name.is_none();
+    let page = (vq.limit, vq.offset);
+    let rows = ranked(conn, a, vq.type_name, vq.documents, along, page).await?;
+    // Nothing on the first page of a search of every type is nothing of any.
+    let types =
+        if (vq.counts || vq.type_name.is_some()) && !(along && rows.is_empty() && vq.offset == 0) {
+            counts(conn, a, vq.documents, &rows).await?
+        } else {
+            Vec::new()
+        };
+    Ok((rows, types))
 }
 
 /// What there is of each type, whatever type was asked for: `rows`' own count when they have
@@ -346,6 +473,17 @@ async fn counts(
             serde_json::from_value(t.clone()).unwrap_or_default();
         return settled(conn, a, counted, *more).await;
     }
+    let (counted, more) = count(conn, a, documents).await?;
+    settled(conn, a, counted, more).await
+}
+
+/// How many there are of each type among the first [`COUNTED`] matches, and whether there are
+/// more of those.
+async fn count(
+    conn: &mut PgConnection,
+    a: &Asked,
+    documents: bool,
+) -> sqlx::Result<(Vec<(String, String, i64)>, bool)> {
     let site = crate::sites::current();
     let rows: Vec<(String, String, i64, bool)> = crate::timing::db(
         sqlx::query_as(COUNTS)
@@ -359,8 +497,10 @@ async fn counts(
     )
     .await?;
     let more = rows.iter().any(|r| r.3);
-    let counted = rows.into_iter().map(|(t, l, n, _)| (t, l, n)).collect();
-    settled(conn, a, counted, more).await
+    Ok((
+        rows.into_iter().map(|(t, l, n, _)| (t, l, n)).collect(),
+        more,
+    ))
 }
 
 /// `counted`, of all there is or (`more`) of the first [`COUNTED`] matches. Past [`SHOWN`] a
@@ -431,20 +571,14 @@ pub async fn search(conn: &mut PgConnection, vq: &VisitorQuery<'_>) -> sqlx::Res
     if q.is_empty() {
         return Ok(Results::default());
     }
-    let page = (vq.limit, vq.offset);
-    let mut a = asked(conn, &q).await?;
-    // A search of every type counts them as it reads them.
-    let along = vq.counts && vq.type_name.is_none();
-    let mut rows = ranked(conn, &a, vq.type_name, vq.documents, along, page).await?;
+    let a = asked(conn, &q).await?;
+    let (mut rows, mut types) = run(conn, &a, vq).await?;
     // How many of any type: what a typo is told by.
-    let mut types = Vec::new();
-    let mut any = rows.first().map_or(0, |r| r.total);
-    let count = vq.counts || vq.type_name.is_some();
-    // Nothing on the first page of a search of every type is nothing of any.
-    if count && !(along && rows.is_empty() && vq.offset == 0) {
-        types = counts(conn, &a, vq.documents, &rows).await?;
-        any = types.iter().map(|t| t.count).sum();
-    }
+    let any = if vq.counts || vq.type_name.is_some() || vq.newest {
+        types.iter().map(|t| t.count).sum()
+    } else {
+        rows.first().map_or(0, |r| r.total)
+    };
     if any < 3
         && (any == 0 || vq.offset == 0)
         && q.chars().count() >= 3
@@ -454,23 +588,21 @@ pub async fn search(conn: &mut PgConnection, vq: &VisitorQuery<'_>) -> sqlx::Res
             .any(|t| t.type_name == DOCUMENT && t.label.is_empty())
         && let Some(fixed) = corrected(conn, &q, true).await?
     {
+        let first = (vq.limit, 0);
         let few = if any == 0 {
             Vec::new()
         } else {
-            ranked(conn, &a, None, vq.documents, false, (vq.limit, 0)).await?
+            ranked(conn, &a, None, vq.documents, false, first).await?
         };
-        a = asked(conn, &fixed).await?;
+        let a = asked(conn, &fixed).await?;
         if few.is_empty() {
-            rows = ranked(conn, &a, vq.type_name, vq.documents, along, page).await?;
-            if count {
-                types = counts(conn, &a, vq.documents, &rows).await?;
-            }
+            (rows, types) = run(conn, &a, vq).await?;
         } else {
             // One page of both, the exact ones first.
             let have: Vec<Uuid> = few.iter().map(|r| r.id).collect();
             rows = few;
             rows.extend(
-                ranked(conn, &a, None, vq.documents, false, (vq.limit, 0))
+                ranked(conn, &a, None, vq.documents, false, first)
                     .await?
                     .into_iter()
                     .filter(|r| !have.contains(&r.id)),
@@ -481,13 +613,20 @@ pub async fn search(conn: &mut PgConnection, vq: &VisitorQuery<'_>) -> sqlx::Res
                     .map(|r| (r.type_name.clone(), r.label.clone(), 1)),
             );
             rows.retain(|r| vq.type_name.is_none_or(|t| t == r.type_name));
+            if vq.newest {
+                // The newest first; `None` is before any date, so last.
+                rows.sort_by(|a, b| b.date.cmp(&a.date));
+            }
             let n = rows.len() as i64;
+            let dated = rows.iter().any(|r| r.date.is_some());
             for r in &mut rows {
                 r.total = n;
+                r.dated = dated;
             }
         }
     }
     let total = rows.first().map_or(0, |r| r.total);
+    let dated = rows.first().is_some_and(|r| r.dated);
     if !vq.counts {
         types.clear();
     }
@@ -521,7 +660,12 @@ pub async fn search(conn: &mut PgConnection, vq: &VisitorQuery<'_>) -> sqlx::Res
             })
         })
         .collect();
-    Ok(Results { hits, total, types })
+    Ok(Results {
+        hits,
+        total,
+        types,
+        dated,
+    })
 }
 
 /// The files among the results, as their links show them.

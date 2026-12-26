@@ -319,9 +319,14 @@ pub struct PageQ {
     /// Only results of this type: a content type's machine name, or `document`.
     #[serde(default, rename = "type")]
     type_name: Option<String>,
+    /// `newest`: by date, not best first.
+    #[serde(default)]
+    sort: Option<String>,
 }
 
 const PER_PAGE: i64 = 20;
+/// `?sort=` for results by date.
+const NEWEST: &str = "newest";
 
 /// `GET /search?q=&type=`: the site search, in the site's frame. Counts the term on the first
 /// page of all its results.
@@ -361,6 +366,7 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     let q = super::clean(&f.q);
     let page = f.page.unwrap_or(1).clamp(1, 50);
     let asked = f.type_name.as_deref().map(str::trim).unwrap_or("");
+    let newest = f.sort.as_deref() == Some(NEWEST);
     let lang = crate::content::languages::default_cached();
     let w = words::for_lang(&lang);
     // One connection for the whole page, frame and all (`visitors`).
@@ -388,15 +394,16 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
             type_name: only.as_ref().map(|t| t.type_name.as_str()),
             documents: true,
             counts: true,
+            newest,
             limit: PER_PAGE,
             offset: (page - 1) * PER_PAGE,
         },
     )
     .await?;
     // The public edition counts nothing (its database is read-only). Narrowing a search to one
-    // type is the same search.
+    // type, or sorting it, is the same search.
     #[cfg(feature = "manage")]
-    if let (false, 1, Ok(site), None) = (q.is_empty(), page, &site_id, &only) {
+    if let (false, 1, false, Ok(site), None) = (q.is_empty(), page, newest, &site_id, &only) {
         record(&s.db, *site, &q, found.total);
     }
     let mut deps = BTreeSet::new();
@@ -407,12 +414,16 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         q: &q,
         q_enc: crate::content::html::enc(&q),
         only: only.as_ref(),
+        newest,
         page,
     };
     let mut body = v.form();
     if !q.is_empty() {
         body.push_str(&v.count(found.total, &found.types));
         body.push_str(&v.types(&found.types));
+        if found.dated || newest {
+            body.push_str(&v.sorts());
+        }
         if found.hits.is_empty() {
             let popular = match &site {
                 Some(site) => crate::theme::popular::html(&mut c, site.0, &mut deps)
@@ -549,6 +560,8 @@ struct View<'a> {
     q_enc: String,
     /// The one type shown, when one is.
     only: Option<&'a TypeCount>,
+    /// Sorted by date.
+    newest: bool,
     page: i64,
 }
 
@@ -587,16 +600,41 @@ impl View<'_> {
         )
     }
 
-    /// `?q=mooring`, of one type when `t` is given.
-    fn href(&self, t: Option<&str>) -> String {
-        match t {
-            Some(t) => format!(
-                "?q={}&amp;type={}",
-                self.q_enc,
-                crate::content::html::enc(t)
-            ),
-            None => format!("?q={}", self.q_enc),
+    /// `?q=mooring`, of one type when `t` is given, and by date when `newest`.
+    fn href(&self, t: Option<&str>, newest: bool) -> String {
+        let mut href = format!("?q={}", self.q_enc);
+        if let Some(t) = t {
+            href.push_str(&format!("&amp;type={}", crate::content::html::enc(t)));
         }
+        if newest {
+            href.push_str(&format!("&amp;sort={NEWEST}"));
+        }
+        href
+    }
+
+    /// Links to the two orders results can be in. For results with a date among them.
+    fn sorts(&self) -> String {
+        let (w, a) = (self.w, &self.attr);
+        let only = self.only.map(|t| t.type_name.as_str());
+        let li: String = [(w.best_match, false), (w.newest_first, true)]
+            .iter()
+            .map(|(words, newest)| {
+                let current = if self.newest == *newest {
+                    " aria-current=\"true\""
+                } else {
+                    ""
+                };
+                format!(
+                    "<li><a href=\"{}\"{current}{a}>{}</a></li>\n",
+                    self.href(only, *newest),
+                    escape(words)
+                )
+            })
+            .collect();
+        format!(
+            "<nav class=\"search-sort\" aria-labelledby=\"search-sort\">\n<p id=\"search-sort\"{a}>{}</p>\n<ul>\n{li}</ul>\n</nav>\n",
+            escape(w.sort_by)
+        )
     }
 
     /// Links to keep one type of result, each with how many there are. Nothing when all are of
@@ -623,7 +661,7 @@ impl View<'_> {
             )
         };
         let mut li = link(
-            self.href(None),
+            self.href(None, self.newest),
             w.all,
             &self.attr,
             types.iter().map(|t| t.count).sum(),
@@ -642,7 +680,7 @@ impl View<'_> {
                 (plural(&t.label, self.lang), "")
             };
             li.push_str(&link(
-                self.href(Some(&t.type_name)),
+                self.href(Some(&t.type_name), self.newest),
                 &words,
                 attr,
                 t.count,
@@ -712,7 +750,7 @@ impl View<'_> {
         if pages < 2 {
             return String::new();
         }
-        let href = self.href(self.only.map(|t| t.type_name.as_str()));
+        let href = self.href(self.only.map(|t| t.type_name.as_str()), self.newest);
         let mut links = String::new();
         for (n, rel, words) in [
             (page - 1, "prev", w.previous_page),
@@ -811,6 +849,7 @@ mod tests {
             q,
             q_enc: crate::content::html::enc(q),
             only,
+            newest: false,
             page,
         }
     }
@@ -842,12 +881,28 @@ mod tests {
                 .pager(PER_PAGE * 60)
                 .contains("rel=\"next\"")
         );
-        // The type stays.
+        // The type and the order stay.
         let meetings = of("meeting", "Meeting", 60);
         assert!(
             view("x", Some(&meetings), 1)
                 .pager(PER_PAGE * 3)
                 .contains("href=\"?q=x&amp;type=meeting&amp;page=2\"")
+        );
+        let newest = View {
+            newest: true,
+            ..view("x", Some(&meetings), 1)
+        };
+        assert!(
+            newest
+                .pager(PER_PAGE * 3)
+                .contains("href=\"?q=x&amp;type=meeting&amp;sort=newest&amp;page=2\"")
+        );
+        assert_eq!(
+            newest.sorts(),
+            "<nav class=\"search-sort\" aria-labelledby=\"search-sort\">\n<p id=\"search-sort\">Sort by</p>\n<ul>\n\
+             <li><a href=\"?q=x&amp;type=meeting\">Best match</a></li>\n\
+             <li><a href=\"?q=x&amp;type=meeting&amp;sort=newest\" aria-current=\"true\">Newest first</a></li>\n\
+             </ul>\n</nav>\n"
         );
     }
 

@@ -341,6 +341,7 @@ drawn as a list.
 | `form.site-search` | The search form: a `<label>`, `input#site-search-q`, a `<button>` |
 | `p.site-search-count` | "4 results for …" |
 | `nav.search-types` | The types found, each a link that keeps only its results: a `<p>` ("Show"), then `ul` › `li` › `a`, its number in `span.n`. "All" is first, and the one chosen has `aria-current="true"`. It is there when there is more than one type |
+| `nav.search-sort` | The order of the results: a `<p>` ("Sort by"), then `ul` › `li` › `a`, "Best match" and "Newest first", with `aria-current="true"` on the one they are in. It is there when a result has a date; results without one come last |
 | `ol.site-search-results` › `li` | A result: `p.result-type` (for a file its kind and size too: "Document · PDF, 180 KB"), a link, `p.result-date` when its type has a date, then a `<p>` of summary |
 | `div.search-help` | When nothing is found: an `<h2>`, tips in a `ul`, a `<p>`, and the site's `popular` menu |
 | `nav.related-links.popular` | The menu with the machine name `popular`, if the site has one: its name as `<h2>`, then `ul` › `li` › `a` |

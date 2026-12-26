@@ -524,3 +524,84 @@ async fn a_word_on_thousands_of_pages_still_counts_the_rare_type() {
     assert_eq!(results(&html).len(), 20);
     assert!(!html.contains("rel=\"next\""));
 }
+
+/// "Newest first": by date, the ones with none last, and offered only where a result has one.
+/// The order holds past the few hundred matches that are read to rank them.
+#[tokio::test]
+async fn results_can_be_sorted_by_date() {
+    let a = harbor().await;
+    for (n, day) in [(1, "2026-03-01"), (2, "2027-01-20"), (3, "2025-12-31")] {
+        a.publish(
+            "notice",
+            &format!("/notices/{n}"),
+            json!({"title": format!("Mooring notice {n}"), "posted": day}),
+            json!([]),
+        )
+        .await;
+    }
+    a.index().await;
+    let order = |html: &str| -> Vec<String> { results(html).into_iter().map(|(_, t)| t).collect() };
+    let best = a.finds("q=mooring").await;
+    assert!(best.contains("<li><a href=\"?q=mooring\" aria-current=\"true\">Best match</a></li>\n<li><a href=\"?q=mooring&amp;sort=newest\">Newest first</a></li>"), "{best}");
+    let newest = a.finds("q=mooring&sort=newest").await;
+    assert_eq!(
+        order(&newest),
+        [
+            "Mooring notice 2",
+            "Harbor Committee",
+            "Mooring notice 1",
+            "Mooring notice 3",
+            "Apply for a mooring permit"
+        ]
+    );
+    assert_eq!(App::types(&newest).len(), 4, "the same types and numbers");
+    // The type keeps the order, and the order the type.
+    assert!(newest.contains("<a href=\"?q=mooring&amp;type=notice&amp;sort=newest\">Notices"));
+    let notices = a.finds("q=mooring&type=notice&sort=newest").await;
+    assert_eq!(
+        order(&notices),
+        ["Mooring notice 2", "Mooring notice 1", "Mooring notice 3"]
+    );
+    assert!(notices.contains("<a href=\"?q=mooring&amp;type=notice\">Best match</a>"));
+    // No result with a date: no order to choose. An order that is not one is the best match.
+    assert!(!a.finds("q=eligibility").await.contains("search-sort"));
+    assert_eq!(order(&a.finds("q=mooring&sort=oldest").await), order(&best));
+    // A draft's date does not move it.
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM content_item WHERE path = '/notices/3'")
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+    a.save(
+        &id,
+        json!({"title": "Mooring notice 3", "posted": "2028-01-01"}),
+    )
+    .await;
+    a.index().await;
+    assert_eq!(
+        order(&a.finds("q=mooring&sort=newest").await),
+        order(&newest)
+    );
+
+    // On thousands of pages: the newest of all, found or not among the first ones read.
+    crate::content::seed::seed_items(&a.db, 6000, &[Uuid::nil()], "many")
+        .await
+        .unwrap();
+    a.index().await;
+    sqlx::query(
+        "UPDATE search_published SET body = body || ' mooring' WHERE type IN ('page', 'news')",
+    )
+    .execute(&a.db)
+    .await
+    .unwrap();
+    let html = a.finds("q=mooring&sort=newest").await;
+    assert_eq!(order(&html)[..4], order(&newest)[..4]);
+    assert_eq!(results(&html).len(), 20, "then those without a date");
+    assert!(html.contains("More than 200 results"));
+    assert_eq!(
+        order(&a.finds("q=mooring&type=notice&sort=newest").await),
+        order(&notices)
+    );
+    let last = a.finds("q=mooring&sort=newest&page=11").await;
+    assert_eq!(results(&last).len(), 4, "{last}");
+}
