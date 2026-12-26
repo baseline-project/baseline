@@ -2113,7 +2113,7 @@
   {
     "type": "meeting",
     "path": "/meetings/select-board",
-    "search_title": "Select Board meeting, {{full:select_board#0}}",
+    "search_title": "Select Board meeting, {{full:select_board#0}} | Cabot Cove",
     "values": {
       "title": "Select Board",
       "summary": "<p>{{long:select_board#0}} · Regular meeting</p>",
@@ -2218,7 +2218,7 @@
   {
     "type": "meeting",
     "path": "/meetings/select-board-earlier-1",
-    "search_title": "Select Board meeting, {{full:select_board#-1}}",
+    "search_title": "Select Board meeting, {{full:select_board#-1}} | Cabot Cove",
     "values": {
       "title": "Select Board",
       "summary": "<p>{{long:select_board#-1}} · Regular meeting</p>",
@@ -2300,7 +2300,7 @@
       4,
       5
     ],
-    "search_title": "Select Board meeting, {{full:select_board#{n}}}",
+    "search_title": "Select Board meeting, {{full:select_board#{n}}} | Cabot Cove",
     "values": {
       "title": "Select Board",
       "summary": "<p>{{long:select_board#{n}}} · Regular meeting</p>",
@@ -2363,7 +2363,7 @@
   {
     "type": "meeting",
     "path": "/meetings/planning-board",
-    "search_title": "Planning Board meeting, {{full:planning_board#0}}",
+    "search_title": "Planning Board meeting, {{full:planning_board#0}} | Cabot Cove",
     "values": {
       "title": "Planning Board",
       "summary": "<p>{{long:planning_board#0}} · Regular meeting</p>",
@@ -2451,7 +2451,7 @@
   {
     "type": "meeting",
     "path": "/meetings/planning-board-earlier-1",
-    "search_title": "Planning Board meeting, {{full:planning_board#-1}}",
+    "search_title": "Planning Board meeting, {{full:planning_board#-1}} | Cabot Cove",
     "values": {
       "title": "Planning Board",
       "summary": "<p>{{long:planning_board#-1}} · Regular meeting</p>",
@@ -2501,7 +2501,7 @@
   {
     "type": "meeting",
     "path": "/meetings/planning-board-earlier-2",
-    "search_title": "Planning Board meeting, {{full:planning_board#-2}}",
+    "search_title": "Planning Board meeting, {{full:planning_board#-2}} | Cabot Cove",
     "values": {
       "title": "Planning Board",
       "summary": "<p>{{long:planning_board#-2}} · Regular meeting</p>",
@@ -2554,7 +2554,7 @@
       1,
       2
     ],
-    "search_title": "Planning Board meeting, {{full:planning_board#{n}}}",
+    "search_title": "Planning Board meeting, {{full:planning_board#{n}}} | Cabot Cove",
     "values": {
       "title": "Planning Board",
       "summary": "<p>{{long:planning_board#{n}}} · Regular meeting</p>",
@@ -2601,7 +2601,7 @@
   {
     "type": "meeting",
     "path": "/meetings/harbor-committee",
-    "search_title": "Harbor Committee meeting, {{full:harbor_committee#0}}",
+    "search_title": "Harbor Committee meeting, {{full:harbor_committee#0}} | Cabot Cove",
     "values": {
       "title": "Harbor Committee",
       "summary": "<p>{{long:harbor_committee#0}} · Mooring applications and the waiting list are on the agenda.</p>",
@@ -2686,7 +2686,7 @@
   {
     "type": "meeting",
     "path": "/meetings/school-committee",
-    "search_title": "School Committee meeting, {{full:school_committee#0}}",
+    "search_title": "School Committee meeting, {{full:school_committee#0}} | Cabot Cove",
     "values": {
       "title": "School Committee",
       "summary": "<p>{{long:school_committee#0}} · Regular meeting</p>",
@@ -2776,7 +2776,7 @@
       1,
       2
     ],
-    "search_title": "Harbor Committee meeting, {{full:harbor_committee#{n}}}",
+    "search_title": "Harbor Committee meeting, {{full:harbor_committee#{n}}} | Cabot Cove",
     "values": {
       "title": "Harbor Committee",
       "summary": "<p>{{long:harbor_committee#{n}}} · Regular meeting</p>",
@@ -2838,7 +2838,7 @@
       1,
       2
     ],
-    "search_title": "School Committee meeting, {{full:school_committee#{n}}}",
+    "search_title": "School Committee meeting, {{full:school_committee#{n}}} | Cabot Cove",
     "values": {
       "title": "School Committee",
       "summary": "<p>{{long:school_committee#{n}}} · Regular meeting</p>",
@@ -2894,7 +2894,7 @@
   {
     "type": "meeting",
     "path": "/meetings/special-town-meeting",
-    "search_title": "Special Town Meeting, {{full:town_meeting}}",
+    "search_title": "Special Town Meeting, {{full:town_meeting}} | Cabot Cove",
     "values": {
       "title": "Special Town Meeting",
       "summary": "<p>{{long:town_meeting}} · Voters decide four articles</p>",

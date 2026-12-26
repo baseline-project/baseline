@@ -441,7 +441,7 @@ async fn loads_once_and_then_changes_nothing() {
     assert_eq!(
         waiting,
         [
-            ("Permits & applications", "18 words changed in 2 sections"),
+            ("Permits & applications", "14 words changed in 2 sections"),
             ("Snow & ice: who clears what", "New page"),
         ]
     );
