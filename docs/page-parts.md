@@ -53,3 +53,10 @@ language. The **hint** is an example under it, like "For example: mooring permit
 view while someone types, which words inside the box would not.
 
 If Search is turned off in Extend › Extensions, search boxes are not shown.
+
+## The menu on phones
+
+On a site whose stylesheet has the rules for it, the header's menus and search box sit behind a
+**Menu** button on phones. There is nothing to set: it is what the site's designer asks for in
+the stylesheet ([theme.md](theme.md#a-menu-button-on-phones)). Change what is in it as before, in
+Structure › Menus and Structure › Page frame.

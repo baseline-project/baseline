@@ -1778,3 +1778,46 @@ async fn pages_have_a_rate_too() {
         "same /64"
     );
 }
+
+/// An upgrade of the public box: the header is as it was for a stylesheet from before the menu
+/// button, and has one for a stylesheet with a rule for it.
+#[tokio::test]
+async fn the_header_follows_the_stylesheet() {
+    use crate::theme::phone_menu_tests::{
+        NEWER, OLDER, before, header_of, put_stylesheet, seed_header, with_button,
+    };
+    let (admin, url) = seeded().await;
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    let name = seed_header(&admin, site).await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let header = async |path: &str| {
+        let res = send(&app, get(path)).await;
+        let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
+            .await
+            .unwrap();
+        header_of(std::str::from_utf8(&bytes).unwrap()).to_owned()
+    };
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    for path in [path.as_str(), "/nothing-here", "/search?q=x"] {
+        assert_eq!(header(path).await, before(&name), "{path}");
+    }
+    for (sheet, read, want) in [
+        (OLDER, false, before(&name)),
+        (OLDER, true, before(&name)),
+        (NEWER, true, with_button(&name)),
+        (OLDER, true, before(&name)),
+    ] {
+        put_stylesheet(&admin, site, sheet, read).await;
+        for path in [path.as_str(), "/nothing-here", "/search?q=x"] {
+            assert_eq!(header(path).await, want, "{path}");
+        }
+    }
+}

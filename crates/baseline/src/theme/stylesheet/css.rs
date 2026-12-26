@@ -18,11 +18,17 @@
 //! this refuses instead, so what was checked is what the browser reads.
 //!
 //! A comment may mark fonts to load early: `/* preload: fonts/Name.woff2 */`.
+//!
+//! It also says whether a rule names the class [`HEAD_MENUS`] in its selector, which is how a
+//! stylesheet asks for the header's menu button ([`Found::head_menus`]).
 
 use std::fmt;
 
 /// At most this many fonts can be marked to load early.
 pub const PRELOAD_MAX: usize = 2;
+
+/// The class of the box the header's menus sit in when a site has a menu button.
+pub const HEAD_MENUS: &str = "head-menus";
 
 /// No more than this many problems are listed; the rest are counted.
 const LISTED: usize = 8;
@@ -34,6 +40,9 @@ pub struct Found {
     pub fonts: Vec<String>,
     /// The fonts it marks to load early, by file name.
     pub preload: Vec<String>,
+    /// A rule's selector names the class [`HEAD_MENUS`]. A comment, a string or a value that
+    /// does so is not a rule.
+    pub head_menus: bool,
 }
 
 /// Why a stylesheet is refused.
@@ -70,9 +79,15 @@ pub fn font_name_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
-/// Checks `css` against the bundle's fonts (their file names).
-pub fn check(css: &str, fonts: &[String]) -> Result<Found, Vec<Refusal>> {
-    let mut s = Scan {
+/// Whether a stylesheet that is already kept has a rule for the class [`HEAD_MENUS`].
+pub fn has_head_menus(css: &str) -> bool {
+    let mut s = scan(css, &[]);
+    s.run();
+    s.found.head_menus
+}
+
+fn scan<'a>(css: &str, fonts: &'a [String]) -> Scan<'a> {
+    Scan {
         // As the browser reads it: one kind of line break.
         c: css
             .replace("\r\n", "\n")
@@ -86,7 +101,15 @@ pub fn check(css: &str, fonts: &[String]) -> Result<Found, Vec<Refusal>> {
         refused: Vec::new(),
         more: 0,
         in_import: false,
-    };
+        after_dot: false,
+        named_here: false,
+        at_rule: String::new(),
+    }
+}
+
+/// Checks `css` against the bundle's fonts (their file names).
+pub fn check(css: &str, fonts: &[String]) -> Result<Found, Vec<Refusal>> {
+    let mut s = scan(css, fonts);
     s.run();
     if s.found.preload.len() > PRELOAD_MAX {
         let n = s.found.preload.len();
@@ -124,6 +147,13 @@ struct Scan<'a> {
     more: usize,
     /// Inside an `@import` already refused: the address it names is not listed again.
     in_import: bool,
+    /// The last thing read was a `.`: a name right after it is a class.
+    after_dot: bool,
+    /// The class [`HEAD_MENUS`] was named since the last `;`, `{` or `}`: in a selector, if a
+    /// `{` comes next.
+    named_here: bool,
+    /// The at-rule being read, up to its `{` or `;`.
+    at_rule: String,
 }
 
 fn is_space(c: char) -> bool {
@@ -426,6 +456,7 @@ impl Scan<'_> {
     fn run(&mut self) {
         while let Some(c) = self.peek(0) {
             let line = self.line;
+            let after_dot = std::mem::take(&mut self.after_dot);
             if c == '/' && self.peek(1) == Some('*') {
                 if !self.comment() {
                     return;
@@ -437,7 +468,8 @@ impl Scan<'_> {
                 }
             } else if c == '@' && name_ahead(self.peek(1), self.peek(2), self.peek(3)) {
                 self.next();
-                if self.name().eq_ignore_ascii_case("import") {
+                self.at_rule = self.name().to_ascii_lowercase();
+                if self.at_rule == "import" {
                     self.refuse(
                         line,
                         "import",
@@ -446,10 +478,12 @@ impl Scan<'_> {
                     self.in_import = true;
                 }
             } else if name_ahead(self.peek(0), self.peek(1), self.peek(2)) {
-                let name = self.name().to_ascii_lowercase();
+                let name = self.name();
                 if self.peek(0) != Some('(') {
+                    self.named_here |= after_dot && name == HEAD_MENUS;
                     continue;
                 }
+                let name = name.to_ascii_lowercase();
                 // By how the name ends, so nothing run together in front of it hides it.
                 if name.ends_with("url") {
                     self.next();
@@ -473,7 +507,19 @@ impl Scan<'_> {
                 // Where a rule ends, so does an `@import`.
                 if matches!(c, ';' | '{' | '}') {
                     self.in_import = false;
+                    // What came before a `{` was a selector, or an at-rule's own words:
+                    // `@scope (.head-menus)` styles it, `@supports selector(.head-menus)`
+                    // only asks.
+                    if c == '{'
+                        && self.named_here
+                        && (self.at_rule.is_empty() || self.at_rule == "scope")
+                    {
+                        self.found.head_menus = true;
+                    }
+                    self.named_here = false;
+                    self.at_rule.clear();
                 }
+                self.after_dot = c == '.';
                 self.next();
             }
         }
@@ -514,6 +560,48 @@ body { font: 1.125rem/1.6 Archivo, system-ui, sans-serif; color: var(--ink) }
         assert_eq!(found.fonts, ["Archivo-Variable.woff2", "mono.woff2"]);
         assert!(found.preload.is_empty());
         assert_eq!(check("", &[]).unwrap(), Found::default());
+    }
+
+    #[test]
+    fn a_rule_for_the_headers_menus_is_a_selector_with_their_class() {
+        for yes in [
+            ".head-menus{display:flex}",
+            ".site-head .head-menus > ul, a { margin: 0 }",
+            "@media (width >= 48rem) { .head-menus { display: flex } }",
+            "@layer site { @media print { div.head-menus:popover-open {} } }",
+            ".site-head { color: red; & .head-menus { padding: 0 } }",
+            ".site-head { .head-menus { padding: 0 } }",
+            "a{color:red}.head-menus{}",
+            ".head\\-menus{}",
+            ".h\\65 ad-menus {}",
+            "/* the menu */ .head-menus /* here */ {}",
+            "@scope (.head-menus) { :scope { margin: 0 } }",
+            "nav:not(.x, .head-menus) {}",
+        ] {
+            assert!(has_head_menus(yes), "{yes}");
+            assert!(check(yes, &[]).unwrap().head_menus, "{yes}");
+        }
+        for no in [
+            "",
+            "/* .head-menus { display: flex } */ body { margin: 0 }",
+            "a::after { content: \".head-menus {}\" }",
+            "[title=\".head-menus\"] { color: red }",
+            ".head-menus-old { margin: 0 }",
+            ".Head-Menus { margin: 0 }",
+            ".x-head-menus { margin: 0 }",
+            "#head-menus { margin: 0 }",
+            "head-menus { margin: 0 }",
+            ". head-menus { margin: 0 }",
+            "a { --x: .head-menus; } b { color: red }",
+            "a { --x: .head-menus } b { color: red }",
+            "@supports selector(.head-menus) { b { color: red } }",
+            ".site-head .head-nav { display: flex }",
+            ".head-menus",
+            // An address is read whole: what is in it is not a rule.
+            "a { background: url(data:text/css,.head-menus{}) }",
+        ] {
+            assert!(!has_head_menus(no), "{no}");
+        }
     }
 
     #[test]

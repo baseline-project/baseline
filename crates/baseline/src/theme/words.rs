@@ -37,6 +37,9 @@ pub struct Words {
     /// The search box: its label when the site gave it none, and its button.
     pub search_this_site: &'static str,
     pub search: &'static str,
+    /// The header's menu button on phones, and the one that closes it.
+    pub menu: &'static str,
+    pub close: &'static str,
 }
 
 pub const EN: Words = Words {
@@ -67,6 +70,8 @@ pub const EN: Words = Words {
     go_home: "Go to the home page",
     search_this_site: "Search this site",
     search: "Search",
+    menu: "Menu",
+    close: "Close",
 };
 
 pub const ES: Words = Words {
@@ -97,6 +102,8 @@ pub const ES: Words = Words {
     go_home: "Ir a la página de inicio",
     search_this_site: "Buscar en este sitio",
     search: "Buscar",
+    menu: "Menú",
+    close: "Cerrar",
 };
 
 pub const PT: Words = Words {
@@ -127,6 +134,8 @@ pub const PT: Words = Words {
     go_home: "Ir para a página inicial",
     search_this_site: "Pesquisar neste site",
     search: "Pesquisar",
+    menu: "Menu",
+    close: "Fechar",
 };
 
 pub const FR: Words = Words {
@@ -157,6 +166,8 @@ pub const FR: Words = Words {
     go_home: "Aller à la page d’accueil",
     search_this_site: "Rechercher sur ce site",
     search: "Rechercher",
+    menu: "Menu",
+    close: "Fermer",
 };
 
 pub const DE: Words = Words {
@@ -187,6 +198,8 @@ pub const DE: Words = Words {
     go_home: "Zur Startseite",
     search_this_site: "Diese Website durchsuchen",
     search: "Suchen",
+    menu: "Menü",
+    close: "Schließen",
 };
 
 /// The words for a page in `lang` (by its primary subtag), English when Baseline has none.
