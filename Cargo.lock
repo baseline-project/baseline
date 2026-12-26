@@ -518,6 +518,8 @@ dependencies = [
  "flate2",
  "futures-util",
  "hmac 0.12.1",
+ "hyper",
+ "hyper-util",
  "image",
  "jiff 1.1.0",
  "lettre",

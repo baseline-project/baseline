@@ -612,12 +612,7 @@ async fn serve() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(%bind, schema = SCHEMA_VERSION, database = %serving.database(),
                    "baseline-public listening (read-only)");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown())
-    .await?;
+    crate::serve::serve(listener, app, shutdown()).await?;
     Ok(())
 }
 

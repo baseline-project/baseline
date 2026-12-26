@@ -62,6 +62,9 @@ snapshots, one way (docs/public-edition-snapshots.md).
   - Queries over 200 characters are refused.
   - Lists return at most 50 items a page.
   - An MCP request body is at most 64 KiB and has 10 seconds to arrive (`408` past that).
+  - Connections have 15 seconds to send a request's headers, counted from when the connection
+    opens or, on one kept open, from the first byte of the next request. A connection kept
+    open with no request on it is closed after 3 minutes.
   - The server keeps 16 connections to its database. The content API, MCP and the site search
     share 8 of them, half. A request that finds all 8 in use waits up to a second, then
     answers `503` with `Retry-After`. The pages, the files, the sitemap and the feed use the
@@ -151,11 +154,36 @@ Check it against the database, then start it:
 ```sh
 DATABASE_URL=postgres://baseline_public:…@db/baseline ./target/release/baseline-public check
 DATABASE_URL=postgres://baseline_public:…@db/baseline \
-BASELINE_BIND=0.0.0.0:8090 BASELINE_ORIGIN=https://www.example.gov \
+BASELINE_BIND=127.0.0.1:8090 BASELINE_ORIGIN=https://www.example.gov \
+BASELINE_PUBLIC_TRUST_PROXY=1 \
   ./target/release/baseline-public
 ```
 
 - `check` verifies the schema version and that writes are refused, then exits.
+- **It goes behind a proxy that ends TLS.** `baseline-public` speaks plain HTTP/1.1 and has no
+  certificates of its own. Put Caddy (or nginx) on ports 80 and 443 in front of it, and let
+  nothing but that proxy reach its port: bind it to `127.0.0.1` as above when the proxy is on
+  the same machine, or to a private container network that only the proxy shares.
+  `deploy/Caddyfile`, written for the management side, fits here too once its
+  `reverse_proxy` points at this server. The least it takes:
+
+  ```
+  www.example.gov {
+  	encode zstd gzip
+  	reverse_proxy 127.0.0.1:8090
+  }
+  ```
+
+  - Caddy gets and renews the certificate, redirects http to https, and passes the visitor's
+    address on in `X-Forwarded-For`.
+  - **Set `BASELINE_PUBLIC_TRUST_PROXY=1` behind the proxy**, so the limits per address count
+    each visitor. Without it every request seems to come from the proxy and all visitors
+    share one count. Set it only when the proxy is the one way in: it takes the last address
+    in the header, which is the one the proxy wrote, and a server that can be reached past
+    the proxy would take a caller's word for it.
+  - With a second proxy in front of that one (a CDN), the last address is the CDN's: let the
+    inner proxy write the visitor's address there, or set the limits to 0 here and keep them
+    at the CDN.
 - **`BASELINE_ORIGIN` is required**, for `serve` and for `snapshot`.
   - It is the address visitors reach this box at.
   - Every absolute address on its pages, sitemap, feed and language links starts with it, never

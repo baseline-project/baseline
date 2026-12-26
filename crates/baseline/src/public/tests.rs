@@ -892,6 +892,52 @@ async fn a_page_that_finds_the_database_busy_answers_503() {
     }
 }
 
+/// Served over real connections (`crate::serve`), the limits per address count by the address
+/// each connection came from, whatever the request says of itself; behind a proxy that is
+/// trusted, by the address the proxy gives.
+#[tokio::test]
+async fn the_rate_limits_see_each_connections_address() {
+    use crate::serve::ask;
+    let (_admin, url) = seeded().await;
+    let served = |limits: limits::Limits| {
+        let url = url.clone();
+        async move {
+            let app = public_app(&url, limits).await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let server = tokio::spawn(crate::serve::serve(listener, app, async move {
+                let _ = stopped.await;
+            }));
+            (addr, stop, server)
+        }
+    };
+    let pages = "GET /api/public/v1/pages HTTP/1.1\r\nHost: www.public.example";
+
+    // Two a minute for the API. Every connection here comes from this machine's address.
+    let (addr, stop, server) = served(limits::Limits::new(0, 2, 0, false)).await;
+    assert_eq!(ask(addr, pages).await.0, 200);
+    assert_eq!(ask(addr, pages).await.0, 200);
+    assert_eq!(ask(addr, pages).await.0, 429);
+    // Naming another address in a header changes nothing.
+    let named = format!("{pages}\r\nX-Forwarded-For: 203.0.113.9");
+    assert_eq!(ask(addr, &named).await.0, 429);
+    // What is not the API's is not held to its rate.
+    assert_eq!(ask(addr, "GET /healthz HTTP/1.1\r\nHost: x").await.0, 200);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+
+    // Behind a trusted proxy: the address the proxy wrote, each with its own count.
+    let (addr, stop, server) = served(limits::Limits::new(0, 2, 0, true)).await;
+    let from = |ip: &str| format!("{pages}\r\nX-Forwarded-For: {ip}");
+    assert_eq!(ask(addr, &from("203.0.113.9")).await.0, 200);
+    assert_eq!(ask(addr, &from("203.0.113.9")).await.0, 200);
+    assert_eq!(ask(addr, &from("203.0.113.9")).await.0, 429);
+    assert_eq!(ask(addr, &from("203.0.113.10")).await.0, 200);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}
+
 // ---- Red-team fixes: the live database, media, the role ------------------------------------
 
 /// The server URL with no database in it: the server follows live.json.

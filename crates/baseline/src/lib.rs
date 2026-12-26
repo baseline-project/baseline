@@ -119,6 +119,7 @@ pub mod routes;
 #[cfg(feature = "manage")]
 pub mod scim;
 pub mod search;
+pub mod serve;
 pub mod settings;
 pub mod sites;
 pub mod snapshot;
