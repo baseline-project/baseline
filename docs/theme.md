@@ -167,6 +167,7 @@ the page's title is the only `<h1>`.
 | `a.site-name` | The site's name, linking home |
 | `nav.head-nav` | A menu in the header: `ul` › `li` › `a` |
 | `div.head-block`, `p.block-title` | A text block in the header, and its heading |
+| `button.menu-button`, `div.head-menus`, `button.menu-close` | A menu button on phones, when the stylesheet asks for one. See [A menu button on phones](#a-menu-button-on-phones) |
 | `div.head-search` › `form.search-box` | A search box in the header. See [Search](#search) |
 | `nav.lang-switch` | The languages this page is in |
 | `nav.section-nav` › `div.wrap` | The links under the current top-level link |
@@ -181,6 +182,45 @@ the page's title is the only `<h1>`.
 
 The link for the page being read has `aria-current="page"`; in the header menu, the link
 above it has `aria-current="true"`. Style those, there is no class.
+
+### A menu button on phones
+
+**To get a menu button on phones, style `.head-menus`.** The header then holds a button, and a
+box with every menu and search box of the header in it, which the button opens and closes:
+
+```html
+<button type="button" class="menu-button" popovertarget="site-menu">Menu</button>
+<div class="head-menus" id="site-menu" popover>
+<nav class="head-nav" aria-label="Main menu">…</nav>
+<div class="head-search">…</div>
+<button type="button" class="menu-close" popovertarget="site-menu" popovertargetaction="hide">Close</button></div>
+```
+
+A browser keeps that box closed until the button opens it or the stylesheet shows it, so a
+stylesheet needs these rules to have the menu in place on wide screens:
+
+```css
+@media (width >= 48rem) {
+  .menu-button, .menu-close { display: none }
+  .head-menus {
+    display: flex; position: static; width: auto; height: auto; margin: 0; padding: 0;
+    border: 0; overflow: visible; background: none; color: inherit;
+  }
+}
+/* A browser that knows no popovers shows the links as they are: the buttons do nothing. */
+@supports not selector(:popover-open) { .menu-button, .menu-close { display: none } }
+```
+
+On a phone, `.head-menus` is drawn over the page: give it a place (`inset`, `width`), a
+background and a color.
+
+- **A stylesheet with no rule for `.head-menus` keeps the header without a button**, and so does
+  a site with no stylesheet. Uploading a stylesheet that has one, or no longer has one, changes
+  the header of every page. What counts is the class in a rule's selector, not a comment.
+- There is no script in it. The browser opens the box, closes it on Escape, on Close and on a
+  tap outside, puts the focus back on the button, and tells a screen reader whether it is open.
+- Text blocks and the languages stay outside the box, where they were. A header with no menu has
+  no button.
 
 ### A page's content
 

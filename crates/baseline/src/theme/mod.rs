@@ -33,6 +33,8 @@ pub mod api;
 pub mod frame;
 #[cfg(feature = "manage")]
 pub mod ops;
+#[cfg(test)]
+pub(crate) mod phone_menu_tests;
 pub mod search_box;
 pub mod stylesheet;
 pub mod words;
