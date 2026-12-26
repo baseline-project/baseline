@@ -162,7 +162,7 @@ the page's title is the only `<h1>`.
 | `body.home` | The home page |
 | `body.type-<type>` | Every page: its content type in lower case, anything but letters and digits as a hyphen, as `type-page`, `type-news`, `type-event`, `type-job-posting`. The search page is `type-search`, the not-found page `type-not-found`, and a form on a page of its own `type-page` |
 | `a.skip` | The skip link, first on the page. Show it at least when it has focus |
-| `section.site-alert`, `.site-alert-urgent` | The alert bar: one `<p>`, its label in `<strong>`, an optional link |
+| `section.site-alert`, `.site-alert-urgent` | The alert bar: one `<p>`, its label in `<strong>`, an optional link, and `span.alert-time`: "Posted 9:40 a.m.", or "Posted January 3, 9:40 a.m." on a later day. A bar set on an earlier day without a start time has none |
 | `header.site-head` › `div.wrap.head-row` | The header |
 | `a.site-name` | The site's name, linking home |
 | `nav.head-nav` | A menu in the header: `ul` › `li` › `a` |

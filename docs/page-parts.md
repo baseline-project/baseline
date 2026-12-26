@@ -117,3 +117,10 @@ Most pages need no menu link of their own. A page belongs to the nearest page ab
 address, that is in the menu: with **Meetings** (`/meetings`) in the menu, the page
 `/meetings/select-board` shows Home, Meetings, Select Board above its title, and Meetings is
 marked in the header. So give a page the address of the part of the site it belongs to.
+
+## The time on the alert bar
+
+The alert bar (Structure › Alert bar) says when it was posted, on the site's clock (Settings ›
+Site basics): "Posted 9:40 a.m.". The time is when the bar starts, or, if you give it no start
+time, when you last saved it. From the next day a bar with a start time says the day as well, and
+one without says nothing more, so give an alert that will last a start time.

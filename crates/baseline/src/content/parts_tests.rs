@@ -951,3 +951,125 @@ async fn the_trail_of_a_translated_page() {
     assert_eq!(words, "Inicio (/es) / Reuniones (/es/meetings) / Enero");
     assert_eq!(marked, ["Reuniones: true"]);
 }
+
+// ---- When an alert was posted -----------------------------------------------------------------
+
+/// The time an alert bar gives, with its no-break spaces as plain ones.
+async fn alert_time(t: &Two, path: &str) -> Option<String> {
+    let html = visit(t, A, path).await.text();
+    let (_, rest) = html.split_once("<span class=\"alert-time\"")?;
+    let words = rest
+        .split_once('>')
+        .unwrap()
+        .1
+        .split("</span>")
+        .next()
+        .unwrap();
+    Some(words.replace('\u{a0}', " "))
+}
+
+/// The time is on the site's clock and in the page's language, and a stored page never says it
+/// for longer than its day.
+#[tokio::test]
+async fn an_alert_says_when_it_was_posted() {
+    let t = two().await;
+    let db = &t.db;
+    plain_page(&t, "About", "/about").await;
+    // A clock on which it is now noon, to stay clear of midnight.
+    let hour = chrono::Timelike::hour(&chrono::Utc::now()) as i32;
+    let ahead = 12 - hour;
+    let zone = if ahead == 0 {
+        "UTC".to_owned()
+    } else {
+        // The sign in these names is the other way round.
+        format!(
+            "Etc/GMT{}{}",
+            if ahead > 0 { "-" } else { "+" },
+            ahead.abs()
+        )
+    };
+    sqlx::query("UPDATE site SET time_zone = $1")
+        .bind(&zone)
+        .execute(db)
+        .await
+        .unwrap();
+    let set = async |body: Value| ok(&t, "PUT", "/api/v1/alert", body).await;
+    let new_day = async || crate::listings::new_day(db).await.unwrap();
+    let stored = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM rendered_page WHERE path = '/about'")
+            .fetch_one(db)
+            .await
+            .unwrap()
+    };
+
+    // Set now, with no start time: "Posted 12:… p.m.", at the end of the bar's paragraph.
+    set(
+        json!({"message": "Harbor Street is closed.", "link_url": "/about", "link_text": "Detour"}),
+    )
+    .await;
+    let words = alert_time(&t, "/about").await.expect("a time");
+    assert!(
+        words.starts_with("Posted 12") && words.ends_with(" p.m."),
+        "{words}"
+    );
+    assert!(!words.contains(','), "no day while it is today: {words}");
+    let html = visit(&t, A, "/about").await.text();
+    assert!(
+        html.contains("Harbor Street is closed. <a href=\"/about\">Detour</a> <span class=\"alert-time\">Posted 12"),
+        "{html}"
+    );
+    // Midnight: the stored page goes, and the next says nothing of a bar set the day before.
+    sqlx::query("UPDATE site_alert SET updated_at = updated_at - interval '1 day'")
+        .execute(db)
+        .await
+        .unwrap();
+    assert_eq!(stored().await, 1);
+    new_day().await;
+    assert_eq!(stored().await, 0);
+    assert_eq!(alert_time(&t, "/about").await, None);
+    // Without a time there is nothing for the next midnight to change.
+    new_day().await;
+    assert_eq!(stored().await, 1);
+
+    // With a start time: the time while it is that day, then the day too.
+    let start = chrono::Utc::now() - chrono::Duration::minutes(30);
+    set(json!({"message": "Harbor Street is closed.", "starts_at": start})).await;
+    let words = alert_time(&t, "/about").await.unwrap();
+    assert!(
+        words.starts_with("Posted 11:") || words.starts_with("Posted 12"),
+        "{words}"
+    );
+    assert!(!words.contains(','));
+    sqlx::query("UPDATE site_alert SET starts_at = starts_at - interval '1 day'")
+        .execute(db)
+        .await
+        .unwrap();
+    new_day().await;
+    let words = alert_time(&t, "/about").await.unwrap();
+    let day = crate::fmt::local(start - chrono::Duration::days(1), &crate::fmt::tz(&zone));
+    let named = format!(" {}, ", chrono::Datelike::day(&day));
+    assert!(
+        words.starts_with("Posted ") && words.contains(&named),
+        "{words}"
+    );
+    // The not-found page has it as well.
+    assert_eq!(alert_time(&t, "/nothing-here").await, Some(words));
+
+    // In the page's language, and marked where Baseline has none of its words.
+    for body in [
+        json!({"code": "es", "live": true}),
+        json!({"code": "vi", "name": "Vietnamese", "native_name": "Tiếng Việt", "live": true}),
+    ] {
+        ok(&t, "POST", "/api/v1/languages", body).await;
+    }
+    let es = alert_time(&t, "/es/nada").await.unwrap();
+    assert!(
+        es.starts_with("Publicado el ") && es.contains(" a las "),
+        "{es}"
+    );
+    let vi = visit(&t, A, "/vi/khong").await.text();
+    assert!(
+        vi.contains("<span class=\"alert-time\" lang=\"en\">Posted "),
+        "{vi}"
+    );
+}
