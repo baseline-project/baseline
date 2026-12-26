@@ -34,6 +34,9 @@ pub mod api;
 pub mod calendar;
 #[cfg(all(test, feature = "manage"))]
 pub(crate) mod calendar_tests;
+pub mod filter;
+#[cfg(all(test, feature = "manage"))]
+mod filter_tests;
 #[cfg(feature = "manage")]
 pub mod ops;
 
@@ -80,6 +83,10 @@ pub enum Rule {
     DateField { field: String, when: Relative },
     /// Shares a term with the page the listing is on (related content); never that page.
     Related,
+    /// Has this value in a field with a set of values: what a visitor narrowed the list to
+    /// ([`filter`]). Never part of a definition.
+    #[serde(skip)]
+    Has { field: String, value: String },
 }
 
 /// A date compared with today, on the site's clock.
@@ -127,6 +134,7 @@ impl Rule {
             Rule::PublishedBefore { .. } => "published_before",
             Rule::DateField { .. } => "date_field",
             Rule::Related => "related",
+            Rule::Has { .. } => "has",
         }
     }
 }
@@ -862,6 +870,16 @@ async fn push_where(
                 });
                 q.push("to_char(now() AT TIME ZONE s.time_zone, 'YYYY-MM-DD'))");
             }
+            Rule::Has { field, value } => {
+                // One value, or one of several.
+                q.push(" AND EXISTS (SELECT 1 FROM content_revision r WHERE r.id = ")
+                    .push(revision(status))
+                    .push(" AND (r.field_values -> ")
+                    .push_bind(field.clone())
+                    .push(") @> to_jsonb(")
+                    .push_bind(value.clone())
+                    .push("::text))");
+            }
             Rule::Related => {
                 let page = crate::theme::current_item();
                 let terms = match page {
@@ -1460,6 +1478,52 @@ pub async fn new_day(db: &sqlx::PgPool) -> anyhow::Result<usize> {
     Ok(n)
 }
 
+/// What the page being drawn was asked for, and what its listings came to.
+#[derive(Default)]
+pub struct Drawing {
+    /// `?month=`: the month of its calendars.
+    pub month: Option<calendar::Month>,
+    /// `?type=`: one value of the field its lists can be narrowed by ([`filter`]).
+    pub narrow: Option<String>,
+    /// The month a calendar drew when it is not this one, and whether it is out of reach of its
+    /// links.
+    other: std::cell::Cell<Option<(calendar::Month, bool)>>,
+    /// Calendars drawn so far.
+    drawn: std::cell::Cell<u32>,
+    /// A list was narrowed to `narrow`.
+    narrowed: std::cell::Cell<bool>,
+}
+
+impl Drawing {
+    pub fn new(month: Option<calendar::Month>, narrow: Option<String>) -> Drawing {
+        Drawing {
+            month,
+            narrow,
+            ..Drawing::default()
+        }
+    }
+}
+
+tokio::task_local! {
+    /// Set while a page is drawn for visitors (`content::render`).
+    pub static DRAWING: Drawing;
+}
+
+/// The month the page shows, when a calendar on it drew another month than this one, and
+/// whether search engines are to leave it out: for its canonical address (`theme::draw`).
+pub fn other_month() -> Option<(calendar::Month, bool)> {
+    DRAWING.try_with(|d| d.other.get()).ok().flatten()
+}
+
+/// The value a list on the page was narrowed to, as an address has it: for its canonical
+/// address.
+pub fn narrowed_to() -> Option<String> {
+    DRAWING
+        .try_with(|d| d.narrow.clone().filter(|_| d.narrowed.get()))
+        .ok()
+        .flatten()
+}
+
 /// How a Listing section shows its listing (its `display` and `first_only`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Display {
@@ -1472,20 +1536,22 @@ pub enum Display {
 }
 
 /// A listing as visitors see it: a list of the first `per_page` live items, or a month of them.
-/// `heading` is the section's own.
+/// `narrow_by` names the field visitors can narrow it by ([`filter`]), "" for none; it is for a
+/// whole list. `heading` is the section's own.
 #[allow(clippy::too_many_arguments)]
 pub async fn public_html(
     conn: &mut PgConnection,
     site: Uuid,
     name: &str,
     display: Display,
+    narrow_by: &str,
     heading: &str,
     heading_id: &str,
     limit: Option<i64>,
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     deps.insert(format!("listing-def:{name}"));
-    let Some(l) = find(conn, site, name).await? else {
+    let Some(mut l) = find(conn, site, name).await? else {
         return Ok(String::new());
     };
     keys(&l, deps);
@@ -1504,6 +1570,11 @@ pub async fn public_html(
     {
         return Ok(html);
     }
+    let filter = if display == Display::List && !narrow_by.is_empty() {
+        filter::of(conn, site, &mut l, narrow_by, deps).await?
+    } else {
+        None
+    };
     let per = limit.unwrap_or(l.per_page as i64).max(1);
     let page = match display {
         Display::First => 1,
@@ -1512,10 +1583,24 @@ pub async fn public_html(
     let res = run(conn, site, &l, Status::Published, per, (page - 1) * per).await?;
     deps.extend(res.term_ids.iter().map(|t| format!("term:{t}")));
     let mut html = list_html(&res, heading, heading_id, l.content_type.as_deref());
+    if let Some(f) = &filter {
+        // Between the heading and the list.
+        let nav = f.html(&filter::page_address(conn).await?, heading_id);
+        let at = html
+            .find("</h2>\n")
+            .map(|i| i + 6)
+            .or_else(|| html.find(">\n").map(|i| i + 2))
+            .unwrap_or(0);
+        html.insert_str(at, &nav);
+    }
+    let narrowed = filter.as_ref().and_then(filter::Filter::query);
     let pages = (res.total + per - 1) / per;
     if pages > 1 && display != Display::First {
         // Relative to the page itself; page 1 is the stored page (`?page=1` serves it).
-        let href = |n: i64| format!("?page={n}");
+        let href = |n: i64| match &narrowed {
+            Some(q) => format!("?{q}&amp;page={n}"),
+            None => format!("?page={n}"),
+        };
         // In the page's language (`theme::words`).
         let (w, page_lang) = crate::theme::words::current();
         let what = if !heading.is_empty() {

@@ -17,7 +17,7 @@
 //!   for the time until that job has run). Other months are drawn when they are asked for and
 //!   never stored, as the later pages of a list are.
 
-use super::{Listing, Status, push_where, section_class};
+use super::{DRAWING, Listing, Status, push_where, section_class};
 use crate::content::dates::{self, When};
 use crate::content::error::Result;
 use crate::content::html::escape;
@@ -28,8 +28,7 @@ use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, QueryBuilder};
-use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// How many months before and after this one the links of a calendar lead to.
@@ -89,36 +88,6 @@ impl std::fmt::Display for Month {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.first().format("%Y-%m"))
     }
-}
-
-/// What the page being drawn was asked for, and what its calendars came to.
-#[derive(Default)]
-pub struct Drawing {
-    asked: Option<Month>,
-    /// The month a calendar drew when it is not this one, and whether it is out of [`REACH`].
-    other: Cell<Option<(Month, bool)>>,
-    /// Calendars drawn so far.
-    drawn: Cell<u32>,
-}
-
-impl Drawing {
-    pub fn new(asked: Option<Month>) -> Drawing {
-        Drawing {
-            asked,
-            ..Drawing::default()
-        }
-    }
-}
-
-tokio::task_local! {
-    /// Set while a page is drawn for visitors (`content::render`).
-    pub static DRAWING: Drawing;
-}
-
-/// The month the page shows, when a calendar on it drew another month than this one, and
-/// whether search engines are to leave it out: for its canonical address (`theme::draw`).
-pub fn other_month() -> Option<(Month, bool)> {
-    DRAWING.try_with(|d| d.other.get()).ok().flatten()
 }
 
 #[cfg(test)]
@@ -297,7 +266,7 @@ pub async fn html(
     deps.insert(SITE_KEY.to_owned());
     let site = site(conn, site_id).await?;
     let now = Month::of(site.today);
-    let month = DRAWING.try_with(|d| d.asked).ok().flatten().unwrap_or(now);
+    let month = DRAWING.try_with(|d| d.month).ok().flatten().unwrap_or(now);
     let entries = entries(
         conn,
         site_id,
@@ -649,38 +618,54 @@ pub fn add_link(path: &str, title: &str, tail: &str, w: &Words, lang: &str) -> S
     )
 }
 
-/// The saved listings and content types of a site that can be a calendar, by name: the Listing
-/// section offers the choice for these alone.
+/// What a site's content types and saved listings can be shown as and narrowed by: the Listing
+/// section offers no other choice.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct Calendars {
-    pub listings: Vec<String>,
-    pub types: Vec<String>,
+pub struct Listable {
+    pub types: BTreeMap<String, ListableType>,
+    /// Saved listings of one content type: its machine name.
+    pub listings: BTreeMap<String, String>,
 }
 
-/// SQL for [`Calendars`] as JSON; `$site` is the site's id as SQL.
-macro_rules! calendars_sql {
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct ListableType {
+    /// It has a date field.
+    pub calendar: bool,
+    /// Its fields with a set of values, `(name, label)` (`super::filter::field`).
+    pub filters: Vec<(String, String)>,
+}
+
+/// SQL for [`Listable`] as JSON; `$site` is the site's id as SQL.
+macro_rules! listable_sql {
     ($site:literal) => {
         concat!(
             "jsonb_build_object(
-               'types', (SELECT coalesce(jsonb_agg(ct.machine_name ORDER BY ct.machine_name), '[]')
-                           FROM content_type ct
-                          WHERE ct.site_id = ",
+               'types', (SELECT coalesce(jsonb_object_agg(ct.machine_name, jsonb_build_object(
+                            'calendar', content_date_field(ct.fields) IS NOT NULL,
+                            'filters', (SELECT coalesce(jsonb_agg(jsonb_build_array(
+                                                   f.value ->> 'name', f.value ->> 'label') ORDER BY f.n), '[]')
+                                          FROM jsonb_array_elements(ct.fields) WITH ORDINALITY AS f (value, n)
+                                         WHERE (f.value ->> 'kind' = 'list'
+                                                OR (f.value ->> 'kind' = 'reference'
+                                                    AND f.value ->> 'target' = 'term'))
+                                           AND coalesce(jsonb_typeof(f.value -> 'group'), 'null') = 'null'))),
+                            '{}')
+                           FROM content_type ct WHERE ct.site_id = ",
             $site,
-            " AND content_date_field(ct.fields) IS NOT NULL),
-               'listings', (SELECT coalesce(jsonb_agg(li.machine_name ORDER BY li.machine_name), '[]')
-                              FROM listing li JOIN content_type ct
-                                ON ct.site_id = li.site_id AND ct.machine_name = li.content_type
-                             WHERE li.site_id = ",
+            "),
+               'listings', (SELECT coalesce(jsonb_object_agg(li.machine_name, li.content_type), '{}')
+                              FROM listing li
+                             WHERE li.content_type IS NOT NULL AND li.site_id = ",
             $site,
-            " AND content_date_field(ct.fields) IS NOT NULL))"
+            "))"
         )
     };
 }
-pub(crate) use calendars_sql;
+pub(crate) use listable_sql;
 
-pub async fn calendars(conn: &mut PgConnection, site: Uuid) -> Result<Calendars> {
+pub async fn listable(conn: &mut PgConnection, site: Uuid) -> Result<Listable> {
     let v: Value = timing::db(
-        sqlx::query_scalar(concat!("SELECT ", calendars_sql!("$1")))
+        sqlx::query_scalar(concat!("SELECT ", listable_sql!("$1")))
             .bind(site)
             .fetch_one(conn),
     )
@@ -688,15 +673,15 @@ pub async fn calendars(conn: &mut PgConnection, site: Uuid) -> Result<Calendars>
     Ok(serde_json::from_value(v)?)
 }
 
-impl Calendars {
-    /// Whether a Listing section with these values can show a calendar.
-    pub fn can(&self, values: &Map<String, Value>) -> bool {
+impl Listable {
+    /// The content type a Listing section with these values lists, when it is one.
+    pub fn of(&self, values: &Map<String, Value>) -> Option<&ListableType> {
         let s = |k: &str| values.get(k).and_then(Value::as_str).unwrap_or("").trim();
-        if s("listing").is_empty() {
-            self.types.iter().any(|t| t == s("content_type"))
-        } else {
-            self.listings.iter().any(|l| l == s("listing"))
-        }
+        let name = match s("listing") {
+            "" => s("content_type"),
+            l => self.listings.get(l)?,
+        };
+        self.types.get(name)
     }
 }
 

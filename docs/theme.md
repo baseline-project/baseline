@@ -337,12 +337,28 @@ Several files in one field are a list. One file is the link alone, with no list 
 | Selector | What |
 |---|---|
 | `section.listing` | A listing, with its `<h2>`. A listing of one content type also has `listing-<type>`, the type named as on `<body>` (`listing-news`, `listing-event`); one of every type has none |
+| `nav.listing-filter` | Links that narrow the list to one value of a field, [below](#narrowing-a-list) |
 | `ul.listing-items` › `li` | One page in it |
 | `p.listing-title` | Its title, a link. When another row of the listing has the same title and the listing shows a date, the link ends with its date in `.sr-only` ("Select Board, January 11, 2027"), and with its time when the date is the same too |
 | `p.listing-meta` | Date, type or author, with ` · ` between |
 | `div.listing-summary` | Its summary |
 | `dl.listing-fields` | Other fields the listing shows. A date is in parts, [below](#dates) |
 | `nav.pager` | "Page 2 of 5" in a `<p>`, then `ul` › `li` › Previous and Next (`a[rel="prev"]`, `a[rel="next"]`). The search page's pager is the same. A Listing section set to **Show only the first items** has none, and shows the listing's first page whatever `?page=` says |
+
+#### Narrowing a list
+
+**Let visitors narrow it by**, in a Listing section's settings (`"filter": "notice_type"` in the
+API), names one field of the listing's content type whose values come from a set: options, or
+terms. Between the heading and the list there is then a link for each value that a published
+item has.
+
+```html
+<nav class="listing-filter" aria-labelledby="s-1-filter"><p id="s-1-filter">Notice type</p><ul><li><a href="/notices" aria-current="true">All</a></li><li><a href="/notices?type=public-hearing">Public hearing</a></li></ul></nav>
+```
+
+The one chosen has `aria-current="true"`, and the pager keeps the choice. With fewer than two
+values there is nothing to choose and no `nav`. A value nobody has shows the whole list. It is
+for a whole list: not for a calendar, nor for one that shows only its first items.
 
 #### Dates
 

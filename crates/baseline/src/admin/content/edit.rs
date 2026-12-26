@@ -19,7 +19,7 @@ use crate::content::schema::{ContentType, FieldDef, FieldKind, RefTarget, Sectio
 use crate::content::validate::{Section, SectionInput};
 use crate::content::workflow::{Action, Status};
 use crate::content::{steps, table, types};
-use crate::listings::calendar::{self, Calendars};
+use crate::listings::calendar::{self, Listable};
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
@@ -534,20 +534,37 @@ pub fn field_views(
     (title, rest)
 }
 
-/// The Listing section's "Show as": List or Calendar, only for a listing that can be a calendar
-/// (one content type, with a date field). Left empty it is a list.
-fn show_as(fields: &mut Vec<FieldView>, calendars: &Calendars, values: &Map<String, Value>) {
-    if !calendars.can(values) {
-        fields.retain(|f| !f.name.ends_with(".display"));
-        return;
-    }
-    let calendar = calendar::wanted(values);
-    for f in fields.iter_mut().filter(|f| f.name.ends_with(".display")) {
-        f.options = vec![
-            Choice::new("", "List", "", !calendar),
-            Choice::new("calendar", "Calendar", "", calendar),
-        ];
-    }
+/// The Listing section's choices that depend on what it lists. "Show as" is List or Calendar,
+/// for one content type with a date field; left empty it is a list. "Let visitors narrow it by"
+/// is one of the type's fields with a set of values, for a list.
+fn listing_fields(fields: &mut Vec<FieldView>, listable: &Listable, values: &Map<String, Value>) {
+    let of = listable.of(values);
+    let calendar = of.is_some_and(|t| t.calendar) && calendar::wanted(values);
+    let by = values.get("filter").and_then(Value::as_str).unwrap_or("");
+    fields.retain_mut(|f| match f.name.rsplit('.').next() {
+        Some("display") => {
+            f.options = vec![
+                Choice::new("", "List", "", !calendar),
+                Choice::new("calendar", "Calendar", "", calendar),
+            ];
+            of.is_some_and(|t| t.calendar)
+        }
+        Some("filter") => {
+            let Some(t) = of.filter(|t| !t.filters.is_empty() && !calendar) else {
+                return false;
+            };
+            f.widget = "select";
+            f.options = vec![Choice::new("", "None", "", by.is_empty())];
+            f.options.extend(
+                t.filters
+                    .iter()
+                    .map(|(name, label)| Choice::new(name, label, "", name == by)),
+            );
+            true
+        }
+        Some("first_only") => !calendar,
+        _ => true,
+    });
 }
 
 /// Term fields get the terms by name, as checkboxes (radios for a one-term field), never ids.
@@ -1051,10 +1068,10 @@ async fn draw(
     }
     if d.sections.iter().any(|x| x.section_type == "listing") {
         let mut c = s.db.acquire().await?;
-        let calendars = calendar::calendars(&mut c, item.site_id).await?;
+        let listable = calendar::listable(&mut c, item.site_id).await?;
         for (sv, x) in sections.iter_mut().zip(&d.sections) {
             if x.section_type == "listing" {
-                show_as(&mut sv.fields, &calendars, &x.values);
+                listing_fields(&mut sv.fields, &listable, &x.values);
             }
         }
     }
@@ -1553,9 +1570,9 @@ async fn section_draw(
     let mut fields = section_fields(&sec.section_type, &st.fields, &values, "f.", &errors);
     if sec.section_type == "listing" {
         let mut c = s.db.acquire().await?;
-        show_as(
+        listing_fields(
             &mut fields,
-            &calendar::calendars(&mut c, l.item.site_id).await?,
+            &calendar::listable(&mut c, l.item.site_id).await?,
             &values,
         );
     }

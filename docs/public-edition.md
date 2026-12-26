@@ -64,7 +64,9 @@ snapshots, one way (docs/public-edition-snapshots.md).
   side.
 - **Limits, with no sign-in in front.**
   - Per client address (IPv4, or IPv6 /64), per minute: search 30, the API 120, MCP 60, pages
-    600. Over that it answers `429` with `Retry-After`.
+    600. Over that it answers `429` with `Retry-After`. A page counts the same however it is
+    asked for: a later page of a list (`?page=`), one kind of its items (`?type=`), a month of a
+    calendar (`?month=`) and a calendar file.
   - Queries over 200 characters are refused.
   - Lists return at most 50 items a page.
   - An MCP request body is at most 64 KiB and has 10 seconds to arrive (`408` past that).

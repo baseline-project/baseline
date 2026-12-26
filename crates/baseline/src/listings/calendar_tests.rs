@@ -526,7 +526,7 @@ async fn only_a_listing_of_one_type_with_a_date_is_a_calendar() {
         let offered = form.contains("value=\"calendar\"");
         let inline = a.screen(&format!("/admin/content/{id}/edit")).await;
         assert!(
-            inline.contains("\"calendars\":{\"listings\":[\"meetings\"],\"types\":[\"meeting\"]}"),
+            inline.contains("\"meeting\":{\"calendar\":true,\"filters\":[]}"),
             "{inline}"
         );
         (calendar, offered)

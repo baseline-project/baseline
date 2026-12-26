@@ -104,6 +104,7 @@ pub fn routes(r: Routes) -> Routes {
         },
         get(render::serve),
     )
+    .drawn_on_request()
     .add(
         Route {
             path: "/api/v1/content-types",

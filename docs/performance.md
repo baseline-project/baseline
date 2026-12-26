@@ -105,6 +105,11 @@ pub fn routes(r: Routes) -> Routes {
 
 Then add `let r = content::routes(r);` in `routes::register`.
 
+An address that does other work when it is asked another way gets another sample, with
+`manifest::Routes::sample`: `/meetings?month=2027-06` draws a page that is not stored, where
+`/meetings` reads the stored one. The gates drive every sample, and the load test names those
+routes by their samples.
+
 | Field | Default (`Route::GET`) | Meaning |
 |---|---|---|
 | `method` | `Get` | `Route::POST` sets `Post`, `kind: Redirect`, `expect_status: 303` |
@@ -278,7 +283,7 @@ it takes over 60s.
 Implemented: `site`, `editors` (50), `content` (10,000), `media` (5,000
 rows plus where each is used; rows only, no files, so the screens show
 placeholders), `sitebuild` (4 taxonomies and 39 terms, topics on the
-content, five real pages for the menus, 3 menus, 5 listings and the default
+content, six real pages for the menus, 3 menus, 7 listings and the default
 page frame) and `review` (six items for the review queue: four waiting, asked
 for by people and by agents, and two decided this week; the content seeder's
 own items in review, about 960, stand behind them). To add one, see the module

@@ -2270,3 +2270,67 @@ async fn calendar_files_are_drawn_and_not_kept() {
         .unwrap();
     assert_eq!(kept, 0);
 }
+
+/// A list narrowed by a field of its type: drawn for the request, with the stored page as it was.
+#[tokio::test]
+async fn a_narrowed_list_is_drawn_and_not_kept() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    sqlx::query("UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'meeting'")
+        .bind(serde_json::json!([{"name": "board", "label": "Board", "kind": "list", "options": [
+            {"value": "sb", "label": "Select Board"}, {"value": "pb", "label": "Planning Board"}]}]))
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO listing (id, site_id, machine_name, label, content_type, fields)
+         SELECT gen_random_uuid(), id, 'meetings', 'Meetings', 'meeting', '[\"title\"]' FROM site",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    for (n, board) in ["sb", "pb", "sb"].iter().enumerate() {
+        put_live(
+            &admin,
+            "meeting",
+            &format!("/meetings/{n}"),
+            serde_json::json!({"title": format!("Meeting {n}"), "board": board}),
+            serde_json::json!([]),
+        )
+        .await;
+    }
+    let page = put_live(
+        &admin,
+        "page",
+        "/meetings",
+        serde_json::json!({"title": "Meetings"}),
+        serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "listing",
+            "values": {"listing": "meetings", "filter": "board"}}]),
+    )
+    .await;
+    let mut c = admin.acquire().await.unwrap();
+    crate::content::render::render_item(&mut c, page)
+        .await
+        .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    let some = text_at(&app, now, "/meetings?type=select-board").await;
+    assert!(
+        some.contains(">Meeting 0</a>")
+            && some.contains(">Meeting 2</a>")
+            && !some.contains(">Meeting 1</a>"),
+        "{some}"
+    );
+    let whole = text_at(&app, now, "/meetings").await;
+    assert!(
+        (0..3).all(|n| whole.contains(&format!(">Meeting {n}</a>"))),
+        "{whole}"
+    );
+    assert!(whole.contains("<a href=\"/meetings?type=planning-board\">Planning Board</a>"));
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM rendered_page WHERE path LIKE '%meetings%'")
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(kept, 1);
+}

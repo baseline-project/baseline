@@ -515,7 +515,7 @@ pub fn draw(
         _ => &[],
     };
     let (w, _) = words::current();
-    let month = crate::listings::calendar::other_month();
+    let month = crate::listings::other_month();
     let page = DefaultPage {
         w,
         w_lang: w.attr(parts.lang),
@@ -538,9 +538,12 @@ pub fn draw(
         canonical: if parts.not_found {
             String::new()
         } else {
-            // A later page of its lists and another month of its calendars are pages of their
-            // own.
+            // A later page of its lists, one kind of what they hold and another month of its
+            // calendars are pages of their own.
             let mut query = Vec::new();
+            if let Some(kind) = crate::listings::narrowed_to() {
+                query.push(format!("type={kind}"));
+            }
             if listing_page() > 1 {
                 query.push(format!("page={}", listing_page()));
             }

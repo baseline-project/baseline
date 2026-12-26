@@ -1,0 +1,301 @@
+//! A listing narrowed by a field of its type, against a real Postgres.
+use super::calendar_tests::{App, same_words, town};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+
+/// The titles in the page's first list, in order.
+fn titles(html: &str) -> Vec<String> {
+    html.split("<p class=\"listing-title\"><a href=\"")
+        .skip(1)
+        .filter_map(|l| Some(l.split_once('>')?.1.split_once('<')?.0.to_owned()))
+        .collect()
+}
+
+fn nav(html: &str) -> &str {
+    html.split("<nav class=\"listing-filter\"")
+        .nth(1)
+        .and_then(|n| n.split("</nav>").next())
+        .unwrap_or("")
+}
+
+/// Notices of three kinds, two of them used on live pages.
+async fn notices() -> App {
+    let a = town().await;
+    a.ok(
+        "POST",
+        "/api/v1/content-types",
+        json!({
+        "machine_name": "notice", "label": "Notice", "url_pattern": "/notices/{title}",
+        "fields": [
+            {"name": "title", "label": "Title", "kind": "text", "required": true},
+            {"name": "posted", "label": "Posted", "kind": "date"},
+            {"name": "notice_type", "label": "Notice type", "kind": "list", "options": [
+                {"value": "hearing", "label": "Public hearing"},
+                {"value": "bid", "label": "Bids & proposals"},
+                {"value": "closure", "label": "Closure"}]}]}),
+    )
+    .await;
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        json!({"label": "Notices", "content_type": "notice", "sort": "f:posted:desc",
+        "per_page": 2, "fields": ["title", "f:posted"]}),
+    )
+    .await;
+    for (n, kind) in [
+        (1, "hearing"),
+        (2, "closure"),
+        (3, "hearing"),
+        (4, "closure"),
+        (5, "hearing"),
+    ] {
+        a.publish("notice", &format!("/notices/{n}"),
+            json!({"title": format!("Notice {n}"), "posted": format!("2027-01-0{n}"), "notice_type": kind}), json!([])).await;
+    }
+    a
+}
+
+fn section(values: Value) -> Value {
+    json!([{"type": "listing", "values": values}])
+}
+
+#[tokio::test]
+async fn a_listing_is_narrowed_to_one_value_and_never_stored_that_way() {
+    let a = notices().await;
+    // Of a draft, and of a draft over a live page: nobody's yet.
+    a.draft(
+        "notice",
+        "/notices/draft",
+        json!({"title": "Secret", "notice_type": "bid"}),
+        json!([]),
+    )
+    .await;
+    a.publish(
+        "page",
+        "/notices",
+        json!({"title": "Notices"}),
+        section(json!({"heading": "Latest", "listing": "notices", "filter": "notice_type"})),
+    )
+    .await;
+    let whole = a.page("/notices").await;
+    assert_eq!(titles(&whole.body), ["Notice 5", "Notice 4"]);
+    let id = whole
+        .body
+        .split("aria-labelledby=\"s-")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(whole.body.contains(&format!(
+        "<h2 id=\"s-{id}\">Latest</h2>\n<nav class=\"listing-filter\" aria-labelledby=\"s-{id}-filter\"><p id=\"s-{id}-filter\">Notice type</p><ul>\
+         <li><a href=\"/notices\" aria-current=\"true\">All</a></li>\
+         <li><a href=\"/notices?type=public-hearing\">Public hearing</a></li>\
+         <li><a href=\"/notices?type=closure\">Closure</a></li></ul></nav>\n<ul class=\"listing-items\">")), "{}", whole.body);
+    assert!(a.stored("/notices").await);
+
+    let some = a.page("/notices?type=public-hearing").await;
+    assert_eq!(titles(&some.body), ["Notice 5", "Notice 3"]);
+    assert!(nav(&some.body).contains(
+        "<a href=\"/notices?type=public-hearing\" aria-current=\"true\">Public hearing</a>"
+    ));
+    assert!(nav(&some.body).contains("<a href=\"/notices\">All</a>"));
+    // Its own address for search engines, and its pager keeps the choice.
+    assert!(some.body.contains(
+        "<link rel=\"canonical\" href=\"https://town.example/notices?type=public-hearing\">"
+    ));
+    assert!(some.body.contains("<p>Page 1 of 2</p>"));
+    assert!(
+        some.body
+            .contains("href=\"?type=public-hearing&amp;page=2\" rel=\"next\""),
+        "{}",
+        some.body
+    );
+    let last = a.page("/notices?type=public-hearing&page=2").await;
+    assert_eq!(titles(&last.body), ["Notice 1"]);
+    assert!(
+        last.body
+            .contains("href=\"?type=public-hearing&amp;page=1\" rel=\"prev\"")
+    );
+    assert!(last.body.contains("<link rel=\"canonical\" href=\"https://town.example/notices?type=public-hearing&#38;page=2\">"), "{}", last.body);
+
+    // What is stored is the whole list, whatever was asked for between.
+    let stored: Vec<(String, String)> = sqlx::query_as("SELECT path, html FROM rendered_page WHERE path LIKE '/notices%' AND path NOT LIKE '/notices/%'")
+        .fetch_all(&a.db).await.unwrap();
+    assert_eq!(stored.len(), 1);
+    // As sent, but for what the server adds to each answer.
+    assert_eq!(stored[0].0, "/notices");
+    assert_eq!(titles(&stored[0].1), titles(&whole.body));
+    assert_eq!(nav(&stored[0].1), nav(&whole.body));
+    sqlx::query("DELETE FROM rendered_page")
+        .execute(&a.db)
+        .await
+        .unwrap();
+    a.page("/notices?type=closure").await;
+    assert!(!a.stored("/notices").await, "nothing is stored for it");
+    let again = a.page("/notices").await.body;
+    assert_eq!(
+        (titles(&again), nav(&again)),
+        (titles(&whole.body), nav(&whole.body))
+    );
+
+    // A value nobody has, one no live page has, or nonsense: the whole list, at its own address.
+    for q in ["bids-proposals", "nonsense", "", "%22%3E%3Cb%3E"] {
+        let r = a.page(&format!("/notices?type={q}")).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert_eq!(titles(&r.body), ["Notice 5", "Notice 4"], "{q}");
+        assert!(
+            r.body.contains("href=\"https://town.example/notices\">") && !r.body.contains("><b>")
+        );
+    }
+    // The first live page of the third kind brings its link.
+    a.publish(
+        "notice",
+        "/notices/6",
+        json!({"title": "Notice 6", "notice_type": "bid"}),
+        json!([]),
+    )
+    .await;
+    assert!(
+        nav(&a.page("/notices").await.body)
+            .contains("<a href=\"/notices?type=bids-proposals\">Bids &amp; proposals</a>")
+    );
+    assert_eq!(
+        same_words(&a.page("/notices").await.body),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn it_is_offered_only_where_there_is_something_to_choose() {
+    let a = notices().await;
+    let shown = async |path: &str, values: Value| {
+        a.publish("page", path, json!({"title": "P"}), section(values))
+            .await;
+        a.page(path).await.body.contains("listing-filter")
+    };
+    assert!(shown("/a", json!({"listing": "notices", "filter": "notice_type"})).await);
+    // Not on a calendar, nor under a list of the first items alone; not by a field whose values
+    // are not a set, nor by one that is not there.
+    assert!(
+        !shown(
+            "/b",
+            json!({"listing": "notices", "filter": "notice_type", "display": "calendar"})
+        )
+        .await
+    );
+    assert!(
+        !shown(
+            "/c",
+            json!({"listing": "notices", "filter": "notice_type", "first_only": true})
+        )
+        .await
+    );
+    for f in ["title", "posted", "gone"] {
+        assert!(
+            !shown(
+                &format!("/d-{f}"),
+                json!({"listing": "notices", "filter": f})
+            )
+            .await,
+            "{f}"
+        );
+    }
+    // The listing's own rules come first: with hearings alone, there is one value.
+    a.ok(
+        "PUT",
+        "/api/v1/listings/notices",
+        json!({"label": "Notices", "content_type": "notice", "fields": ["title"],
+        "filters": {"rules": [{"kind": "published_before", "date": "2020-01-01"}]}}),
+    )
+    .await;
+    assert!(!a.page("/a").await.body.contains("listing-filter"));
+    // The editors offer the type's fields that have a set of values.
+    let id: String = sqlx::query_scalar("SELECT id::text FROM content_item WHERE path = '/a'")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    let form = a.screen(&format!("/admin/content/{id}")).await;
+    assert!(
+        form.contains("<option value=\"notice_type\" selected>Notice type</option>")
+            && !form.contains("<option value=\"posted\""),
+        "{form}"
+    );
+    let inline = a.screen(&format!("/admin/content/{id}/edit")).await;
+    assert!(
+        inline.contains("\"filters\":[[\"notice_type\",\"Notice type\"]]"),
+        "{inline}"
+    );
+}
+
+/// By terms: several to an item, in the order of their names; and in another language, at that
+/// language's address.
+#[tokio::test]
+async fn terms_narrow_a_listing_too() {
+    let a = town().await;
+    let r = a
+        .call(
+            "POST",
+            "/api/v1/languages",
+            json!({"code": "es", "live": true}),
+        )
+        .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    a.ok(
+        "POST",
+        "/api/v1/vocabularies",
+        json!({"label": "Topics", "machine_name": "topics"}),
+    )
+    .await;
+    let mut ids = Vec::new();
+    for t in ["Water", "Boats"] {
+        let v = a
+            .ok(
+                "POST",
+                "/api/v1/vocabularies/topics/terms",
+                json!({"name": t}),
+            )
+            .await;
+        ids.push(v["id"].as_str().unwrap().to_owned());
+    }
+    a.ok("POST", "/api/v1/content-types", json!({
+        "machine_name": "story", "label": "Story", "url_pattern": "/stories/{title}",
+        "fields": [{"name": "title", "label": "Title", "kind": "text", "required": true},
+                   {"name": "topics", "label": "Topic", "kind": "reference", "target": "term", "cardinality": 0}]})).await;
+    a.ok(
+        "POST",
+        "/api/v1/listings",
+        json!({"label": "Stories", "content_type": "story", "sort": "title", "fields": ["title"]}),
+    )
+    .await;
+    for (t, topics) in [
+        ("Alewives", vec![0, 1]),
+        ("Bilges", vec![1]),
+        ("Culverts", vec![0]),
+    ] {
+        let topics: Vec<&String> = topics.into_iter().map(|i: usize| &ids[i]).collect();
+        a.publish(
+            "story",
+            &format!("/stories/{}", t.to_lowercase()),
+            json!({"title": t, "topics": topics}),
+            json!([]),
+        )
+        .await;
+    }
+    a.publish(
+        "page",
+        "/stories",
+        json!({"title": "Stories"}),
+        section(json!({"listing": "stories", "filter": "topics"})),
+    )
+    .await;
+    let html = a.page("/stories?type=water").await.body;
+    assert_eq!(titles(&html), ["Alewives", "Culverts"]);
+    assert!(nav(&html).contains("<li><a href=\"/stories?type=boats\">Boats</a></li><li><a href=\"/stories?type=water\" aria-current=\"true\">Water</a></li>"), "{html}");
+    let html = a.page("/es/stories?type=boats").await.body;
+    assert_eq!(titles(&html), ["Alewives", "Bilges"]);
+    assert!(
+        nav(&html).contains("<a href=\"/es/stories?type=water\""),
+        "{html}"
+    );
+}

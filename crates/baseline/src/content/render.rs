@@ -323,12 +323,15 @@ pub(crate) async fn draw_for_visitor(
 }
 
 /// What part of a page's listings an address asks for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct View {
     /// `?page=2`: a later page of its lists.
     pub page: Option<u32>,
     /// `?month=2027-01`: that month of its calendars.
     pub month: Option<Month>,
+    /// `?type=public-hearing`: the items of its lists with that value
+    /// (`listings::filter`). Whether there is such a value is known when the list is drawn.
+    pub narrow: Option<String>,
 }
 
 impl View {
@@ -341,11 +344,18 @@ impl View {
                 .and_then(|n| n.parse().ok())
                 .filter(|n| (2..=10_000).contains(n)),
             month: Month::asked(query),
+            narrow: query
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("type="))
+                .filter(|v| crate::listings::filter::is_slug(v))
+                .map(str::to_owned),
         }
     }
 }
 
-/// A later page of a page's listings, or another month of its calendars ([`View`]): drawn on
+/// A later page of a page's listings, one kind of what they hold, or another month of its
+/// calendars ([`View`]): drawn on
 /// request, never stored, so the store keeps one copy per address.
 pub async fn render_item_page(
     conn: &mut PgConnection,
@@ -376,8 +386,8 @@ async fn render_item_inner(
             item_id,
             crate::theme::FIRST_PICTURE.scope(
                 std::cell::Cell::new(None),
-                calendar::DRAWING.scope(
-                    calendar::Drawing::new(view.month),
+                crate::listings::DRAWING.scope(
+                    crate::listings::Drawing::new(view.month, view.narrow),
                     render_item_body(conn, item_id, store, lang),
                 ),
             ),
@@ -985,6 +995,7 @@ pub async fn render_section(
                 site_id,
                 str_of(v, "listing"),
                 display,
+                str_of(v, "filter").trim(),
                 head,
                 &hid,
                 None,
@@ -1559,6 +1570,35 @@ pub(crate) fn redirect(to: &str, code: i16) -> Response {
     r
 }
 
+impl crate::manifest::Routes {
+    /// Samples of what a visitor's address draws for the request and nothing stores, once
+    /// `/{*path}` ([`serve`]) is mounted: another month of a calendar, a list narrowed to one
+    /// value, a calendar's feed. The page is the reference seed's.
+    pub(crate) fn drawn_on_request(self) -> Self {
+        use crate::manifest::{Kind, Route};
+        const PAGE: Route = Route {
+            path: "/{*path}",
+            params: &[("path", "meetings")],
+            templates: &["crates/baseline/templates/theme/default/page.html"],
+            ..Route::GET
+        };
+        self.sample(Route {
+            query: "month=2027-06",
+            ..PAGE
+        })
+        .sample(Route {
+            query: "type=select-board",
+            ..PAGE
+        })
+        .sample(Route {
+            params: &[("path", "meetings/calendar.ics")],
+            kind: Kind::Text,
+            templates: &[],
+            ..PAGE
+        })
+    }
+}
+
 /// The public site: the router's fallback for anything no other route claims.
 pub async fn serve(
     State(state): State<AppState>,
@@ -1819,7 +1859,21 @@ mod tests {
     fn an_address_asks_for_a_page_or_a_month() {
         let v = View::asked(Some("page=3&month=2027-01"));
         assert_eq!((v.page, v.month), (Some(3), Month::parse("2027-01")));
-        for plain in ["page=1", "page=0", "month=soon", "q=x", ""] {
+        let v = View::asked(Some("type=public-hearing&page=2"));
+        assert_eq!(
+            (v.page, v.narrow.as_deref()),
+            (Some(2), Some("public-hearing"))
+        );
+        for plain in [
+            "page=1",
+            "page=0",
+            "month=soon",
+            "q=x",
+            "",
+            "type=",
+            "type=%3Cb%3E",
+            "type=A",
+        ] {
             assert_eq!(View::asked(Some(plain)), View::default(), "{plain}");
         }
     }

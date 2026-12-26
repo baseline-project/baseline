@@ -171,7 +171,7 @@ fn draft_of(l: Listing) -> Draft {
                         date.to_string()
                     }
                     Rule::DateField { when, .. } => when.key().to_owned(),
-                    Rule::Related => String::new(),
+                    Rule::Related | Rule::Has { .. } => String::new(),
                 },
             )
         })
