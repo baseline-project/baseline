@@ -1,0 +1,55 @@
+# Parts of a page: for editors
+
+What an editor needs to know to use these parts. How each is marked up, for a site's own
+stylesheet, is in [theme.md](theme.md#what-to-style).
+
+## Tables
+
+Add a **Table** section for fees, opening hours, tide times: anything with two or more columns.
+
+1. Copy the cells in your spreadsheet (Excel, Google Sheets, Numbers, LibreOffice), the row of
+   column names first.
+2. Click the section on the page and paste. Or paste into **Rows**, in the section's settings.
+
+The table shows as you paste. Under **Rows** a line says what it came to, like "12 rows, 3
+columns".
+
+- **To type or change a row**, use the Rows box: one line for each row, with `|` between the
+  cells.
+
+  ```text
+  Item | Amount
+  Annual permit | $75
+  ```
+
+- **The first line is the column names.** They are read out with each cell by a screen reader,
+  and shown beside each value where a phone stacks the rows, so keep them short.
+- **The first column names each row**, unless you turn that off in the section's settings. Turn
+  it off when the first column is a value like the others, as in a list of ferry times.
+- **Blank lines and empty columns are left out**, and a row that is too short is filled with empty
+  cells.
+- **Cells are plain text.** A cell with only a phone number in it becomes a link to call it. For
+  any other link, use **Note**, the text under the table.
+- A table has at least two columns and one row under the column names, and at most 200 rows, 12
+  columns and 300 characters in a cell. One that is unfinished can be saved as a draft but not
+  published. For a single column, use a list.
+
+An agent sends the rows as a list of lines (or one text), with a tab or `|` between the cells:
+
+```json
+{"type": "table", "values": {"heading": "Fees", "rows": ["Item | Amount", "Annual permit | $75"]}}
+```
+
+## Search boxes
+
+A search box sends visitors to the site search. It can sit in two places, and in both:
+
+- **On a page**: add a **Search box** section. Its heading, label and hint are all optional.
+- **In the header of every page**: Structure › Page frame, choose the Header, **Add section**,
+  **Search box**. You need the permission to change structure.
+
+The **label** is the words above the box. Without one it says "Search this site", in the page's
+language. The **hint** is an example under it, like "For example: mooring permit": it stays in
+view while someone types, which words inside the box would not.
+
+If Search is turned off in Extend › Extensions, search boxes are not shown.

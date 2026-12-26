@@ -8,8 +8,9 @@
 
 import { announce, h, icon, plural, roving } from "./dom";
 import { htmlToSubset, paragraphs, plainText, toSubset } from "./format";
-import { HEAD, S, data, fieldsOf, label, section, typeOf, uuid, valuesOf, type Checks, type Problem, type Values } from "./model";
+import { HEAD, S, data, dirty, fieldsOf, label, section, typeOf, uuid, valuesOf, type Checks, type Problem, type Values } from "./model";
 import { edited, flush, hooks } from "./save";
+import { lines, tableNote } from "./table";
 
 export let doc: Document;
 let frame: HTMLIFrameElement;
@@ -68,7 +69,7 @@ html[data-bl-dragging] bl-ui[data-part=add]{visibility:hidden}
 [data-bl-drop=before]::after{top:-12px}
 [data-bl-drop=after]::after{bottom:-12px}
 html[data-bl-dragging],html[data-bl-dragging] *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
-[data-bl-empty-image]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:180px;background:#dcdfe3;color:#3d3d3d;font:15px/1.4 "Schibsted Grotesk",system-ui,sans-serif}
+[data-bl-empty-image],[data-bl-empty-table]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:180px;background:#dcdfe3;color:#3d3d3d;font:15px/1.4 "Schibsted Grotesk",system-ui,sans-serif}
 `;
 
 function setup() {
@@ -96,6 +97,9 @@ function setup() {
   doc.addEventListener("keydown", onKey);
   doc.addEventListener("input", onInput);
   doc.addEventListener("paste", onPaste);
+  // A form on the page (a search box, a Form section) does not send from the editor: it would
+  // take the page being edited away.
+  doc.addEventListener("submit", (e) => e.preventDefault(), true);
   doc.addEventListener("selectionchange", () => updatePressed());
   hooks.sync = sync;
   hooks.applyChecks = applyChecks;
@@ -130,6 +134,12 @@ function prepare(w: HTMLElement) {
   w.setAttribute("aria-roledescription", "editable section");
   w.id = `s-${id}`;
   if (typeOf(id) === "image" && !w.querySelector("img, picture, [data-bl-empty-image]")) emptyImage(w);
+  if (typeOf(id) === "table" && fieldsOf(id).some((f) => f.name === "rows") && !w.querySelector("table, [data-bl-empty-table]")) {
+    const box = h(doc, "div", { "data-bl-empty-table": true }, icon(doc, "table"), "Copy the cells in your spreadsheet and paste them here, or in Rows in the section settings.");
+    const note = w.querySelector(".table-note");
+    if (note) note.before(box);
+    else w.querySelector("section")?.append(box);
+  }
 }
 
 /** An Image section without a file always shows where the image goes (the theme draws nothing,
@@ -150,10 +160,12 @@ const originals = new Map<string, string>();
 function fieldEl(w: HTMLElement, type: string, field: string): HTMLElement | null {
   const q = (s: string) => w.querySelector<HTMLElement>(s);
   if (type === "page_head") return field === "title" ? q("h1") : field === "summary" ? q(".summary") : null;
+  if (type === "disclosure") return field === "heading" ? q("summary") : field === "body" ? q(".text") : null;
   if (field === "heading") return q("h2");
   if (type === "text" && field === "body") return q(".text");
   if (type === "steps" && field === "steps") return q("ol");
   if (type === "image" && field === "caption") return q("figcaption");
+  if (type === "table" && (field === "intro" || field === "note")) return q(`.table-${field}`);
   if (type === "contact" && field === "name") return q("p > strong");
   if (type === "callout" && field === "message") return q("[data-bl-field=message]");
   return q(`.field-${CSS.escape(field)}`);
@@ -198,7 +210,8 @@ let savedRange: Range | null = null;
 function onClick(e: MouseEvent) {
   const t = e.target as Element;
   const a = t.closest("a");
-  if (a && !t.closest("bl-ui")) e.preventDefault(); // links in the page don't navigate while editing
+  // Links in the page don't navigate while editing, and a fold-out opens by being selected.
+  if ((a || t.closest("summary")) && !t.closest("bl-ui")) e.preventDefault();
   const w = t.closest<HTMLElement>("[data-section]");
   if (!w || t.closest("bl-ui")) return;
   if (w.dataset.section !== S.selected) select(w.dataset.section!);
@@ -418,6 +431,31 @@ function makeEditables(id: string, w: HTMLElement): Editable[] {
       plain(fig.querySelector("figcaption") ?? make("figcaption", "", (el) => fig.append(el)), "caption", "Add a caption");
       break;
     }
+    case "table": {
+      const box = w.querySelector<HTMLElement>("section") ?? w;
+      const h2 = box.querySelector<HTMLElement>("h2") ?? make("h2", "", (el) => box.prepend(el));
+      plain(h2, "heading", "Add a heading");
+      if (has("intro")) plain(box.querySelector(".table-intro") ?? make("p", "table-intro", (el) => h2.after(el)), "intro", "Add an introduction");
+      if (has("note")) fmt(box.querySelector(".table-note") ?? make("div", "table-note", (el) => box.append(el)), "note", "Add a note under the table");
+      break;
+    }
+    case "disclosure": {
+      const d = w.querySelector<HTMLDetailsElement>("details");
+      if (!d) break;
+      d.open = true; // its text is there to edit; how visitors find it is a setting
+      const sum = d.querySelector<HTMLElement>("summary") ?? make("summary", "", (el) => d.prepend(el));
+      // The words in an element of their own: in the summary itself a space would fold it.
+      const words = h(doc, "span", {}, ...sum.childNodes);
+      sum.append(words);
+      plain(words, "heading", "Add the words people click");
+      fmt(d.querySelector(".text") ?? make("div", "text", (el) => d.append(el)), "body", "Add the text it opens");
+      break;
+    }
+    case "search_box": {
+      const box = w.querySelector<HTMLElement>("section");
+      if (box) plain(box.querySelector("h2") ?? make("h2", "", (el) => box.prepend(el)), "heading", "Add a heading");
+      break;
+    }
     case "contact": {
       plain(w.querySelector("p > strong"), "name", "Add a name");
       // Email, phone and hours on the page too: "Email: " stays the theme's words, the value
@@ -480,13 +518,39 @@ export function sync() {
 
 function onInput(e: Event) {
   const t = e.target as HTMLElement;
-  if (!t.closest?.("[data-bl-selected]") || t.closest("bl-ui")) return;
+  // Not a field of a form on the page: its text is nobody's edit.
+  if (!t.closest?.("[data-bl-selected]") || t.closest("bl-ui") || !t.isContentEditable) return;
   touched = true;
   edited();
 }
 
+/** Cells pasted anywhere on a selected Table section are its rows: a spreadsheet copies them
+ *  with tabs between. */
+function pasteRows(e: ClipboardEvent, t: HTMLElement): boolean {
+  const id = S.selected;
+  const text = e.clipboardData?.getData("text/plain") ?? "";
+  if (!id || busy.has(id) || typeOf(id) !== "table" || !text.includes("\t") || !fieldsOf(id).some((f) => f.name === "rows")) return false;
+  if (t.closest?.("bl-ui")) return false;
+  const vals = section(id)?.values;
+  if (!vals) return false;
+  e.preventDefault();
+  sync();
+  vals.rows = lines(text);
+  S.rerender.add(id);
+  pasted = id;
+  edited();
+  emit("select", id); // the rail's box shows them too
+  flush();
+  announce(`Rows pasted. ${tableNote(vals.rows)}.`);
+  return true;
+}
+
+/** The section whose rows were just pasted on the page: drawn again even with the caret in it. */
+let pasted: string | null = null;
+
 function onPaste(e: ClipboardEvent) {
   const t = e.target as HTMLElement;
+  if (pasteRows(e, t)) return;
   const host = (t.nodeType === 1 ? t : t.parentElement)?.closest<HTMLElement>("[contenteditable]");
   if (!host || !host.closest("[data-bl-selected]")) return;
   e.preventDefault();
@@ -519,6 +583,12 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (!t.isContentEditable) return;
+  if (e.key === " " && t.closest("summary")) {
+    // In a summary the browser takes a space as a click on it.
+    e.preventDefault();
+    doc.execCommand("insertText", false, " ");
+    return;
+  }
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === "k") {
     e.preventDefault();
@@ -1074,12 +1144,33 @@ function deselectQuiet() {
 
 // --- Server results -----------------------------------------------------------------------
 
+/** Draws the selected section again as the server did, still selected. */
+function redrawSelected(w: HTMLElement, id: string, markup: string) {
+  w.innerHTML = markup;
+  prepare(w);
+  snapshot = w.innerHTML;
+  before = JSON.stringify(valuesOf(id));
+  touched = false;
+  lastFormatted = null;
+  eds = busy.has(id) ? [] : makeEditables(id, w);
+  w.prepend(bar(id));
+  drawFoot();
+}
+
 function applyHtml(html: Record<string, string>) {
   for (const [id, markup] of Object.entries(html)) {
     const w = wrapperOf(id);
     if (!w) continue;
     if (id === S.selected) {
-      // Only a just-added or duplicated section: draw it, then pick it up again.
+      // Changed in the rail: the page shows it at once, and the rail keeps the focus.
+      const away = document.activeElement !== frame;
+      if (!dirty() && (away || pasted === id)) {
+        redrawSelected(w, id, markup);
+        if (!away) w.focus();
+        pasted = null;
+        continue;
+      }
+      // A just-added or duplicated section: draw it, then pick it up again.
       if (!w.querySelector("[data-bl-new]")) continue;
       deselectQuiet();
       w.innerHTML = markup;

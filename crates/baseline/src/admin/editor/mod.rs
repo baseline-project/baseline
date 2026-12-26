@@ -45,7 +45,7 @@ use crate::content::items::{self, TransitionInput};
 use crate::content::schema::{ContentType, FieldDef, FieldKind, SectionType};
 use crate::content::validate::Section;
 use crate::content::workflow::Action;
-use crate::content::{Problem, suggestions, types};
+use crate::content::{Problem, suggestions, table, types};
 use crate::fmt;
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
 use crate::permissions as perm;
@@ -315,6 +315,7 @@ fn allowed(ct: &ContentType, sts: &HashMap<String, SectionType>) -> Vec<String> 
             "steps",
             "image",
             "callout",
+            "table",
             "contact",
             "listing",
             "related_links",
@@ -1123,6 +1124,13 @@ fn section_note(s: &Section, st: Option<&SectionType>) -> String {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
+        t if st.is_some_and(|st| crate::theme::search_box::is_search_box(t, &st.fields)) => {
+            match v.get("label").and_then(Value::as_str).map(str::trim) {
+                Some(l) if !l.is_empty() => l.to_owned(),
+                _ => "Search this site".into(),
+            }
+        }
+        t if st.is_some_and(|st| table::is_table(t, &st.fields)) => table::note(v),
         _ => st.map_or(String::new(), |t| t.description.clone()),
     }
 }

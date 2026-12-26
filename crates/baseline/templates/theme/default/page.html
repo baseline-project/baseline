@@ -66,6 +66,9 @@
         {%- endfor %}
       </ul>
     </nav>
+    {%- else if b.kind == "search" %}
+    <div class="head-search">
+{{ b.html|safe }}</div>
     {%- else %}
     <div class="head-block"{% if !frame_lang.is_empty() %} lang="{{ frame_lang }}"{% endif %}>{% if !b.heading.is_empty() %}<p class="block-title">{{ b.heading }}</p>{% endif %}{{ b.html|safe }}</div>
     {%- endif %}

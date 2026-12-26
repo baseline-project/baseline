@@ -7,7 +7,7 @@
 //! baseline-a11y and refuse while problems remain (C16), then go through the transitions API.
 
 use super::checks::{self, HEAD, RailCheck, Shown};
-use super::form::{Posted, read_values};
+use super::form::{Posted, read_section, read_values};
 use super::{
     AdminError, AdminResult, Editor, Site, fmt, icon_or, page_with, see_other, shell, site,
 };
@@ -15,9 +15,9 @@ use crate::AppState;
 use crate::content::Problem;
 use crate::content::items::{self, ItemView, SaveInput, TransitionInput};
 use crate::content::schema::{ContentType, FieldDef, FieldKind, RefTarget, SectionType};
-use crate::content::types;
 use crate::content::validate::{Section, SectionInput};
 use crate::content::workflow::{Action, Status};
+use crate::content::{table, types};
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
@@ -345,7 +345,10 @@ pub fn field_view(
             if matches!(kind, FieldKind::Media) {
                 v.pick_href = pick_href(&name, &f.name);
             }
-            add_help(&mut help, "One per line.");
+            // Unless the field's own words already say what a line is.
+            if !help.contains("line") {
+                add_help(&mut help, "One per line.");
+            }
         }
         FieldKind::Text { max_length, .. } => {
             v.value = text_of(value);
@@ -455,6 +458,31 @@ pub fn field_view(
     v.described = d.join(" ");
     v.help = help;
     v
+}
+
+/// A section's fields. The rows of a table get room to paste into, and a line that says what
+/// they come to.
+fn section_fields(
+    section_type: &str,
+    defs: &[FieldDef],
+    values: &Map<String, Value>,
+    prefix: &str,
+    errors: &HashMap<String, String>,
+) -> Vec<FieldView> {
+    let mut out: Vec<FieldView> = defs
+        .iter()
+        .map(|f| field_view(f, values.get(&f.name), prefix, errors))
+        .collect();
+    if table::is_table(section_type, defs) {
+        let name = format!("{prefix}{}", table::ROWS);
+        if let Some(v) = out.iter_mut().find(|v| v.name == name) {
+            v.rows = v.rows.max(8);
+            if !v.value.trim().is_empty() {
+                v.help.push_str(&format!("\nNow: {}.", table::note(values)));
+            }
+        }
+    }
+    out
 }
 
 /// The item's title field, and the rest.
@@ -652,7 +680,7 @@ impl Draft {
             let id = Uuid::parse_str(p.str(&format!("s.{i}.id"))).ok();
             let values = sts
                 .get(t)
-                .map(|st| read_values(p, &format!("s.{i}."), &st.fields))
+                .map(|st| read_section(p, &format!("s.{i}."), t, &st.fields))
                 .unwrap_or_default();
             sections.push(SectionInput {
                 id,
@@ -886,6 +914,7 @@ fn section_note(s: &SectionInput) -> String {
             )
         }
         "steps" => fmt::count(count("steps"), "step", "steps"),
+        table::TYPE if v.contains_key(table::ROWS) => table::note(v),
         "related_links" => fmt::count(count("links"), "link", "links"),
         "contact" | "callout" => v
             .get("name")
@@ -968,10 +997,7 @@ async fn draw(
                 icon: icon_or(st.map_or("", |t| t.icon.as_str()), "layout-template"),
                 note: section_note(x),
                 fields: st.map_or(Vec::new(), |t| {
-                    t.fields
-                        .iter()
-                        .map(|f| field_view(f, x.values.get(&f.name), &prefix, &errors))
-                        .collect()
+                    section_fields(&x.section_type, &t.fields, &x.values, &prefix, &errors)
                 }),
                 first: i == 0,
                 last: i + 1 == n,
@@ -1471,7 +1497,7 @@ async fn section_draw(
         .ok_or_else(|| Problem::not_found("Section type"))?;
     let (report, each) = check_saved(s, l).await?;
     let (mut values, errors, form_error) = match posted {
-        Some((p, e, m)) => (read_values(p, "f.", &st.fields), e, m),
+        Some((p, e, m)) => (read_section(p, "f.", &sec.section_type, &st.fields), e, m),
         None => (sec.values.clone(), HashMap::new(), String::new()),
     };
     let mut notice = notice;
@@ -1481,19 +1507,17 @@ async fn section_draw(
     {
         notice = Some(picked_notice());
     }
-    let mut fields: Vec<FieldView> = st
-        .fields
-        .iter()
-        .map(|f| field_view(f, values.get(&f.name), "f.", &errors))
-        .collect();
+    let mut fields = section_fields(&sec.section_type, &st.fields, &values, "f.", &errors);
     with_return(
         fields.iter_mut(),
         &format!("/admin/content/{}/sections/{sid}", l.item.id),
     );
     fill_media(&s.db, fields.iter_mut()).await?;
-    // TODO(inline editor): the text moves into the rendered section, edited in place.
+    // TODO(inline editor): the text moves into the rendered section, edited in place. A table
+    // stays drawn, to see the rows as they are pasted, with every field beside it.
+    let drawn = table::is_table(&sec.section_type, &st.fields);
     let (text_fields, fields): (Vec<FieldView>, Vec<FieldView>) =
-        fields.into_iter().partition(|v| v.grow);
+        fields.into_iter().partition(|v| v.grow && !drawn);
     let mut parts = Vec::new();
     if !d.sections.iter().any(|x| x.section_type == "page_head") {
         parts.push(PreviewPart {
@@ -1584,7 +1608,7 @@ pub async fn section_save(
         .sts
         .get(&sec.section_type)
         .ok_or_else(|| Problem::not_found("Section type"))?;
-    sec.values = read_values(&posted, "f.", &st.fields);
+    sec.values = read_section(&posted, "f.", &sec.section_type, &st.fields);
     let idx = d
         .sections
         .iter()
