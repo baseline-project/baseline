@@ -175,8 +175,14 @@ fn english() -> Language {
 
 static DEFAULT: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
 
-/// The default language's code as last read on this server ("en" before any read): for the
-/// editor's accessibility check, which has no connection to ask with.
+/// A site's default language, beside whatever else is asked of its row (`s`): SQL for the
+/// column `lang`. No query of its own.
+pub const SITE_LANG: &str = "coalesce((SELECT l.code FROM site_language l
+                                        WHERE l.site_id = s.id AND l.is_default), 'en') AS lang";
+
+/// The default language's code as last read on this server, for any of its sites ("en" before
+/// any read): for the editor's accessibility check, which has no connection to ask with. Not
+/// for what visitors get: that is drawn in `theme::PAGE_LANG`, with its site's own.
 pub fn default_cached() -> String {
     DEFAULT
         .read()
@@ -276,6 +282,7 @@ impl Setting for Settings {
 const MACHINE_FIELDS: &[(&str, &str)] = &[
     ("listing", "content_type"),
     ("listing", "listing"),
+    ("listing", "filter"),
     ("form", "form"),
 ];
 
@@ -795,6 +802,41 @@ mod tests {
         assert!(!valid_code("e"));
         assert!(!valid_code("es-"));
         assert!(!valid_code("es/x"));
+    }
+
+    /// What the built-in sections keep that a program reads is the same in every language; what
+    /// visitors read is translated.
+    #[cfg(feature = "manage")]
+    #[tokio::test]
+    async fn only_words_are_translated_by_default() {
+        let db = crate::db::test_database().await;
+        let types: Vec<(String, serde_json::Value)> = sqlx::query_as(
+            "SELECT machine_name, fields FROM section_type WHERE machine_name IN
+                ('listing', 'table', 'search_box', 'disclosure', 'details', 'contact', 'steps', 'form')
+              ORDER BY machine_name",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        let mut same = Vec::new();
+        for (name, fields) in &types {
+            let fields: Vec<FieldDef> = serde_json::from_value(fields.clone()).unwrap();
+            for f in fields {
+                if translatable_kind(&f) && !translated_by_default(Some(name), &f) {
+                    same.push(format!("{name}.{}", f.name));
+                }
+            }
+        }
+        same.sort();
+        assert_eq!(
+            same,
+            [
+                "form.form",
+                "listing.content_type",
+                "listing.filter",
+                "listing.listing"
+            ]
+        );
     }
 
     #[test]

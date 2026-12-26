@@ -1,5 +1,5 @@
 //! S13: the page frame. Pick a template, pick a region, and change what it holds: an ordered
-//! list of blocks, each a menu, some text or a listing.
+//! list of blocks, each a menu, some text, a listing or, in the header, a search box.
 
 use super::{BASE, Editor, PAGE, fixable, html, positions, post, see_other, shell};
 use crate::AppState;
@@ -110,6 +110,8 @@ struct FramePage {
     sortable: bool,
     adding: String,
     text_help: &'static str,
+    label_help: &'static str,
+    hint_help: &'static str,
     add_menus: Vec<Choice>,
     add_listings: Vec<Choice>,
     add_heading: String,
@@ -236,9 +238,7 @@ async fn render(
                 editing,
                 kind: b.kind.clone(),
                 heading: input.map_or(b.heading.clone(), |x| x.heading.clone()),
-                body: crate::content::plain::to_text(
-                    &input.map_or(b.body.clone(), |x| x.body.clone()),
-                ),
+                body: typed_body(&b.kind, input.map_or(b.body.as_str(), |x| x.body.as_str())),
                 menus: choices(&menus, b.menu.as_deref(), "Choose a menu"),
                 listings: choices(&listings, b.listing.as_deref(), "Choose a listing"),
                 positions: positions(n, i + 1),
@@ -262,7 +262,9 @@ async fn render(
         _ => format!("{help}. Sections here show on every page that uses this template."),
     };
     let input = v.input.clone().unwrap_or_default();
-    let adding = if ["menu", "text", "listing"].contains(&v.adding.as_str()) {
+    let adding = if ["menu", "text", "listing"].contains(&v.adding.as_str())
+        || (v.adding == "search" && v.region == "header")
+    {
         v.adding.clone()
     } else {
         String::new()
@@ -280,17 +282,29 @@ async fn render(
             regions,
             main_box: "The page itself, its sections".into(),
             text_help: TEXT_HELP,
+            label_help: "The words above the box. Leave empty for \u{201c}Search this site\u{201d}.",
+            hint_help: "An example under the label, like: For example: mooring permit",
             sortable: v.edit.is_none(),
             rows,
             add_menus: choices(&menus, input.menu.as_deref(), "Choose a menu"),
             add_listings: choices(&listings, input.listing.as_deref(), "Choose a listing"),
             add_heading: input.heading.clone(),
-            add_body: crate::content::plain::to_text(&input.body),
+            add_body: typed_body(&adding, &input.body),
             adding,
             errors: v.errors,
             saved: v.saved,
         }),
     )
+}
+
+/// A block's words as its form shows them: formatted text as it is typed, a search box's hint
+/// as it is.
+fn typed_body(kind: &str, body: &str) -> String {
+    if kind == "search" {
+        body.to_owned()
+    } else {
+        crate::content::plain::to_text(body)
+    }
 }
 
 fn block_input(f: &Form, kind: &str) -> BlockInput {
@@ -303,7 +317,11 @@ fn block_input(f: &Form, kind: &str) -> BlockInput {
         heading: f.get("heading").trim().to_owned(),
         // Typed as plain text (## headings, - lists, **bold**, [words](/address)), stored as
         // the formatted-text subset, as on C09.
-        body: crate::content::plain::to_html(f.get("body").trim()),
+        body: if kind == "search" {
+            f.get("body").trim().to_owned()
+        } else {
+            crate::content::plain::to_html(f.get("body").trim())
+        },
         menu: opt("menu"),
         listing: opt("listing"),
     }

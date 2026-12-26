@@ -107,6 +107,30 @@ async fn a_content_type_with_a_field_type_a_check_and_an_after_publish_hook() {
     assert!(html.contains("<dt>Place</dt>"), "{html}");
     assert!(html.contains("See Waterfront park on a map"), "{html}");
 
+    // A Details section draws the place where it is, and the list at the end is left out.
+    let (_, at_the_end) = html.split_once("<section class=\"details\"").unwrap();
+    let (list, _) = at_the_end.split_once("</dl>").unwrap();
+    let list = &list[list.find("<dl>").unwrap()..];
+    let (s, body) = t
+        .send(
+            "PUT",
+            A,
+            &format!("/api/v1/content/{id}/draft"),
+            Some(json!({"values": body["latest_revision"]["values"],
+                        "sections": [{"type": "details", "values": {"heading": "Where"}},
+                                     {"type": "text", "values": {"body": "<p>Bring a chair.</p>"}}]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    publish(&t, A, &id).await;
+    let (_, html) = t.get(A, "/events/picnic").await;
+    let (before, after) = html.split_once("Bring a chair.").unwrap();
+    assert!(
+        before.contains("Where</h2>") && before.contains(list),
+        "{html}"
+    );
+    assert!(!after.contains("<dl"), "{html}");
+
     // The after-publish hook is queued, not run: it makes a draft announcement when the job runs.
     let job: Value =
         sqlx::query_scalar("SELECT payload FROM job WHERE kind = 'extensions.after_publish'")

@@ -224,11 +224,18 @@ pub(crate) async fn run_role_script_held(db: &PgPool, database: &str, import_rol
         .replace(":password", "'role-test-only'")
         .replace(":'import_role'", &format!("'{import_role}'"))
         .replace(":\"DBNAME\"", &format!("\"{database}\""));
-    // Other test runs on the same server run it too; it can be run again.
+    // Other test runs on the same server run it too; it can be run again. Two that start on a
+    // server that has no `baseline_public` yet both find the role missing and both create it:
+    // the second fails on the role's unique name (`pg_authid_rolname_index`), and finds the
+    // role there on its next try.
     for attempt in 1.. {
         match sqlx::raw_sql(&sql).execute(db).await {
             Ok(_) => return,
-            Err(e) if attempt < 10 && e.to_string().contains("concurrently") => {
+            Err(e)
+                if attempt < 10
+                    && (e.to_string().contains("concurrently")
+                        || e.to_string().contains("pg_authid_rolname_index")) =>
+            {
                 tokio::time::sleep(std::time::Duration::from_millis(100 * attempt)).await;
             }
             Err(e) => panic!("deploy/public-readonly-role.sql: {e}"),

@@ -31,6 +31,8 @@ use uuid::Uuid;
 pub struct Line {
     pub id: String,
     pub n: usize,
+    /// The original has a line break in it (a step with a title): a box, not a one-line field.
+    pub tall: bool,
     pub value: String,
     pub placeholder: String,
 }
@@ -297,6 +299,19 @@ async fn draw(
     } else {
         v.moves.clone()
     };
+    // The state's own name, unless a live translation is under this one: then the words for
+    // that, as for the page itself (`fmt::item_status`).
+    let live = v.published_revision.is_some();
+    let shown = match fmt::live_label(&v.status, live, None, chrono::Utc::now()) {
+        _ if !v.exists => ("draft", "Not translated yet".to_owned()),
+        Some(words) => ("published", words),
+        None => (
+            status_now.kind(),
+            v.state
+                .as_ref()
+                .map_or(status_now.label().to_owned(), |s| s.name.clone()),
+        ),
+    };
     let here = if !v.exists || after != status_now {
         after.label().to_owned()
     } else {
@@ -369,21 +384,8 @@ async fn draw(
             .as_ref()
             .map(|r| r.id.to_string())
             .unwrap_or_default(),
-        status_kind: if v.exists { status_now.kind() } else { "draft" },
-        status_label: if v.exists {
-            format!(
-                "{}{}",
-                v.state
-                    .as_ref()
-                    .map_or(status_now.label().to_owned(), |s| s.name.clone()),
-                v.published_revision
-                    .filter(|_| status_now != Status::Published)
-                    .map(|n| format!(", visitors see revision {n}"))
-                    .unwrap_or_default()
-            )
-        } else {
-            "Not translated yet".into()
-        },
+        status_kind: shown.0,
+        status_label: shown.1,
         then,
         others: langs
             .list
@@ -478,7 +480,8 @@ fn part_view(
                 original_lines
                     .iter()
                     .enumerate()
-                    .map(|(n, _)| Line {
+                    .map(|(n, original)| Line {
+                        tall: original.contains('\n'),
                         id: format!("{id}-{n}"),
                         n: n + 1,
                         value: typed.and_then(|t| t.get(n).cloned()).unwrap_or_else(|| {

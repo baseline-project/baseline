@@ -28,6 +28,7 @@ Then open http://localhost:8090.
 - [Back up and restore](docs/backup-restore.md).
 - [Theme](docs/theme.md): what the public pages are made of, and giving a site its own
   stylesheet and fonts.
+- [Parts of a page](docs/page-parts.md): tables, search boxes and more, for editors.
 
 ## Layout
 

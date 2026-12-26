@@ -71,7 +71,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "media.get",
         title: "Get a media item",
-        description: "One file: name, kind, size, dimensions, alt text, caption, credit, focal point, crops, its URLs, ready derivatives, <picture> markup, every page that uses it and the collections it is in.",
+        description: "One file: name, title, kind, size, dimensions, alt text, caption, credit, focal point, crops, its URLs, ready derivatives, <picture> markup, every page that uses it and the collections it is in. For a file that is not an image, title is the words visitors read as the link to it.",
         path: "/api/v1/media/{id}",
         permission: Some(super::MEDIA_VIEW),
         input: || obj(json!({"id": id()}), &["id"]),
@@ -89,7 +89,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "media.upload",
         title: "Upload a file",
-        description: "Adds a file to the library: filename and data (base64). Images need alt_text describing them for someone who cannot see them, or decorative: true; filler such as \"image\" or the file name is refused.",
+        description: "Adds a file to the library: filename and data (base64). Images need alt_text describing them for someone who cannot see them, or decorative: true; filler such as \"image\" or the file name is refused. A file that is not an image gets a title, the words visitors read as the link to it: the one you send, else one worked out from the file name.",
         path: "/api/v1/media",
         permission: Some(super::MEDIA_UPLOAD),
         input: || {
@@ -101,6 +101,7 @@ pub const OPS: &[Op] = &[
                     "decorative": boolean("The image adds nothing to the text; no alt text"),
                     "caption": string("Caption"),
                     "credit": string("Credit, e.g. the photographer"),
+                    "title": string("For a file that is not an image: the words visitors read as the link to it, at most 255 characters. Left out: worked out from the file name"),
                 }),
                 &["filename", "data"],
             )
@@ -110,7 +111,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "media.update",
         title: "Change a file's details",
-        description: "Alt text, decorative, caption, credit, file name, focal point (focal_x, focal_y from 0 to 1) and crops ({style: {x, y, w, h}} as shares, or null to follow the focal point). Only what you send changes.",
+        description: "Alt text, decorative, caption, credit, file name, focal point (focal_x, focal_y from 0 to 1) and crops ({style: {x, y, w, h}} as shares, or null to follow the focal point); and, for a file that is not an image, its title: the words visitors read as the link to it. Only what you send changes. Pages that show the file are drawn again.",
         method: Method::Patch,
         path: "/api/v1/media/{id}",
         permission: Some(super::MEDIA_EDIT),
@@ -123,6 +124,7 @@ pub const OPS: &[Op] = &[
                     "caption": string("Caption"),
                     "credit": string("Credit"),
                     "filename": string("File name"),
+                    "title": string("For a file that is not an image: the words visitors read as the link to it, at most 255 characters. Empty: the link reads as the name worked out from the file name"),
                     "focal_x": {"type": "number", "minimum": 0, "maximum": 1, "description": "Focal point across, 0 (left) to 1"},
                     "focal_y": {"type": "number", "minimum": 0, "maximum": 1, "description": "Focal point down, 0 (top) to 1"},
                     "crops": object("Crop rectangles by style name, as shares {x, y, w, h}; null follows the focal point"),
@@ -135,7 +137,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "media.replace",
         title: "Replace a file",
-        description: "Swaps the file and keeps every use: the same id, so every page shows the new file. Must be the same kind. keep_alt (default true) keeps the alt text; otherwise send new alt_text.",
+        description: "Swaps the file and keeps every use: the same id, so every page shows the new file. Must be the same kind. keep_alt (default true) keeps the alt text; otherwise send new alt_text. The title is kept.",
         method: Method::Put,
         path: "/api/v1/media/{id}/file",
         permission: Some(super::MEDIA_EDIT),

@@ -11,7 +11,7 @@
 <div class="md-notice">{% call ui::alert(notice, kind = "saved", live = true) %}</div>
 {%- endif %}
 {%- if !form_error.is_empty() %}
-<div class="err-sum" role="alert" id="error-summary" tabindex="-1"><p class="err-sum-title"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ form_error }}</p><ul class="err-sum-list">{% if !alt_error.is_empty() %}<li><a href="#m03-alt">Alt text: {{ alt_error }}</a></li>{% endif %}{% if !focal_error.is_empty() %}<li><a href="#m03-focal-error">Focal point: {{ focal_error }}</a></li>{% endif %}</ul></div>
+<div class="err-sum" role="alert" id="error-summary" tabindex="-1"><p class="err-sum-title"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ form_error }}</p><ul class="err-sum-list">{% if !title_error.is_empty() %}<li><a href="#m03-title">Title: {{ title_error }}</a></li>{% endif %}{% if !alt_error.is_empty() %}<li><a href="#m03-alt">Alt text: {{ alt_error }}</a></li>{% endif %}{% if !focal_error.is_empty() %}<li><a href="#m03-focal-error">Focal point: {{ focal_error }}</a></li>{% endif %}</ul></div>
 {%- endif %}
 <form id="m03" method="post" action="/admin/media/{{ id }}">
 <div class="md-cols">
@@ -43,6 +43,11 @@
     {%- endif %}
   </div>
   <div class="md-rail">
+    {%- if takes_title %}
+    {% call ui::fld_open("m03-title", "Title", help = "Visitors see this as the link text.") %}
+    {% call ui::inp("m03-title", "title", value = title_value, described = title_described, invalid = !title_error.is_empty(), disabled = !can_edit) %}
+    {% call ui::fld_close("m03-title", error = title_error) %}
+    {%- endif %}
     {% call ui::panel_open("Details") %}
     <dl class="md-dl">
       {%- for (k, v) in details %}

@@ -211,6 +211,11 @@ and environment addresses, so can make the server call hosts that only it can re
   and the work is dropped, so a stalled connection cannot hold memory or a database
   connection for ever. Long work (imports, backups, image copies) runs in the background.
 
+- **Connections have 15 seconds to send a request's headers**, counted from when the
+  connection opens or, on one kept open, from the first byte of the next request. A connection
+  kept open with no request on it is closed after 3 minutes, which is longer than Caddy keeps
+  its own idle connections to Baseline (2 minutes). The same on the public edition.
+
 - **Rate limits per address are kept in memory** for forms and OAuth registration, so with
   several app servers each keeps its own count. Sign-in limits are kept in the database and
   hold across servers.

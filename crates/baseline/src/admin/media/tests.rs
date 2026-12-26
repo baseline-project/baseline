@@ -325,6 +325,164 @@ async fn permissions_and_forms_from_elsewhere() {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
+/// M03 for a file that is not a picture: its Title, the words visitors read as the link to it,
+/// in a kit field above the file's name. A picture's screen has none.
+#[tokio::test]
+async fn a_files_screen_has_its_title_and_a_pictures_does_not() {
+    use crate::media::{UploadInput, upload};
+    let db = test_db().await;
+    seed::ensure_site(&db).await.unwrap();
+    let app = router(&db);
+    let me = Uuid::now_v7();
+    let actor = crate::content::Actor::system(me);
+    let doc = upload(
+        &db,
+        &actor,
+        UploadInput {
+            filename: "sb-agenda-0304.pdf".into(),
+            bytes: axum::body::Bytes::from_static(b"%PDF-1.7\n% agenda\n"),
+            ..UploadInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    let pic = upload(
+        &db,
+        &actor,
+        UploadInput {
+            filename: "wharf.png".into(),
+            bytes: png().into(),
+            alt_text: "Lobster boats tied up at the wharf".into(),
+            ..UploadInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    let uri = format!("/admin/media/{}", doc.id);
+    let title_of = |db: PgPool, id: Uuid| async move {
+        sqlx::query_scalar::<_, String>("SELECT title FROM media WHERE id = $1")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+
+    // The field: its label, its hint, and what the file's links read now.
+    let r = get(&app, me, &uri).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.body.contains(
+            "<label class=\"lbl\" for=\"m03-title\"><span class=\"lbl-text\">Title</span><span class=\"help\" id=\"m03-title-help\">Visitors see this as the link text.</span></label>"
+        ),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains(
+            "<input class=\"inp\" id=\"m03-title\" name=\"title\" type=\"text\" value=\"Sb agenda 0304\" aria-describedby=\"m03-title-help\">"
+        ),
+        "{}",
+        r.body
+    );
+    let at = |needle: &str| r.body.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+    assert!(
+        at("id=\"m03-title\"") < at("<dt>File name</dt>"),
+        "above the file's name"
+    );
+    // A picture's words are its alt text: no second thing to fill in.
+    let r = get(&app, me, &format!("/admin/media/{}", pic.id)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(!r.body.contains("m03-title") && r.body.contains("m03-alt"));
+
+    // Saved with the form's other words.
+    let r = form(
+        &app,
+        me,
+        &uri,
+        "title=+Select+Board+agenda%2C++March+4+&caption=For+the+March+meeting&credit=",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(r.location, format!("{uri}?done=save"));
+    assert_eq!(
+        title_of(db.clone(), doc.id).await,
+        "Select Board agenda, March 4"
+    );
+    let r = get(&app, me, &uri).await;
+    assert!(
+        r.body
+            .contains("name=\"title\" type=\"text\" value=\"Select Board agenda, March 4\"")
+            && r.body.contains("<title>Select Board agenda, March 4"),
+        "{}",
+        r.body
+    );
+
+    // Too long: the form comes back with what was typed and the problem, and nothing is saved.
+    let long = "a".repeat(256);
+    let r = form(&app, me, &uri, &format!("title={long}&caption=&credit=")).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        r.body
+            .contains("<li><a href=\"#m03-title\">Title: Keep the title to 255 characters or fewer.</a></li>")
+            && r.body.contains(&format!(
+                "value=\"{long}\" aria-describedby=\"m03-title-help m03-title-error\" aria-invalid=\"true\">"
+            ))
+            && r.body.contains("id=\"m03-title-error\""),
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        title_of(db.clone(), doc.id).await,
+        "Select Board agenda, March 4"
+    );
+
+    // Emptied: the link falls back to the name worked out from the file's name, and so does
+    // the field.
+    let r = form(&app, me, &uri, "title=&caption=&credit=").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(title_of(db.clone(), doc.id).await, "");
+    let r = get(&app, me, &uri).await;
+    assert!(r.body.contains("value=\"Sb agenda 0304\""), "{}", r.body);
+
+    // Whoever may not change a file's alt text may read its title and not change it.
+    let r = send(
+        &app,
+        me,
+        Some("media.view"),
+        Request::get(&uri),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.body
+            .contains("value=\"Sb agenda 0304\" aria-describedby=\"m03-title-help\" disabled>"),
+        "{}",
+        r.body
+    );
+    let r = send(
+        &app,
+        me,
+        Some("media.view"),
+        Request::post(&uri).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded"),
+        Body::from("title=Mine+now&caption=&credit="),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(title_of(db.clone(), doc.id).await, "");
+
+    // A picture's form carries no title, and saving it gives it none.
+    let r = form(
+        &app,
+        me,
+        &format!("/admin/media/{}", pic.id),
+        "alt_text=Lobster+boats+tied+up+at+the+wharf&caption=&credit=&focal_x=50&focal_y=50",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(title_of(db.clone(), pic.id).await, "");
+}
+
 async fn json_call(
     app: &Router,
     who: Uuid,

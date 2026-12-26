@@ -8,6 +8,11 @@
 //! - **Drawing.** The default theme draws it as plain HTML before the header: a labelled
 //!   region ("Notice" or "Urgent notice") holding one paragraph, urgent words in `<strong>`.
 //!   No `role="alert"`: the page is static, so the notice is simply the first thing on it.
+//! - **When it was posted.** A bar with a start time says it, and so does one set today
+//!   (`super::posted`): "Posted 9:40 a.m.", and on a later day which day it was. A stored page
+//!   can't say "9:40 a.m." for longer than its day, so a page that says when also carries
+//!   [`crate::listings::DAY_KEY`]: it is drawn again at the site's midnight. Nothing runs at
+//!   midnight in the public edition, so pages drawn for it always name the day.
 //! - **Invalidation.** Every stored page carries the key [`KEY`]. Setting, changing or taking
 //!   down the bar drops them all; so does [`EDGE_JOB`], queued for the start and the end, so the
 //!   bar appears and goes on time without anyone saving anything.
@@ -118,6 +123,33 @@ pub struct AlertView {
     pub message: String,
     pub link_url: String,
     pub link_text: String,
+    /// "Posted 9:40 a.m.", in the page's language; empty for a bar set on an earlier day
+    /// without a start time.
+    pub posted: String,
+}
+
+tokio::task_local! {
+    /// Set while pages are drawn to be kept where nothing drops them at midnight: a snapshot
+    /// import, whichever build runs it.
+    pub static NO_MIDNIGHT: ();
+}
+
+/// When the bar was posted, as it says on a page drawn at `now`: its start time, or, without
+/// one, when it was last saved, if that was today. `zone` is the site's clock. `named` makes it
+/// name the day, whichever it is.
+fn posted(
+    a: &Alert,
+    now: DateTime<Utc>,
+    zone: &jiff::tz::TimeZone,
+    named: bool,
+    lang: &str,
+) -> String {
+    let at = crate::fmt::local(a.starts_at.unwrap_or(a.updated_at), zone);
+    let today = at.date() == crate::fmt::local(now, zone).date();
+    if a.starts_at.is_none() && !today {
+        return String::new();
+    }
+    super::posted::words(at, named || !today, lang)
 }
 
 type Row = (
@@ -162,15 +194,31 @@ pub async fn for_page(
     deps: &mut BTreeSet<String>,
 ) -> Result<Option<AlertView>> {
     deps.insert(KEY.to_owned());
-    Ok(get(conn, site)
-        .await?
-        .filter(|a| a.showing(Utc::now()))
-        .map(|a| AlertView {
-            urgent: a.severity == Severity::Urgent,
-            message: a.message,
-            link_url: a.link_url,
-            link_text: a.link_text,
-        }))
+    let now = Utc::now();
+    let Some(a) = get(conn, site).await?.filter(|a| a.showing(now)) else {
+        return Ok(None);
+    };
+    // The site's own row, not the running server's memory: a snapshot import draws pages too.
+    let zone: String = timing::db(
+        sqlx::query_scalar("SELECT time_zone FROM site WHERE id = $1")
+            .bind(site)
+            .fetch_one(conn),
+    )
+    .await?;
+    let named = cfg!(not(feature = "manage")) || NO_MIDNIGHT.try_with(|()| ()).is_ok();
+    let (w, _) = super::words::current();
+    let posted = posted(&a, now, &crate::fmt::tz(&zone), named, w.lang);
+    // A start time with its day named reads the same on every day.
+    if !posted.is_empty() && !(named && a.starts_at.is_some()) {
+        deps.insert(crate::listings::DAY_KEY.to_owned());
+    }
+    Ok(Some(AlertView {
+        urgent: a.severity == Severity::Urgent,
+        message: a.message,
+        link_url: a.link_url,
+        link_text: a.link_text,
+        posted,
+    }))
 }
 
 /// A link the bar may carry: an address on this site (`/winter-parking`) or a full `http(s)`
@@ -529,6 +577,41 @@ mod tests {
             ..a
         };
         assert!(open.showing(at("2030-01-01T00:00:00Z")));
+    }
+
+    #[test]
+    fn it_says_when_it_was_posted() {
+        let zone = crate::fmt::tz("America/New_York");
+        let bar = |starts: Option<&str>, saved: &str| Alert {
+            message: "m".into(),
+            link_url: String::new(),
+            link_text: String::new(),
+            severity: Severity::Urgent,
+            starts_at: starts.map(at),
+            ends_at: None,
+            updated_at: at(saved),
+        };
+        let say = |a: &Alert, now: &str, named: bool| {
+            posted(a, at(now), &zone, named, "en").replace('\u{a0}', " ")
+        };
+        // Set without a start time: only while it is the same day on the site's clock, which
+        // here runs five hours behind.
+        let a = bar(None, "2027-01-04T14:40:00Z");
+        assert_eq!(say(&a, "2027-01-04T15:00:00Z", false), "Posted 9:40 a.m.");
+        assert_eq!(say(&a, "2027-01-05T04:59:00Z", false), "Posted 9:40 a.m.");
+        assert_eq!(say(&a, "2027-01-05T05:00:00Z", false), "");
+        // With one, on any day; the day is named once it is another.
+        let a = bar(Some("2027-01-04T14:40:00Z"), "2027-01-02T09:00:00Z");
+        assert_eq!(say(&a, "2027-01-05T04:59:00Z", false), "Posted 9:40 a.m.");
+        assert_eq!(
+            say(&a, "2027-01-05T05:00:00Z", false),
+            "Posted January 4, 9:40 a.m."
+        );
+        // Where nothing draws the page again at midnight, always.
+        assert_eq!(
+            say(&a, "2027-01-04T15:00:00Z", true),
+            "Posted January 4, 9:40 a.m."
+        );
     }
 
     #[test]

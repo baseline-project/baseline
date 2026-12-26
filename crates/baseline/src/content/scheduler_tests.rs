@@ -137,24 +137,31 @@ async fn an_item_that_cannot_be_published_is_reported_once_and_the_rest_go_live(
         crate::notifications::sweep(&a.db).await.unwrap();
     }
     assert_eq!(reported(&a.db, &bad).await, ["Contact is required."]);
+    let day = crate::fmt::day(
+        chrono::Utc::now() - chrono::Duration::minutes(3),
+        chrono::Utc::now(),
+    );
+    let said = format!("Budget hearing didn't go live on {day}: its Contact field is empty.");
     assert_eq!(
         told(&a.db, rosa).await,
         [(
             "check".to_owned(),
-            "Budget hearing did not go live on schedule".to_owned(),
-            "Page. Contact is required. It is a draft now. Publish it or set a new time when it is ready.".to_owned()
+            said.clone(),
+            "It's back in drafts.".to_owned()
         )]
     );
 
     // On the item, in both editors, until it is scheduled or published.
-    const NOTE: &str = "It did not go live on schedule. Contact is required. Not published yet.";
+    let note = format!("{said} Fill in Contact and schedule it again. Not published yet.")
+        .replace('\'', "&#39;");
+    let note = note.as_str();
     let screens = [
         format!("/admin/content/{bad}"),
         format!("/admin/content/{bad}/edit"),
     ];
     for uri in &screens {
         let page = a.get("*", uri).await;
-        assert!(page.body.contains(NOTE), "{uri}: {}", page.body);
+        assert!(page.body.contains(note), "{uri}: {}", page.body);
     }
     a.ok(
         "PUT",
@@ -164,7 +171,7 @@ async fn an_item_that_cannot_be_published_is_reported_once_and_the_rest_go_live(
         ),
     )
     .await;
-    assert!(a.get("*", &screens[0]).await.body.contains(NOTE));
+    assert!(a.get("*", &screens[0]).await.body.contains(note));
     a.ok(
         "POST",
         &format!("/api/v1/content/{bad}/transitions"),
@@ -172,7 +179,7 @@ async fn an_item_that_cannot_be_published_is_reported_once_and_the_rest_go_live(
     )
     .await;
     for uri in &screens {
-        assert!(!a.get("*", uri).await.body.contains("on schedule"), "{uri}");
+        assert!(!a.get("*", uri).await.body.contains("go live on"), "{uri}");
     }
     assert_eq!(a.visit("/budget").await.status, StatusCode::OK);
 }
@@ -181,6 +188,8 @@ async fn an_item_that_cannot_be_published_is_reported_once_and_the_rest_go_live(
 #[tokio::test]
 async fn a_missed_update_leaves_the_live_version_up() {
     let a = app().await;
+    let rosa = person(&a.db, "Rosa", "publisher").await;
+    crate::notifications::sweep(&a.db).await.unwrap(); // starts the cursor
     let id = a.published("Ferry timetable", "/ferry").await;
     a.ok(
         "PUT",
@@ -188,11 +197,22 @@ async fn a_missed_update_leaves_the_live_version_up() {
         Some(json!({"values": {"title": "Harbor boats"}, "sections": []})),
     )
     .await;
-    due(&a.db, &id, 1, a.who).await;
+    due(&a.db, &id, 1, rosa).await;
     pages_need_a_contact(&a).await;
     assert_eq!(items::run_due(&a.db).await.unwrap().0, 0);
     assert_eq!(state(&a.db, &id).await, ("draft".into(), false, true));
     assert!(a.visit("/ferry").await.body.contains("Ferry timetable"));
+    // And whoever scheduled it is told so.
+    crate::notifications::sweep(&a.db).await.unwrap();
+    let said = told(&a.db, rosa).await;
+    assert!(
+        said[0].1.starts_with("Harbor boats didn't go live on "),
+        "{said:?}"
+    );
+    assert_eq!(
+        said[0].2,
+        "The live version is still up, and this one is back in drafts."
+    );
 }
 
 #[tokio::test]
@@ -238,10 +258,7 @@ async fn an_item_in_the_trash_waits_and_comes_back_as_a_draft() {
         state(&a.db, &in_trash).await,
         ("draft".into(), false, false)
     );
-    assert_eq!(
-        reported(&a.db, &in_trash).await,
-        ["It was in the trash when its time came."]
-    );
+    assert_eq!(reported(&a.db, &in_trash).await, ["It was in the trash."]);
     assert_eq!(items::run_due(&a.db).await.unwrap(), (0, 0));
     assert_eq!(a.visit("/budget").await.status, StatusCode::NOT_FOUND);
 

@@ -95,6 +95,7 @@ impl Seeder for Media {
                         "decorative",
                         "caption",
                         "credit",
+                        "title",
                         "focal_x",
                         "focal_y",
                         "usage_count",
@@ -189,6 +190,12 @@ impl Seeder for Media {
                     w.text("");
                 }
                 w.text("");
+                // As an upload sets it: a file that is not a picture is called by its name.
+                if kind == "image" {
+                    w.text("");
+                } else {
+                    w.text(&baseline::media::title_from_filename(&filename));
+                }
                 if n == 0 {
                     w.plain(0.62).plain(0.38);
                 } else {

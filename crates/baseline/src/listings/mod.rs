@@ -31,9 +31,16 @@
 
 #[cfg(feature = "manage")]
 pub mod api;
+pub mod calendar;
+#[cfg(all(test, feature = "manage"))]
+pub(crate) mod calendar_tests;
+pub mod filter;
+#[cfg(all(test, feature = "manage"))]
+mod filter_tests;
 #[cfg(feature = "manage")]
 pub mod ops;
 
+use crate::content::dates::{self, When};
 use crate::content::error::{FieldError, Problem, Result};
 use crate::content::html::escape;
 use crate::content::render::{self, Purge};
@@ -76,6 +83,10 @@ pub enum Rule {
     DateField { field: String, when: Relative },
     /// Shares a term with the page the listing is on (related content); never that page.
     Related,
+    /// Has this value in a field with a set of values: what a visitor narrowed the list to
+    /// ([`filter`]). Never part of a definition.
+    #[serde(skip)]
+    Has { field: String, value: String },
 }
 
 /// A date compared with today, on the site's clock.
@@ -123,6 +134,7 @@ impl Rule {
             Rule::PublishedBefore { .. } => "published_before",
             Rule::DateField { .. } => "date_field",
             Rule::Related => "related",
+            Rule::Has { .. } => "has",
         }
     }
 }
@@ -767,6 +779,10 @@ pub struct ResultRow {
     pub live: bool,
     /// In `fields` order.
     pub cells: Vec<Cell>,
+    /// The link to it, for the public page (safe HTML): its title, and for screen readers its
+    /// date where another row has the same title ([`calendar::told_apart`]).
+    #[serde(skip)]
+    pub link: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -778,6 +794,10 @@ pub struct Results {
     /// Terms whose names the rows show (a page showing them depends on each).
     #[serde(skip)]
     pub term_ids: Vec<Uuid>,
+    /// It can show a day by the site's clock: when an item was published or changed, or a date
+    /// with a time.
+    #[serde(skip)]
+    pub by_clock: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -792,6 +812,7 @@ struct ItemRow {
     live: bool,
     published_day: Option<String>,
     updated_day: String,
+    zone: String,
 }
 
 /// Adds the shared `FROM … WHERE …` for a listing.
@@ -852,6 +873,12 @@ async fn push_where(
                     Relative::BeforeToday => " < ",
                 });
                 q.push("to_char(now() AT TIME ZONE s.time_zone, 'YYYY-MM-DD'))");
+            }
+            Rule::Has { field, value } => {
+                // Of the published revision, which is the one visitors choose from.
+                q.push(" AND i.live_choices @> ARRAY[")
+                    .push_bind(filter::kept(field, value))
+                    .push("]");
             }
             Rule::Related => {
                 let page = crate::theme::current_item();
@@ -1018,6 +1045,19 @@ pub async fn run(
     limit: i64,
     offset: i64,
 ) -> Result<Results> {
+    run_counted(conn, site, l, status, limit, offset, None).await
+}
+
+/// [`run`], for a listing whose items somebody counted already (`total`).
+async fn run_counted(
+    conn: &mut PgConnection,
+    site: Uuid,
+    l: &Listing,
+    status: Status,
+    limit: i64,
+    offset: i64,
+    total: Option<i64>,
+) -> Result<Results> {
     let nulls = if status == Status::Any {
         " NULLS LAST"
     } else {
@@ -1064,7 +1104,8 @@ pub async fn run(
         "SELECT i.id, i.path, i.type AS type_name, i.status, i.created_by,
                 r.title, r.field_values, (i.published_revision_id IS NOT NULL) AS live,
                 to_char(i.published_at AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS published_day,
-                to_char({changed} AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day
+                to_char({changed} AT TIME ZONE s.time_zone, 'YYYY-MM-DD') AS updated_day,
+                s.time_zone AS zone
            FROM content_item i
            JOIN site s ON s.id = i.site_id
            JOIN content_revision r ON r.id = {}
@@ -1073,7 +1114,10 @@ pub async fn run(
     );
     let rows: Vec<ItemRow> =
         timing::db(sqlx::query_as(&sql).bind(&ids).fetch_all(&mut *conn)).await?;
-    let total = count(conn, site, l, status).await?;
+    let total = match total {
+        Some(n) => n,
+        None => count(conn, site, l, status).await?,
+    };
     rows_to_results(conn, site, l, rows, total).await
 }
 
@@ -1159,7 +1203,11 @@ async fn rows_to_results(
             (k.clone(), label)
         })
         .collect();
-    let out = rows
+    let zone = rows
+        .first()
+        .map_or(jiff::tz::TimeZone::UTC, |r| crate::fmt::tz(&r.zone));
+    let mut whens: Vec<Option<When>> = Vec::with_capacity(rows.len());
+    let mut out: Vec<ResultRow> = rows
         .into_iter()
         .map(|r| {
             let values: Map<String, Value> = match &r.field_values {
@@ -1176,7 +1224,8 @@ async fn rows_to_results(
                 .map(|k| match k.as_str() {
                     "title" => Cell {
                         text: r.title.clone(),
-                        html: format!("<a href=\"{}\">{}</a>", escape(&r.path), escape(&r.title)),
+                        // `ResultRow::link`, once every row is known.
+                        html: String::new(),
                     },
                     "published" => day_cell(r.published_day.as_deref()),
                     "updated" => day_cell(Some(&r.updated_day)),
@@ -1197,12 +1246,20 @@ async fn rows_to_results(
                     other => {
                         let name = other.strip_prefix("f:").unwrap_or(other);
                         match fields.iter().find(|f| f.name == name) {
-                            Some(f) => field_cell(f, values.get(name), &terms),
+                            Some(f) => field_cell(f, values.get(name), &terms, &zone),
                             None => Cell::default(),
                         }
                     }
                 })
                 .collect();
+            // The day of the first date field the listing shows.
+            whens.push(l.fields.iter().find_map(|k| {
+                let name = k.strip_prefix("f:")?;
+                let f = fields
+                    .iter()
+                    .find(|f| f.name == name && matches!(f.kind, FieldKind::Date { .. }))?;
+                dates::with_date(fields, f).read(&values, &zone)
+            }));
             ResultRow {
                 id: r.id,
                 title: r.title,
@@ -1210,14 +1267,39 @@ async fn rows_to_results(
                 status: r.status,
                 live: r.live,
                 cells,
+                link: String::new(),
             }
         })
         .collect();
+    let (w, lang) = crate::theme::words::current();
+    let titles: Vec<(&str, Option<&When>)> = out
+        .iter()
+        .zip(&whens)
+        .map(|(r, d)| (r.title.as_str(), d.as_ref()))
+        .collect();
+    let tails = calendar::told_apart(&titles, calendar::Tell::Shared, w);
+    for (r, tail) in out.iter_mut().zip(tails) {
+        r.link = calendar::item_link(&r.path, &r.title, &tail, w, &lang);
+        for ((key, _), cell) in columns.iter().zip(&mut r.cells) {
+            if key == "title" {
+                cell.html = r.link.clone();
+            }
+        }
+    }
+    let timed = |(name, (_, fields)): (&String, &(String, Vec<FieldDef>))| {
+        l.content_type.as_ref().is_none_or(|t| t == name)
+            && fields
+                .iter()
+                .any(|f| matches!(f.kind, FieldKind::Date { with_time: true }))
+    };
+    let by_clock =
+        l.fields.iter().any(|f| f == "published" || f == "updated") || types.iter().any(timed);
     Ok(Results {
         columns,
         rows: out,
         total,
         term_ids,
+        by_clock,
     })
 }
 
@@ -1257,11 +1339,17 @@ fn day_cell(d: Option<&str>) -> Cell {
     match d {
         Some(d) => Cell {
             text: human_day(d),
-            html: format!(
-                "<time datetime=\"{}\">{}</time>",
-                escape(d),
-                escape(&human_day(d))
-            ),
+            html: match NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+                Ok(day) => {
+                    let (w, lang) = crate::theme::words::current();
+                    format!(
+                        "<time datetime=\"{day}\"{}>{}</time>",
+                        w.attr(&lang),
+                        escape(&w.short_day(day))
+                    )
+                }
+                Err(_) => escape(d),
+            },
         },
         None => Cell {
             text: "Not published".into(),
@@ -1277,14 +1365,35 @@ fn formatted(v: Option<&Value>) -> Cell {
         .unwrap_or_default();
     Cell {
         text,
-        html: crate::content::html::trusted(html).into_owned(),
+        html: crate::content::html::drawn(html).into_owned(),
     }
 }
 
-fn field_cell(f: &FieldDef, v: Option<&Value>, terms: &HashMap<Uuid, String>) -> Cell {
+/// A date field's value as visitors see it, in the page's language: "Jan 7, 2027", its month,
+/// day and year each in an element of its own, so a stylesheet can make a tile of it.
+fn date_parts(day: NaiveDate) -> String {
+    let (w, lang) = crate::theme::words::current();
+    let (day_words, month) = w.short_parts(day);
+    let d = format!("<span class=\"day\">{}</span>", escape(&day_words));
+    let m = format!("<span class=\"mon\">{}</span>", escape(month));
+    let (first, second) = if w.month_first() { (m, d) } else { (d, m) };
+    format!(
+        "<time datetime=\"{day}\"{}>{first} {second}<span class=\"yr\">{}</span></time>",
+        w.attr(&lang),
+        escape(&w.short_year(day))
+    )
+}
+
+fn field_cell(
+    f: &FieldDef,
+    v: Option<&Value>,
+    terms: &HashMap<Uuid, String>,
+    zone: &jiff::tz::TimeZone,
+) -> Cell {
     let Some(v) = v.filter(|v| !v.is_null()) else {
         return Cell::default();
     };
+    let day = |x: &Value| crate::content::dates::day_of(x.as_str().unwrap_or(""), zone);
     let one = |x: &Value| -> String {
         match &f.kind {
             FieldKind::Number { decimals, .. } => x
@@ -1297,10 +1406,10 @@ fn field_cell(f: &FieldDef, v: Option<&Value>, terms: &HashMap<Uuid, String>) ->
                 "No"
             }
             .into(),
-            FieldKind::Date { .. } => {
-                let s = x.as_str().unwrap_or("");
-                human_day(s.get(..10).unwrap_or(s))
-            }
+            FieldKind::Date { .. } => match day(x) {
+                Some((d, _)) => human_day(&d.to_string()),
+                None => x.as_str().unwrap_or("").to_owned(),
+            },
             FieldKind::Link => x
                 .get("title")
                 .and_then(Value::as_str)
@@ -1334,10 +1443,28 @@ fn field_cell(f: &FieldDef, v: Option<&Value>, terms: &HashMap<Uuid, String>) ->
             .join(", "),
         x => one(x),
     };
-    Cell {
-        text,
-        html: String::new(),
-    }
+    let each = match v {
+        Value::Array(a) => a.iter().collect(),
+        x => vec![x],
+    };
+    let html = match &f.kind {
+        FieldKind::Date { .. } => each
+            .into_iter()
+            .filter_map(day)
+            .map(|(d, _)| date_parts(d))
+            .collect::<Vec<_>>()
+            .join(", "),
+        FieldKind::Email => each
+            .into_iter()
+            .filter_map(Value::as_str)
+            .map(crate::content::html::email_link)
+            .collect::<Vec<_>>()
+            .join(", "),
+        // A number to call and an address to write to are links, as in the item's own details.
+        FieldKind::Text { .. } => crate::content::table::text_or_link(&text),
+        _ => String::new(),
+    };
+    Cell { text, html }
 }
 
 /// The dependency keys of a page that shows `l`.
@@ -1381,19 +1508,80 @@ pub async fn new_day(db: &sqlx::PgPool) -> anyhow::Result<usize> {
     Ok(n)
 }
 
-/// A listing as visitors see it: a list of the first `per_page` live items. `heading` is the
-/// section's own (or the listing's name when the section has none and `named` is set).
+/// What the page being drawn was asked for, and what its listings came to.
+#[derive(Default)]
+pub struct Drawing {
+    /// `?month=`: the month of its calendars.
+    pub month: Option<calendar::Month>,
+    /// `?type=`: one value of the field its lists can be narrowed by ([`filter`]).
+    pub narrow: Option<String>,
+    /// The month a calendar drew when it is not this one, and whether it is out of reach of its
+    /// links.
+    other: std::cell::Cell<Option<(calendar::Month, bool)>>,
+    /// Calendars drawn so far.
+    drawn: std::cell::Cell<u32>,
+    /// A list was narrowed to `narrow`.
+    narrowed: std::cell::Cell<bool>,
+}
+
+impl Drawing {
+    pub fn new(month: Option<calendar::Month>, narrow: Option<String>) -> Drawing {
+        Drawing {
+            month,
+            narrow,
+            ..Drawing::default()
+        }
+    }
+}
+
+tokio::task_local! {
+    /// Set while a page is drawn for visitors (`content::render`).
+    pub static DRAWING: Drawing;
+}
+
+/// The month the page shows, when a calendar on it drew another month than this one, and
+/// whether search engines are to leave it out: for its canonical address (`theme::draw`).
+pub fn other_month() -> Option<(calendar::Month, bool)> {
+    DRAWING.try_with(|d| d.other.get()).ok().flatten()
+}
+
+/// The value a list on the page was narrowed to, as an address has it: for its canonical
+/// address.
+pub fn narrowed_to() -> Option<String> {
+    DRAWING
+        .try_with(|d| d.narrow.clone().filter(|_| d.narrowed.get()))
+        .ok()
+        .flatten()
+}
+
+/// How a Listing section shows its listing (its `display` and `first_only`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Display {
+    /// A page of it, with links to the others.
+    List,
+    /// Its first page and no more, whatever page an address asks for.
+    First,
+    /// One month at a time ([`calendar`]), for a listing that can be one; a list otherwise.
+    Calendar,
+}
+
+/// A listing as visitors see it: a list of the first `per_page` live items, or a month of them.
+/// `narrow_by` names the field visitors can narrow it by ([`filter`]), "" for none; it is for a
+/// whole list. `heading` is the section's own.
+#[allow(clippy::too_many_arguments)]
 pub async fn public_html(
     conn: &mut PgConnection,
     site: Uuid,
     name: &str,
+    display: Display,
+    narrow_by: &str,
     heading: &str,
     heading_id: &str,
     limit: Option<i64>,
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     deps.insert(format!("listing-def:{name}"));
-    let Some(l) = find(conn, site, name).await? else {
+    let Some(mut l) = find(conn, site, name).await? else {
         return Ok(String::new());
     };
     keys(&l, deps);
@@ -1407,15 +1595,47 @@ pub async fn public_html(
                 .map(|t| format!("term:{t}")),
         );
     }
+    if display == Display::Calendar
+        && let Some(html) = calendar::html(conn, site, &l, heading, heading_id, deps).await?
+    {
+        return Ok(html);
+    }
+    let filter = if display == Display::List && !narrow_by.is_empty() {
+        filter::of(conn, site, &mut l, narrow_by, deps).await?
+    } else {
+        None
+    };
     let per = limit.unwrap_or(l.per_page as i64).max(1);
-    let page = i64::from(crate::theme::listing_page());
-    let res = run(conn, site, &l, Status::Published, per, (page - 1) * per).await?;
+    let page = match display {
+        Display::First => 1,
+        _ => i64::from(crate::theme::listing_page()),
+    };
+    let total = filter.as_ref().map(filter::Filter::total);
+    let offset = (page - 1) * per;
+    let res = run_counted(conn, site, &l, Status::Published, per, offset, total).await?;
     deps.extend(res.term_ids.iter().map(|t| format!("term:{t}")));
+    if res.by_clock {
+        deps.insert(calendar::SITE_KEY.to_owned());
+    }
     let mut html = list_html(&res, heading, heading_id, l.content_type.as_deref());
+    if let Some(f) = &filter {
+        // Between the heading and the list.
+        let nav = f.html(&filter::page_address(conn).await?, heading_id);
+        let at = html
+            .find("</h2>\n")
+            .map(|i| i + 6)
+            .or_else(|| html.find(">\n").map(|i| i + 2))
+            .unwrap_or(0);
+        html.insert_str(at, &nav);
+    }
+    let narrowed = filter.as_ref().and_then(filter::Filter::query);
     let pages = (res.total + per - 1) / per;
-    if pages > 1 {
+    if pages > 1 && display != Display::First {
         // Relative to the page itself; page 1 is the stored page (`?page=1` serves it).
-        let href = |n: i64| format!("?page={n}");
+        let href = |n: i64| match &narrowed {
+            Some(q) => format!("?{q}&amp;page={n}"),
+            None => format!("?page={n}"),
+        };
         // In the page's language (`theme::words`).
         let (w, page_lang) = crate::theme::words::current();
         let what = if !heading.is_empty() {
@@ -1521,15 +1741,19 @@ pub fn list_html(
                 }
                 "published" | "updated" | "type" | "author" => meta.push(html),
                 "summary" => body.push_str(&format!("<div class=\"listing-summary\">{html}</div>")),
-                _ => extra.push_str(&format!("<dt>{}</dt><dd>{html}</dd>", escape(label))),
+                _ => {
+                    // Only a date field's cell has the parts of a date (`date_parts`).
+                    let class = if cell.html.starts_with("<time ") {
+                        " class=\"listing-date\""
+                    } else {
+                        ""
+                    };
+                    extra.push_str(&format!("<dt>{}</dt><dd{class}>{html}</dd>", escape(label)));
+                }
             }
         }
         if !has_title {
-            li.push_str(&format!(
-                "<p class=\"listing-title\"><a href=\"{}\">{}</a></p>",
-                escape(&r.path),
-                escape(&r.title)
-            ));
+            li.push_str(&format!("<p class=\"listing-title\">{}</p>", r.link));
         }
         if !meta.is_empty() {
             li.push_str(&format!(

@@ -584,6 +584,360 @@ async fn limits_hold() {
     );
 }
 
+/// An MCP tool call, whole.
+const LIST_MEDIA: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_media","arguments":{}}}"#;
+
+/// The content API, MCP and the site search share half of the server's database connections.
+/// While those are all in use, a request to any of them waits a little and then answers 503
+/// with `Retry-After`; the pages, the files, the sitemap, the feed and health answer as ever.
+#[tokio::test]
+async fn the_api_mcp_and_search_share_connections_and_pages_have_the_rest() {
+    let (admin, url) = seeded().await;
+    assert_eq!(
+        limits::Limits::default().shared.size(),
+        limits::SHARED_CONNECTIONS
+    );
+    assert_eq!(limits::SHARED_CONNECTIONS * 2, POOL_CONNECTIONS as usize);
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    // One at a time here, and a short wait.
+    let mut l = limits::Limits::new(0, 0, 0, false);
+    l.shared = limits::Shared::new(1, std::time::Duration::from_millis(40));
+    let shared = l.shared.clone();
+    let app = public_app(&url, l).await;
+    let sharing: Vec<Box<dyn Fn() -> Request<Body>>> = vec![
+        Box::new(|| get("/api/public/v1/pages")),
+        Box::new({
+            let path = path.clone();
+            move || get(&format!("/api/public/v1/page?path={path}"))
+        }),
+        Box::new({
+            let path = path.clone();
+            move || get(&format!("/api/public/v1/sections?path={path}"))
+        }),
+        Box::new(|| get("/api/public/v1/media")),
+        Box::new(|| get("/api/public/v1/search?q=seeded")),
+        Box::new(|| mcp_post(LIST_MEDIA)),
+        Box::new(|| get("/search?q=seeded")),
+    ];
+    let own = [
+        path.as_str(),
+        "/sitemap.xml",
+        "/rss.xml",
+        "/media/placeholder/3x2.svg",
+        "/healthz",
+    ];
+    for make in &sharing {
+        let req = make();
+        let what = req.uri().to_string();
+        assert_eq!(send(&app, req).await.status(), 200, "{what}");
+    }
+
+    // The one turn is taken.
+    let turn = shared.turn().await.expect("the turn is free");
+    for make in &sharing {
+        let req = make();
+        let what = req.uri().to_string();
+        let res = send(&app, req).await;
+        assert_eq!(res.status(), 503, "{what}");
+        assert_eq!(
+            res.headers()["retry-after"],
+            limits::RETRY_AFTER.to_string().as_str(),
+            "{what}"
+        );
+        assert_eq!(res.headers()["cache-control"], "no-store", "{what}");
+    }
+    for p in own {
+        assert_eq!(send(&app, get(p)).await.status(), 200, "{p}");
+    }
+    // So do the MCP requests that read nothing from the database.
+    for body in [
+        mcp::SAMPLE,
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+    ] {
+        assert_eq!(send(&app, mcp_post(body)).await.status(), 200, "{body}");
+    }
+    assert_eq!(
+        send(
+            &app,
+            mcp_post(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        )
+        .await
+        .status(),
+        202
+    );
+    // Given back: they answer again.
+    drop(turn);
+    for make in &sharing {
+        let req = make();
+        let what = req.uri().to_string();
+        assert_eq!(send(&app, req).await.status(), 200, "{what}");
+    }
+
+    // A request waits for a turn that comes free in time.
+    let mut l = limits::Limits::new(0, 0, 0, false);
+    l.shared = limits::Shared::new(1, std::time::Duration::from_secs(20));
+    let shared = l.shared.clone();
+    let app = public_app(&url, l).await;
+    let turn = shared.turn().await.unwrap();
+    let waiting = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, get("/api/public/v1/pages")).await.status() }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!waiting.is_finished(), "it waits its turn");
+    drop(turn);
+    assert_eq!(waiting.await.unwrap(), 200);
+
+    // Over its rate, a request is refused at once, turn or no turn.
+    let mut l = limits::Limits::new(0, 1, 0, false);
+    l.shared = limits::Shared::new(1, std::time::Duration::from_secs(20));
+    let shared = l.shared.clone();
+    let app = public_app(&url, l).await;
+    assert_eq!(send(&app, get("/api/public/v1/pages")).await.status(), 200);
+    let _turn = shared.turn().await.unwrap();
+    assert_eq!(send(&app, get("/api/public/v1/pages")).await.status(), 429);
+}
+
+/// A request body that arrives as the test sends it: the sender, and the body to post.
+fn body_in_parts() -> (tokio::sync::mpsc::Sender<&'static str>, Body) {
+    let (tx, rx) = tokio::sync::mpsc::channel::<&'static str>(4);
+    let parts = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|part| (Ok::<_, std::io::Error>(axum::body::Bytes::from(part)), rx))
+    });
+    (tx, Body::from_stream(parts))
+}
+
+fn mcp_post_body(body: Body) -> Request<Body> {
+    Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("host", "www.public.example")
+        .body(body)
+        .unwrap()
+}
+
+/// MCP takes its shared connection once a request has been read. Requests to it that are
+/// still arriving, more of them than there are shared connections, hold none: the site search,
+/// the API and other MCP calls answer meanwhile, and each of those requests is answered when
+/// the rest of it comes. One that has not arrived in the time it has answers 408.
+#[tokio::test]
+async fn mcp_takes_its_shared_connection_once_a_request_has_been_read() {
+    let (_admin, url) = seeded().await;
+    let mut l = limits::Limits::new(0, 0, 0, false);
+    l.shared = limits::Shared::new(2, std::time::Duration::from_millis(40));
+    l.mcp_body_wait = std::time::Duration::from_secs(30);
+    let shared = l.shared.clone();
+    let app = public_app(&url, l).await;
+
+    // Five requests, each with the first half of a tool call sent and the rest to come.
+    let (first, rest) = LIST_MEDIA.split_at(LIST_MEDIA.len() / 2);
+    let mut arriving = Vec::new();
+    for _ in 0..5 {
+        let (tx, body) = body_in_parts();
+        tx.send(first).await.unwrap();
+        let answer = tokio::spawn({
+            let app = app.clone();
+            async move { send(&app, mcp_post_body(body)).await }
+        });
+        arriving.push((tx, answer));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        arriving.iter().all(|(_, answer)| !answer.is_finished()),
+        "each waits for the rest of its request"
+    );
+    // Both shared connections are free, and everything that shares them answers.
+    for uri in [
+        "/search?q=seeded",
+        "/api/public/v1/pages",
+        "/api/public/v1/media",
+    ] {
+        assert_eq!(send(&app, get(uri)).await.status(), 200, "{uri}");
+    }
+    assert_eq!(send(&app, mcp_post(LIST_MEDIA)).await.status(), 200);
+    {
+        let _one = shared.turn().await.expect("a shared connection is free");
+        let _two = shared.turn().await.expect("and the other");
+    }
+    // The rest of each arrives: each is answered, as a tool call is.
+    for (tx, answer) in arriving {
+        tx.send(rest).await.unwrap();
+        drop(tx);
+        let res = answer.await.unwrap();
+        assert_eq!(res.status(), 200);
+        let got = json_of(res).await;
+        assert_eq!(got["result"]["isError"], false, "{got}");
+    }
+
+    // A request that is read takes a shared connection for its tool call: with none free it
+    // answers 503, and one that reads nothing still answers.
+    let _one = shared.turn().await.unwrap();
+    let _two = shared.turn().await.unwrap();
+    let (tx, body) = body_in_parts();
+    tx.send(LIST_MEDIA).await.unwrap();
+    drop(tx);
+    let res = send(&app, mcp_post_body(body)).await;
+    assert_eq!(res.status(), 503);
+    assert_eq!(
+        res.headers()["retry-after"],
+        limits::RETRY_AFTER.to_string().as_str()
+    );
+    assert_eq!(send(&app, mcp_post(mcp::SAMPLE)).await.status(), 200);
+
+    // A body has a time to arrive in: past it the request answers 408, and one that is whole
+    // in time is answered as ever. A body that says it is too long is refused unread.
+    let mut l = limits::Limits::new(0, 0, 0, false);
+    l.mcp_body_wait = std::time::Duration::from_millis(80);
+    let app = public_app(&url, l).await;
+    let (tx, body) = body_in_parts();
+    tx.send(first).await.unwrap();
+    let asked = std::time::Instant::now();
+    let res = send(&app, mcp_post_body(body)).await;
+    assert_eq!(res.status(), 408);
+    assert!(asked.elapsed() < std::time::Duration::from_secs(5));
+    drop(tx);
+    let (tx, body) = body_in_parts();
+    tx.send(first).await.unwrap();
+    tx.send(rest).await.unwrap();
+    drop(tx);
+    assert_eq!(send(&app, mcp_post_body(body)).await.status(), 200);
+    let (_tx, body) = body_in_parts();
+    let mut req = mcp_post_body(body);
+    req.headers_mut().insert(
+        "content-length",
+        (limits::MCP_BODY_MAX + 1).to_string().parse().unwrap(),
+    );
+    assert_eq!(send(&app, req).await.status(), 413);
+    // A request not for this site is refused before any of its body is read.
+    let (_tx, body) = body_in_parts();
+    let mut req = mcp_post_body(body);
+    req.headers_mut()
+        .insert("host", "elsewhere.example".parse().unwrap());
+    assert_eq!(send(&app, req).await.status(), 421);
+}
+
+/// A request that finds every database connection in use waits a little, then answers 503
+/// with `Retry-After`: a page, the sitemap, the feed, the search, the API. When connections
+/// are free again it is answered as ever.
+#[tokio::test]
+async fn a_page_that_finds_the_database_busy_answers_503() {
+    let (admin, url) = seeded().await;
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert!(POOL_WAIT <= std::time::Duration::from_secs(2));
+    // The server's pool, with a short wait here.
+    let db = connect_waiting(&url, std::time::Duration::from_millis(150))
+        .await
+        .unwrap();
+    crate::settings::runtime::refresh(&db).await;
+    crate::sites::set_public_origin(ORIGIN);
+    let app = router(
+        AppState {
+            db: db.clone(),
+            config: Arc::new(config(&url)),
+        },
+        limits::Limits::new(0, 0, 0, false),
+    );
+    let asked = [
+        path.clone(),
+        "/sitemap.xml".to_owned(),
+        "/rss.xml".to_owned(),
+        "/search?q=seeded".to_owned(),
+        "/api/public/v1/pages".to_owned(),
+        format!("/api/public/v1/page?path={path}"),
+    ];
+    for uri in &asked {
+        assert_eq!(send(&app, get(uri)).await.status(), 200, "{uri}");
+    }
+
+    // Every connection is taken.
+    let mut held = Vec::new();
+    for _ in 0..POOL_CONNECTIONS {
+        held.push(db.acquire().await.unwrap());
+    }
+    for uri in &asked {
+        let waited = std::time::Instant::now();
+        let res = send(&app, get(uri)).await;
+        assert_eq!(res.status(), 503, "{uri}");
+        assert_eq!(
+            res.headers()["retry-after"],
+            limits::RETRY_AFTER.to_string().as_str(),
+            "{uri}"
+        );
+        assert_eq!(res.headers()["cache-control"], "no-store", "{uri}");
+        assert!(
+            waited.elapsed() < std::time::Duration::from_secs(5),
+            "{uri} waited {:?}",
+            waited.elapsed()
+        );
+    }
+    // What reads nothing answers as ever.
+    assert_eq!(send(&app, get("/healthz")).await.status(), 200);
+
+    // Free again.
+    drop(held);
+    for uri in &asked {
+        assert_eq!(send(&app, get(uri)).await.status(), 200, "{uri}");
+    }
+}
+
+/// Served over real connections (`crate::serve`), the limits per address count by the address
+/// each connection came from, whatever the request says of itself; behind a proxy that is
+/// trusted, by the address the proxy gives.
+#[tokio::test]
+async fn the_rate_limits_see_each_connections_address() {
+    use crate::serve::ask;
+    let (_admin, url) = seeded().await;
+    let served = |limits: limits::Limits| {
+        let url = url.clone();
+        async move {
+            let app = public_app(&url, limits).await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let server = tokio::spawn(crate::serve::serve(listener, app, async move {
+                let _ = stopped.await;
+            }));
+            (addr, stop, server)
+        }
+    };
+    let pages = "GET /api/public/v1/pages HTTP/1.1\r\nHost: www.public.example";
+
+    // Two a minute for the API. Every connection here comes from this machine's address.
+    let (addr, stop, server) = served(limits::Limits::new(0, 2, 0, false)).await;
+    assert_eq!(ask(addr, pages).await.0, 200);
+    assert_eq!(ask(addr, pages).await.0, 200);
+    assert_eq!(ask(addr, pages).await.0, 429);
+    // Naming another address in a header changes nothing.
+    let named = format!("{pages}\r\nX-Forwarded-For: 203.0.113.9");
+    assert_eq!(ask(addr, &named).await.0, 429);
+    // What is not the API's is not held to its rate.
+    assert_eq!(ask(addr, "GET /healthz HTTP/1.1\r\nHost: x").await.0, 200);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+
+    // Behind a trusted proxy: the address the proxy wrote, each with its own count.
+    let (addr, stop, server) = served(limits::Limits::new(0, 2, 0, true)).await;
+    let from = |ip: &str| format!("{pages}\r\nX-Forwarded-For: {ip}");
+    assert_eq!(ask(addr, &from("203.0.113.9")).await.0, 200);
+    assert_eq!(ask(addr, &from("203.0.113.9")).await.0, 200);
+    assert_eq!(ask(addr, &from("203.0.113.9")).await.0, 429);
+    assert_eq!(ask(addr, &from("203.0.113.10")).await.0, 200);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}
+
 // ---- Red-team fixes: the live database, media, the role ------------------------------------
 
 /// The server URL with no database in it: the server follows live.json.
@@ -724,8 +1078,9 @@ async fn media_is_served_only_while_the_live_database_uses_it() {
 }
 
 /// A file in a file field (an agenda on a meeting): the public edition draws the link to it, by
-/// the file's name with its type and size, and serves the file, because the live database
-/// refers to it. A file that leaves the library takes its link and its address with it.
+/// the file's title with its type and size, and serves the file, because the live database
+/// refers to it. A file with no title of its own is called by the name worked out from its
+/// file name. A file that leaves the library takes its link and its address with it.
 #[tokio::test]
 async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
     let (admin, url) = seeded().await;
@@ -744,13 +1099,16 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
         uuid::Uuid::now_v7(),
     );
     // Two files of the library, a type with file fields, and a live page that uses them: as
-    // the management side (or a snapshot of it) leaves them.
+    // the management side (or a snapshot of it) leaves them. The first has its title; the
+    // second has none of its own.
     sqlx::query(
-        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
-         SELECT m.id, s.id, 'document', m.filename, 'application/pdf', 'pdf', m.size, m.sha, m.id
-           FROM site s, (VALUES ($1::uuid, 'Select Board agenda, March 4.pdf', $2::bigint, $3),
-                                ($4::uuid, 'minutes-february.pdf', 96000, repeat('cd', 32)))
-                        AS m(id, filename, size, sha)",
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by, title)
+         SELECT m.id, s.id, 'document', m.filename, 'application/pdf', 'pdf', m.size, m.sha, m.id,
+                m.title
+           FROM site s, (VALUES ($1::uuid, 'sb-0304-final.pdf', $2::bigint, $3,
+                                 'Select Board agenda, March 4'),
+                                ($4::uuid, 'minutes-february.pdf', 96000, repeat('cd', 32), ''))
+                        AS m(id, filename, size, sha, title)",
     )
     .bind(agenda)
     .bind(bytes.len() as i64)
@@ -803,7 +1161,7 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
     };
     let html = page().await;
     let link = format!(
-        "<a class=\"file\" href=\"/media/{key}\" data-media-id=\"{agenda}\">Select Board agenda, March 4 (PDF, 240 KB)</a>"
+        "<a class=\"file\" href=\"/media/{key}\" data-media-id=\"{agenda}\">Select Board agenda, March 4 (PDF, 240\u{a0}KB)</a>"
     );
     assert!(
         html.contains(&format!("<dt>Agenda</dt><dd>{link}</dd>\n")),
@@ -811,7 +1169,7 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
     );
     assert!(
         html.contains(&format!(
-            "<dt>Documents</dt><dd><ul class=\"files\">\n<li>{link}</li>\n<li><a class=\"file\" href=\"/media/o/cd/{}.pdf\" data-media-id=\"{minutes}\">Minutes february (PDF, 96 KB)</a></li>\n</ul></dd>\n",
+            "<dt>Documents</dt><dd><ul class=\"files\">\n<li>{link}</li>\n<li><a class=\"file\" href=\"/media/o/cd/{}.pdf\" data-media-id=\"{minutes}\">Minutes february (PDF, 96\u{a0}KB)</a></li>\n</ul></dd>\n",
             "cd".repeat(32)
         )),
         "{html}"
@@ -831,16 +1189,21 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
         .await
         .unwrap();
     assert_eq!(body.len(), bytes.len());
-    // The public API lists it among the files shown on published pages.
+    // The public API lists them among the files shown on published pages, each with the
+    // words its link reads, and never with its file's name.
     let list = json_of(send(&app, get("/api/public/v1/media")).await).await;
+    let titles: Vec<(&str, &str)> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["id"].as_str().unwrap(), m["title"].as_str().unwrap()))
+        .collect();
     assert!(
-        list["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["id"] == agenda.to_string()),
+        titles.contains(&(agenda.to_string().as_str(), "Select Board agenda, March 4"))
+            && titles.contains(&(minutes.to_string().as_str(), "Minutes february")),
         "{list}"
     );
+    assert!(!list.to_string().contains("filename"), "{list}");
 
     // Out of the library (deleted on the management side; the next snapshot drops the row).
     sqlx::query("DELETE FROM media WHERE id = $1")
@@ -859,6 +1222,288 @@ async fn a_file_in_a_field_is_a_link_and_its_file_is_served() {
         send(&app, get(&format!("/media/{key}"))).await.status(),
         404
     );
+}
+
+/// The media list is the files on published pages, whole and in order, however it is paged:
+/// a file a live page names in a field, in a list, inside a section or in the middle of other
+/// text, and a page's sharing image. Not a file only a draft, a page in the trash or a page
+/// that is not published names, one named in capitals, one that left the library, or one no
+/// page names. The API and the MCP tool give the same list.
+#[tokio::test]
+async fn the_media_list_is_the_files_on_published_pages() {
+    let (admin, url) = seeded().await;
+    // 140 files. Pages 1 to 120 each name their own file, one way or another; file 121 is on
+    // forty pages; 122 is a sharing image; the rest are on no live page.
+    let ids: Vec<uuid::Uuid> = (0..140).map(|_| uuid::Uuid::now_v7()).collect();
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by,
+                            alt_text, title)
+         SELECT f.id, s.id, CASE WHEN f.n % 3 = 0 THEN 'document' ELSE 'image' END,
+                'file-' || f.n || CASE WHEN f.n % 3 = 0 THEN '.pdf' ELSE '.png' END,
+                CASE WHEN f.n % 3 = 0 THEN 'application/pdf' ELSE 'image/png' END,
+                CASE WHEN f.n % 3 = 0 THEN 'pdf' ELSE 'png' END, 1000 + f.n,
+                encode(sha256(f.id::text::bytea), 'hex'), f.id,
+                CASE WHEN f.n % 3 = 0 THEN '' ELSE 'Picture ' || f.n END,
+                CASE WHEN f.n % 3 = 0 THEN 'Paper ' || f.n ELSE '' END
+           FROM site s, unnest($1::uuid[]) WITH ORDINALITY AS f(id, n)",
+    )
+    .bind(&ids)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let file = |n: usize| ids[n - 1];
+    // A page as the management side (or a snapshot of it) leaves one.
+    let page = |n: usize, fields: serde_json::Value, sections: serde_json::Value, state: &str| {
+        let (admin, state) = (admin.clone(), state.to_owned());
+        async move {
+            let (item, rev) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+            let mut tx = admin.begin().await.unwrap();
+            sqlx::query(
+                "INSERT INTO content_item (id, site_id, type, status, title, path,
+                        latest_revision_id, published_revision_id, published_at, trashed_at,
+                        revision_count, created_by, updated_by)
+                 SELECT $1, id, 'news', CASE WHEN $4 = 'draft' THEN 'draft' ELSE 'published' END,
+                        'Files ' || $3, '/files/' || $3, $2,
+                        CASE WHEN $4 = 'draft' THEN NULL ELSE $2 END,
+                        CASE WHEN $4 = 'draft' THEN NULL ELSE now() END,
+                        CASE WHEN $4 = 'trash' THEN now() END, 1, $1, $1 FROM site",
+            )
+            .bind(item)
+            .bind(rev)
+            .bind(n.to_string())
+            .bind(&state)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO content_revision (id, item_id, number, title, field_values, sections,
+                                               author_id)
+                 VALUES ($1, $2, 1, 'Files', $3, $4, $2)",
+            )
+            .bind(rev)
+            .bind(item)
+            .bind(fields)
+            .bind(sections)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            item
+        }
+    };
+    use serde_json::json;
+    for n in 1..=120 {
+        let id = file(n);
+        let (fields, sections) = match n % 5 {
+            0 => (json!({"title": "t", "image": id}), json!([])),
+            1 => (json!({"title": "t", "documents": [id]}), json!([])),
+            2 => (
+                json!({"title": "t"}),
+                json!([{"type": "image", "id": "s1", "values": {"image": id}}]),
+            ),
+            3 => (
+                json!({"title": "t", "body": format!("<p><a href=\"#f-{id}\">It</a>.</p>")}),
+                json!([]),
+            ),
+            _ => (
+                json!({"title": "t"}),
+                json!([{"type": "text", "values": {"body": format!("<p>section-{id}x</p>")}}]),
+            ),
+        };
+        page(n, fields, sections, "live").await;
+    }
+    for n in 200..240 {
+        page(
+            n,
+            json!({"title": "t", "image": file(121)}),
+            json!([]),
+            "live",
+        )
+        .await;
+    }
+    let shares = page(300, json!({"title": "t"}), json!([]), "live").await;
+    sqlx::query("UPDATE content_item SET share_image = $2 WHERE id = $1")
+        .bind(shares)
+        .bind(file(122))
+        .execute(&admin)
+        .await
+        .unwrap();
+    page(
+        301,
+        json!({"title": "t", "image": file(123)}),
+        json!([]),
+        "draft",
+    )
+    .await;
+    page(
+        302,
+        json!({"title": "t", "image": file(124)}),
+        json!([]),
+        "trash",
+    )
+    .await;
+    let draft = page(303, json!({"title": "t"}), json!([]), "draft").await;
+    sqlx::query("UPDATE content_item SET share_image = $2 WHERE id = $1")
+        .bind(draft)
+        .bind(file(125))
+        .execute(&admin)
+        .await
+        .unwrap();
+    page(
+        304,
+        json!({"title": "t", "image": file(126).to_string().to_uppercase()}),
+        json!([]),
+        "live",
+    )
+    .await;
+    page(
+        305,
+        json!({"title": "t", "image": file(127)}),
+        json!([]),
+        "live",
+    )
+    .await;
+    sqlx::query("DELETE FROM media WHERE id = $1")
+        .bind(file(127))
+        .execute(&admin)
+        .await
+        .unwrap();
+
+    let mut want: Vec<uuid::Uuid> = ids[..122].to_vec();
+    want.sort();
+    let (read, kept) = crate::media::on_published_pages(&admin).await;
+    assert_eq!(read, want, "what the pages themselves say");
+    assert_eq!(kept, want, "what is kept for the list");
+
+    let app = public_app(&url, limits::Limits::new(0, 0, 0, false)).await;
+    // Every way of paging gives the same list, in order, each file once.
+    for limit in [1, 7, 20, 50] {
+        let mut got: Vec<uuid::Uuid> = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let list = json_of(
+                send(
+                    &app,
+                    get(&format!(
+                        "/api/public/v1/media?limit={limit}&cursor={cursor}"
+                    )),
+                )
+                .await,
+            )
+            .await;
+            let items = list["items"].as_array().unwrap();
+            assert!(items.len() <= limit, "{limit}: {}", items.len());
+            got.extend(
+                items
+                    .iter()
+                    .map(|m| uuid::Uuid::parse_str(m["id"].as_str().unwrap()).unwrap()),
+            );
+            match list["next"].as_str() {
+                Some(next) => {
+                    assert_eq!(items.len(), limit, "a page with more after it is full");
+                    assert_eq!(next, got.last().unwrap().to_string());
+                    cursor = next.to_owned();
+                }
+                None => break,
+            }
+        }
+        assert_eq!(got, want, "limit {limit}");
+    }
+    // The default is 20 a page; a cursor that is no file's id starts after where it would be.
+    let first = json_of(send(&app, get("/api/public/v1/media")).await).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 20);
+    assert_eq!(first["next"], want[19].to_string());
+    let between = uuid::Uuid::from_u128(want[4].as_u128() + 1);
+    let list = json_of(
+        send(
+            &app,
+            get(&format!("/api/public/v1/media?limit=2&cursor={between}")),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(list["items"][0]["id"], want[5].to_string());
+    let last = json_of(
+        send(
+            &app,
+            get(&format!("/api/public/v1/media?cursor={}", want[121])),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(last, json!({"items": []}), "after the last file");
+    // What each file says is its own row's: a picture its alt text, a paper its title.
+    let one = |id: uuid::Uuid| {
+        let app = app.clone();
+        async move {
+            let just_before = uuid::Uuid::from_u128(id.as_u128() - 1);
+            let list = json_of(
+                send(
+                    &app,
+                    get(&format!(
+                        "/api/public/v1/media?limit=1&cursor={just_before}"
+                    )),
+                )
+                .await,
+            )
+            .await;
+            list["items"][0].clone()
+        }
+    };
+    let m = one(file(3)).await;
+    assert_eq!(m["id"], file(3).to_string());
+    assert_eq!(m["kind"], "document");
+    assert_eq!(m["title"], "Paper 3");
+    assert_eq!(
+        m["url"],
+        format!(
+            "/media/{}",
+            crate::media::keys::original(
+                &crate::snapshot::tables::hex(&<sha2::Sha256 as sha2::Digest>::digest(
+                    file(3).to_string().as_bytes()
+                )),
+                "pdf"
+            )
+        )
+    );
+    let m = one(file(1)).await;
+    assert_eq!(m["id"], file(1).to_string());
+    assert_eq!(m["kind"], "image");
+    assert_eq!(m["alt_text"], "Picture 1");
+    assert_eq!(m["title"], "");
+    // The MCP tool reads the same list.
+    let call = |args: serde_json::Value| {
+        mcp_post(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "list_media", "arguments": args}})
+            .to_string(),
+        )
+    };
+    for (query, args) in [
+        ("limit=50".to_owned(), json!({"limit": 50})),
+        (
+            format!("limit=3&cursor={}", want[118]),
+            json!({"limit": 3, "cursor": want[118].to_string()}),
+        ),
+    ] {
+        let api = json_of(send(&app, get(&format!("/api/public/v1/media?{query}"))).await).await;
+        let got = json_of(send(&app, call(args)).await).await;
+        assert_eq!(got["result"]["isError"], false, "{got}");
+        assert_eq!(got["result"]["structuredContent"], api, "{query}");
+    }
+    let last_three = json_of(
+        send(
+            &app,
+            get(&format!(
+                "/api/public/v1/media?limit=3&cursor={}",
+                want[118]
+            )),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(last_three["items"].as_array().unwrap().len(), 3);
+    assert!(last_three.get("next").is_none(), "{last_three}");
 }
 
 /// RT-PUB-3, RT-PUB-4: the role file makes a role that can only read, and the audit `check`
@@ -1132,4 +1777,779 @@ async fn pages_have_a_rate_too() {
         429,
         "same /64"
     );
+}
+
+/// An upgrade of the public box: the header is as it was for a stylesheet from before the menu
+/// button, and has one for a stylesheet with a rule for it.
+#[tokio::test]
+async fn the_header_follows_the_stylesheet() {
+    use crate::theme::phone_menu_tests::{
+        NEWER, OLDER, before, header_of, put_stylesheet, seed_header, with_button,
+    };
+    let (admin, url) = seeded().await;
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    let name = seed_header(&admin, site).await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let header = async |path: &str| {
+        let res = send(&app, get(path)).await;
+        let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
+            .await
+            .unwrap();
+        header_of(std::str::from_utf8(&bytes).unwrap()).to_owned()
+    };
+    let path: String = sqlx::query_scalar(
+        "SELECT path FROM content_item WHERE published_revision_id IS NOT NULL ORDER BY path LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    for path in [path.as_str(), "/nothing-here", "/search?q=x"] {
+        assert_eq!(header(path).await, before(&name), "{path}");
+    }
+    for (sheet, read, want) in [
+        (OLDER, false, before(&name)),
+        (OLDER, true, before(&name)),
+        (NEWER, true, with_button(&name)),
+        (OLDER, true, before(&name)),
+    ] {
+        put_stylesheet(&admin, site, sheet, read).await;
+        for path in [path.as_str(), "/nothing-here", "/search?q=x"] {
+            assert_eq!(header(path).await, want, "{path}");
+        }
+    }
+}
+
+/// Puts a live item where a snapshot import would.
+async fn put_live(
+    admin: &PgPool,
+    ty: &str,
+    path: &str,
+    values: serde_json::Value,
+    sections: serde_json::Value,
+) -> uuid::Uuid {
+    let (item, rev) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let title = values["title"].as_str().unwrap().to_owned();
+    let mut tx = admin.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                                   published_revision_id, published_at, revision_count,
+                                   created_by, updated_by)
+         SELECT $1, id, $3, 'published', $4, $5, $2, $2, now(), 1, $1, $1 FROM site",
+    )
+    .bind(item)
+    .bind(rev)
+    .bind(ty)
+    .bind(&title)
+    .bind(path)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id)
+         VALUES ($1, $2, 1, $3, $4, $5, $2)",
+    )
+    .bind(rev)
+    .bind(item)
+    .bind(&title)
+    .bind(values)
+    .bind(sections)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    item
+}
+
+/// A `meeting` type with a date, a time and a place, in New York.
+async fn with_meetings(admin: &PgPool) {
+    sqlx::query("UPDATE site SET time_zone = 'America/New_York'")
+        .execute(admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO content_type (site_id, machine_name, label, fields)
+         SELECT id, 'meeting', 'Meeting', $1 FROM site",
+    )
+    .bind(serde_json::json!([
+        {"name": "title", "label": "Title", "kind": "text", "required": true},
+        {"name": "summary", "label": "Summary", "kind": "formatted_text"},
+        {"name": "meeting_date", "label": "Meeting date", "kind": "date"},
+        {"name": "time", "label": "Time", "kind": "text"},
+        {"name": "place", "label": "Place", "kind": "text"}]))
+    .execute(admin)
+    .await
+    .unwrap();
+}
+
+async fn text_at(app: &Router, now: &str, uri: &str) -> String {
+    let now: chrono::DateTime<chrono::Utc> = now.parse().unwrap();
+    let res = crate::listings::calendar::NOW
+        .scope(now, send(app, get(uri)))
+        .await;
+    assert_eq!(res.status(), 200, "{uri}");
+    let body = axum::body::to_bytes(res.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+/// A calendar turns over by itself where nothing can redraw it: the page the import stored is
+/// served until the site's midnight, and drawn for each visitor after that. Nothing is written.
+#[tokio::test]
+async fn a_calendar_turns_over_with_no_job_and_no_write() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    put_live(
+        &admin,
+        "meeting",
+        "/meetings/select-board",
+        serde_json::json!({"title": "Select Board", "meeting_date": "2027-02-01", "time": "6 p.m."}),
+        serde_json::json!([]),
+    )
+    .await;
+    let page = put_live(
+        &admin,
+        "page",
+        "/calendar",
+        serde_json::json!({"title": "Calendar"}),
+        serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "listing",
+            "values": {"content_type": "meeting", "display": "calendar"}}]),
+    )
+    .await;
+    // As the import stores it, on the last evening of January.
+    let evening = "2027-02-01T03:00:00Z";
+    let mut c = admin.acquire().await.unwrap();
+    crate::listings::calendar::NOW
+        .scope(evening.parse().unwrap(), async {
+            crate::content::render::render_item(&mut c, page)
+                .await
+                .unwrap();
+        })
+        .await;
+    sqlx::query(
+        "UPDATE rendered_page SET html = html || '<!-- stored -->' WHERE path = '/calendar'",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let html = text_at(&app, evening, "/calendar").await;
+    assert!(html.contains("January 2027</h2>") && html.contains("<!-- stored -->"));
+    let html = text_at(&app, "2027-02-01T05:00:00Z", "/calendar").await;
+    assert!(
+        html.contains("February 2027</h2>") && !html.contains("<!-- stored -->"),
+        "{html}"
+    );
+    assert!(html.contains("<td class=\"cal-today\" aria-current=\"date\"><time datetime=\"2027-02-01\">1</time><ul><li><a href=\"/meetings/select-board\">"));
+    assert!(
+        text_at(&app, evening, "/calendar?month=2027-03")
+            .await
+            .contains("March 2027</h2>")
+    );
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT path FROM rendered_page WHERE html LIKE '%<!-- stored -->' OR path LIKE '%calendar%'",
+    )
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    assert_eq!(kept, ["/calendar"], "nothing was written");
+    // Its addresses are this box's own.
+    assert!(
+        html.contains(&format!("href=\"{ORIGIN}/calendar/calendar.ics\"")),
+        "{html}"
+    );
+}
+
+/// The search page, the API and MCP say each result's type and date, find the files on
+/// published pages when asked for documents, and leave today's answers as they were. Each works
+/// on one connection, as the share they have of the server's allows for.
+#[tokio::test]
+async fn search_says_types_and_dates_on_one_connection() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    sqlx::query(
+        "UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'meeting'",
+    )
+    .bind(serde_json::json!([{"name": "agenda", "label": "Agenda", "kind": "media"}]))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let agenda = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by, title)
+         SELECT $1, id, 'document', $1::text || '.pdf', 'application/pdf', 'pdf', 240000,
+                repeat('ab', 32), $1, 'Quillwort agenda' FROM site",
+    )
+    .bind(agenda)
+    .execute(&admin)
+    .await
+    .unwrap();
+    put_live(
+        &admin,
+        "meeting",
+        "/meetings/quillwort",
+        serde_json::json!({"title": "Quillwort committee", "summary": "<p>On the marsh.</p>",
+            "meeting_date": "2027-01-07", "agenda": agenda}),
+        serde_json::json!([]),
+    )
+    .await;
+    // As an import leaves the index.
+    let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    crate::sites::scope(site, crate::search::index::sync(&admin))
+        .await
+        .unwrap();
+
+    // One connection and no more: a query that waits for a second would never get it.
+    let db = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::sites::set_public_origin(ORIGIN);
+    let app = router(
+        AppState {
+            db,
+            config: Arc::new(config(&url)),
+        },
+        limits::Limits::default(),
+    );
+    let html = text_at(&app, "2027-01-04T17:00:00Z", "/search?q=quillwort").await;
+    assert!(
+        html.contains("<p class=\"result-type\">Meeting</p>\n<a href=\"/meetings/quillwort\">"),
+        "{html}"
+    );
+    assert!(html.contains("<time datetime=\"2027-01-07\">January 7, 2027</time>"));
+    assert!(html.contains("<p class=\"result-type\">Document · PDF, 240\u{a0}KB</p>"));
+    assert!(
+        html.contains(">Quillwort agenda<span class=\"sr-only\"> (PDF, 240\u{a0}KB)</span></a>")
+    );
+    assert!(html.contains("Documents <span class=\"n\">1</span>"));
+    let html = text_at(
+        &app,
+        "2027-01-04T17:00:00Z",
+        "/search?q=quilwort&type=meeting",
+    )
+    .await;
+    assert!(
+        html.contains("Quillwort committee") && !html.contains("Quillwort agenda"),
+        "a typo too"
+    );
+    assert!(
+        text_at(&app, "2027-01-04T17:00:00Z", "/search?q=zzqxyw")
+            .await
+            .contains("search-help")
+    );
+
+    let api = async |query: &str| {
+        let v = json_of(send(&app, get(&format!("/api/public/v1/search?{query}"))).await).await;
+        assert!(v["items"].is_array(), "{v}");
+        v
+    };
+    let v = api("q=quillwort").await;
+    assert_eq!(
+        v["total"], 1,
+        "pages alone, unless files are asked for: {v}"
+    );
+    assert_eq!(
+        v["items"][0],
+        serde_json::json!({"path": "/meetings/quillwort", "title": "Quillwort committee",
+            "summary": "On the marsh.\n", "type": "meeting", "type_label": "Meeting", "date": "2027-01-07"})
+    );
+    assert_eq!(api("q=quillwort&type=meeting").await["total"], 1);
+    assert_eq!(api("q=quillwort&type=page").await["total"], 0);
+    let v = api("q=quillwort&type=document").await;
+    assert_eq!(
+        v["items"][0],
+        serde_json::json!({"path": format!("/media/o/ab/{}.pdf", "ab".repeat(32)), "title": "Quillwort agenda",
+            "summary": "", "type": "document", "type_label": "Document", "date": null})
+    );
+    let v = api("q=pub").await;
+    assert!(
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["date"].is_null() && i["type"].is_string()),
+        "{v}"
+    );
+
+    let mcp = async |args: serde_json::Value| {
+        let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "search", "arguments": args}});
+        json_of(send(&app, mcp_post(&call.to_string())).await).await["result"]["structuredContent"]
+            .clone()
+    };
+    let v = mcp(serde_json::json!({"query": "quillwort"})).await;
+    assert_eq!(
+        (&v["total"], &v["items"][0]["date"]),
+        (&1.into(), &"2027-01-07".into())
+    );
+    let v = mcp(serde_json::json!({"query": "quillwort", "type": "document"})).await;
+    assert_eq!(v["items"][0]["title"], "Quillwort agenda", "{v}");
+}
+
+/// The parts a town's pages are made of, drawn on a read-only connection as the management side
+/// draws them, on the page and section by section in the API.
+#[tokio::test]
+async fn the_parts_of_a_page_are_drawn_here_too() {
+    let (admin, url) = seeded().await;
+    let (item, rev) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let sec = |n: u128, kind: &str, values: serde_json::Value| serde_json::json!({"id": uuid::Uuid::from_u128(n), "type": kind, "values": values});
+    let sections = serde_json::json!([
+        sec(1, "details", serde_json::json!({"heading": "Attend"})),
+        sec(
+            2,
+            "table",
+            serde_json::json!({"rows": ["Item | Fee", "Permit | $75"]})
+        ),
+        sec(
+            3,
+            "disclosure",
+            serde_json::json!({"heading": "Batteries", "body": "<p>Call first.</p>"})
+        ),
+        sec(
+            4,
+            "steps",
+            serde_json::json!({"steps": ["Prepare\nUse the checklist."]})
+        ),
+        sec(
+            5,
+            "contact",
+            serde_json::json!({"name": "Clerk", "heading": "Town Hall", "address": "12 Harbor Street"})
+        ),
+        sec(
+            6,
+            "search_box",
+            serde_json::json!({"hint": "For example: ferry"})
+        ),
+        sec(7, "details", serde_json::json!({}))
+    ]);
+    sqlx::query("UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'news'")
+        .bind(serde_json::json!([{"name": "phone", "label": "Phone", "kind": "text"}]))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let mut tx = admin.begin().await.unwrap();
+    for sql in [
+        "INSERT INTO content_item (id, site_id, type, status, title, path, latest_revision_id,
+                                   published_revision_id, published_at, revision_count,
+                                   created_by, updated_by)
+         SELECT $1, id, 'news', 'published', 'Hearing', '/news/hearing', $2, $2, now(), 1, $1, $1
+           FROM site WHERE $3::jsonb IS NOT NULL",
+        "INSERT INTO content_revision (id, item_id, number, title, field_values, sections, author_id)
+         VALUES ($2, $1, 1, 'Hearing', '{\"title\": \"Hearing\", \"phone\": \"207-555-0146\"}', $3, $1)",
+        "INSERT INTO menu (id, site_id, machine_name, label)
+         SELECT $1, id, 'popular', 'Popular' FROM site WHERE $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+        "INSERT INTO menu_link (id, menu_id, label, url)
+         SELECT gen_random_uuid(), CASE WHEN $2::uuid IS NOT NULL THEN $1 END, 'Pay a bill', '/bills'
+          WHERE $3::jsonb IS NOT NULL",
+        "INSERT INTO frame_block (id, frame_id, region, weight, kind, heading)
+         SELECT $1, id, 'header', 5, 'search', 'Search the town' FROM page_frame
+          WHERE is_default AND $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+        "INSERT INTO site_alert (site_id, message, severity, starts_at)
+         SELECT id, 'Harbor Street is closed.', 'info', '2020-01-04T14:40:00Z' FROM site
+          WHERE $1::uuid IS NOT NULL AND $2::uuid IS NOT NULL AND $3::jsonb IS NOT NULL",
+    ] {
+        sqlx::query(sql)
+            .bind(item)
+            .bind(rev)
+            .bind(&sections)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let page = async |path: &str| {
+        let res = send(&app, get(path)).await;
+        let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    };
+    let html = page("/news/hearing").await;
+    let details = "Attend</h2>\n<dl>\n<dt>Phone</dt><dd><a href=\"tel:2075550146\">207-555-0146</a></dd>\n</dl>";
+    for part in [
+        details,
+        "<table role=\"table\">",
+        "class=\"num\" data-label=\"Fee\">$75</td>",
+        "<details class=\"disclosure\"><summary>Batteries</summary>",
+        "<strong class=\"step-title\">Prepare</strong> Use the checklist.",
+        "<li class=\"contact-address\"><span class=\"contact-label\">Address:</span> 12 Harbor Street</li>",
+        "<section class=\"search-section\">\n<form class=\"search-box\"",
+        "<div class=\"head-search\">\n<form class=\"search-box\"",
+        "<span class=\"alert-time\">Posted January\u{a0}4, 2:40\u{a0}p.m.</span></p>",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    assert_eq!(html.matches("class=\"details\"").count(), 1);
+    let gone = page("/nothing-here").await;
+    assert!(
+        gone.contains("<nav class=\"related-links popular\""),
+        "{gone}"
+    );
+    assert!(gone.contains("<a href=\"/bills\">Pay a bill</a>") && gone.contains("q-not-found"));
+
+    let res = send(&app, get("/api/public/v1/sections?path=/news/hearing")).await;
+    assert_eq!(res.status(), 200);
+    let api = json_of(res)
+        .await
+        .to_string()
+        .replace("\\\"", "\"")
+        .replace("\\n", "\n");
+    assert_eq!(api.matches(details).count(), 1, "{api}");
+}
+
+/// Calendar files here too, drawn for each request and never kept; and only of what is live.
+#[tokio::test]
+async fn calendar_files_are_drawn_and_not_kept() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    for (path, title, day) in [
+        ("/meetings/board", "Select Board", "2027-01-11"),
+        ("/meetings/undated", "Undated", ""),
+    ] {
+        let mut values = serde_json::json!({"title": title, "time": "6 p.m."});
+        if !day.is_empty() {
+            values["meeting_date"] = day.into();
+        }
+        put_live(&admin, "meeting", path, values, serde_json::json!([])).await;
+    }
+    put_live(
+        &admin,
+        "page",
+        "/calendar",
+        serde_json::json!({"title": "Calendar"}),
+        serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "listing",
+            "values": {"content_type": "meeting", "display": "calendar"}}]),
+    )
+    .await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    for path in ["/meetings/board.ics", "/calendar/calendar.ics"] {
+        let body = text_at(&app, now, path).await;
+        assert!(
+            body.contains("DTSTART:20270111T230000Z\r\nSUMMARY:Select Board\r\n"),
+            "{body}"
+        );
+        // At this box's address, not the management side's.
+        assert!(
+            body.contains(&format!("URL:{ORIGIN}/meetings/board\r\n")),
+            "{body}"
+        );
+        assert_eq!(body.matches("BEGIN:VEVENT").count(), 1);
+    }
+    let res = send(&app, get("/meetings/board.ics")).await;
+    assert_eq!(
+        res.headers()["content-type"],
+        "text/calendar; charset=utf-8"
+    );
+    let etag = res.headers()["etag"].clone();
+    let again = Request::get("/meetings/board.ics")
+        .header("if-none-match", etag)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&app, again).await.status(), 304);
+    for path in [
+        "/meetings/undated.ics",
+        "/about.ics",
+        "/meetings/calendar.ics",
+    ] {
+        assert_eq!(send(&app, get(path)).await.status(), 404, "{path}");
+    }
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM calendar_file")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+/// A list narrowed by a field of its type: drawn for the request, with the stored page as it was.
+#[tokio::test]
+async fn a_narrowed_list_is_drawn_and_not_kept() {
+    let (admin, url) = seeded().await;
+    with_meetings(&admin).await;
+    sqlx::query("UPDATE content_type SET fields = fields || $1::jsonb WHERE machine_name = 'meeting'")
+        .bind(serde_json::json!([{"name": "board", "label": "Board", "kind": "list", "options": [
+            {"value": "sb", "label": "Select Board"}, {"value": "pb", "label": "Planning Board"}]}]))
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO listing (id, site_id, machine_name, label, content_type, fields)
+         SELECT gen_random_uuid(), id, 'meetings', 'Meetings', 'meeting', '[\"title\"]' FROM site",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    for (n, board) in ["sb", "pb", "sb"].iter().enumerate() {
+        put_live(
+            &admin,
+            "meeting",
+            &format!("/meetings/{n}"),
+            serde_json::json!({"title": format!("Meeting {n}"), "board": board}),
+            serde_json::json!([]),
+        )
+        .await;
+    }
+    let page = put_live(
+        &admin,
+        "page",
+        "/meetings",
+        serde_json::json!({"title": "Meetings"}),
+        serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "listing",
+            "values": {"listing": "meetings", "filter": "board"}}]),
+    )
+    .await;
+    let mut c = admin.acquire().await.unwrap();
+    crate::content::render::render_item(&mut c, page)
+        .await
+        .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    let some = text_at(&app, now, "/meetings?type=select-board").await;
+    assert!(
+        some.contains(">Meeting 0</a>")
+            && some.contains(">Meeting 2</a>")
+            && !some.contains(">Meeting 1</a>"),
+        "{some}"
+    );
+    let whole = text_at(&app, now, "/meetings").await;
+    assert!(
+        (0..3).all(|n| whole.contains(&format!(">Meeting {n}</a>"))),
+        "{whole}"
+    );
+    assert!(whole.contains("<a href=\"/meetings?type=planning-board\">Planning Board</a>"));
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM rendered_page WHERE path LIKE '%meetings%'")
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(kept, 1);
+}
+
+/// An email address may break before its `@` on a page; who reads the page as data gets it whole.
+#[tokio::test]
+async fn the_api_and_mcp_give_an_email_address_in_one_piece() {
+    let (admin, url) = seeded().await;
+    let page = put_live(
+        &admin,
+        "page",
+        "/clerk",
+        serde_json::json!({"title": "Clerk"}),
+        serde_json::json!([
+            {"id": uuid::Uuid::now_v7(), "type": "contact",
+             "values": {"name": "Clerk", "email": "town.clerk@town.example"}},
+            {"id": uuid::Uuid::now_v7(), "type": "text",
+             "values": {"body": "<p><a href=\"mailto:town.clerk@town.example\">town.clerk@town.example</a></p>"}}]),
+    )
+    .await;
+    let mut c = admin.acquire().await.unwrap();
+    crate::content::render::render_item(&mut c, page)
+        .await
+        .unwrap();
+    let app = public_app(&url, limits::Limits::default()).await;
+    let now = "2027-01-04T17:00:00Z";
+    let drawn = text_at(&app, now, "/clerk").await;
+    assert_eq!(
+        drawn.matches(">town.clerk<wbr>@town.example</a>").count(),
+        2,
+        "{drawn}"
+    );
+    for uri in ["page", "sections"] {
+        let got = text_at(&app, now, &format!("{}/{uri}?path=/clerk", api::PREFIX)).await;
+        assert_eq!(
+            got.matches(">town.clerk@town.example</a>").count(),
+            2,
+            "{got}"
+        );
+        assert!(!got.contains("wbr"), "{got}");
+    }
+    let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "get_page", "arguments": {"path": "/clerk"}}});
+    let res = send(&app, mcp_post(&call.to_string())).await;
+    let body = axum::body::to_bytes(res.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    let got = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        got.contains("town.clerk@town.example") && !got.contains("wbr"),
+        "{got}"
+    );
+}
+
+/// The bar's line names the day here, so a bar with a start time reads the same tomorrow, and
+/// its page is kept. One without says when it was posted only on that day.
+#[tokio::test]
+async fn a_bar_with_a_start_time_does_not_end_a_page_at_midnight() {
+    let (admin, url) = seeded().await;
+    let page = put_live(
+        &admin,
+        "page",
+        "/parking",
+        serde_json::json!({"title": "Parking"}),
+        serde_json::json!([]),
+    )
+    .await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let mut got = Vec::new();
+    for starts in [
+        "now() - interval '3 days'",
+        "now() - interval '1 minute'",
+        "NULL",
+    ] {
+        sqlx::raw_sql(&format!(
+            "DELETE FROM site_alert;
+             INSERT INTO site_alert (site_id, message, severity, starts_at)
+             SELECT id, 'Winter parking ban', 'info', {starts} FROM site"
+        ))
+        .execute(&admin)
+        .await
+        .unwrap();
+        let mut c = admin.acquire().await.unwrap();
+        crate::content::render::render_item(&mut c, page)
+            .await
+            .unwrap();
+        got.push(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT fresh_until IS NOT NULL FROM rendered_page WHERE path = '/parking'",
+            )
+            .fetch_one(&admin)
+            .await
+            .unwrap(),
+        );
+        let res = send(&app, get("/parking")).await;
+        assert_eq!(res.status(), 200);
+    }
+    assert_eq!(got, [false, false, true]);
+}
+
+/// A NUL character in what is asked is left out, and an address with one is not there.
+#[tokio::test]
+async fn a_nul_in_an_address_is_not_an_error() {
+    let (admin, url) = seeded().await;
+    put_live(
+        &admin,
+        "page",
+        "/about",
+        serde_json::json!({"title": "About"}),
+        serde_json::json!([]),
+    )
+    .await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let api = api::PREFIX;
+    for (uri, status) in [
+        ("/search?q=%00".to_owned(), 200),
+        ("/search?q=x&type=%00".into(), 200),
+        ("/search?q=x&type=pa%00ge&sort=newest".into(), 200),
+        (format!("{api}/search?q=%00"), 200),
+        (format!("{api}/search?q=x&type=%00"), 200),
+        (format!("{api}/page?path=/%00"), 404),
+        (format!("{api}/sections?path=/%00"), 404),
+        (format!("{api}/pages?cursor=/%00"), 200),
+        ("/about?month=%00".into(), 200),
+        ("/about?type=%00".into(), 200),
+        ("/%00.ics".into(), 404),
+        ("/about/calendar-%00.ics".into(), 404),
+    ] {
+        assert_eq!(send(&app, get(&uri)).await.status(), status, "{uri}");
+    }
+    for args in [
+        serde_json::json!({"name": "search", "arguments": {"query": "x\u{0}", "type": "\u{0}"}}),
+        serde_json::json!({"name": "get_page", "arguments": {"path": "/\u{0}"}}),
+    ] {
+        let call =
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": args});
+        let res = send(&app, mcp_post(&call.to_string())).await;
+        assert_eq!(res.status(), 200, "{call}");
+    }
+}
+
+/// The API's words are in the language of the site it answers for, whatever languages this
+/// server read last.
+#[tokio::test]
+async fn the_api_is_in_its_sites_language() {
+    let mut sites = Vec::new();
+    for lang in ["en", "es"] {
+        let (admin, url) = seeded().await;
+        if lang == "es" {
+            sqlx::raw_sql(
+                "DELETE FROM site_language;
+                 INSERT INTO site_language (site_id, code, name, native_name, is_default, live)
+                 SELECT id, 'es', 'Spanish', 'Español', true, true FROM site;",
+            )
+            .execute(&admin)
+            .await
+            .unwrap();
+        }
+        put_live(
+            &admin,
+            "page",
+            "/clerk",
+            serde_json::json!({"title": "Clerk"}),
+            serde_json::json!([{"id": uuid::Uuid::now_v7(), "type": "contact",
+                "values": {"name": "Clerk", "phone": "207-555-0146"}}]),
+        )
+        .await;
+        sqlx::raw_sql(
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by, title)
+             SELECT gen_random_uuid(), id, 'document', 'ferry.pdf', 'application/pdf', 'pdf', 9,
+                    repeat('ab', 32), gen_random_uuid(), 'Ferry timetable' FROM site;
+             INSERT INTO published_media (site_id, media_id, item_id)
+             SELECT m.site_id, m.id, i.id FROM media m, content_item i WHERE i.path = '/clerk';
+             INSERT INTO search_published (item_id, site_id, revision_id, title, body, type)
+             SELECT id, site_id, published_revision_id, title, 'Clerk', type
+               FROM content_item WHERE path = '/clerk'
+             ON CONFLICT DO NOTHING;",
+        )
+        .execute(&admin)
+        .await
+        .unwrap();
+        sites.push((lang, admin, url));
+    }
+    for (mine, other) in [(0, 1), (1, 0)] {
+        let (lang, _, url) = &sites[mine];
+        let app = public_app(url, limits::Limits::default()).await;
+        // The other site's languages are read last.
+        let mut c = sites[other].1.acquire().await.unwrap();
+        let site: uuid::Uuid = sqlx::query_scalar("SELECT id FROM site")
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+        let w = crate::theme::words::for_lang(lang);
+        for (uri, part) in [
+            (
+                "search?q=ferry&type=document",
+                format!("\"type_label\":\"{}\"", w.document),
+            ),
+            (
+                "sections?path=/clerk",
+                format!("<span class=\\\"contact-label\\\">{}:</span>", w.phone),
+            ),
+            ("sections?path=/clerk", format!(">{}</h2>", w.contact)),
+        ] {
+            crate::content::languages::load(&mut c, site).await.unwrap();
+            let got = text_at(
+                &app,
+                "2027-01-04T17:00:00Z",
+                &format!("{}/{uri}", api::PREFIX),
+            )
+            .await;
+            assert!(got.contains(&part), "{lang} {uri}: {part}\n{got}");
+        }
+        // The search page of this edition, too.
+        crate::content::languages::load(&mut c, site).await.unwrap();
+        let html = text_at(&app, "2027-01-04T17:00:00Z", "/search?q=ferry").await;
+        assert!(
+            html.contains(&format!("<h1>{}</h1>", w.search_heading)),
+            "{lang}: {html}"
+        );
+    }
 }

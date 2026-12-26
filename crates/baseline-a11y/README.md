@@ -91,7 +91,7 @@ Severity maps to the design. An **error** is "Blocks some visitors". A **warning
 | | `duplicate-id-referenced`: the duplicated id is used by a label or ARIA attribute | 1.3.1 A | error |
 | Contrast | `contrast-theme`: the theme's token pairs | 1.4.3 AA | error |
 | | `contrast-inline`: inline `color` and `background`, when both resolve. Large text is 24px, or 18.66px bold | 1.4.3 AA | error |
-| Reading | `reading-level`: Flesch-Kincaid grade per `data-section`, or per page, above the target | 3.1.5 AAA | warning |
+| Reading | `reading-level`: Flesch-Kincaid grade per `data-section`, or per page, above the target; email and web addresses are not counted as words | 3.1.5 AAA | warning |
 | Media | `video-captions`: no captions or subtitles track. Muted video is skipped | 1.2.2 A | error |
 | | `audio-transcript`: no transcript mentioned nearby (a heuristic) | 1.2.1 A | notice |
 | Page | `document-title` (documents only) | 2.4.2 A | error |
@@ -114,7 +114,7 @@ This is a fast first line of checking. It doesn't replace axe-core in a real bro
 
   Their pass fixtures guard against the false positives we know about, but they're still guesses.
 - **Meaning isn't checked.** It can't tell whether an alt text is *accurate*, whether a heading describes its section, or whether captions match the audio. A person still has to judge that.
-- **Reading level only works for English.** Syllables are counted from vowel groups, and the grade ignores sections with fewer than 40 words or 3 sentences.
+- **Reading level only works for English.** Syllables are counted from vowel groups, and the grade ignores sections with fewer than 40 words or 3 sentences. Text in navigation, forms, tables and code is not read, nor is the list of a month's items in a calendar (`section.listing-calendar ol.cal-list`): they are not prose.
 - **Embeds and PDFs aren't checked.** It doesn't look inside embedded players (YouTube and similar iframes) or PDFs. PDF links are only flagged for the separate check.
 - **Byte ranges are approximate.** html5ever doesn't report positions, so a light scanner pairs each parsed element with its source tag. Elements the parser invents, such as an implied `<tbody>`, take their parent's range. Badly broken markup can shift a range to a nearby tag.
 

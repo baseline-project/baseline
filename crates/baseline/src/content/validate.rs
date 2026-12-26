@@ -3,6 +3,7 @@
 use super::error::{FieldError, Problem};
 use super::html;
 use super::schema::{ContentType, FieldDef, FieldKind, SectionType};
+use super::table;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -294,7 +295,7 @@ fn check_one(path: &str, def: &FieldDef, v: &Value, errors: &mut Vec<FieldError>
     }
 }
 
-fn valid_email(s: &str) -> bool {
+pub(crate) fn valid_email(s: &str) -> bool {
     let Some((local, domain)) = s.rsplit_once('@') else {
         return false;
     };
@@ -346,7 +347,8 @@ pub struct Checked {
 }
 
 /// Validates a whole revision: item fields, then each section against its type and against the
-/// content type's allowed sections. New sections get ids and their field defaults.
+/// content type's allowed sections. New sections get ids and their field defaults, and a
+/// table's rows are put in the form they are kept in ([`table::tidy`]).
 pub fn check_revision(
     ct: &ContentType,
     section_types: &HashMap<String, SectionType>,
@@ -396,6 +398,10 @@ pub fn check_revision(
         if s.id.is_none() {
             apply_defaults(&st.fields, &mut values);
         }
+        let table = table::is_table(&s.section_type, &st.fields);
+        if table {
+            table::tidy(&mut values);
+        }
         let id = s.id.unwrap_or_else(Uuid::now_v7);
         if !ids.insert(id) {
             errors.push(FieldError::new(
@@ -411,6 +417,9 @@ pub fn check_revision(
             &mut errors,
             mode,
         );
+        if table {
+            table::check(&format!("{at}.values"), &values, &mut errors, mode);
+        }
         out.push(Section {
             id,
             section_type: s.section_type,

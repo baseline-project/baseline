@@ -275,13 +275,17 @@ pub static TABLES: &[Table] = &[
         export: "SELECT t.id::text, NULL::uuid,
                         (to_jsonb(t) || jsonb_build_object(
                             'usage_count', 0, 'upload_batch', NULL, 'derive_error', '',
-                            -- Not the name it was uploaded under (RT-PUB-12): its id. One
-                            -- kind of file keeps its name, because visitors read it: a file
-                            -- that is not a picture, named by its id in a page's field, is
-                            -- drawn as a link whose words are its name (media::html::file_link).
-                            'filename', CASE WHEN t.kind <> 'image' AND t.id = ANY ($2::uuid[])
-                                             THEN t.filename
-                                             ELSE t.id::text || '.' || t.ext END,
+                            -- Never the name it was uploaded under (RT-PUB-12): its id.
+                            'filename', t.id::text || '.' || t.ext,
+                            -- The words visitors read as the link to a file
+                            -- (media::html::file_link): the title of a file that is not a
+                            -- picture, when any row sent names the file by its id. Emptied,
+                            -- it is the name worked out from the file name, as the page
+                            -- draws it. No other file's title is sent.
+                            'title', CASE WHEN t.kind <> 'image' AND t.id = ANY ($2::uuid[])
+                                          THEN CASE WHEN t.title ~ '\\S' THEN t.title
+                                                    ELSE media_title_from_filename(t.filename) END
+                                          ELSE '' END,
                             'uploaded_by', '00000000-0000-0000-0000-000000000000'))::text
                    FROM media t WHERE t.site_id = $1 ORDER BY 1",
         stored: None,
@@ -757,7 +761,7 @@ async fn project_inner(
         by_table.push((t, rows));
     }
     // Media: only files something public refers to, by id or by content hash. A file a row
-    // names by its id may be one a page lists by name (see the table's export).
+    // names by its id may be one a page draws as a link, by its title (see the table's export).
     let mut refs = Refs::default();
     for (t, rows) in &by_table {
         if t.name != "media" {
@@ -812,6 +816,7 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     let types: Option<Vec<String>> = types.and_then(|v| serde_json::from_value(v).ok());
     type Item = (
         Uuid,
+        String,
         Uuid,
         String,
         serde_json::Value,
@@ -819,7 +824,7 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
         chrono::DateTime<chrono::Utc>,
     );
     let rows: Vec<Item> = sqlx::query_as(concat!(
-        "SELECT i.id, r.id, r.title, r.field_values, r.sections,
+        "SELECT i.id, i.type, r.id, r.title, r.field_values, r.sections,
                 coalesce(i.published_at, i.created_at)
            FROM content_item i JOIN content_revision r ON r.id = i.published_revision_id
           WHERE i.site_id = $1 AND ($2::text[] IS NULL OR i.type = ANY ($2)) AND ",
@@ -831,15 +836,17 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     .fetch_all(&mut *conn)
     .await?;
     let mut ids = Vec::with_capacity(rows.len());
+    let mut kinds = Vec::with_capacity(rows.len());
     let mut revs = Vec::with_capacity(rows.len());
     let mut titles = Vec::with_capacity(rows.len());
     let mut bodies = Vec::with_capacity(rows.len());
     let mut at = Vec::with_capacity(rows.len());
-    for (id, rev, title, fields, sections, when) in rows {
+    for (id, kind, rev, title, fields, sections, when) in rows {
         let mut body = String::new();
         crate::search::index::words(&fields, &mut body);
         crate::search::index::words(&sections, &mut body);
         ids.push(id);
+        kinds.push(kind);
         revs.push(rev);
         titles.push(title);
         bodies.push(body);
@@ -849,9 +856,10 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     Ok(sqlx::query_as(
         "SELECT d.item_id::text, d.item_id, to_jsonb(d)::text
            FROM (SELECT u.item_id, $1::uuid AS site_id, u.revision_id, u.title, u.body,
-                        u.indexed_at
-                   FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::timestamptz[])
-                        AS u(item_id, revision_id, title, body, indexed_at)) d
+                        u.indexed_at, u.type
+                   FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::timestamptz[],
+                               $7::text[])
+                        AS u(item_id, revision_id, title, body, indexed_at, type)) d
           ORDER BY 1",
     )
     .bind(site)
@@ -860,6 +868,7 @@ async fn search_docs(conn: &mut PgConnection, site: Uuid) -> Result<Vec<Raw>, Er
     .bind(&titles)
     .bind(&bodies)
     .bind(&at)
+    .bind(&kinds)
     .fetch_all(&mut *conn)
     .await?)
 }

@@ -192,6 +192,110 @@ pub fn trusted(input: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Formatted text as visitors get it ([`trusted`]), with a class on each paragraph that is one
+/// link and nothing else: `<p class="link-alone">`, for a stylesheet to draw as a call to
+/// action. A link to an email address whose words are the address may break before its `@`
+/// ([`email_words`]). What is stored has no classes and no breaks and stays as it is.
+pub fn drawn(input: &str) -> std::borrow::Cow<'_, str> {
+    let html = trusted(input);
+    // Text without a link is passed on untouched.
+    if !html.contains("<a ") {
+        return html;
+    }
+    let mut out = String::with_capacity(html.len() + 32);
+    let mut rest = html.as_ref();
+    while let Some(i) = rest.find("<p>") {
+        let (before, p) = rest.split_at(i);
+        out.push_str(before);
+        let Some(end) = p.find("</p>") else {
+            rest = p;
+            break;
+        };
+        out.push_str(if one_link(&p[3..end]) {
+            "<p class=\"link-alone\">"
+        } else {
+            "<p>"
+        });
+        out.push_str(&p[3..end]);
+        rest = &p[end..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(email_breaks(out))
+}
+
+/// An email address as the words of a page: escaped, with a `<wbr>` before its `@`, so one that
+/// is too long for a narrow screen breaks there and not inside a name. Whoever copies it gets
+/// the plain address.
+pub(super) fn email_words(address: &str) -> String {
+    match address.rsplit_once('@') {
+        Some((name, host)) => format!("{}<wbr>@{}", escape(name), escape(host)),
+        None => escape(address),
+    }
+}
+
+/// A link to write to an email address, with the address as its words.
+pub fn email_link(address: &str) -> String {
+    format!(
+        "<a href=\"mailto:{}\">{}</a>",
+        escape(address),
+        email_words(address)
+    )
+}
+
+/// Drawn HTML with its email addresses in one piece again, for whoever reads the HTML as data
+/// (the public API, MCP).
+pub fn without_email_breaks(html: String) -> String {
+    if html.contains("<wbr>@") {
+        html.replace("<wbr>@", "@")
+    } else {
+        html
+    }
+}
+
+/// Formatted text with the break of [`email_words`] in each link to an email address whose
+/// words are the address itself, and nothing else.
+fn email_breaks(html: String) -> String {
+    const LINK: &str = "<a href=\"mailto:";
+    if !html.contains(LINK) {
+        return html;
+    }
+    let mut out = String::with_capacity(html.len() + 16);
+    let mut rest = html.as_str();
+    while let Some(i) = rest.find(LINK) {
+        let (before, link) = rest.split_at(i + LINK.len());
+        out.push_str(before);
+        rest = link;
+        let Some((address, after)) = link.split_once("\">") else {
+            continue;
+        };
+        // Both are escaped the same way. A subject may follow the address.
+        let address = address.split('?').next().unwrap_or("");
+        let words = after.split('<').next().unwrap_or("");
+        if words == address
+            && after[words.len()..].starts_with("</a>")
+            && let Some(at) = words.rfind('@')
+        {
+            let at = link.len() - after.len() + at;
+            out.push_str(&link[..at]);
+            out.push_str("<wbr>");
+            rest = &link[at..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether a paragraph's content is one link, plain, bold or italic.
+fn one_link(inner: &str) -> bool {
+    let mut s = inner.trim();
+    for (open, close) in [("<strong>", "</strong>"), ("<em>", "</em>")].repeat(2) {
+        if let Some(x) = s.strip_prefix(open).and_then(|x| x.strip_suffix(close)) {
+            s = x.trim();
+        }
+    }
+    s.starts_with("<a ") && s.strip_suffix("</a>").is_some_and(|x| !x.contains("</a>"))
+}
+
 pub fn safe_href(href: &str) -> bool {
     // Browsers drop tabs and newlines from an address and read `\` as `/`, so `/\evil.example`
     // and `/<tab>/evil.example` would leave the site: neither belongs in an address.
@@ -268,7 +372,74 @@ pub fn escape(s: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_link_on_its_own_line_is_marked_when_drawn() {
+        let alone = "<p class=\"link-alone\">";
+        for link in [
+            "<a href=\"/a\">Apply</a>",
+            "<strong><a href=\"/a\">Apply</a></strong>",
+            "<a href=\"/a\"><strong>Apply</strong></a>",
+            "<em><strong><a href=\"/a\">Apply</a></strong></em>",
+            " <a href=\"/a\">Apply <em>now</em></a> ",
+        ] {
+            assert_eq!(
+                drawn(&format!("<p>First.</p><p>{link}</p><h2>Then</h2>")),
+                format!("<p>First.</p>{alone}{link}</p><h2>Then</h2>")
+            );
+        }
+        for not in [
+            "<p>See <a href=\"/a\">Apply</a></p>",
+            "<p><a href=\"/a\">Apply</a>.</p>",
+            "<p><a href=\"/a\">One</a> <a href=\"/b\">Two</a></p>",
+            "<p><strong><a href=\"/a\">One</a></strong> or <strong><a href=\"/b\">Two</a></strong></p>",
+            "<p><strong>Bold</strong></p>",
+            "<ul><li><a href=\"/a\">Apply</a></li></ul>",
+            "<p></p>",
+        ] {
+            assert_eq!(drawn(not), not);
+        }
+        assert_eq!(
+            drawn(&format!(
+                "<ul><li><p>{}</p></li></ul>",
+                "<a href=\"/a\">Apply</a>"
+            )),
+            format!("<ul><li>{alone}<a href=\"/a\">Apply</a></p></li></ul>")
+        );
+        // Anything that would not pass the check is text, as before.
+        assert_eq!(drawn("<p><b>x"), escape("<p><b>x"));
+    }
+
     /// What was not checked on the way in is text on the way out.
+    #[test]
+    fn an_address_that_is_a_links_words_may_break_before_its_at() {
+        let link = |words: &str| {
+            format!("<p>Write to <a href=\"mailto:town.clerk@town.example\">{words}</a>.</p>")
+        };
+        let plain = link("town.clerk@town.example");
+        let shown = drawn(&plain).into_owned();
+        assert_eq!(shown, link("town.clerk<wbr>@town.example"));
+        assert_eq!(without_email_breaks(shown), plain);
+        // Two in a paragraph, one with a subject; and one alone, as a call to action.
+        assert_eq!(
+            drawn(
+                "<p><a href=\"mailto:a@b.example\">a@b.example</a> or <a href=\"mailto:c@d.example?subject=Bins\">c@d.example</a></p><p><a href=\"mailto:a@b.example\">a@b.example</a></p>"
+            ),
+            "<p><a href=\"mailto:a@b.example\">a<wbr>@b.example</a> or <a href=\"mailto:c@d.example?subject=Bins\">c<wbr>@d.example</a></p><p class=\"link-alone\"><a href=\"mailto:a@b.example\">a<wbr>@b.example</a></p>"
+        );
+        // Other words, another address, or none in a link: as written.
+        for same in [
+            link("Email the clerk"),
+            link("Email town.clerk@town.example"),
+            link("other@town.example"),
+            link("<strong>town.clerk@town.example</strong>"),
+            "<p>town.clerk@town.example, or <a href=\"/contact\">a@b.example</a></p>".into(),
+        ] {
+            assert_eq!(drawn(&same), same);
+        }
+        assert_eq!(email_words("a&b@c.example"), "a&amp;b<wbr>@c.example");
+        assert_eq!(email_words("no address"), "no address");
+    }
+
     #[test]
     fn unchecked_markup_is_shown_as_text() {
         let good = "<p>Open <strong>8 to 4</strong>. <a href=\"/hours\">Hours</a></p>";

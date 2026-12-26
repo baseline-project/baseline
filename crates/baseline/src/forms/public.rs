@@ -420,10 +420,13 @@ async fn page_html(db: &sqlx::PgPool, path: &str) -> Result<Option<String>> {
 async fn bare_page(db: &sqlx::PgPool, f: &Form, section: &str) -> Result<String> {
     let mut c = db.acquire().await?;
     let site_id = crate::sites::id(&mut *c).await?;
-    let site: (Uuid, String, String) = timing::db(
-        sqlx::query_as("SELECT id, name, origin FROM site WHERE id = $1")
-            .bind(site_id)
-            .fetch_one(&mut *c),
+    let site: (Uuid, String, String, String) = timing::db(
+        sqlx::query_as(&format!(
+            "SELECT s.id, s.name, s.origin, {} FROM site s WHERE s.id = $1",
+            crate::content::languages::SITE_LANG
+        ))
+        .bind(site_id)
+        .fetch_one(&mut *c),
     )
     .await?;
     let mut deps = BTreeSet::new();
@@ -432,27 +435,27 @@ async fn bare_page(db: &sqlx::PgPool, f: &Form, section: &str) -> Result<String>
         "<header class=\"page-head\">\n<h1>{}</h1>\n</header>\n{section}",
         escape(&f.label)
     );
-    let lang = crate::content::languages::default_cached();
-    crate::theme::render_page(
-        &mut c,
-        &crate::theme::PageParts {
-            site_id: site.0,
-            site_name: &site.1,
-            origin: &site.2,
-            lang: &lang,
-            type_name: "page",
-            title: &f.label,
-            description: &f.label,
-            path: &path,
-            body: &body,
-            search_title: "",
-            share_image: None,
-            i18n: None,
-            not_found: false,
-        },
-        &mut deps,
-    )
-    .await
+    let parts = crate::theme::PageParts {
+        site_id: site.0,
+        site_name: &site.1,
+        origin: &site.2,
+        lang: &site.3,
+        type_name: "page",
+        title: &f.label,
+        description: &f.label,
+        path: &path,
+        body: &body,
+        search_title: "",
+        share_image: None,
+        i18n: None,
+        not_found: false,
+    };
+    crate::theme::PAGE_LANG
+        .scope(
+            crate::theme::PageLangCtx::site(&site.3),
+            crate::theme::render_page(&mut c, &parts, &mut deps),
+        )
+        .await
 }
 
 fn html_response(status: StatusCode, html: String) -> Response {
@@ -954,6 +957,55 @@ pub fn answer_lines(f: &Form, answers: &Value) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two sites, one in English and one in Spanish: a form on a page of its own is in its
+    /// site's language, whichever site's languages were read last.
+    #[tokio::test]
+    async fn a_page_for_a_form_alone_is_in_its_sites_language() {
+        let t = crate::sites::tests::two().await;
+        sqlx::raw_sql(&format!(
+            "DELETE FROM site_language WHERE site_id = '{0}';
+             INSERT INTO site_language (site_id, code, name, native_name, is_default, live)
+             VALUES ('{0}', 'es', 'Spanish', 'Español', true, true);",
+            t.b
+        ))
+        .execute(&t.db)
+        .await
+        .unwrap();
+        t.admin_of(t.b).await;
+        let mut c = t.db.acquire().await.unwrap();
+        for host in ["portalder.gov", "parks.portalder.gov"] {
+            let (s, b) = t
+                .send(
+                    "POST",
+                    host,
+                    "/api/v1/forms",
+                    Some(serde_json::json!({"label": "Ask us", "questions": [
+                        {"id": "q", "kind": "short_text", "label": "Question"}]})),
+                )
+                .await;
+            assert!(s.is_success(), "{b}");
+        }
+        for (site, last, lang) in [(t.a, t.b, "en"), (t.b, t.a, "es")] {
+            let form = crate::sites::scope(site, super::super::list(&mut c, site))
+                .await
+                .unwrap()
+                .remove(0)
+                .form();
+            crate::content::languages::load(&mut c, last).await.unwrap();
+            let html = crate::sites::scope(site, bare_page(&t.db, &form, "<p>Sent.</p>"))
+                .await
+                .unwrap();
+            let w = crate::theme::words::for_lang(lang);
+            for part in [
+                format!("<html lang=\"{lang}\""),
+                format!("<a href=\"/\">{}</a>", w.home),
+                format!(">{}</a>", w.skip),
+            ] {
+                assert!(html.contains(&part), "{part}: {html}");
+            }
+        }
+    }
 
     #[test]
     fn splices_between_markers_only() {

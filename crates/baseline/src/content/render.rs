@@ -8,6 +8,9 @@
 //! - **Invalidation.** A change deletes exactly the pages whose keys overlap the change's keys
 //!   (one GIN-indexed `&&`), then tells the [`EdgePurger`]. The changed item itself is
 //!   re-rendered at once; other pages are rebuilt on their next request.
+//! - **The day.** A page that says which day it is (a calendar, a list of what is "today or
+//!   later": `listings::DAY_KEY`) is right until the site's next midnight. It keeps that moment
+//!   (`rendered_page.fresh_until`), and after it counts as a miss.
 //! - **Serving.** A public GET is one primary-key lookup on `(site_id, path)` returning the
 //!   stored HTML. Misses fall through to on-demand rendering, then redirects, then 404.
 //!   On-demand rendering never runs extension code: their sections come from stored fragments,
@@ -17,13 +20,18 @@
 //!   its keys like a stored page, so addresses that lead nowhere add nothing however many there
 //!   are. Without a site, or when it cannot be drawn, a plain page says the same.
 
+use super::details::{self, Details};
 use super::error::{Problem, Result};
 use super::html::escape;
 use super::path;
 use super::schema::{FieldDef, FieldKind, RefTarget};
+use super::steps;
+use super::table;
 use super::types;
 use super::validate::Section;
 use crate::AppState;
+use crate::listings::calendar::{self, Month};
+use crate::theme::search_box;
 use crate::timing;
 use axum::{
     body::Body,
@@ -31,6 +39,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
 use std::collections::BTreeSet;
@@ -130,11 +139,60 @@ pub async fn invalidate(
         .execute(&mut *conn),
     )
     .await?;
+    // Calendar files are addresses of their own at the edge ([`super::ics`]).
+    let files: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM calendar_file
+              WHERE ($1::uuid IS NULL OR site_id = $1) AND dependencies && $2::text[]
+              RETURNING site_id, path",
+        )
+        .bind(site)
+        .bind(keys)
+        .fetch_all(&mut *conn),
+    )
+    .await?;
     Ok(Purge(
         rows.into_iter()
+            .chain(files)
             .map(|(site_id, path)| PurgeTarget { site_id, path })
             .collect(),
     ))
+}
+
+/// Every stored page, not-found page and calendar file of `site`, or of every site: gone, to be
+/// drawn again. The number is of the pages alone.
+pub async fn forget_all(db: &sqlx::PgPool, site: Option<Uuid>) -> sqlx::Result<(Purge, usize)> {
+    let mut gone: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM rendered_page WHERE $1::uuid IS NULL OR site_id = $1
+             RETURNING site_id, path",
+        )
+        .bind(site)
+        .fetch_all(db),
+    )
+    .await?;
+    let pages = gone.len();
+    timing::db(
+        sqlx::query("DELETE FROM not_found_page WHERE $1::uuid IS NULL OR site_id = $1")
+            .bind(site)
+            .execute(db),
+    )
+    .await?;
+    let files: Vec<(Uuid, String)> = timing::db(
+        sqlx::query_as(
+            "DELETE FROM calendar_file WHERE $1::uuid IS NULL OR site_id = $1
+             RETURNING site_id, path",
+        )
+        .bind(site)
+        .fetch_all(db),
+    )
+    .await?;
+    gone.extend(files);
+    let targets = gone
+        .into_iter()
+        .map(|(site_id, path)| PurgeTarget { site_id, path })
+        .collect();
+    Ok((Purge(targets), pages))
 }
 
 /// After an item changes in a way visitors can see (publish, unpublish, archive, trash, new
@@ -184,6 +242,8 @@ pub struct Rendered {
     pub html: String,
     pub etag: String,
     pub dependencies: Vec<String>,
+    /// Until when the page is right, when it says which day it is.
+    pub fresh_until: Option<DateTime<Utc>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -199,6 +259,8 @@ struct LiveRow {
     origin: String,
     search_title: String,
     share_image: Option<Uuid>,
+    time_zone: String,
+    now: DateTime<Utc>,
 }
 
 /// What drawing a page in a language came to.
@@ -224,7 +286,11 @@ impl Outcome {
 /// Renders the published revision of an item and stores it. Returns `None` (and stores
 /// nothing) when the item has nothing visitors can see.
 pub async fn render_item(conn: &mut PgConnection, item_id: Uuid) -> Result<Option<Rendered>> {
-    Ok(render_item_inner(conn, item_id, true, None).await?.page())
+    Ok(
+        render_item_inner(conn, item_id, true, View::default(), None)
+            .await?
+            .page(),
+    )
 }
 
 /// The item's page in another language (`/es/about`), stored at that address. Parts with no
@@ -235,7 +301,7 @@ pub async fn render_translated(
     item_id: Uuid,
     lang: &str,
 ) -> Result<Outcome> {
-    render_item_inner(conn, item_id, true, Some(lang)).await
+    render_item_inner(conn, item_id, true, View::default(), Some(lang)).await
 }
 
 /// The page a visitor's request missed in the store: drawn and kept, as [`render_item`] and
@@ -246,19 +312,62 @@ pub(crate) async fn draw_for_visitor(
     item_id: Uuid,
     lang: Option<&str>,
 ) -> Result<Outcome> {
-    render_item_inner(conn, item_id, cfg!(feature = "manage"), lang).await
+    render_item_inner(
+        conn,
+        item_id,
+        cfg!(feature = "manage"),
+        View::default(),
+        lang,
+    )
+    .await
 }
 
-/// A later page of a page's listings (`?page=2`): drawn on request, never stored, so the store
-/// keeps one copy per address.
+/// What part of a page's listings an address asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct View {
+    /// `?page=2`: a later page of its lists.
+    pub page: Option<u32>,
+    /// `?month=2027-01`: that month of its calendars.
+    pub month: Option<Month>,
+    /// `?type=public-hearing`: the items of its lists with that value
+    /// (`listings::filter`). Whether there is such a value is known when the list is drawn.
+    pub narrow: Option<String>,
+}
+
+impl View {
+    fn asked(query: Option<&str>) -> View {
+        View {
+            page: query
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("page="))
+                .and_then(|n| n.parse().ok())
+                .filter(|n| (2..=10_000).contains(n)),
+            month: Month::asked(query),
+            narrow: query
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("type="))
+                .filter(|v| crate::listings::filter::is_slug(v))
+                .map(str::to_owned),
+        }
+    }
+}
+
+/// A later page of a page's listings, one kind of what they hold, or another month of its
+/// calendars ([`View`]): drawn on
+/// request, never stored, so the store keeps one copy per address.
 pub async fn render_item_page(
     conn: &mut PgConnection,
     item_id: Uuid,
-    page: u32,
+    view: View,
     lang: Option<&str>,
 ) -> Result<Option<Rendered>> {
     Ok(crate::theme::LISTING_PAGE
-        .scope(page, render_item_inner(conn, item_id, false, lang))
+        .scope(
+            view.page.unwrap_or(1),
+            render_item_inner(conn, item_id, false, view, lang),
+        )
         .await?
         .page())
 }
@@ -267,6 +376,7 @@ async fn render_item_inner(
     conn: &mut PgConnection,
     item_id: Uuid,
     store: bool,
+    view: View,
     lang: Option<&str>,
 ) -> Result<Outcome> {
     // Related-content listings on the page run against this item; its first picture is set
@@ -276,7 +386,10 @@ async fn render_item_inner(
             item_id,
             crate::theme::FIRST_PICTURE.scope(
                 std::cell::Cell::new(None),
-                render_item_body(conn, item_id, store, lang),
+                crate::listings::DRAWING.scope(
+                    crate::listings::Drawing::new(view.month, view.narrow),
+                    render_item_body(conn, item_id, store, lang),
+                ),
             ),
         )
         .await
@@ -292,7 +405,7 @@ async fn render_item_body(
         sqlx::query_as(
             "SELECT i.site_id, i.type AS type_name, i.path, r.id AS revision_id, r.title,
                     r.field_values, r.sections, s.name AS site_name,
-                    s.origin, i.search_title, i.share_image
+                    s.origin, i.search_title, i.share_image, s.time_zone, now() AS now
                FROM content_item i
                JOIN content_revision r ON r.id = i.published_revision_id
                JOIN site s ON s.id = i.site_id
@@ -453,7 +566,7 @@ async fn render_item_body(
                 };
                 h.push_str(&format!(
                     "<div class=\"summary\"{lang}>{}</div>\n",
-                    super::html::trusted(summary)
+                    super::html::drawn(summary)
                 ));
             }
             h.push_str("</header>\n");
@@ -473,6 +586,10 @@ async fn render_item_body(
         }
         // The first image section's picture loads at once; on the home page it is the hero.
         crate::theme::first_picture_next(row.path == "/");
+        let mut details = Details::new(item_id, ct, values.clone());
+        if !shown.is_default {
+            details = details.translated(&default.code, in_shown.sections.clone());
+        }
         for s in &sections {
             deps.insert(format!("section_type:{}", s.section_type));
             if s.section_type == "page_head" {
@@ -482,6 +599,12 @@ async fn render_item_body(
             let Some(st) = section_types.get(&s.section_type) else {
                 continue;
             };
+            // The item's fields, in the page's own language whether or not the section has
+            // words in it.
+            if details::is_details(&s.section_type, &st.fields) {
+                body.push_str(&details.section(conn, row.site_id, s, &mut deps).await?);
+                continue;
+            }
             let untranslated = !shown.is_default && !in_shown.sections.contains(&s.id);
             let html = if untranslated {
                 // Its words are the original's: so are the theme's words around them.
@@ -503,68 +626,8 @@ async fn render_item_body(
             body.push_str(&other_lang(html, in_shown.sections.contains(&s.id)));
         }
         crate::theme::first_picture_done();
-        // Item fields with no place in a section: shown as a short list of details.
-        let details: Vec<&FieldDef> = ct
-            .fields
-            .iter()
-            .filter(|f| f.name != "title" && f.name != "summary")
-            // Terms are for finding pages (listings); there are no term pages to link them to.
-            .filter(|f| {
-                !matches!(
-                    f.kind,
-                    FieldKind::Reference {
-                        target: RefTarget::Term,
-                        ..
-                    }
-                )
-            })
-            .filter(|f| values.get(&f.name).is_some_and(|v| !v.is_null()))
-            .collect();
-        let mut dl = String::new();
-        let mut groups_done: Vec<String> = Vec::new();
-        for f in details {
-            // An extension's field type: its parts drawn together by the extension.
-            if let Some(g) = &f.group {
-                if groups_done.contains(&g.field) {
-                    continue;
-                }
-                groups_done.push(g.field.clone());
-                let (_, value, _) = crate::extensions::hooks::groups(&ct.fields, &values)
-                    .into_iter()
-                    .find(|(og, _, _)| og.field == g.field)
-                    .unwrap_or_default();
-                let v = crate::extensions::display_group(
-                    conn,
-                    row.site_id,
-                    item_id,
-                    g,
-                    &value,
-                    &mut deps,
-                )
-                .await?;
-                if !v.is_empty() {
-                    dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&g.label)));
-                }
-                continue;
-            }
-            let v = render_value(conn, row.site_id, f, &values[&f.name], &mut deps).await?;
-            if !v.is_empty() {
-                dl.push_str(&format!("<dt>{}</dt><dd>{v}</dd>\n", escape(&f.label)));
-            }
-        }
-        if !dl.is_empty() {
-            // Field names are the site's own words, in its default language.
-            let (w, _) = crate::theme::words::current();
-            let dl_lang = if shown.is_default {
-                String::new()
-            } else {
-                format!(" lang=\"{}\"", default.code)
-            };
-            body.push_str(&format!(
-                "<section class=\"details\" aria-label=\"{}\">\n<dl{dl_lang}>\n{dl}</dl>\n</section>\n",
-                escape(w.details)
-            ));
-        }
+        // Item fields with no place in a section, unless a Details section has shown them.
+        body.push_str(&details.at_the_end(conn, row.site_id, &mut deps).await?);
 
         #[cfg(feature = "manage")]
         let body = crate::forms::public::fill_page(&body, &public_path);
@@ -603,7 +666,10 @@ async fn render_item_body(
             &mut deps,
         )
         .await?;
-        let etag = format!("\"{:016x}\"", fnv1a(html.as_bytes()));
+        let etag = etag_of(&html);
+        let fresh_until = deps.contains(crate::listings::DAY_KEY).then(|| {
+            calendar::next_midnight(calendar::now_or(row.now), &crate::fmt::tz(&row.time_zone))
+        });
         let deps: Vec<String> = deps.into_iter().collect();
         #[cfg(feature = "manage")]
         if store && crate::extensions::missed() {
@@ -617,6 +683,7 @@ async fn render_item_body(
                 html,
                 etag,
                 dependencies: deps,
+                fresh_until,
             }));
         }
         // The stored page's language: '' for the default address.
@@ -635,12 +702,12 @@ async fn render_item_body(
         .await?;
         timing::db(
             sqlx::query(
-                "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                "INSERT INTO rendered_page (site_id, path, item_id, revision_id, html, etag, dependencies, lang, fresh_until)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                  ON CONFLICT (site_id, path) DO UPDATE SET
                     item_id = excluded.item_id, revision_id = excluded.revision_id, html = excluded.html,
                     etag = excluded.etag, dependencies = excluded.dependencies, lang = excluded.lang,
-                    rendered_at = now()",
+                    fresh_until = excluded.fresh_until, rendered_at = now()",
             )
             .bind(row.site_id)
             .bind(&public_path)
@@ -650,6 +717,7 @@ async fn render_item_body(
             .bind(&etag)
             .bind(&deps)
             .bind(&page_lang)
+            .bind(fresh_until)
             .execute(&mut *conn),
         )
         .await?;
@@ -671,6 +739,7 @@ async fn render_item_body(
             html,
             etag,
             dependencies: deps,
+            fresh_until,
         }))
         })
         .await
@@ -690,6 +759,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
+/// An `ETag` for what a page or a file says.
+pub(crate) fn etag_of(body: &str) -> String {
+    format!("\"{:016x}\"", fnv1a(body.as_bytes()))
+}
+
 fn str_of<'a>(values: &'a Map<String, Value>, k: &str) -> &'a str {
     values.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -707,7 +781,13 @@ fn link_html(v: &Value) -> String {
     } else {
         "#"
     };
-    format!("<a href=\"{}\">{}</a>", escape(href), escape(title))
+    let address = url.strip_prefix("mailto:").map(|a| a.split('?').next());
+    let words = if address == Some(Some(title)) {
+        super::html::email_words(title)
+    } else {
+        escape(title)
+    };
+    format!("<a href=\"{}\">{words}</a>", escape(href))
 }
 
 /// Whether a link's address is the page at `path` (on this site, written either way).
@@ -731,7 +811,7 @@ fn same_page(url: &str, path: &str, origin: &str) -> bool {
 }
 
 /// A heading in the theme's own words: marked with their language when it is not the page's.
-fn heading_lang(id: Uuid, text: &str, lang_attr: &str) -> (String, String) {
+pub(super) fn heading_lang(id: Uuid, text: &str, lang_attr: &str) -> (String, String) {
     let hid = format!("s-{}", &id.simple().to_string()[20..]);
     (
         format!(" aria-labelledby=\"{hid}\""),
@@ -764,10 +844,17 @@ pub async fn render_section(
         heading(s.id, head)
     };
     let (w, page_lang) = crate::theme::words::current();
+    let display = if calendar::wanted(v) {
+        crate::listings::Display::Calendar
+    } else if v.get("first_only").and_then(Value::as_bool) == Some(true) {
+        crate::listings::Display::First
+    } else {
+        crate::listings::Display::List
+    };
     Ok(match s.section_type.as_str() {
         "text" => format!(
             "<div class=\"text\">{}</div>\n",
-            super::html::trusted(str_of(v, "body"))
+            super::html::drawn(str_of(v, "body"))
         ),
         "steps" => {
             let items: String = v
@@ -776,7 +863,7 @@ pub async fn render_section(
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
-                .map(|t| format!("<li>{}</li>\n", escape(t)))
+                .map(|t| format!("<li>{}</li>\n", steps::html(t)))
                 .collect();
             format!("<section class=\"steps\"{labelled}>\n{h2}<ol>\n{items}</ol>\n</section>\n")
         }
@@ -804,43 +891,107 @@ pub async fn render_section(
             format!(
                 "<aside class=\"callout callout-{}\"{labelled}>\n{tone_words}{h2}{}\n{link}</aside>\n",
                 escape(tone),
-                super::html::trusted(str_of(v, "message"))
+                super::html::drawn(str_of(v, "message"))
             )
         }
+        t if table::is_table(t, fields) => {
+            let intro = str_of(v, "intro");
+            let intro = if intro.trim().is_empty() {
+                String::new()
+            } else {
+                format!("<p class=\"table-intro\">{}</p>\n", escape(intro))
+            };
+            let note = str_of(v, "note");
+            let note = if note.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<div class=\"table-note\">{}</div>\n",
+                    super::html::drawn(note)
+                )
+            };
+            // On unless it was turned off.
+            let row_headers = v.get("row_headers").and_then(Value::as_bool) != Some(false);
+            let table = table::html(&table::read(v.get(table::ROWS)), row_headers);
+            format!(
+                "<section class=\"table-section\"{labelled}>\n{h2}{intro}{table}{note}</section>\n"
+            )
+        }
+        t if details::is_details(t, fields) => {
+            details::section_alone(conn, site_id, s, deps).await?
+        }
+        "disclosure" if fields.iter().any(|f| f.name == "body") => {
+            let open = if v.get("open").and_then(Value::as_bool) == Some(true) {
+                " open"
+            } else {
+                ""
+            };
+            // The words alone in the summary, and no heading: browsers make a summary a button,
+            // and a screen reader may drop a heading inside one.
+            format!(
+                "<details class=\"disclosure\"{open}><summary>{}</summary><div class=\"text\">{}</div></details>\n",
+                escape(head),
+                super::html::drawn(str_of(v, "body"))
+            )
+        }
+        t if search_box::is_search_box(t, fields) => {
+            let id = format!("q-{}", &s.id.simple().to_string()[20..]);
+            let form = search_box::html(&id, str_of(v, "label"), str_of(v, "hint"), "", deps);
+            if form.is_empty() {
+                return Ok(String::new());
+            }
+            format!("<section class=\"search-section\"{labelled}>\n{h2}{form}</section>\n")
+        }
         "contact" => {
-            let (labelled, h2) = heading_lang(s.id, w.contact, &w.attr(&page_lang));
+            let (labelled, h2) = if head.trim().is_empty() {
+                heading_lang(s.id, w.contact, &w.attr(&page_lang))
+            } else {
+                heading(s.id, head)
+            };
+            // In an element of its own, for a stylesheet to leave to screen readers alone.
+            let label = |word: &str| {
+                format!(
+                    "<span class=\"contact-label\">{}:</span>",
+                    w.html(word, &page_lang)
+                )
+            };
             let mut lines = format!(
                 "<p><strong>{}</strong></p>\n<ul>\n",
                 escape(str_of(v, "name"))
             );
+            let address: Vec<String> = str_of(v, "address")
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(escape)
+                .collect();
+            if !address.is_empty() {
+                lines.push_str(&format!(
+                    "<li class=\"contact-address\">{} {}</li>\n",
+                    label(w.address),
+                    address.join("<br>")
+                ));
+            }
             let email = str_of(v, "email");
             if !email.is_empty() {
                 lines.push_str(&format!(
-                    "<li>{1}: <a href=\"mailto:{0}\">{0}</a></li>\n",
-                    escape(email),
-                    w.html(w.email, &page_lang)
+                    "<li>{} {}</li>\n",
+                    label(w.email),
+                    super::html::email_link(email)
                 ));
             }
             let phone = str_of(v, "phone");
             if !phone.is_empty() {
-                let digits: String = phone
-                    .chars()
-                    .filter(|c| c.is_ascii_digit() || *c == '+')
-                    .collect();
                 lines.push_str(&format!(
-                    "<li>{}: <a href=\"tel:{}\">{}</a></li>\n",
-                    w.html(w.phone, &page_lang),
-                    escape(&digits),
+                    "<li>{} <a href=\"tel:{}\">{}</a></li>\n",
+                    label(w.phone),
+                    escape(&table::tel(phone)),
                     escape(phone)
                 ));
             }
             let hours = str_of(v, "hours");
             if !hours.is_empty() {
-                lines.push_str(&format!(
-                    "<li>{}: {}</li>\n",
-                    w.html(w.hours, &page_lang),
-                    escape(hours)
-                ));
+                lines.push_str(&format!("<li>{} {}</li>\n", label(w.hours), escape(hours)));
             }
             lines.push_str("</ul>\n");
             format!("<section class=\"contact\"{labelled}>\n{h2}{lines}</section>\n")
@@ -852,6 +1003,8 @@ pub async fn render_section(
                 conn,
                 site_id,
                 str_of(v, "listing"),
+                display,
+                str_of(v, "filter").trim(),
                 head,
                 &hid,
                 None,
@@ -867,6 +1020,18 @@ pub async fn render_section(
                 .unwrap_or(5)
                 .clamp(1, 50);
             deps.insert(format!("listing:{type_name}"));
+            if display == crate::listings::Display::Calendar {
+                let hid = format!("s-{}", &s.id.simple().to_string()[20..]);
+                let of_type = crate::listings::Listing {
+                    content_type: Some(type_name.to_owned()),
+                    ..Default::default()
+                };
+                if let Some(html) =
+                    calendar::html(conn, site_id, &of_type, head, &hid, deps).await?
+                {
+                    return Ok(html);
+                }
+            }
             let rows: Vec<(String, String)> = timing::db(
                 sqlx::query_as(
                     "SELECT i.path, r.title FROM content_item i
@@ -1004,7 +1169,7 @@ fn date_html(s: &str, with_time: bool) -> String {
 }
 
 /// One field value as HTML (for details and site-built sections).
-async fn render_value(
+pub(super) async fn render_value(
     conn: &mut PgConnection,
     site_id: Uuid,
     f: &FieldDef,
@@ -1084,10 +1249,10 @@ async fn render_one(
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     Ok(match &f.kind {
-        FieldKind::Text { .. } => escape(v.as_str().unwrap_or("")),
+        FieldKind::Text { .. } => table::text_or_link(v.as_str().unwrap_or("")),
         FieldKind::Date { with_time } => date_html(v.as_str().unwrap_or(""), *with_time),
         FieldKind::FormattedText { .. } => {
-            super::html::trusted(v.as_str().unwrap_or("")).into_owned()
+            super::html::drawn(v.as_str().unwrap_or("")).into_owned()
         }
         FieldKind::Number { decimals, show, .. } => v
             .as_f64()
@@ -1100,10 +1265,7 @@ async fn render_one(
         }
         .into(),
         FieldKind::Link => link_html(v),
-        FieldKind::Email => {
-            let e = escape(v.as_str().unwrap_or(""));
-            format!("<a href=\"mailto:{e}\">{e}</a>")
-        }
+        FieldKind::Email => super::html::email_link(v.as_str().unwrap_or("")),
         FieldKind::List { options } => {
             let s = v.as_str().unwrap_or("");
             escape(
@@ -1150,9 +1312,38 @@ async fn render_one(
 // ---------------------------------------------------------------------------------------------
 // Serving
 
-fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
+/// `max-age` and `s-maxage` of a `Cache-Control`, at most `secs`: a cache in front of the site
+/// must not keep a page past the moment it stops being right.
+fn capped(control: &str, secs: i64) -> String {
+    control
+        .split(", ")
+        .map(|part| match part.split_once('=') {
+            Some((k @ ("max-age" | "s-maxage"), n)) => {
+                let n: i64 = n.parse().unwrap_or(0);
+                format!("{k}={}", n.min(secs.max(0)))
+            }
+            _ => part.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `left`: the seconds the page is still right for, when it says which day it is.
+fn page_response(html: String, etag: &str, left: Option<i64>, headers: &HeaderMap) -> Response {
     #[cfg(not(feature = "manage"))]
     let html = without_forms(html);
+    response(html, "text/html; charset=utf-8", etag, left, headers)
+}
+
+/// A stored page or file as a response: `304` when the caller has it, and the `Cache-Control`
+/// of the site's pages.
+pub(crate) fn response(
+    body: String,
+    content_type: &'static str,
+    etag: &str,
+    left: Option<i64>,
+    headers: &HeaderMap,
+) -> Response {
     let mut res = if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -1160,11 +1351,9 @@ fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
     {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        let mut r = Response::new(Body::from(html));
-        r.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("text/html; charset=utf-8"),
-        );
+        let mut r = Response::new(Body::from(body));
+        r.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
         r
     };
     let h = res.headers_mut();
@@ -1172,13 +1361,23 @@ fn page_response(html: String, etag: &str, headers: &HeaderMap) -> Response {
         h.insert(header::ETAG, v);
     }
     // Settings › Speed and cache, once saved; until then, revalidate every time.
-    h.insert(
-        header::CACHE_CONTROL,
-        crate::settings::runtime::page_cache_control().unwrap_or(HeaderValue::from_static(
-            "public, max-age=0, must-revalidate",
-        )),
+    let control = crate::settings::runtime::page_cache_control().unwrap_or(
+        HeaderValue::from_static("public, max-age=0, must-revalidate"),
     );
+    let control = match (left, control.to_str()) {
+        (Some(secs), Ok(c)) => HeaderValue::from_str(&capped(c, secs)).unwrap_or(control),
+        _ => control,
+    };
+    h.insert(header::CACHE_CONTROL, control);
     res
+}
+
+/// A page just drawn, as a response.
+fn drawn_response(p: Rendered, headers: &HeaderMap) -> Response {
+    let left = p
+        .fresh_until
+        .map(|t| (t - calendar::now_or(Utc::now())).num_seconds());
+    page_response(p.html, &p.etag, left, headers)
 }
 
 /// The public edition takes no submissions: a stored page's forms (`<!--form:…-->` to
@@ -1273,8 +1472,9 @@ async fn not_found_html(state: &AppState, site: Uuid, lang: Option<&str>) -> Res
 }
 
 /// Draws the not-found page: the site's frame (header, menus, footer, its stylesheet) around a
-/// heading and a link home in the theme's own words, at no address, so nothing in it is marked
-/// as the current page, with no canonical address and `noindex`.
+/// heading and a link home in the theme's own words, a search box, and the links of the site's
+/// `popular` menu if it has one (`crate::theme::popular`). It is at no address, so nothing in it
+/// is marked as the current page, with no canonical address and `noindex`.
 async fn draw_not_found(
     conn: &mut PgConnection,
     site: Uuid,
@@ -1311,8 +1511,8 @@ async fn draw_not_found(
     let w = crate::theme::words::for_lang(&shown.code);
     // ` lang="en"` where Baseline has no words in the page's language.
     let w_lang = w.attr(&shown.code);
-    let body = format!(
-        "<header class=\"page-head\"{w_lang}>\n<h1>{}</h1>\n</header>\n<div class=\"text\"{w_lang}>\n<p>{} <a href=\"{}\">{}</a>.</p>\n</div>\n",
+    let head = format!(
+        "<header class=\"page-head\"{w_lang}>\n<h1>{}</h1>\n<div class=\"summary\"><p>{} <a href=\"{}\">{}</a>.</p></div>\n</header>\n",
         escape(w.not_found),
         escape(w.not_found_text),
         escape(&ctx.localize("/")),
@@ -1327,7 +1527,7 @@ async fn draw_not_found(
         title: w.not_found,
         description: w.not_found_text,
         path: "",
-        body: &body,
+        body: "",
         search_title: "",
         share_image: None,
         i18n: Some(crate::theme::PageLang {
@@ -1339,7 +1539,17 @@ async fn draw_not_found(
         not_found: true,
     };
     let html = crate::theme::PAGE_LANG
-        .scope(ctx, crate::theme::render_page(conn, &parts, &mut deps))
+        .scope(ctx, async {
+            // In the page's language, as its frame is.
+            let search = search_box::html("q-not-found", "", "", "", &mut deps);
+            let popular = crate::theme::popular::html(conn, site, &mut deps).await?;
+            let body = format!("{head}{search}{popular}");
+            let parts = crate::theme::PageParts {
+                body: &body,
+                ..parts
+            };
+            crate::theme::render_page(conn, &parts, &mut deps).await
+        })
         .await?;
     Ok((html, deps.into_iter().collect()))
 }
@@ -1353,7 +1563,7 @@ const REDIRECT_SQL: &str = "UPDATE redirect SET hits = hits + 1, last_hit_at = n
 const REDIRECT_SQL: &str =
     "SELECT to_path, status_code FROM redirect WHERE site_id = $1 AND from_path = $2";
 
-fn redirect(to: &str, code: i16) -> Response {
+pub(crate) fn redirect(to: &str, code: i16) -> Response {
     let status = if code == 302 {
         StatusCode::FOUND
     } else {
@@ -1364,6 +1574,35 @@ fn redirect(to: &str, code: i16) -> Response {
         r.headers_mut().insert(header::LOCATION, v);
     }
     r
+}
+
+impl crate::manifest::Routes {
+    /// Samples of what a visitor's address draws for the request and nothing stores, once
+    /// `/{*path}` ([`serve`]) is mounted: another month of a calendar, a list narrowed to one
+    /// value, a calendar's feed. The page is the reference seed's.
+    pub(crate) fn drawn_on_request(self) -> Self {
+        use crate::manifest::{Kind, Route};
+        const PAGE: Route = Route {
+            path: "/{*path}",
+            params: &[("path", "meetings")],
+            templates: &["crates/baseline/templates/theme/default/page.html"],
+            ..Route::GET
+        };
+        self.sample(Route {
+            query: "month=2027-06",
+            ..PAGE
+        })
+        .sample(Route {
+            query: "type=select-board",
+            ..PAGE
+        })
+        .sample(Route {
+            params: &[("path", "meetings/calendar.ics")],
+            kind: Kind::Text,
+            templates: &[],
+            ..PAGE
+        })
+    }
 }
 
 /// The public site: the router's fallback for anything no other route claims.
@@ -1380,26 +1619,29 @@ pub async fn serve(
     if let Some(r) = crate::forms::public::sent(&state, &uri).await {
         return r;
     }
-    // `?page=N` (N ≥ 2): a later page of the page's listings.
-    let page: u32 = uri
-        .query()
-        .unwrap_or("")
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("page="))
-        .and_then(|n| n.parse().ok())
-        .filter(|n| (2..=10_000).contains(n))
-        .unwrap_or(1);
+    // `?page=N` (N ≥ 2): a later page of the page's listings; `?month=YYYY-MM`: a month of its
+    // calendars.
+    let view = View::asked(uri.query());
     // Extension code never runs while a visitor waits (`crate::extensions`).
     let res = crate::extensions::on_request_path(async {
-        if page > 1 {
-            serve_listing_page(&state, uri.path(), page, &headers).await
-        } else {
-            serve_inner(&state, uri.path(), &headers).await
+        if super::ics::is_file(uri.path())
+            && let Some(r) = super::ics::serve(&state, uri.path(), &headers).await?
+        {
+            return Ok(r);
         }
+        if view != View::default()
+            && let Some(r) = serve_listing_page(&state, uri.path(), view, &headers).await?
+        {
+            return Ok(r);
+        }
+        serve_inner(&state, uri.path(), &headers).await
     })
     .await;
     match res {
         Ok(r) => r,
+        // The public edition, its database busy: 503 with `Retry-After`.
+        #[cfg(not(feature = "manage"))]
+        Err(p) if p.status == StatusCode::SERVICE_UNAVAILABLE => crate::public::limits::busy(),
         Err(p) => {
             tracing::error!(error = %p, path = uri.path(), "content: public page failed");
             let mut r = not_found();
@@ -1409,12 +1651,14 @@ pub async fn serve(
     }
 }
 
+/// The page at an address, drawn as `view` asks. `None` when there is none to draw: the address
+/// alone says what is there then (a redirect, another form of it, nothing).
 async fn serve_listing_page(
     state: &AppState,
     req_path: &str,
-    page: u32,
+    view: View,
     headers: &HeaderMap,
-) -> Result<Response> {
+) -> Result<Option<Response>> {
     let mut conn = state.db.acquire().await?;
     let site = super::items::current_site(&mut conn).await?;
     let langs = super::languages::load(&mut conn, site).await?;
@@ -1434,19 +1678,19 @@ async fn serve_listing_page(
     )
     .await?;
     if let Some(id) = item
-        && let Some(p) = render_item_page(&mut conn, id, page, lang.as_deref()).await?
+        && let Some(p) = render_item_page(&mut conn, id, view, lang.as_deref()).await?
     {
-        return Ok(page_response(p.html, &p.etag, headers));
+        return Ok(Some(drawn_response(p, headers)));
     }
-    drop(conn);
-    Ok(not_found_page(state, site, lang.as_deref()).await)
+    Ok(None)
 }
 
 async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> Result<Response> {
     // Hot path: one indexed lookup, on the request's site (`crate::sites`).
-    let hit: Option<(String, String)> = timing::db(
+    #[allow(clippy::type_complexity)]
+    let hit: Option<(String, String, Option<DateTime<Utc>>, DateTime<Utc>)> = timing::db(
         sqlx::query_as(
-            "SELECT html, etag FROM rendered_page
+            "SELECT html, etag, fresh_until, now() FROM rendered_page
               WHERE site_id = COALESCE($2::uuid, site_only()) AND path = $1",
         )
         .bind(req_path)
@@ -1454,8 +1698,17 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
         .fetch_optional(&state.db),
     )
     .await?;
-    if let Some((html, etag)) = hit {
-        return Ok(page_response(html, &etag, headers));
+    if let Some((html, etag, fresh_until, now)) = hit {
+        let left = fresh_until.map(|t| (t - calendar::now_or(now)).num_milliseconds());
+        // Drawn on a day that is over: a miss.
+        if left.is_none_or(|ms| ms > 0) {
+            return Ok(page_response(
+                html,
+                &etag,
+                left.map(|ms| ms / 1000),
+                headers,
+            ));
+        }
     }
     // Slow path: render on demand, then redirects, then the canonical form of the address.
     let mut tx = state.db.begin().await?;
@@ -1491,7 +1744,7 @@ async fn serve_inner(state: &AppState, req_path: &str, headers: &HeaderMap) -> R
         && let Some(page) = draw_for_visitor(&mut tx, id, None).await?.page()
     {
         tx.commit().await?;
-        return Ok(page_response(page.html, &page.etag, headers));
+        return Ok(drawn_response(page, headers));
     }
     if crate::extensions::builtin::on(crate::extensions::builtin::REDIRECTS)
         && let Ok(from) = path::normalise_legacy(req_path)
@@ -1545,7 +1798,7 @@ async fn serve_translated(
         let out = draw_for_visitor(&mut tx, id, Some(code)).await?;
         tx.commit().await?;
         return Ok(match out {
-            Outcome::Page(p) => page_response(p.html, &p.etag, headers),
+            Outcome::Page(p) => drawn_response(p, headers),
             Outcome::Redirect(to) => redirect(&to, 302),
             Outcome::Gone => not_found_page(state, site_id, Some(code)).await,
         });
@@ -1593,6 +1846,44 @@ mod tests {
             "<main><p>Before</p><p>After</p></main>"
         );
         assert_eq!(without_forms("<!--form:x-->".into()), "<!--form:x-->");
+    }
+
+    #[test]
+    fn a_cache_keeps_a_page_no_longer_than_it_is_right() {
+        let c = "public, max-age=0, s-maxage=900, must-revalidate";
+        assert_eq!(capped(c, 3600), c);
+        assert_eq!(
+            capped(c, 60),
+            "public, max-age=0, s-maxage=60, must-revalidate"
+        );
+        assert_eq!(
+            capped(c, -5),
+            "public, max-age=0, s-maxage=0, must-revalidate"
+        );
+        assert_eq!(capped("no-cache", 60), "no-cache");
+    }
+
+    #[test]
+    fn an_address_asks_for_a_page_or_a_month() {
+        let v = View::asked(Some("page=3&month=2027-01"));
+        assert_eq!((v.page, v.month), (Some(3), Month::parse("2027-01")));
+        let v = View::asked(Some("type=public-hearing&page=2"));
+        assert_eq!(
+            (v.page, v.narrow.as_deref()),
+            (Some(2), Some("public-hearing"))
+        );
+        for plain in [
+            "page=1",
+            "page=0",
+            "month=soon",
+            "q=x",
+            "",
+            "type=",
+            "type=%3Cb%3E",
+            "type=A",
+        ] {
+            assert_eq!(View::asked(Some(plain)), View::default(), "{plain}");
+        }
     }
 
     #[test]

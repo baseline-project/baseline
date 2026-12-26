@@ -505,7 +505,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "content.views.list",
         title: "List saved views",
-        description: "The content list's saved views you can see: yours and those shared with a role you hold. Each has its filters (status, type, author, updated); pass them to content.list to open it.",
+        description: "The content list's saved views you can see: yours and those shared with a role you hold. Each has its filters (status, type, author, updated); pass them to content.list to open it. In the admin's list a view's `published` shows every page visitors can see, also one with a newer draft over it; content.list goes by the item's own status.",
         path: "/api/v1/content/views",
         permission: Some(CONTENT_VIEW),
         ..Op::GET

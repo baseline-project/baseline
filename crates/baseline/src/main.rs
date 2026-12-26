@@ -354,12 +354,7 @@ async fn serve() -> anyhow::Result<()> {
     let app = baseline::app(config).await?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "baseline listening");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await?;
+    baseline::serve::serve(listener, app, shutdown_signal()).await?;
     // Counts the public search keeps in memory for a moment (`search::terms::record`).
     baseline::search::terms::flush_all().await;
     Ok(())

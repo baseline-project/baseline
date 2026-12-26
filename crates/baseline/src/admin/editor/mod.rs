@@ -40,13 +40,15 @@ pub use session::spawn_sweeper;
 use crate::AppState;
 use crate::admin::content::checks::{self, RailCheck};
 use crate::admin::content::{AdminResult, Editor, render_page};
+use crate::content::details::{self, Details};
 use crate::content::html;
 use crate::content::items::{self, TransitionInput};
 use crate::content::schema::{ContentType, FieldDef, FieldKind, SectionType};
 use crate::content::validate::Section;
 use crate::content::workflow::Action;
-use crate::content::{Problem, suggestions, types};
+use crate::content::{Problem, suggestions, table, types};
 use crate::fmt;
+use crate::listings::calendar::{Listable, listable_sql};
 use crate::manifest::{Auth, Body, Kind, Method, Route, Routes};
 use crate::permissions as perm;
 use askama::Template;
@@ -307,6 +309,8 @@ fn allowed(ct: &ContentType, sts: &HashMap<String, SectionType>) -> Vec<String> 
         .values()
         .filter(|s| ct.allowed_section_types.contains(&s.machine_name))
         .filter(|s| s.machine_name != "page_head")
+        // Details, only for a type with fields of its own to show.
+        .filter(|s| !details::is_details(&s.machine_name, &s.fields) || details::has_any(ct))
         .collect();
     // The frame's order: the everyday sections first, then the rest by name.
     let rank = |n: &str| {
@@ -315,6 +319,9 @@ fn allowed(ct: &ContentType, sts: &HashMap<String, SectionType>) -> Vec<String> 
             "steps",
             "image",
             "callout",
+            "table",
+            "disclosure",
+            "details",
             "contact",
             "listing",
             "related_links",
@@ -471,7 +478,8 @@ async fn check(
 }
 
 /// [`check`] for the canvas, whose sections are drawn as the page draws them: its first
-/// picture loads at once, and is the hero on the home page (`theme::FIRST_PICTURE`).
+/// picture loads at once, and is the hero on the home page (`theme::FIRST_PICTURE`), and a
+/// Details section shows the page's own fields as they are in the editor.
 async fn check_canvas(
     conn: &mut PgConnection,
     l: &Loaded,
@@ -479,11 +487,11 @@ async fn check_canvas(
     values: &Map<String, Value>,
     sections: &[Section],
 ) -> Result<(String, HashMap<Uuid, String>, Report), Problem> {
-    crate::theme::FIRST_PICTURE
-        .scope(
+    Details::new(l.item.id, l.ct.clone(), values.clone())
+        .scope(crate::theme::FIRST_PICTURE.scope(
             std::cell::Cell::new(Some(l.item.path == "/")),
             check(conn, l.item.site_id, title, values, sections, &l.sts),
-        )
+        ))
         .await
 }
 
@@ -624,6 +632,8 @@ struct Data {
     sections: Vec<Section>,
     types: HashMap<String, TypeOut>,
     allowed: Vec<String>,
+    /// What a Listing section can show, and how.
+    listable: Listable,
     suggestions: Vec<SuggestionOut>,
     checks: ChecksOut,
     presence: Vec<presence::Other>,
@@ -648,8 +658,11 @@ struct ItemOut {
     title: String,
     path: String,
     type_label: String,
+    /// The status whose mark the band shows ([`mark_of`]), and its words.
     status: String,
-    status_label: &'static str,
+    status_label: String,
+    /// The words for a phone (`fmt::status_short`).
+    status_short: &'static str,
     /// The number the session's changes will be saved as.
     next_revision: i32,
     published_revision: Option<i32>,
@@ -712,6 +725,7 @@ fn icons(sts: &HashMap<String, SectionType>) -> HashMap<&'static str, String> {
 /// The item and its latest revision, as the editor needs them.
 #[derive(Deserialize)]
 struct ItemLite {
+    id: Uuid,
     site_id: Uuid,
     #[serde(rename = "type")]
     type_name: String,
@@ -734,6 +748,11 @@ struct ItemLite {
 }
 
 impl ItemLite {
+    /// Its status as the admin shows it, as `items::ItemView::shown_status`.
+    fn shown_status(&self, now: chrono::DateTime<Utc>) -> (&'static str, String) {
+        fmt::item_status(&self.status, self.published.is_some(), None, now)
+    }
+
     /// The v1 actions the item's workflow allows now (`items::view` works out the same list).
     fn allowed(&self) -> Vec<Action> {
         use crate::content::workflow;
@@ -785,6 +804,7 @@ struct Loaded {
     working: Option<session::WorkingCopy>,
     others: Vec<presence::Other>,
     activity: Vec<Act>,
+    listable: Listable,
 }
 
 /// A principal's name and whether it is an agent, for a column `col`.
@@ -844,7 +864,8 @@ const LOAD_SQL: &str = concat!(
       (SELECT json_agg(x) FROM (
          SELECT a.action, a.at, ", who!("a.actor_id"), "
            FROM audit_event a WHERE a.target_type = 'content_item' AND a.target_id = $1::text
-          ORDER BY a.at DESC LIMIT 4) x) AS activity"
+          ORDER BY a.at DESC LIMIT 4) x) AS activity,
+      ", listable_sql!("(SELECT site_id FROM i)"), " AS listable"
 );
 
 async fn load(
@@ -864,6 +885,7 @@ async fn load(
         Option<Value>,
         Option<Value>,
         Option<Value>,
+        Option<Value>,
     ) = crate::timing::db(
         sqlx::query_as(LOAD_SQL)
             .bind(id)
@@ -874,7 +896,7 @@ async fn load(
             .fetch_one(&s.db),
     )
     .await?;
-    let (item, site, ct, sts, pending, working, others, activity) = row;
+    let (item, site, ct, sts, pending, working, others, activity, listable) = row;
     let item: ItemLite =
         serde_json::from_value(item.ok_or_else(|| Problem::not_found("Content item"))?)?;
     let site: SiteLite = serde_json::from_value(site.ok_or_else(|| {
@@ -900,6 +922,10 @@ async fn load(
         working: working.map(serde_json::from_value).transpose()?,
         others: serde_json::from_value(list(others))?,
         activity: serde_json::from_value(list(activity))?,
+        listable: listable
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default(),
     })
 }
 
@@ -1069,7 +1095,13 @@ struct EditorPage {
     id: Uuid,
     title: String,
     status: &'static str,
-    status_label: &'static str,
+    /// The band's: without the day of a scheduled update, which the Status panel has.
+    status_label: String,
+    status_short: &'static str,
+    /// The band is full on a phone: a live page's status and Send.
+    crowded: bool,
+    /// The day of a live page's update, after the words (`fmt::status_day`).
+    status_day: String,
     canvas: String,
     data: String,
     script: String,
@@ -1104,11 +1136,23 @@ fn section_note(s: &Section, st: Option<&SectionType>) -> String {
         }
         "steps" => count("steps", "step", "steps"),
         "related_links" => count("links", "link", "links"),
+        "disclosure" => v
+            .get("heading")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         "contact" => v
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
+        t if st.is_some_and(|st| crate::theme::search_box::is_search_box(t, &st.fields)) => {
+            match v.get("label").and_then(Value::as_str).map(str::trim) {
+                Some(l) if !l.is_empty() => l.to_owned(),
+                _ => "Search this site".into(),
+            }
+        }
+        t if st.is_some_and(|st| table::is_table(t, &st.fields)) => table::note(v),
         _ => st.map_or(String::new(), |t| t.description.clone()),
     }
 }
@@ -1189,7 +1233,7 @@ pub async fn page(
     let status_note = match l.item.status.as_str() {
         "draft" | "in_review" => {
             let mut c = s.db.acquire().await?;
-            let missed = items::missed_note(&mut c, id).await?;
+            let missed = items::missed_note(&mut c, id, &title).await?;
             format!("{missed} {status_note}").trim_start().to_owned()
         }
         _ => status_note,
@@ -1235,8 +1279,9 @@ pub async fn page(
             title: title.clone(),
             path: l.item.path.clone(),
             type_label: l.ct.label.clone(),
-            status: l.item.status.clone(),
-            status_label: fmt::status_label(&l.item.status),
+            status: mark_of(&l.item.status, published.is_some()).to_owned(),
+            status_label: l.item.shown_status(now).1,
+            status_short: fmt::status_short(&l.item.status, published.is_some()),
             next_revision,
             published_revision: published,
         },
@@ -1270,6 +1315,7 @@ pub async fn page(
             )))
             .collect(),
         allowed: allowed(&l.ct, &l.sts),
+        listable: l.listable.clone(),
         suggestions: sugg,
         presence: l.others.clone(),
         me: Me {
@@ -1303,8 +1349,16 @@ pub async fn page(
         } else {
             title
         },
-        status: fmt::status_kind(&l.item.status),
-        status_label: fmt::status_label(&l.item.status),
+        status: l.item.shown_status(now).0,
+        status_label: l.item.shown_status(now).1,
+        status_short: fmt::status_short(&l.item.status, published.is_some()),
+        crowded: published.is_some() && can_submit,
+        status_day: fmt::status_day(
+            &l.item.status,
+            l.item.published.is_some(),
+            l.item.publish_at,
+            now,
+        ),
         canvas,
         problems: data.checks.count,
         strip,
@@ -1353,15 +1407,17 @@ pub async fn save(
     let saved = session::save(&s.db, &me.actor, id, body).await?;
     let mut c = s.db.acquire().await?;
     let sts = &saved.sts;
-    let (checked_html, each, report) = check(
-        &mut c,
-        saved.item.site_id,
-        &saved.title,
-        &saved.values,
-        &saved.sections,
-        sts,
-    )
-    .await?;
+    let (checked_html, each, report) =
+        Details::new(saved.item.id, saved.ct.clone(), saved.values.clone())
+            .scope(check(
+                &mut c,
+                saved.item.site_id,
+                &saved.title,
+                &saved.values,
+                &saved.sections,
+                sts,
+            ))
+            .await?;
     let html: Map<String, Value> = render
         .iter()
         .filter_map(|sid| {
@@ -1387,10 +1443,18 @@ pub struct SessionBody {
     session: Uuid,
 }
 
+/// The status whose mark the band shows: a live page's is the published one, whatever is over
+/// it (`fmt::item_status`).
+fn mark_of(status: &str, live: bool) -> &str {
+    if live { "published" } else { status }
+}
+
 fn view_json(v: &items::ItemView) -> Value {
     json!({
-        "status": v.status,
-        "status_label": fmt::status_label(&v.status),
+        // For the band's mark and words, which `editor.js` draws again.
+        "status": mark_of(&v.status, v.published_revision.is_some()),
+        "status_label": v.shown_status(false).1,
+        "status_short": v.short_status(),
         "revision": v.latest_revision.number,
         "latest_revision_id": v.latest_revision.id,
         "published_revision": v.published_revision.as_ref().map(|p| p.number),
@@ -1443,15 +1507,17 @@ pub async fn submit(
     let values: Map<String, Value> = serde_json::from_value(v.latest_revision.values.clone())?;
     let sections: Vec<Section> = serde_json::from_value(v.latest_revision.sections.clone())?;
     let sts = types::section_types(&mut c).await?;
-    let (_, _, report) = check(
-        &mut c,
-        v.site_id,
-        &v.latest_revision.title,
-        &values,
-        &sections,
-        &sts,
-    )
-    .await?;
+    let ct = session::content_type(&mut c, &v.type_name).await?;
+    let (_, _, report) = Details::new(id, ct, values.clone())
+        .scope(check(
+            &mut c,
+            v.site_id,
+            &v.latest_revision.title,
+            &values,
+            &sections,
+            &sts,
+        ))
+        .await?;
     drop(c);
     let n = report.problems().count();
     if n > 0 {

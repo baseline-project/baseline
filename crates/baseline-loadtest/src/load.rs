@@ -166,9 +166,17 @@ pub async fn main(argv: impl Iterator<Item = String>) -> anyhow::Result<i32> {
         opts.duration,
         opts.budget_ms
     );
+    // A route with several samples is told apart by them.
+    let several = |r: &RouteSpec| {
+        let same = |o: &&RouteSpec| o.method == r.method && o.path == r.path;
+        routes.iter().filter(same).count() > 1
+    };
     let mut results = Vec::with_capacity(routes.len());
     for route in &routes {
-        let r = drive(&authority, route, &opts).await;
+        let mut r = drive(&authority, route, &opts).await;
+        if several(route) {
+            r.path = route.sample_path.clone();
+        }
         eprintln!(
             "  {:<4} {:<40} {} (server p99 {:.3}ms)",
             r.method, r.path, r.status, r.server_ms.p99

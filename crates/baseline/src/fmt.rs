@@ -178,6 +178,13 @@ pub fn status_label(status: &str) -> &'static str {
 }
 
 /// The site's time zone (UTC if the name is unknown).
+/// A character nobody sees that pasted text can hold, inside a word or beside one: a word
+/// joiner, a zero-width space or no-break space, a soft hyphen. It is left out wherever words
+/// are read by a program: a time, a search, a calendar file.
+pub fn is_unseen(c: char) -> bool {
+    matches!(c, '\u{2060}' | '\u{200b}' | '\u{feff}' | '\u{ad}')
+}
+
 pub fn tz(name: &str) -> jiff::tz::TimeZone {
     jiff::tz::TimeZone::get(name).unwrap_or(jiff::tz::TimeZone::UTC)
 }
@@ -232,6 +239,48 @@ pub fn live_label(
             None => "Published, update scheduled".into(),
         }),
         _ => None,
+    }
+}
+
+/// An item's status as every admin screen shows it: the mark's kind and the words beside it. A
+/// page visitors can see has the published mark, also with a newer version over it
+/// ([`live_label`]). `live`: it has a published revision; `publish_at`: when a scheduled one
+/// goes out (`None` leaves the day out, where there is no room for it).
+pub fn item_status(
+    status: &str,
+    live: bool,
+    publish_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> (&'static str, String) {
+    match live_label(status, live, publish_at, now) {
+        Some(words) => ("published", words),
+        None => (status_kind(status), status_label(status).to_owned()),
+    }
+}
+
+/// The day a live page's scheduled update goes out, on its own ("Jan 12"): for a screen that
+/// shows it after [`item_status`]'s words, so the two can sit on two lines on a phone. Empty
+/// when there is no such day.
+pub fn status_day(
+    status: &str,
+    live: bool,
+    publish_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> String {
+    match publish_at {
+        Some(at) if live && status == "scheduled" => day(at, now),
+        _ => String::new(),
+    }
+}
+
+/// [`item_status`] in a word or two, for a phone's header, beside the mark that says a page is
+/// live: "Newer draft", "In review", "Update scheduled". The full words go with it for screen
+/// readers.
+pub fn status_short(status: &str, live: bool) -> &'static str {
+    match (live, status) {
+        (true, "draft") => "Newer draft",
+        (true, "scheduled") => "Update scheduled",
+        _ => status_label(status),
     }
 }
 
@@ -313,6 +362,26 @@ mod tests {
             assert_eq!(live_label(status, true, at, now).as_deref(), words);
             assert_eq!(live_label(status, false, at, now), None);
         }
+        assert_eq!(
+            item_status("draft", true, None, now),
+            ("published", "Published, newer draft".into())
+        );
+        assert_eq!(
+            item_status("draft", false, None, now),
+            ("draft", "Draft".into())
+        );
+        assert_eq!(
+            item_status("scheduled", false, on, now),
+            ("scheduled", "Scheduled".into())
+        );
+        assert_eq!(status_day("scheduled", true, on, now), "Dec 12");
+        assert_eq!(status_day("scheduled", false, on, now), "");
+        assert_eq!(status_day("draft", true, None, now), "");
+        assert_eq!(status_short("draft", true), "Newer draft");
+        assert_eq!(status_short("in_review", true), "In review");
+        assert_eq!(status_short("scheduled", true), "Update scheduled");
+        assert_eq!(status_short("published", true), "Published");
+        assert_eq!(status_short("draft", false), "Draft");
         assert_eq!(live_words("published", true, false), "live");
         assert_eq!(
             live_words("scheduled", true, true),

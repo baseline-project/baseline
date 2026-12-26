@@ -41,21 +41,25 @@
   {%- if r.editing %}<form method="post" action="/admin/structure/page-frame/blocks/{{ r.id }}" id="edit-{{ r.id }}" novalidate></form>{% endif %}
   {%- endfor %}
   {%- if rows.is_empty() %}
-  <p class="sb-empty" style="border-top:1px solid var(--color-black);padding-top:12px">Nothing here yet. Use Add section to put a menu, some text or a listing here.</p>
+  <p class="sb-empty" style="border-top:1px solid var(--color-black);padding-top:12px">Nothing here yet. Use Add section to put a menu, some text{% if region == "header" %}, a listing or a search box{% else %} or a listing{% endif %} here.</p>
   {%- else %}
   <ul class="sb-tree" id="blocks" style="border-top:1px solid var(--color-black)" aria-label="Blocks in the {{ region_label|lower }}"{% if sortable %} data-sort="form"{% endif %}>
     {%- for r in rows %}
     {%- if r.editing %}
     <li class="sb-edit" id="b-{{ r.id }}">
       <div class="sb-edit-form">
-        <div class="fld"><label class="lbl" for="heading-{{ r.id }}"><span class="lbl-text">Heading</span>{% if r.kind == "menu" %}<span class="help" id="heading-{{ r.id }}-help">Leave empty to use the menu's name.</span>{% endif %}</label>
-          <input class="inp" id="heading-{{ r.id }}" name="heading" form="edit-{{ r.id }}" value="{{ r.heading }}" autocomplete="off"{% if r.kind == "menu" %} aria-describedby="heading-{{ r.id }}-help"{% endif %}></div>
+        <div class="fld"><label class="lbl" for="heading-{{ r.id }}"><span class="lbl-text">{% if r.kind == "search" %}Label{% else %}Heading{% endif %}</span>{% if r.kind == "menu" %}<span class="help" id="heading-{{ r.id }}-help">Leave empty to use the menu's name.</span>{% else if r.kind == "search" %}<span class="help" id="heading-{{ r.id }}-help">{{ label_help }}</span>{% endif %}</label>
+          <input class="inp" id="heading-{{ r.id }}" name="heading" form="edit-{{ r.id }}" value="{{ r.heading }}" autocomplete="off"{% if r.kind == "menu" || r.kind == "search" %} aria-describedby="heading-{{ r.id }}-help"{% endif %}></div>
         {%- if r.kind == "menu" %}
         <div class="fld"><label class="lbl" for="menu-{{ r.id }}"><span class="lbl-text">Menu</span></label>
           <select class="sel" id="menu-{{ r.id }}" name="menu" form="edit-{{ r.id }}">{% for o in r.menus %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
         {%- else if r.kind == "listing" %}
         <div class="fld"><label class="lbl" for="listing-{{ r.id }}"><span class="lbl-text">Listing</span></label>
           <select class="sel" id="listing-{{ r.id }}" name="listing" form="edit-{{ r.id }}">{% for o in r.listings %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></div>
+        {%- else if r.kind == "search" %}
+        <div class="fld"><label class="lbl" for="body-{{ r.id }}"><span class="lbl-text">Hint</span><span class="help" id="body-{{ r.id }}-help">{{ hint_help }}</span></label>
+          <input class="inp" id="body-{{ r.id }}" name="body" form="edit-{{ r.id }}" value="{{ r.body }}" autocomplete="off" aria-describedby="body-{{ r.id }}-help">
+          {%- if !errors.get("body").is_empty() %}<p class="fld-error"><span class="mark mark-triangle mark-red" aria-hidden="true"></span>{{ errors.get("body") }}</p>{% endif %}</div>
         {%- else %}
         <div class="fld"><label class="lbl" for="body-{{ r.id }}"><span class="lbl-text">Text</span><span class="help" id="body-{{ r.id }}-help">{{ text_help }}</span></label>
           <textarea class="area" id="body-{{ r.id }}" name="body" form="edit-{{ r.id }}" rows="{{ r.body.lines().count().max(4) + 2 }}" aria-describedby="body-{{ r.id }}-help">{{ r.body }}</textarea>
@@ -93,13 +97,18 @@
   <form class="sb-edit" style="padding:16px;margin-top:16px;display:grid;gap:12px" method="post" action="/admin/structure/page-frame/{{ frame }}/blocks" id="add-block" novalidate>
     <input type="hidden" name="region" value="{{ region }}">
     <input type="hidden" name="kind" value="{{ adding }}">
-    <h3 style="margin:0;font-size:var(--text-lg)">New {% if adding == "menu" %}menu{% else if adding == "listing" %}listing{% else %}text{% endif %} in the {{ region_label|lower }}</h3>
+    <h3 style="margin:0;font-size:var(--text-lg)">New {% if adding == "menu" %}menu{% else if adding == "listing" %}listing{% else if adding == "search" %}search box{% else %}text{% endif %} in the {{ region_label|lower }}</h3>
+    {%- if adding == "search" %}
+    {% call ui::fld_inp("heading", "Label", value = add_heading, help = label_help, error = errors.get("heading"), autocomplete = "off") %}
+    {% call ui::fld_inp("body", "Hint", value = add_body, help = hint_help, error = errors.get("body"), autocomplete = "off") %}
+    {%- else %}
     {% call ui::fld_inp("heading", "Heading", value = add_heading, error = errors.get("heading"), autocomplete = "off") %}
+    {%- endif %}
     {%- if adding == "menu" %}
     {% call ui::fld_sel("menu", "Menu", add_menus, error = errors.get("menu")) %}
     {%- else if adding == "listing" %}
     {% call ui::fld_sel("listing", "Listing", add_listings, error = errors.get("listing")) %}
-    {%- else %}
+    {%- else if adding != "search" %}
     {% call ui::fld_area("body", "Text", value = add_body, help = text_help, error = errors.get("body"), rows = 6) %}
     {%- endif %}
     <div class="sb-edit-actions">
@@ -114,6 +123,9 @@
       <li><a class="menu-row" href="{{ here }}&add=menu#region">{{ baseline_ui::icon_stroke("menu", 20, "2") }}<span class="menu-row-label">Menu</span></a></li>
       <li><a class="menu-row" href="{{ here }}&add=text#region">{{ baseline_ui::icon_stroke("type", 20, "2") }}<span class="menu-row-label">Text</span></a></li>
       <li><a class="menu-row" href="{{ here }}&add=listing#region">{{ baseline_ui::icon_stroke("layout-list", 20, "2") }}<span class="menu-row-label">Listing</span></a></li>
+      {%- if region == "header" %}
+      <li><a class="menu-row" href="{{ here }}&add=search#region">{{ baseline_ui::icon_stroke("search", 20, "2") }}<span class="menu-row-label">Search box</span></a></li>
+      {%- endif %}
     </ul>
   </details>
   {%- endif %}

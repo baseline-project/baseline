@@ -153,19 +153,41 @@ pub fn picture(m: &Media, p: &Pic) -> String {
 /// <a class="file" href="/media/o/ab/….pdf" data-media-id="…">Select Board agenda, March 4 (PDF, 240 KB)</a>
 /// ```
 ///
-/// The link's words are the file's name as the library has it ([`Media::title`]), then what
-/// kind of file it is and how big, in plain words and inside the link, so it says what it opens
-/// wherever it is read out, a list of the page's links included (WCAG 2.4.4). It opens where
-/// the visitor is, and the browser decides whether to show the file or save it: no `target`,
-/// no `download`.
+/// The link's words are the file's title ([`Media::title`]: the editor's own words for it,
+/// or the name worked out from its file name), then what kind of file it is and how big, in
+/// plain words and inside the link, so it says what it opens wherever it is read out, a list of
+/// the page's links included (WCAG 2.4.4). The size keeps its number and its unit together
+/// with a no-break space, so a narrow column never ends a line on `1.3` and starts the next
+/// with `MB`. It opens where the visitor is, and the browser decides whether to show the file
+/// or save it: no `target`, no `download`.
 pub fn file_link(m: &Media) -> String {
+    link(m, &format!(" ({})", file_kind(m)))
+}
+
+/// [`file_link`] where the line above it says what kind of file it is and how big (a search
+/// result's type): the link says it to a screen reader alone.
+pub fn result_link(m: &Media) -> String {
+    link(
+        m,
+        &format!("<span class=\"sr-only\"> ({})</span>", file_kind(m)),
+    )
+}
+
+/// "PDF, 240 KB": what kind of file it is and how big.
+pub fn file_kind(m: &Media) -> String {
     format!(
-        "<a class=\"file\" href=\"{}\" data-media-id=\"{}\">{} ({}, {})</a>",
+        "{}, {}",
+        m.type_label(),
+        super::human_size(m.size).replace(' ', "\u{a0}")
+    )
+}
+
+fn link(m: &Media, after: &str) -> String {
+    format!(
+        "<a class=\"file\" href=\"{}\" data-media-id=\"{}\">{}{after}</a>",
         escape(&m.url()),
         m.id,
-        escape(&m.title()),
-        m.type_label(),
-        super::human_size(m.size)
+        escape(&m.title())
     )
 }
 
@@ -238,6 +260,7 @@ mod tests {
             decorative: false,
             caption: String::new(),
             credit: String::new(),
+            title: String::new(),
             focal_x: 0.5,
             focal_y: 0.5,
             crops: json!({}),

@@ -1,4 +1,5 @@
-//! M03 one file: the picture with its focal point, details, alt text, caption and credit, the
+//! M03 one file: the picture with its focal point, details, alt text, caption and credit (for a
+//! file that is not a picture, its title: the words visitors read as the link to it), the
 //! crops and where it is used. M04 (replace the file) and X04 (delete) are dialogs over it,
 //! reached by plain links, so nothing needs a script.
 
@@ -76,6 +77,12 @@ struct ItemPage {
     focal_x: u32,
     focal_y: u32,
     details: Vec<(&'static str, String)>,
+    /// A file that is not a picture has a title: the words visitors read as the link to it.
+    takes_title: bool,
+    title_value: String,
+    title_error: String,
+    /// The title field's `aria-describedby`: its help, and its problem when it has one.
+    title_described: &'static str,
     alt: String,
     decorative: bool,
     alt_error: String,
@@ -110,10 +117,12 @@ struct ItemPage {
 /// What the form sent, to draw it again with its problems.
 #[derive(Default)]
 struct Typed {
+    title: String,
     alt: String,
     decorative: bool,
     caption: String,
     credit: String,
+    title_error: String,
     alt_error: String,
     focal_error: String,
     form_error: String,
@@ -233,6 +242,8 @@ async fn draw(
         String::new()
     };
     let t = typed.unwrap_or_else(|| Typed {
+        // What the file's links read now: its title, or the name worked out from its file name.
+        title: m.title(),
         alt: m.alt_text.clone(),
         decorative: m.decorative,
         caption: m.caption.clone(),
@@ -278,6 +289,14 @@ async fn draw(
         focal_x: (m.focal_x * 100.0).round() as u32,
         focal_y: (m.focal_y * 100.0).round() as u32,
         details,
+        takes_title: m.takes_title(),
+        title_value: t.title,
+        title_described: if t.title_error.is_empty() {
+            "m03-title-help"
+        } else {
+            "m03-title-help m03-title-error"
+        },
+        title_error: t.title_error,
         alt: t.alt,
         decorative: t.decorative,
         alt_error: t.alt_error,
@@ -375,6 +394,7 @@ pub async fn save(
         .collect();
     let get = |k: &str| vals.get(k).cloned().unwrap_or_default();
     let mut typed = Typed {
+        title: get("title"),
         alt: get("alt_text"),
         decorative: vals.contains_key("decorative"),
         caption: get("caption"),
@@ -393,6 +413,8 @@ pub async fn save(
     }
     let image = m.is_image();
     let input = UpdateInput {
+        // Only when the form carried it: a picture's form has no title.
+        title: (m.takes_title() && vals.contains_key("title")).then(|| typed.title.clone()),
         alt_text: image.then(|| typed.alt.clone()),
         decorative: image.then_some(typed.decorative),
         caption: Some(typed.caption.clone()),
@@ -407,6 +429,8 @@ pub async fn save(
             for fe in &e.errors {
                 if fe.path == "alt_text" && typed.alt_error.is_empty() {
                     typed.alt_error = fe.message.clone();
+                } else if fe.path == "title" {
+                    typed.title_error = fe.message.clone();
                 } else if fe.path.starts_with("focal") {
                     typed.focal_error = fe.message.clone();
                 }

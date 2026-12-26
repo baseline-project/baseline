@@ -6,36 +6,36 @@
   },
   "changes": [
     {
-      "path": "/permits",
+      "path": "/services/building-permit",
       "by": "agent",
       "replace": [
         [
-          "Bring along a project description, location, and drawings. Sample review time: 10 business days.",
-          "Bring along a project description, location, and drawings. Sample review time: 5 business days for small projects, 15 for larger ones."
+          "Most permits take 10 business days.",
+          "Small projects take 5 business days, and larger ones take 15."
         ],
         [
-          "Gather plans or sketches that explain what you want to do.",
-          "Gather plans or sketches that explain what you want to do. A photo of the site helps."
+          "Drawings with sizes, and a sketch of the site",
+          "Drawings with sizes, a sketch of the site, and a photo if you have one"
         ]
       ]
     },
     {
-      "path": "/trash-recycling",
+      "path": "/services/trash-recycling",
       "by": "owner",
       "replace": [
         [
-          "It is open Wednesday and Saturday, 8:00 am–3:00 pm.",
-          "It is open Wednesday and Saturday, 8:00 am–3:00 pm. In this sample it also opens on the first Sunday of each month, 9:00 am–noon."
+          "Ask the attendant before unloading furniture or appliances.",
+          "Ask the attendant before unloading furniture or appliances. The line is shortest after noon on Tuesdays."
         ]
       ]
     },
     {
-      "path": "/payments",
+      "path": "/services/pay-a-bill",
       "by": "agent",
       "replace": [
         [
-          "Bring your statement or account reference when discussing a bill.",
-          "Bring your statement or account reference when discussing a bill. Sample office hours can change around holidays."
+          "There is no fee to pay.",
+          "There is no fee to pay. Office hours can change around holidays."
         ]
       ],
       "then": "return"
@@ -48,7 +48,7 @@
       "by": "agent",
       "values": {
         "title": "Snow & ice: who clears what",
-        "summary": "<p>When the first storm comes in off the water, here is who clears the roads, the sidewalks and the steps to your own front door.</p>",
+        "summary": "<p>Who clears the roads, the sidewalks and the steps to your own front door.</p>",
         "topics": [
           "term:topics/Services"
         ]
@@ -61,7 +61,7 @@
         {
           "type": "text",
           "values": {
-            "body": "<h2>Roads and sidewalks</h2><p>In this sample plan, public works clears the main roads first, then the lanes, then the sidewalks around Harbor Square. Neighbors clear the sidewalk in front of their own home or shop.</p><h2>Parking in a storm</h2><p>Move cars off the street when snow is forecast, so the plows can pass. This sample does not set real rules or fines. For a real storm, follow the notices your own town publishes.</p>"
+            "body": "<h2>Roads and sidewalks</h2><p>Public works clears the main roads first, then the lanes, then the sidewalks along Harbor Street. Neighbors clear the sidewalk in front of their own home or shop.</p><h2>Parking in a storm</h2><p>Move cars off the street when snow is forecast, so the plows can pass.</p>"
           }
         }
       ]

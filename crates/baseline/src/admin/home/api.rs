@@ -63,7 +63,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "search.content",
         title: "Search content",
-        description: "Content matching some words, best first: full-text over every page's words (with the site's synonyms and pinned results) and titles by similarity. Drafts included unless published_only, which searches and shows each live page's published revision alone.",
+        description: "Content matching some words, best first: full-text over every page's words (with the site's synonyms and pinned results) and titles by similarity. Each result says its type (type is the label, type_name the machine name) and, where the type has a date field, its date (YYYY-MM-DD, the site's clock). Drafts included unless published_only, which searches and shows each live page's published revision alone.",
         path: "/api/v1/search/content",
         permission: Some(permissions::CONTENT_VIEW),
         input: || {
@@ -71,6 +71,7 @@ pub const OPS: &[Op] = &[
                 json!({
                     "q": string("The words to look for"),
                     "page": integer("Page, from 1 (25 a page)"),
+                    "type": string("Only this content type, by machine name (e.g. meeting)"),
                     "published_only": {"type": "boolean", "description": "Only what visitors can see: live pages, by their published words, title and status"},
                 }),
                 &["q"],
@@ -110,6 +111,8 @@ pub struct Q {
     page: Option<i64>,
     #[serde(default)]
     published_only: Option<bool>,
+    #[serde(default, rename = "type")]
+    type_name: Option<String>,
 }
 
 fn hit(h: &Hit) -> Value {
@@ -142,22 +145,31 @@ async fn content(
 ) -> Result<Json<Value>, ApiError> {
     me.require(permissions::CONTENT_VIEW)?;
     let page = q.page.unwrap_or(1).clamp(1, 400);
+    let published_only = q.published_only.unwrap_or(false);
     let (hits, total) = search::content(
         &s.db,
         &ContentQuery {
             q: &q.q,
-            published_only: q.published_only.unwrap_or(false),
+            type_name: q
+                .type_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty()),
+            published_only,
             limit: 25,
             offset: (page - 1) * 25,
         },
     )
     .await?;
+    let ids: Vec<uuid::Uuid> = hits.iter().map(|h| h.id).collect();
+    let mut conn = s.db.acquire().await?;
+    let days = search::days(&mut conn, &ids, published_only).await?;
     Ok(Json(json!({
         "total": total,
         "page": page,
         "items": hits.iter().map(|h| json!({
-            "id": h.id, "title": h.title, "type": h.type_label, "status": h.status,
-            "path": h.path, "pinned": h.pinned, "score": h.score,
+            "id": h.id, "title": h.title, "type": h.type_label, "type_name": h.type_name,
+            "date": days.get(&h.id), "status": h.status, "path": h.path, "pinned": h.pinned, "score": h.score,
         })).collect::<Vec<_>>(),
     })))
 }

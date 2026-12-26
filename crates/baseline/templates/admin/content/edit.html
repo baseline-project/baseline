@@ -22,7 +22,7 @@
   <button class="sr-only" type="submit" name="op" value="save" form="edit" tabindex="-1">Save draft</button>
   <section class="ed-status panel" aria-labelledby="ed-status-h">
     <h2 class="panel-title" id="ed-status-h">Status</h2>
-    <p class="ed-state">{% call ui::status(status, label = status_label) %}</p>
+    <p class="ed-state">{% call ui::status(status, label = status_label.clone()) %}{% if !status_day.is_empty() %} <span class="status">{{ status_day }}</span>{% endif %}</p>
     <p class="ed-note">{{ status_note }}</p>
     {%- if trashed %}
     <p class="ed-note"><strong>This item is in the trash.</strong> <a href="/admin/content/trash">Restore it from Trash</a> to edit it.</p>

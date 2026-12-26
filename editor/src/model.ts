@@ -70,6 +70,8 @@ export interface Data {
     type_label: string;
     status: string;
     status_label: string;
+    /** The words for a phone. */
+    status_short: string;
     next_revision: number;
     published_revision: number | null;
   };
@@ -80,6 +82,8 @@ export interface Data {
   sections: Section[];
   types: Record<string, SectionType>;
   allowed: string[];
+  /** What a Listing section can show, and how: content types, and saved listings by their type. */
+  listable: { types: Record<string, { calendar: boolean; filters: [string, string][] }>; listings: Record<string, string> };
   suggestions: Suggestion[];
   checks: Checks;
   presence: Other[];
@@ -125,6 +129,7 @@ export const S = {
   canSubmit: data.can_submit,
   status: data.item.status,
   statusLabel: data.item.status_label,
+  statusShort: data.item.status_short,
 };
 
 export const dirty = () => S.seq !== S.savedSeq;

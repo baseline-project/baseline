@@ -17,30 +17,30 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 /// May create and change content, not publish it.
-pub(super) const EDITOR: &str = "content.view,content.edit";
-pub(super) const PUBLISHER: &str = "content.view,content.edit,content.publish";
+pub(crate) const EDITOR: &str = "content.view,content.edit";
+pub(crate) const PUBLISHER: &str = "content.view,content.edit,content.publish";
 
-pub(super) struct App {
-    pub(super) router: Router,
-    pub(super) db: PgPool,
+pub(crate) struct App {
+    pub(crate) router: Router,
+    pub(crate) db: PgPool,
     /// The person the limited calls are made as.
-    pub(super) who: Uuid,
+    pub(crate) who: Uuid,
 }
 
-pub(super) struct Res {
-    pub(super) status: StatusCode,
-    pub(super) location: String,
-    pub(super) content_type: String,
-    pub(super) body: String,
+pub(crate) struct Res {
+    pub(crate) status: StatusCode,
+    pub(crate) location: String,
+    pub(crate) content_type: String,
+    pub(crate) body: String,
 }
 
 impl Res {
-    pub(super) fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or(Value::Null)
     }
 }
 
-pub(super) async fn app() -> App {
+pub(crate) async fn app() -> App {
     let db = crate::db::test_database().await;
     seed::ensure_site(&db).await.unwrap();
     let state = AppState {
@@ -63,7 +63,7 @@ pub(super) async fn app() -> App {
 impl App {
     /// `perms`: the caller's permissions (comma separated); `None` is a visitor, with no
     /// principal at all.
-    pub(super) async fn send(
+    pub(crate) async fn send(
         &self,
         perms: Option<&str>,
         method: &str,
@@ -112,7 +112,7 @@ impl App {
         }
     }
 
-    pub(super) async fn api(
+    pub(crate) async fn api(
         &self,
         perms: &str,
         method: &str,
@@ -129,7 +129,7 @@ impl App {
     }
 
     /// As someone with every permission; the call must succeed.
-    pub(super) async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+    pub(crate) async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
         let r = self.api("*", method, uri, body).await;
         assert!(
             r.status.is_success(),
@@ -140,11 +140,11 @@ impl App {
         r.json()
     }
 
-    pub(super) async fn get(&self, perms: &str, uri: &str) -> Res {
+    pub(crate) async fn get(&self, perms: &str, uri: &str) -> Res {
         self.send(Some(perms), "GET", uri, None).await
     }
 
-    pub(super) async fn form(&self, perms: &str, uri: &str, form: &str) -> Res {
+    pub(crate) async fn form(&self, perms: &str, uri: &str, form: &str) -> Res {
         self.send(
             Some(perms),
             "POST",
@@ -155,11 +155,11 @@ impl App {
     }
 
     /// A public page, as a visitor.
-    pub(super) async fn visit(&self, path: &str) -> Res {
+    pub(crate) async fn visit(&self, path: &str) -> Res {
         self.send(None, "GET", path, None).await
     }
 
-    pub(super) async fn draft(&self, title: &str, path: &str) -> String {
+    pub(crate) async fn draft(&self, title: &str, path: &str) -> String {
         let item = self
             .ok(
                 "POST",
@@ -173,7 +173,7 @@ impl App {
         item["id"].as_str().unwrap().to_owned()
     }
 
-    pub(super) async fn published(&self, title: &str, path: &str) -> String {
+    pub(crate) async fn published(&self, title: &str, path: &str) -> String {
         let id = self.draft(title, path).await;
         self.ok(
             "POST",
@@ -185,7 +185,7 @@ impl App {
     }
 
     /// An image in the media library.
-    async fn image(&self, name: &str) -> Uuid {
+    pub(crate) async fn image(&self, name: &str) -> Uuid {
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, width, height, alt_text, uploaded_by)
@@ -212,7 +212,7 @@ impl App {
         .unwrap()
     }
 
-    pub(super) async fn count(&self, sql: &str) -> i64 {
+    pub(crate) async fn count(&self, sql: &str) -> i64 {
         sqlx::query_scalar(sql).fetch_one(&self.db).await.unwrap()
     }
 }
@@ -229,7 +229,7 @@ fn refused(r: &Res, what: &str) {
 }
 
 /// The value of the form's hidden `base` field.
-pub(super) fn base_of(html: &str) -> String {
+pub(crate) fn base_of(html: &str) -> String {
     let at = html.find("name=\"base\" value=\"").expect("the base field") + 19;
     html[at..at + 36].to_owned()
 }
@@ -575,21 +575,13 @@ async fn the_settings_form_shows_a_live_pages_fields_read_only() {
             page.body
         );
     }
-    assert!(
-        page.body.contains(
-            "<textarea class=\"area area-fit inp-mono\" id=\"st-path\" readonly rows=\"1\""
-        ),
-        "{}",
-        page.body
-    );
-    assert!(page.body.contains(">/winter</textarea>"));
-    assert!(
-        page.body.contains(
-            "<input class=\"inp\" id=\"st-search-title\" readonly type=\"text\" value=\"Winter parking rules\""
-        ),
-        "{}",
-        page.body
-    );
+    // As text, not in a box: a long one is read whole.
+    const PATH: &str = "<p class=\"mono rail-path\" id=\"st-path\" tabindex=\"-1\">/winter</p>";
+    const TITLE: &str = "<p id=\"st-search-title\" tabindex=\"-1\">Winter parking rules</p>";
+    for has in [PATH, TITLE] {
+        assert!(page.body.contains(has), "{has}: {}", page.body);
+    }
+    assert!(!page.body.contains(" readonly"), "{}", page.body);
     assert!(
         page.body.contains("harbour.jpg"),
         "the image is still shown"
@@ -597,17 +589,17 @@ async fn the_settings_form_shows_a_live_pages_fields_read_only() {
     assert!(!page.body.contains("Change image") && !page.body.contains("Choose image"));
     assert!(!page.body.contains("media=none"), "no Remove link");
     assert_eq!(page.body.matches(HINT).count(), 3, "{}", page.body);
-    // Each hint is the field's own description, so a screen reader says it with the field.
-    assert!(
-        page.body.contains(&format!(
-            "id=\"st-path-help\">Visitors type this after portalder.gov. {HINT}</span>"
-        )),
-        "{}",
-        page.body
-    );
-    assert!(page.body.contains(&format!(
-        "id=\"st-search-title-help\">Shown as the link in search results. {HINT}</span>"
-    )));
+    // Each hint is with its label.
+    for hint in [
+        format!(
+            "This page's address</span><span class=\"help\">Visitors type this after portalder.gov. {HINT}</span>"
+        ),
+        format!(
+            "Title for search</span><span class=\"help\">Shown as the link in search results. {HINT}</span>"
+        ),
+    ] {
+        assert!(page.body.contains(&hint), "{hint}: {}", page.body);
+    }
     // What they may change is still theirs: the description, the status they may ask for.
     assert!(page.body.contains("name=\"summary\"") && page.body.contains("name=\"status\""));
 
@@ -659,8 +651,8 @@ async fn the_settings_form_shows_a_live_pages_fields_read_only() {
             r.body
         );
     }
-    assert!(r.body.contains(">/winter</textarea>") && !r.body.contains("/elsewhere"));
-    assert!(r.body.contains("value=\"Winter parking rules\"") && !r.body.contains("Anything"));
+    assert!(r.body.contains(PATH) && !r.body.contains("/elsewhere"));
+    assert!(r.body.contains(TITLE) && !r.body.contains("Anything"));
     assert_eq!(
         a.stored(&id).await,
         ("/winter".into(), "Winter parking rules".into(), Some(pic))
@@ -713,7 +705,15 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
         "{}",
         dialog.body
     );
-    assert!(dialog.body.contains("/services/hours") && dialog.body.contains("Move them under"));
+    // The title and the button count the one that moves.
+    for has in [
+        "/services/hours",
+        "Move \u{201c}Hours\u{201d}?",
+        "Move it under",
+        "<span class=\"btn-label\">Move page</span>",
+    ] {
+        assert!(dialog.body.contains(has), "{has}: {}", dialog.body);
+    }
     assert!(!dialog.body.contains("/services/permit-fees"));
     let publisher = a
         .get(
@@ -722,6 +722,11 @@ async fn a_bulk_move_leaves_live_pages_where_they_are_and_says_so() {
         )
         .await;
     assert!(!publisher.body.contains("where it is:"));
+    assert!(
+        publisher.body.contains("Move 2 pages?") && publisher.body.contains("Move them under"),
+        "{}",
+        publisher.body
+    );
     assert!(publisher.body.contains("/services/permit-fees"));
     // Only live pages chosen: nothing to confirm.
     let only = a

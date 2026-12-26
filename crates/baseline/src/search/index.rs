@@ -49,7 +49,8 @@ pub fn handlers(h: Handlers) -> Handlers {
 }
 
 /// The visible words of a revision's values: every string, tags stripped, uuids and
-/// addresses left out.
+/// addresses left out, and so are characters nobody sees, which would make another word of one
+/// they are in.
 pub fn words(v: &Value, out: &mut String) {
     match v {
         Value::String(s) => {
@@ -68,6 +69,9 @@ pub fn words(v: &Value, out: &mut String) {
             strip_tags(s, out);
         }
         Value::Array(a) => a.iter().for_each(|x| words(x, out)),
+        // A search box's label and example searches are not what its page is about.
+        Value::Object(o)
+            if o.get("type").and_then(Value::as_str) == Some(crate::theme::search_box::TYPE) => {}
         Value::Object(o) => {
             for (k, x) in o {
                 if k == "id" || k == "type" {
@@ -89,7 +93,7 @@ fn strip_tags(s: &str, out: &mut String) {
                 in_tag = false;
                 out.push(' ');
             }
-            _ if !in_tag => out.push(c),
+            _ if !in_tag && !crate::fmt::is_unseen(c) => out.push(c),
             _ => {}
         }
     }
@@ -113,6 +117,12 @@ fn body(fields: &Value, sections: &Value) -> String {
     words(fields, &mut out);
     words(sections, &mut out);
     out
+}
+
+/// A revision's title and [`body`], as they are indexed.
+fn doc(title: &str, fields: &Value, sections: &Value) -> (String, String) {
+    let title = title.chars().filter(|c| !crate::fmt::is_unseen(*c));
+    (title.collect(), body(fields, sections))
 }
 
 /// An item to index: which of its two documents is out of date, and the revisions to read. The
@@ -177,7 +187,8 @@ pub async fn sync(db: &PgPool) -> sqlx::Result<i64> {
     done
 }
 
-/// Indexes the items whose latest or published revision is not the indexed one. Sets
+/// Indexes the items whose latest or published revision is not the indexed one, or whose type is
+/// not beside their published words (an earlier release writes none). Sets
 /// `titles_changed` when a title in the index is new or different.
 async fn index(
     db: &PgPool,
@@ -203,7 +214,8 @@ async fn index(
                     SELECT (d.item_id IS NULL OR d.revision_id <> i.latest_revision_id
                             OR d.published <> (i.published_revision_id IS NOT NULL)) AS latest,
                            (i.published_revision_id IS NOT NULL
-                            AND (p.item_id IS NULL OR p.revision_id <> i.published_revision_id)) AS live
+                            AND (p.item_id IS NULL OR p.revision_id <> i.published_revision_id
+                                 OR p.type <> i.type)) AS live
                     ) stale
                LEFT JOIN content_revision r ON r.id = i.latest_revision_id
                     AND (stale.latest OR (stale.live AND i.published_revision_id = i.latest_revision_id))
@@ -229,14 +241,14 @@ async fn index(
         for row in rows {
             let before = latest.ids.len() + live.ids.len();
             let of_latest = match (row.title, row.fields, row.sections) {
-                (Some(t), Some(f), Some(s)) => Some((t, body(&f, &s))),
+                (Some(t), Some(f), Some(s)) => Some(doc(&t, &f, &s)),
                 _ => None,
             };
             if row.stale_live
                 && let Some(rev) = row.live_revision
             {
                 let of_live = match (row.live_title, row.live_fields, row.live_sections) {
-                    (Some(t), Some(f), Some(s)) => Some((t, body(&f, &s))),
+                    (Some(t), Some(f), Some(s)) => Some(doc(&t, &f, &s)),
                     _ if rev == row.latest_revision => of_latest.clone(),
                     _ => None,
                 };
@@ -282,9 +294,10 @@ async fn index(
         }
         if !live.ids.is_empty() {
             sqlx::query(
-                "INSERT INTO search_published (item_id, site_id, revision_id, title, body)
-                 SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[])
-                 ON CONFLICT (item_id) DO UPDATE SET site_id = excluded.site_id,
+                "INSERT INTO search_published (item_id, site_id, revision_id, title, body, type)
+                 SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[],
+                                      $6::text[])
+                 ON CONFLICT (item_id) DO UPDATE SET site_id = excluded.site_id, type = excluded.type,
                     revision_id = excluded.revision_id, title = excluded.title, body = excluded.body,
                     indexed_at = now()",
             )
@@ -293,6 +306,7 @@ async fn index(
             .bind(&live.revs)
             .bind(&live.titles)
             .bind(&live.bodies)
+            .bind(&live.kinds)
             .execute(db)
             .await?;
         }

@@ -33,6 +33,11 @@ pub mod api;
 pub mod frame;
 #[cfg(feature = "manage")]
 pub mod ops;
+#[cfg(test)]
+pub(crate) mod phone_menu_tests;
+pub mod popular;
+pub mod posted;
+pub mod search_box;
 pub mod stylesheet;
 pub mod words;
 
@@ -96,6 +101,17 @@ pub struct PageLangCtx {
 }
 
 impl PageLangCtx {
+    /// For what a site draws at an address of its own, not a page's (its search page), and in
+    /// parts (its API): all in its default language, `code`.
+    pub fn site(code: &str) -> std::sync::Arc<PageLangCtx> {
+        std::sync::Arc::new(PageLangCtx {
+            lang: code.to_owned(),
+            chain: Vec::new(),
+            default: code.to_owned(),
+            prefix: None,
+        })
+    }
+
     /// A site address as this page links to it: `/services` → `/es/services`.
     pub fn localize(&self, path: &str) -> String {
         match &self.prefix {
@@ -188,8 +204,9 @@ pub fn fingerprint_key() -> String {
     format!("theme:{}", *FINGERPRINT)
 }
 
-/// Drops stored pages built with another version of the theme, and not-found pages
-/// (`content::render`) drawn with one. Run once at start-up.
+/// Drops stored pages built with another version of the theme, not-found pages
+/// (`content::render`) drawn with one, and every kept calendar file (`content::ics`): a release
+/// that has none may have published in between. Run once at start-up.
 pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
     let n = sqlx::query("DELETE FROM rendered_page WHERE NOT (dependencies @> ARRAY[$1]::text[])")
         .bind(fingerprint_key())
@@ -200,6 +217,7 @@ pub async fn forget_stale_pages(db: &sqlx::PgPool) -> anyhow::Result<()> {
         .bind(fingerprint_key())
         .execute(db)
         .await?;
+    sqlx::query("DELETE FROM calendar_file").execute(db).await?;
     if n > 0 {
         tracing::info!(pages = n, "theme: dropped pages built with an older theme");
     }
@@ -347,7 +365,8 @@ pub struct DefaultPage<'a> {
     pub description: &'a str,
     /// Empty for the not-found page: no canonical link, no `og:url`.
     pub canonical: String,
-    /// `<meta name="robots" content="noindex">`: the not-found page.
+    /// `<meta name="robots" content="noindex">`: the not-found page, and a month of a calendar
+    /// out of the reach of its links.
     pub noindex: bool,
     pub share: Option<ShareImage>,
     pub alert: Option<alert::AlertView>,
@@ -369,7 +388,9 @@ pub struct DefaultPage<'a> {
     pub notice: Option<(&'a str, &'a str)>,
 }
 
-/// Breadcrumbs from the main menu: Home, the link above this page, this page.
+/// Breadcrumbs from the main menu: Home, the link above this page, this page. For a page that is
+/// not in the menu the links above it are the nearest one by address and, when that sits under
+/// another link, that one first (`menus::NavLink::above`).
 fn crumbs(nav: Option<&Nav>, path: &str, title: &str) -> Vec<Crumb> {
     if path == "/" {
         return Vec::new();
@@ -392,6 +413,16 @@ fn crumbs(nav: Option<&Nav>, path: &str, title: &str) -> Vec<Crumb> {
                     href: top.href.clone(),
                     lang: top.lang.clone(),
                 });
+                break;
+            }
+            if top.above {
+                let link = |l: &NavLink| Crumb {
+                    label: l.label.clone(),
+                    href: l.href.clone(),
+                    lang: l.lang.clone(),
+                };
+                out.push(link(top));
+                out.extend(top.children.iter().find(|c| c.above).map(link));
                 break;
             }
         }
@@ -493,6 +524,7 @@ pub fn draw(
         _ => &[],
     };
     let (w, _) = words::current();
+    let month = crate::listings::other_month();
     let page = DefaultPage {
         w,
         w_lang: w.attr(parts.lang),
@@ -512,16 +544,32 @@ pub fn draw(
         share,
         alert,
         description: parts.description,
-        canonical: match listing_page() {
-            _ if parts.not_found => String::new(),
-            1 => format!("{}{}", parts.origin.trim_end_matches('/'), public_path),
-            n => format!(
-                "{}{}?page={n}",
+        canonical: if parts.not_found {
+            String::new()
+        } else {
+            // A later page of its lists, one kind of what they hold and another month of its
+            // calendars are pages of their own.
+            let mut query = Vec::new();
+            if let Some(kind) = crate::listings::narrowed_to() {
+                query.push(format!("type={kind}"));
+            }
+            if listing_page() > 1 {
+                query.push(format!("page={}", listing_page()));
+            }
+            if let Some((m, _)) = month {
+                query.push(format!("month={m}"));
+            }
+            format!(
+                "{}{}{}{}",
                 parts.origin.trim_end_matches('/'),
-                public_path
-            ),
+                public_path,
+                if query.is_empty() { "" } else { "?" },
+                query.join("&")
+            )
         },
-        noindex: parts.not_found,
+        // A calendar's months go on for ever: the ones no link leads to are not for search
+        // engines.
+        noindex: parts.not_found || month.is_some_and(|(_, far)| far),
         body: parts.body,
         home,
         body_class: body_class(home, parts.type_name),

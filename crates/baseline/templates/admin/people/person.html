@@ -85,7 +85,7 @@
           <tr>
             <td class="pp-c-title"><a class="row-title" href="{{ c.href }}">{{ c.title }}</a></td>
             <td class="pp-c-kind pp-muted">{{ c.kind }}</td>
-            <td class="pp-c-status">{% call ui::status(c.status, label = c.status_label) %}</td>
+            <td class="pp-c-status">{% call ui::status(c.status, label = c.status_label.clone()) %}{% if !c.status_day.is_empty() %} <span class="status">{{ c.status_day }}</span>{% endif %}</td>
             <td class="pp-c-when pp-num pp-muted">{{ c.updated }}</td>
           </tr>
         {%- endfor %}

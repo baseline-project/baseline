@@ -5,7 +5,7 @@
 //! cannot change it:
 //!
 //! - **Routes** ([`register`]): the public pages (`/`, `/{*path}`, which also answer
-//!   redirects and the not-found page), the sitemap and RSS feed, media files, the site's stylesheet and fonts, the site
+//!   redirects, calendar files (`content::ics`) and the not-found page), the sitemap and RSS feed, media files, the site's stylesheet and fonts, the site
 //!   search, health, the read-only content API ([`api`]) and the read-only MCP endpoint
 //!   ([`mcp`]). GET and HEAD only, except `POST /mcp` (JSON-RPC needs a body). Anything else
 //!   answers 404 or 405.
@@ -17,7 +17,8 @@
 //! - **No migrations.** It checks the database's schema version against its own
 //!   ([`check_schema`]) and refuses to start on a mismatch.
 //! - **Limits** ([`limits`]): per-address request rates for search, the API and MCP, a cap on
-//!   query length and result size, and on the MCP request body.
+//!   query length and result size, and on the MCP request body. The API, MCP and the site
+//!   search share a limited number of the database connections; pages have the rest.
 
 pub mod api;
 pub mod limits;
@@ -75,13 +76,42 @@ pub fn internal(err: impl std::fmt::Display) -> Response {
 
 // ---- The database --------------------------------------------------------------------------
 
+/// How many connections the server keeps to its database ([`connect`]). The content API, MCP
+/// and the site search share half of them ([`limits::SHARED_CONNECTIONS`]).
+pub const POOL_CONNECTIONS: u32 = 16;
+
+/// How long a request waits for one of them when all are in use. Past that it answers 503
+/// with `Retry-After` ([`unread`]).
+pub const POOL_WAIT: Duration = Duration::from_secs(2);
+
+/// Whether a read failed because every connection stayed in use for [`POOL_WAIT`].
+pub fn busy(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::PoolTimedOut)
+}
+
+/// What a request answers when the database could not be read: 503 with `Retry-After` when it
+/// was only busy ([`busy`]), else the 500 page ([`internal`]).
+pub fn unread(err: sqlx::Error) -> Response {
+    if busy(&err) {
+        tracing::warn!("public: every database connection is in use");
+        limits::busy()
+    } else {
+        internal(err)
+    }
+}
+
 /// A pool whose every connection is read-only (`default_transaction_read_only = on`), whatever
 /// the role may do. A write through it fails with "cannot execute … in a read-only transaction".
 pub async fn connect(url: &str) -> anyhow::Result<PgPool> {
+    connect_waiting(url, POOL_WAIT).await
+}
+
+/// [`connect`], with this long to wait for a connection (tests).
+pub async fn connect_waiting(url: &str, wait: Duration) -> anyhow::Result<PgPool> {
     let opts = PgConnectOptions::from_str(url)?.application_name("baseline-public");
     Ok(PgPoolOptions::new()
-        .max_connections(16)
-        .acquire_timeout(Duration::from_secs(10))
+        .max_connections(POOL_CONNECTIONS)
+        .acquire_timeout(wait)
         .after_connect(|conn, _meta| {
             Box::pin(async move {
                 sqlx::query("SET default_transaction_read_only = on")
@@ -169,21 +199,28 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
     let r = crate::media::serve::routes(r);
     let r = crate::theme::stylesheet::file_routes(r);
     let r = crate::routes::feeds::routes(r);
-    let r = r.add(
-        Route {
-            path: "/search",
-            query: "q=permit",
-            templates: &["crates/baseline/templates/theme/default/page.html"],
-            ..Route::GET
-        },
-        get(crate::search::terms::page)
-            .layer(middleware::from_fn(crate::extensions::builtin::gate_search))
-            .layer(middleware::from_fn(limits::cap_query))
-            .layer(middleware::from_fn_with_state(
-                limits.search.clone(),
-                limits::rate,
-            )),
-    );
+    let r = r
+        .add(
+            Route {
+                path: "/search",
+                query: "q=permit",
+                templates: &["crates/baseline/templates/theme/default/page.html"],
+                ..Route::GET
+            },
+            get(crate::search::terms::page)
+                .layer(middleware::from_fn(crate::extensions::builtin::gate_search))
+                .layer(middleware::from_fn_with_state(
+                    limits.shared.clone(),
+                    limits::share,
+                ))
+                .layer(middleware::from_fn(limits::cap_query))
+                .layer(middleware::from_fn_with_state(
+                    limits.search.clone(),
+                    limits::rate,
+                )),
+        )
+        .sample(crate::search::terms::ONE_TYPE)
+        .sample(crate::search::terms::NARROWED);
     let r = api::routes(r, limits);
     let r = mcp::routes(r, limits);
     // The pages too: a page missing from the store is drawn on request (RT-PUB-11).
@@ -206,6 +243,7 @@ pub fn register(r: Routes, limits: &limits::Limits) -> Routes {
         },
         get(crate::content::render::serve).layer(pages()),
     )
+    .drawn_on_request()
 }
 
 /// The route manifest, as `baseline-public routes` prints it.
@@ -578,12 +616,7 @@ async fn serve() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(%bind, schema = SCHEMA_VERSION, database = %serving.database(),
                    "baseline-public listening (read-only)");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown())
-    .await?;
+    crate::serve::serve(listener, app, shutdown()).await?;
     Ok(())
 }
 

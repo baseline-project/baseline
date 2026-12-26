@@ -209,6 +209,7 @@ async fn search_finds_by_prefix_typo_synonym_and_pin() {
                 &db,
                 &search::ContentQuery {
                     q,
+                    type_name: None,
                     published_only: false,
                     limit: 5,
                     offset: 0,
@@ -351,6 +352,7 @@ impl App {
             &self.db,
             &search::ContentQuery {
                 q,
+                type_name: None,
                 published_only: true,
                 limit: 20,
                 offset: 0,
@@ -584,8 +586,9 @@ async fn visitors_search_the_published_revision_and_editors_the_latest() {
     assert_eq!(a.found("dog").await.len(), 1);
 }
 
-/// A database as the release before update `version` left it: every update below that one.
-async fn database_before(version: i64) -> PgPool {
+/// A database that has not had these updates yet. It has every other one, so the server can
+/// make and publish pages on it.
+async fn database_without(versions: &[i64]) -> PgPool {
     let db = baseline::db::test_database().await;
     sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         .execute(&db)
@@ -595,7 +598,7 @@ async fn database_before(version: i64) -> PgPool {
     earlier.migrations = earlier
         .migrations
         .iter()
-        .filter(|m| m.version < version)
+        .filter(|m| !versions.contains(&m.version))
         .cloned()
         .collect::<Vec<_>>()
         .into();
@@ -605,8 +608,9 @@ async fn database_before(version: i64) -> PgPool {
 
 #[tokio::test]
 async fn an_upgraded_index_is_corrected_by_the_update_and_one_sync() {
-    // A site on the release before: a page as published, and one with a newer draft.
-    let db = database_before(1060).await;
+    // A site before the update: a page as published, and one with a newer draft.
+    // Updates 1221 and 1228 change the table that 1060 makes, so they wait too.
+    let db = database_without(&[1060, 1221, 1228]).await;
     let a = app(db).await;
     let (title, summary, _) = FERRY_PUBLISHED;
     let live = vec![(title.to_owned(), summary.to_owned())];
@@ -1233,4 +1237,102 @@ async fn the_scheduler_enqueues_due_work_once() {
     );
     let again = checks::tick(&db).await.unwrap();
     assert!(again.is_empty(), "{again:?}");
+}
+
+/// A live page with a newer draft over it is published wherever the admin names its status:
+/// search and its full results, home, its author's page and Site basics' home page. (The list
+/// and the editors: `admin::content::live_status_tests`.)
+#[tokio::test]
+async fn a_live_page_with_a_newer_draft_reads_the_same_everywhere() {
+    let db = baseline::db::test_database().await;
+    let a = app(db).await;
+    let id = a.page("Winter parking", "<p>Move your car.</p>", "/").await;
+    let r = a
+        .api(
+            "PUT",
+            &format!("/api/v1/content/{id}/draft"),
+            json!({"values": {"title": "Winter parking 2027"}, "sections": []}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    search::sync(&a.db).await.unwrap();
+    let me = dev::LOADTEST_ADMIN_ID;
+    for uri in [
+        "/admin".to_owned(),
+        "/admin/search?q=parking".to_owned(),
+        "/admin/search?in=content&q=parking".to_owned(),
+        format!("/admin/people/{me}"),
+        "/admin/settings".to_owned(),
+    ] {
+        let page = a.get(&uri).await;
+        assert_eq!(page.status, StatusCode::OK, "{uri}");
+        assert!(
+            page.body.contains("Published, newer draft"),
+            "{uri}: {}",
+            page.body
+        );
+    }
+    // The API's own field is the item's state, as before.
+    let found = a.get("/api/v1/search/content?q=parking").await.json();
+    assert_eq!(found["items"][0]["status"], "draft", "{found}");
+}
+
+/// `search.content`: each result's type and date, and one type at a time. A `published_only`
+/// search gives the published revision's date; an editor's gives the latest one's.
+#[tokio::test]
+async fn the_content_search_says_the_type_and_the_date() {
+    let db = baseline::db::test_database().await;
+    let a = app(db).await;
+    let r = a
+        .api(
+            "POST",
+            "/api/v1/content-types",
+            json!({"machine_name": "notice", "label": "Notice", "url_pattern": "/notices/{title}",
+                   "fields": [{"name": "title", "label": "Title", "kind": "text", "required": true},
+                              {"name": "posted", "label": "Posted", "kind": "date"}]}),
+        )
+        .await;
+    assert!(r.status.is_success(), "{} {}", r.status, r.body);
+    let r = a
+        .api(
+            "POST",
+            "/api/v1/content",
+            json!({"type": "notice", "path": "/notices/a",
+                   "values": {"title": "Mooring season", "posted": "2027-01-02"}, "sections": []}),
+        )
+        .await;
+    let id = r.json()["id"].as_str().unwrap().to_owned();
+    a.act(&id, "publish").await;
+    let r = a
+        .api(
+            "PUT",
+            &format!("/api/v1/content/{id}/draft"),
+            json!({"values": {"title": "Mooring xylophone", "posted": "2027-06-06"}, "sections": []}),
+        )
+        .await;
+    assert!(r.status.is_success(), "{} {}", r.status, r.body);
+    a.publish("/moorings", ("Mooring permits", "", "<p>Apply.</p>"))
+        .await;
+    search::sync(&a.db).await.unwrap();
+    let find = async |query: &str| -> Vec<serde_json::Value> {
+        let r = a.get(&format!("/api/v1/search/content?{query}")).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        r.json()["items"].as_array().unwrap().clone()
+    };
+    assert_eq!(find("q=mooring").await.len(), 2);
+    let live = find("q=mooring&type=notice&published_only=true").await;
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0]["title"], "Mooring season");
+    assert_eq!(live[0]["date"], "2027-01-02");
+    // The label is where it was; the machine name is new.
+    assert_eq!(live[0]["type"], "Notice");
+    assert_eq!(live[0]["type_name"], "notice");
+    let latest = find("q=mooring&type=notice").await;
+    assert_eq!(latest[0]["title"], "Mooring xylophone");
+    assert_eq!(latest[0]["date"], "2027-06-06");
+    let pages = find("q=mooring&type=page").await;
+    assert_eq!(pages.len(), 1);
+    assert!(pages[0]["date"].is_null() && pages[0]["type_name"] == "page");
+    assert!(find("q=mooring&type=news").await.is_empty());
+    assert!(find("q=xylophone&published_only=true").await.is_empty());
 }

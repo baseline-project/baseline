@@ -783,3 +783,405 @@ async fn collections_group_files_and_filter_the_library() {
     delete(&db, &admin, dock.id, true).await.unwrap();
     assert_eq!(coll::get(&db, &admin, mine.id).await.unwrap().item_count, 0);
 }
+
+// --- Titles (migration 1100) ------------------------------------------------------------------
+
+/// A file's title is changed by whoever may change its alt text (`media.edit`), and by no one
+/// else; the change is in the audit trail.
+#[tokio::test]
+async fn a_title_needs_the_permission_alt_text_needs() {
+    let db = test_db().await;
+    seed::ensure_site(&db).await.unwrap();
+    let a = editor();
+    let m = upload(
+        &db,
+        &a,
+        UploadInput {
+            filename: "fee-schedule.pdf".into(),
+            bytes: Bytes::from_static(b"%PDF-1.7\n% fees\n"),
+            ..UploadInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (m.title.as_str(), m.title().as_str()),
+        ("Fee schedule", "Fee schedule")
+    );
+    let viewer = Actor::new(
+        Uuid::now_v7(),
+        vec![
+            "media.view".into(),
+            "media.upload".into(),
+            "content.edit".into(),
+        ],
+    );
+    for input in [
+        UpdateInput {
+            title: Some("Fees for 2027".into()),
+            ..UpdateInput::default()
+        },
+        UpdateInput {
+            alt_text: Some("A table of fees".into()),
+            ..UpdateInput::default()
+        },
+    ] {
+        let e = update(&db, &viewer, m.id, input).await.unwrap_err();
+        assert_eq!(e.status, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(get(&db, &a, m.id).await.unwrap().title, "Fee schedule");
+    let after = update(
+        &db,
+        &a,
+        m.id,
+        UpdateInput {
+            title: Some("Fees for 2027".into()),
+            ..UpdateInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(after.title, "Fees for 2027");
+    // Nothing else moved.
+    assert_eq!(
+        (after.filename.as_str(), after.sha256),
+        ("fee-schedule.pdf", m.sha256)
+    );
+    let (before, now): (Value, Value) = sqlx::query_as(
+        "SELECT before, after FROM audit_event WHERE action = 'media.update' AND target_id = $1",
+    )
+    .bind(m.id.to_string())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (&before["title"], &now["title"]),
+        (&json!("Fee schedule"), &json!("Fees for 2027"))
+    );
+}
+
+/// The name the database works out for a title is the one the code works out.
+#[tokio::test]
+async fn the_database_names_a_file_as_the_code_does() {
+    let db = test_db().await;
+    let long = format!("{}.pdf", "wharf-repair-plan_".repeat(13));
+    for name in [
+        "harbor-ferry-dock.pdf",
+        "IMG_0042.PDF",
+        "Select Board agenda, March 4.pdf",
+        "fee__schedule--2027 .v2.final.pdf",
+        "  spaced   out  .docx",
+        "a.b.c.xlsx",
+        "noending",
+        "trailing.",
+        ".hidden",
+        "---.pdf",
+        "_.pdf",
+        "x.pdf",
+        "élan-vital.pdf",
+        "Ünïcode name.docx",
+        "ß-straße.pdf",
+        "ǆ-digraph.pdf",
+        "i̇stanbul-rehberi.pdf",
+        "日本語-の-ファイル.pdf",
+        "tab\there.pdf",
+        "(final) minutes [2].pdf",
+        "100%-of_it.mp3",
+        long.as_str(),
+    ] {
+        let theirs: String = sqlx::query_scalar("SELECT media_title_from_filename($1)")
+            .bind(name)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(theirs, title_from_filename(name), "{name:?}");
+    }
+}
+
+/// A database from before titles, brought up to date: every file that is not a picture is
+/// called what its links read until now, a picture gets no title, nothing is logged as a
+/// change for visitors, and from then on a new title is.
+#[tokio::test]
+async fn the_update_gives_every_file_that_is_not_a_picture_its_title() {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::str::FromStr;
+    // A database of its own, at the schema before this update. Named as `db::test_database`
+    // names its own, so its sweep drops it too.
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set to run these tests");
+    let opts = PgConnectOptions::from_str(&url).unwrap();
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts.clone())
+        .await
+        .unwrap();
+    let name = format!(
+        "bl_test_{}_{}_t",
+        chrono::Utc::now().timestamp(),
+        Uuid::now_v7().simple()
+    );
+    sqlx::query(&format!("CREATE DATABASE \"{name}\""))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    let db = PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(opts.database(&name))
+        .await
+        .unwrap();
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations = before
+        .migrations
+        .iter()
+        .filter(|m| m.version < 1100)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    before.run(&db).await.unwrap();
+    let has_title: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                         WHERE table_name = 'media' AND column_name = 'title')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(!has_title, "the schema before this update has no title");
+
+    let site = seed::ensure_site(&db).await.unwrap();
+    let files = [
+        ("document", "Select Board agenda, March 4.pdf", "pdf"),
+        ("document", "fee-schedule_2027.xlsx", "xlsx"),
+        ("document", "---.pdf", "pdf"),
+        ("audio", "hearing-2026-12-08.mp3", "mp3"),
+        ("video", "harbor_tour.mp4", "mp4"),
+        ("image", "harbor-ferry-dock.jpg", "jpg"),
+    ];
+    for (i, (kind, filename, ext)) in files.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
+             VALUES ($1, $2, $3, $4, 'application/octet-stream', $5, 1000, $6, $1)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(site)
+        .bind(kind)
+        .bind(filename)
+        .bind(ext)
+        .bind(format!("{:064x}", i + 1))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let logged = |db: PgPool| async move {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM publish_log WHERE kind = 'media'")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(logged(db.clone()).await, 0);
+
+    // The update.
+    crate::db::migrate(&db).await.unwrap();
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT kind, filename, title FROM media ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), files.len());
+    for (kind, filename, title) in &rows {
+        if kind == "image" {
+            assert_eq!(title, "", "{filename}");
+        } else {
+            assert_eq!(title, &title_from_filename(filename), "{filename}");
+        }
+    }
+    assert_eq!(rows[0].2, "Select Board agenda, March 4");
+    assert_eq!(
+        rows[2].2, "---.pdf",
+        "nothing left of the name: the whole name"
+    );
+    // Nothing a visitor sees changed.
+    assert_eq!(logged(db.clone()).await, 0);
+    // From now on a new title is such a change, as a file's other words are.
+    sqlx::query("UPDATE media SET title = 'Agenda for March 4' WHERE filename LIKE 'Select%'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(logged(db.clone()).await, 1);
+    // And the column takes no more than a link's worth of words.
+    let too_long = sqlx::query("UPDATE media SET title = repeat('a', 256) WHERE kind = 'audio'")
+        .execute(&db)
+        .await;
+    assert!(too_long.is_err());
+}
+
+/// A database from before `published_media`, brought up to date with no new import or save:
+/// the files its live pages show are there at once, and from then on they follow the pages.
+#[tokio::test]
+async fn the_update_finds_the_files_already_on_published_pages() {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::str::FromStr;
+    // A database of its own, at the schema before this update. Named as `db::test_database`
+    // names its own, so its sweep drops it too.
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set to run these tests");
+    let opts = PgConnectOptions::from_str(&url).unwrap();
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts.clone())
+        .await
+        .unwrap();
+    let name = format!(
+        "bl_test_{}_{}_p",
+        chrono::Utc::now().timestamp(),
+        Uuid::now_v7().simple()
+    );
+    sqlx::query(&format!("CREATE DATABASE \"{name}\""))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    let db = PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(opts.database(&name))
+        .await
+        .unwrap();
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations = before
+        .migrations
+        .iter()
+        .filter(|m| m.version < 1140)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    before.run(&db).await.unwrap();
+    let there: bool = sqlx::query_scalar("SELECT to_regclass('published_media') IS NOT NULL")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(!there, "the schema before this update has no such table");
+
+    let site = seed::ensure_site(&db).await.unwrap();
+    let files: Vec<Uuid> = (0..6).map(|_| Uuid::now_v7()).collect();
+    for (i, id) in files.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO media (id, site_id, kind, filename, mime, ext, size, sha256, uploaded_by)
+             VALUES ($1, $2, 'document', $3, 'application/pdf', 'pdf', 1000, $4, $1)",
+        )
+        .bind(id)
+        .bind(site)
+        .bind(format!("paper-{i}.pdf"))
+        .bind(format!("{:064x}", i + 1))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    // Pages as they were left: live ones naming a file in a field and in a section, one with
+    // a sharing image, one in the trash, and a draft.
+    let page = |n: usize, values: serde_json::Value, sections: serde_json::Value, state: &str| {
+        let (db, state) = (db.clone(), state.to_owned());
+        async move {
+            let (item, rev) = (Uuid::now_v7(), Uuid::now_v7());
+            let mut tx = db.begin().await.unwrap();
+            sqlx::query(
+                "INSERT INTO content_item (id, site_id, type, status, title, path,
+                        latest_revision_id, published_revision_id, published_at, trashed_at,
+                        revision_count, created_by, updated_by)
+                 VALUES ($1, $5, 'page', CASE WHEN $4 = 'draft' THEN 'draft' ELSE 'published' END,
+                        'Page ' || $3, '/page-' || $3, $2,
+                        CASE WHEN $4 = 'draft' THEN NULL ELSE $2 END,
+                        CASE WHEN $4 = 'draft' THEN NULL ELSE now() END,
+                        CASE WHEN $4 = 'trash' THEN now() END, 1, $1, $1)",
+            )
+            .bind(item)
+            .bind(rev)
+            .bind(n.to_string())
+            .bind(&state)
+            .bind(site)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO content_revision (id, item_id, number, title, field_values, sections,
+                                               author_id)
+                 VALUES ($1, $2, 1, 'Page', $3, $4, $2)",
+            )
+            .bind(rev)
+            .bind(item)
+            .bind(values)
+            .bind(sections)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            item
+        }
+    };
+    let first = page(
+        1,
+        json!({"title": "t", "paper": files[0]}),
+        json!([]),
+        "live",
+    )
+    .await;
+    page(
+        2,
+        json!({"title": "t"}),
+        json!([{"type": "text", "values": {"body": format!("<p>f-{}</p>", files[1])}},
+               {"type": "image", "values": {"image": files[0]}}]),
+        "live",
+    )
+    .await;
+    let sharing = page(3, json!({"title": "t"}), json!([]), "live").await;
+    sqlx::query("UPDATE content_item SET share_image = $2 WHERE id = $1")
+        .bind(sharing)
+        .bind(files[2])
+        .execute(&db)
+        .await
+        .unwrap();
+    page(
+        4,
+        json!({"title": "t", "paper": files[3]}),
+        json!([]),
+        "trash",
+    )
+    .await;
+    page(
+        5,
+        json!({"title": "t", "paper": files[4]}),
+        json!([]),
+        "draft",
+    )
+    .await;
+
+    // The update.
+    crate::db::migrate(&db).await.unwrap();
+    let mut want = files[..3].to_vec();
+    want.sort();
+    let (read, kept) = on_published_pages(&db).await;
+    assert_eq!(read, want);
+    assert_eq!(kept, want, "found by the update itself");
+    let pairs: i64 = sqlx::query_scalar("SELECT count(*) FROM published_media")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(pairs, 4, "the first file is on two pages");
+
+    // From then on a page that goes takes its files off, if no other page shows them.
+    sqlx::query("UPDATE content_item SET trashed_at = now() WHERE id = $1")
+        .bind(first)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (read, kept) = on_published_pages(&db).await;
+    assert_eq!(kept, read);
+    assert_eq!(kept, want, "the other page still shows the first file");
+    sqlx::query("UPDATE content_item SET published_revision_id = NULL WHERE id = $1")
+        .bind(sharing)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (read, kept) = on_published_pages(&db).await;
+    assert_eq!(kept, read);
+    let mut want = files[..2].to_vec();
+    want.sort();
+    assert_eq!(kept, want);
+}

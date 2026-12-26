@@ -354,6 +354,70 @@ async fn the_running_public_edition_changes_nothing() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["search", "get_page", "list_sections", "list_media"]);
+
+    // Every route of its own (`baseline-public routes`) answers on that role as its manifest
+    // says, and so does each MCP tool: each within a second, the quickest of three tries.
+    let out = Command::new(bin()).arg("routes").output().unwrap();
+    assert!(out.status.success(), "baseline-public routes");
+    let own: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(own.len() >= 15, "its own manifest has {} routes", own.len());
+    let mut calls: Vec<(String, reqwest::Method, String, Option<String>, u16)> = own
+        .iter()
+        .map(|r| {
+            let method = r["method"].as_str().unwrap();
+            let path = r["sample_path"].as_str().unwrap();
+            (
+                format!("{method} {path}"),
+                method.parse().unwrap(),
+                path.to_owned(),
+                r["body"]["data"].as_str().map(str::to_owned),
+                r["expect_status"].as_u64().unwrap_or(200) as u16,
+            )
+        })
+        .collect();
+    for (tool, args) in [
+        ("search", serde_json::json!({"query": "permit"})),
+        ("get_page", serde_json::json!({"path": "/about"})),
+        ("list_sections", serde_json::json!({"path": "/about"})),
+        ("list_media", serde_json::json!({"limit": 50})),
+    ] {
+        calls.push((
+            format!("MCP {tool}"),
+            reqwest::Method::POST,
+            "/mcp".to_owned(),
+            Some(
+                serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                   "params": {"name": tool, "arguments": args}})
+                .to_string(),
+            ),
+            200,
+        ));
+    }
+    for (what, method, path, body, expect) in &calls {
+        let mut quickest = Duration::MAX;
+        for _ in 0..3 {
+            let mut req = client.request(method.clone(), format!("{base}{path}"));
+            if let Some(b) = body {
+                req = req
+                    .header("content-type", "application/json")
+                    .body(b.clone());
+            }
+            let asked = Instant::now();
+            let res = req.send().await.unwrap();
+            let status = res.status().as_u16();
+            let text = res.text().await.unwrap();
+            quickest = quickest.min(asked.elapsed());
+            assert_eq!(status, *expect, "{what}: {text}");
+            if what.starts_with("MCP ") {
+                let v: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(v["result"]["isError"], false, "{what}: {text}");
+            }
+        }
+        assert!(
+            quickest < Duration::from_secs(1),
+            "{what} took {quickest:?}"
+        );
+    }
 }
 
 /// RT-PUB-1, live: a full snapshot import, then SIGHUP, and the running server answers from the

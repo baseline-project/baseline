@@ -7,6 +7,7 @@ import { announce, h, icon, plural } from "./dom";
 import { paragraphs, unparagraph } from "./format";
 import { HEAD, S, data, fieldsOf, label, section, typeOf, type Checks, type Field, type Values } from "./model";
 import { edited, flush, leave } from "./save";
+import { lines, tableNote } from "./table";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -17,9 +18,13 @@ const INLINE: Record<string, string[]> = {
   steps: ["heading", "steps"],
   callout: ["heading", "message"],
   image: ["caption"],
-  contact: ["name", "email", "phone", "hours"],
+  contact: ["heading", "name", "address", "email", "phone", "hours"],
   related_links: ["heading"],
   listing: ["heading"],
+  table: ["heading", "intro", "note"],
+  disclosure: ["heading", "body"],
+  search_box: ["heading"],
+  details: ["heading"],
 };
 
 function settingFields(id: string): Field[] {
@@ -28,10 +33,28 @@ function settingFields(id: string): Field[] {
   return fieldsOf(id).filter((f) => {
     if (inline.includes(f.name)) return false;
     if (type === "page_head") return false; // the item's other fields are page settings (C10)
+    if (type === "listing") return listingField(id, f.name);
     // Site-built sections: single text and formatted fields are edited on the page.
     if (!(type in INLINE) && !f.many && (f.kind === "text" || f.kind === "formatted")) return !wrapperOf(id)?.querySelector(`.field-${CSS.escape(f.name)}`);
     return true;
   });
+}
+
+/** The one content type a Listing section lists: whether it has a date, and its fields with a set of values. */
+function listed(id: string) {
+  const v = section(id)?.values ?? {};
+  const named = String(v.listing ?? "").trim();
+  return data.listable.types[(named ? data.listable.listings[named] : String(v.content_type ?? "").trim()) ?? ""];
+}
+
+/** Whether a setting of a Listing section is a choice there is, for what it lists and how. */
+function listingField(id: string, name: string): boolean {
+  const of = listed(id);
+  const calendar = !!of?.calendar && section(id)?.values.display === "calendar";
+  if (name === "display") return !!of?.calendar;
+  if (name === "filter") return !!of?.filters.length && !calendar;
+  if (name === "first_only") return !calendar;
+  return true;
 }
 
 // --- Sections ---------------------------------------------------------------------------------
@@ -55,6 +78,12 @@ function rowNote(id: string): [string, boolean] {
       return [plural((v.links as unknown[] | undefined)?.length ?? 0, "link", "links"), false];
     case "contact":
       return [String(v.name ?? ""), false];
+    case "table":
+      return [tableNote(v.rows), false];
+    case "disclosure":
+      return [String(v.heading ?? ""), false];
+    case "search_box":
+      return [String(v.label || "Search this site"), false];
     default:
       return [data.types[typeOf(id)]?.description ?? "", false];
   }
@@ -145,8 +174,19 @@ function drawSettings(id: string | null) {
 function setValue(id: string, name: string, v: unknown) {
   const vals = section(id)?.values;
   if (!vals) return;
+  const names = () => settingFields(id).map((f) => f.name).join();
+  const had = names();
   if (v === "" || v === null || v === undefined || (Array.isArray(v) && !v.length)) delete vals[name];
   else vals[name] = v;
+  // What a Listing section lists and shows decides its other settings. When some come or go, the
+  // focus stays where the person left it.
+  if (typeOf(id) === "listing" && names() !== had) {
+    requestAnimationFrame(() => {
+      const at = document.activeElement?.id;
+      drawSettings(id);
+      if (at) document.getElementById(at)?.focus();
+    });
+  }
   S.rerender.add(id);
   edited();
   drawRows();
@@ -165,11 +205,15 @@ function control(id: string, f: Field): HTMLElement {
     el.addEventListener("change", () => setValue(id, f.name, type === "number" ? (el.value === "" ? null : Number(el.value)) : el.value.trim()));
     return el;
   };
-  switch (f.kind) {
+  // One of the listed type's own fields.
+  const by = typeOf(id) === "listing" && f.name === "filter";
+  switch (by ? "list" : f.kind) {
     case "list": {
       const sel = h(document, "select", { class: "sel", id: fid, "aria-describedby": described }) as HTMLSelectElement;
-      if (!f.required) sel.append(h(document, "option", { value: "" }, "None"));
-      for (const [val, text] of f.options ?? []) sel.append(h(document, "option", { value: val, selected: v === val }, text));
+      // A listing left as it is shows as a list.
+      const showAs = typeOf(id) === "listing" && f.name === "display";
+      if (!f.required) sel.append(h(document, "option", { value: "" }, showAs ? "List" : "None"));
+      for (const [val, text] of (by ? (listed(id)?.filters ?? []) : (f.options ?? [])).filter(([o]) => !showAs || o !== "list")) sel.append(h(document, "option", { value: val, selected: v === val }, text));
       sel.addEventListener("change", () => setValue(id, f.name, sel.value));
       wrap.append(lbl, helpEl ?? "", sel);
       return wrap;
@@ -205,6 +249,7 @@ function control(id: string, f: Field): HTMLElement {
       return wrap;
     }
     default: {
+      if (typeOf(id) === "table" && f.name === "rows") return tableRows(id, f, wrap);
       if (f.many) {
         const ta = h(document, "textarea", { class: "area ie-grow", id: fid, rows: "3", "aria-describedby": `${fid}-many` }) as HTMLTextAreaElement;
         ta.value = ((v as string[] | undefined) ?? []).join("\n");
@@ -217,6 +262,25 @@ function control(id: string, f: Field): HTMLElement {
       return wrap;
     }
   }
+}
+
+/** A table's rows: a box to paste them into, and what they come to. The page draws the table
+ *  again as it changes, so what was pasted can be seen at once. */
+function tableRows(id: string, f: Field, wrap: HTMLElement): HTMLElement {
+  const fid = `ie-f-${f.name}`;
+  const v = section(id)?.values[f.name];
+  const ta = h(document, "textarea", { class: "area ie-grow", id: fid, rows: "6", spellcheck: "false", "aria-describedby": `${fid}-help ${fid}-note` }) as HTMLTextAreaElement;
+  ta.value = Array.isArray(v) ? v.join("\n") : String(v ?? "");
+  const note = h(document, "p", { class: "help", id: `${fid}-note`, "aria-live": "polite" }, tableNote(v));
+  ta.addEventListener("input", () => {
+    grow(ta);
+    setValue(id, f.name, lines(ta.value));
+    const words = tableNote(lines(ta.value));
+    if (note.textContent !== words) note.textContent = words;
+  });
+  wrap.append(h(document, "label", { class: "lbl-text", for: fid }, f.label), h(document, "p", { class: "help", id: `${fid}-help` }, f.help), ta, note);
+  requestAnimationFrame(() => grow(ta));
+  return wrap;
 }
 
 /** The media picker (M06), coming back to this editor with the chosen file. */

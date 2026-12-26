@@ -16,7 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use baseline_ui::{Choice, Section, Shell};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -209,9 +209,11 @@ async fn basics_page(
     errors: Errors,
     status: StatusCode,
 ) -> Response {
-    let home: Option<(Uuid, String, String, String)> = crate::timing::db(
+    type Home = (Uuid, String, String, String, bool, Option<DateTime<Utc>>);
+    let home: Option<Home> = crate::timing::db(
         sqlx::query_as(
-            "SELECT i.id, i.title, coalesce(t.label, i.type), i.status FROM content_item i
+            "SELECT i.id, i.title, coalesce(t.label, i.type), i.status,
+                    i.published_revision_id IS NOT NULL, i.publish_at FROM content_item i
                LEFT JOIN content_type t ON t.machine_name = i.type AND t.site_id = i.site_id
               WHERE i.path = '/' AND i.trashed_at IS NULL
                 AND i.site_id = COALESCE($1::uuid, site_only())",
@@ -272,7 +274,9 @@ async fn basics_page(
             open: form.visibility != "signed_in",
             name: form.name,
             origin: form.origin,
-            home: home.map(|(id, t, ty, st)| (id, t, ty, fmt::status_label(&st).to_string())),
+            home: home.map(|(id, t, ty, st, live, at)| {
+                (id, t, ty, fmt::item_status(&st, live, at, Utc::now()).1)
+            }),
             errors,
         },
     )
@@ -423,21 +427,26 @@ pub async fn save_basics(
         );
         return basics_page(&s, f, form, errors, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
-    let r = crate::timing::db(
-        sqlx::query(
+    // Whether the address or the time zone is another one than before.
+    let r: Result<Option<bool>, sqlx::Error> = crate::timing::db(
+        sqlx::query_scalar(
             "UPDATE site SET name = $1, origin = $2, time_zone = $3
-              WHERE id = COALESCE($4::uuid, site_only())",
+               FROM (SELECT id, origin, time_zone FROM site
+                      WHERE id = COALESCE($4::uuid, site_only()) FOR UPDATE) was
+              WHERE site.id = was.id
+              RETURNING was.origin <> site.origin OR was.time_zone <> site.time_zone",
         )
         .bind(&name)
         .bind(&origin)
         .bind(&form.time_zone)
         .bind(crate::sites::current())
-        .execute(&s.db),
+        .fetch_optional(&s.db),
     )
     .await;
-    if let Err(e) = r {
-        return gate::internal(e);
-    }
+    let moved = match r {
+        Ok(m) => m.unwrap_or(false),
+        Err(e) => return gate::internal(e),
+    };
     let before: Basics = store::get(&s.db).await;
     let b = Basics {
         language: form.language.clone(),
@@ -459,16 +468,19 @@ pub async fn save_basics(
         return gate::internal(p.title);
     }
     fmt::set_site_zone(&form.time_zone);
+    let mut changed = Vec::new();
     if before.share_image != b.share_image {
         // Pages without their own sharing image show the site's.
+        changed.push(crate::theme::SITE_SHARE_KEY.to_owned());
+    }
+    if moved {
+        // Calendars, and lists of what is "today or later", follow the site's clock.
+        changed.push(crate::listings::calendar::SITE_KEY.to_owned());
+        changed.push(crate::listings::DAY_KEY.to_owned());
+    }
+    if !changed.is_empty() {
         match s.db.acquire().await {
-            Ok(mut c) => match crate::content::render::invalidate(
-                &mut c,
-                None,
-                &[crate::theme::SITE_SHARE_KEY.to_owned()],
-            )
-            .await
-            {
+            Ok(mut c) => match crate::content::render::invalidate(&mut c, None, &changed).await {
                 Ok(purge) => purge.send(),
                 Err(e) => return gate::internal(e.title),
             },
@@ -1534,29 +1546,9 @@ pub async fn save_cache(
 
 /// Empties this site's stored pages and tells the edge to drop them. Returns how many.
 pub async fn purge_all(s: &AppState, by: &CurrentPrincipal) -> anyhow::Result<usize> {
-    let rows: Vec<(Uuid, String)> = crate::timing::db(
-        sqlx::query_as(
-            "DELETE FROM rendered_page WHERE site_id = COALESCE($1::uuid, site_only())
-             RETURNING site_id, path",
-        )
-        .bind(crate::sites::current())
-        .fetch_all(&s.db),
-    )
-    .await?;
-    // And the not-found page, drawn in the same frame (`content::render`).
-    crate::timing::db(
-        sqlx::query("DELETE FROM not_found_page WHERE site_id = COALESCE($1::uuid, site_only())")
-            .bind(crate::sites::current())
-            .execute(&s.db),
-    )
-    .await?;
-    let n = rows.len();
-    crate::content::render::Purge(
-        rows.into_iter()
-            .map(|(site_id, path)| crate::content::render::PurgeTarget { site_id, path })
-            .collect(),
-    )
-    .send();
+    let site = crate::sites::id(&s.db).await?;
+    let (purge, n) = crate::content::render::forget_all(&s.db, Some(site)).await?;
+    purge.send();
     let mut c: Cache = store::get(&s.db).await;
     let now = Utc::now();
     c.purges_24h
