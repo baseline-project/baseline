@@ -267,3 +267,234 @@ async fn a_sites_own_table_type_is_its_own() {
     assert!(html.contains("<div class=\"field-seats\">4 | 6</div>"));
     assert!(!html.contains("<table"));
 }
+
+// ---- The search box ---------------------------------------------------------------------------
+
+/// The header's search box, set through the API as an agent sets it.
+async fn header(t: &Two, blocks: Value) -> (StatusCode, Value) {
+    call(
+        t,
+        "PUT",
+        "/api/v1/page-frames/default",
+        json!({"regions": {"header": blocks}}),
+    )
+    .await
+}
+
+fn ids(html: &str) -> Vec<&str> {
+    let mut all: Vec<&str> = html
+        .split(" id=\"")
+        .skip(1)
+        .filter_map(|x| x.split('"').next())
+        .collect();
+    all.sort_unstable();
+    all
+}
+
+#[tokio::test]
+async fn a_search_box_on_a_page_and_in_the_header() {
+    let t = two().await;
+    let (id, v) = draft(
+        &t,
+        "/start",
+        json!([
+            {"type": "search_box", "values": {"heading": "Find it", "label": "Search services & information",
+                                              "hint": "For example: mooring permit"}},
+            {"type": "search_box", "values": {}}]),
+    )
+    .await;
+    let q = heading_id(&v, 0).replace("s-", "q-");
+    let hid = heading_id(&v, 0);
+    assert_eq!(publish(&t, &id).await.0, StatusCode::OK);
+    let html = visit(&t, A, "/start").await.text();
+    let want = format!(
+        "<section class=\"search-section\" aria-labelledby=\"{hid}\">\n\
+         <h2 id=\"{hid}\">Find it</h2>\n\
+         <form class=\"search-box\" role=\"search\" action=\"/search\" method=\"get\">\n\
+         <label for=\"{q}\">Search services &amp; information</label>\n\
+         <p class=\"hint\" id=\"{q}-hint\">For example: mooring permit</p>\n\
+         <div class=\"search-row\"><input id=\"{q}\" name=\"q\" type=\"search\" aria-describedby=\"{q}-hint\" maxlength=\"200\">\
+         <button type=\"submit\">Search</button></div>\n</form>\n</section>\n"
+    );
+    assert!(html.contains(&want), "{html}");
+    assert_eq!(problems(&want), 0);
+    // Without words of its own it has the theme's, and no hint to point at.
+    assert!(
+        html.contains("<section class=\"search-section\">\n<form class=\"search-box\""),
+        "{html}"
+    );
+    assert!(html.contains(">Search this site</label>\n<div class=\"search-row\">"));
+
+    // In the header, beside the menu, on every page and on the search page, whose own form
+    // stays as it is. No two things on a page have one id.
+    let (s, b) = header(
+        &t,
+        json!([{"kind": "menu", "menu": "main"},
+               {"kind": "search", "heading": "Search the town", "body": "For example: <ferry>"}]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b:#}");
+    assert_eq!(b["regions"]["header"][1]["kind"], "search");
+    for path in ["/start", "/search?q=ferry", "/nothing-here"] {
+        let html = visit(&t, A, path).await.text();
+        assert!(
+            html.contains(
+                "<div class=\"head-search\">\n<form class=\"search-box\" role=\"search\""
+            ),
+            "{path}: {html}"
+        );
+        assert!(html.contains(">Search the town</label>"), "{path}");
+        assert!(html.contains("-hint\">For example: &lt;ferry&gt;</p>"));
+        let all = ids(&html);
+        let mut once = all.clone();
+        once.dedup();
+        assert_eq!(all, once, "{path}: an id used twice");
+    }
+    let search = visit(&t, A, "/search?q=ferry").await.text();
+    assert!(search.contains(
+        "<form class=\"site-search\" method=\"get\" action=\"/search\" role=\"search\">\n\
+         <label for=\"site-search-q\">Search this site</label>\n\
+         <input id=\"site-search-q\" name=\"q\" type=\"search\" value=\"ferry\">"
+    ));
+
+    // Only in the header, and with a hint that is one short line.
+    let (s, b) = call(
+        &t,
+        "PUT",
+        "/api/v1/page-frames/default",
+        json!({"regions": {"footer": [{"kind": "search"}]}}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b:#}");
+    assert_eq!(
+        b["errors"][0]["message"],
+        "A search box goes in the header."
+    );
+    for body in ["x".repeat(201), "two\nlines".to_owned()] {
+        let (s, _) = header(&t, json!([{"kind": "search", "body": body}])).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+}
+
+#[tokio::test]
+async fn the_header_search_box_in_the_admin() {
+    let t = two().await;
+    let base = "/admin/structure/page-frame";
+    // Offered for the header, where it can go.
+    let (_, html) = t.get(A, &format!("{base}?region=header")).await;
+    assert!(html.contains("add=search"), "{html}");
+    let (_, html) = t.get(A, &format!("{base}?region=footer")).await;
+    assert!(!html.contains("add=search"));
+    let (s, html) = t.get(A, &format!("{base}?region=header&add=search")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("New search box in the header"), "{html}");
+    assert!(html.contains(">Label") && html.contains(">Hint"));
+    let (s, b) = t
+        .send_form(
+            A,
+            &format!("{base}/default/blocks"),
+            "region=header&kind=search&heading=&body=For+example%3A+**ferry**",
+        )
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER, "{b}");
+    let (_, html) = t.get(A, &format!("{base}?region=header")).await;
+    assert!(
+        html.contains("Search this site · For example: **ferry**"),
+        "{html}"
+    );
+    // The hint is plain text: what is typed is what shows.
+    let page = visit(&t, A, "/none").await.text();
+    assert!(
+        page.contains("-hint\">For example: **ferry**</p>"),
+        "{page}"
+    );
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM frame_block WHERE kind = 'search'")
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    let (_, html) = t.get(A, &format!("{base}?region=header&edit={id}")).await;
+    assert!(html.contains("value=\"For example: **ferry**\""), "{html}");
+    let (s, _) = t
+        .send_form(
+            A,
+            &format!("{base}/blocks/{id}"),
+            "heading=Search+the+town&body=&position=1",
+        )
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let page = visit(&t, A, "/none").await.text();
+    let (box_at, menu_at) = (page.find("head-search"), page.find("head-nav"));
+    assert!(
+        box_at.is_some() && (menu_at.is_none() || box_at < menu_at),
+        "moved first"
+    );
+    assert!(page.contains(">Search the town</label>\n<div class=\"search-row\">"));
+}
+
+#[tokio::test]
+async fn a_search_box_speaks_the_pages_language() {
+    let t = two().await;
+    for body in [
+        json!({"code": "es", "live": true}),
+        json!({"code": "vi", "name": "Vietnamese", "native_name": "Tiếng Việt", "live": true}),
+    ] {
+        ok(&t, "POST", "/api/v1/languages", body).await;
+    }
+    header(
+        &t,
+        json!([{"kind": "search", "heading": "Search the town", "body": "Try ferry"}]),
+    )
+    .await;
+    let es = visit(&t, A, "/es/nada").await.text();
+    // The label and hint are the site's own, in its default language; the button is the theme's.
+    assert!(es.contains(" lang=\"en\">Search the town</label>"), "{es}");
+    assert!(es.contains("-hint\" lang=\"en\">Try ferry</p>"));
+    assert!(es.contains("<button type=\"submit\">Buscar</button>"));
+    header(&t, json!([{"kind": "search"}])).await;
+    let es = visit(&t, A, "/es/nada").await.text();
+    assert!(es.contains("\">Buscar en este sitio</label>"), "{es}");
+    let vi = visit(&t, A, "/vi/khong").await.text();
+    assert!(vi.contains(" lang=\"en\">Search this site</label>"), "{vi}");
+    assert!(vi.contains("<button type=\"submit\" lang=\"en\">Search</button>"));
+}
+
+/// With Search turned off there is nowhere to send a visitor: the boxes go, and come back.
+#[tokio::test]
+async fn no_search_no_search_box() {
+    let t = two().await;
+    header(&t, json!([{"kind": "search"}])).await;
+    let html = page(&t, "/start", json!([{"type": "search_box", "values": {}}])).await;
+    assert_eq!(html.matches("class=\"search-box\"").count(), 2);
+    ok(&t, "POST", "/api/v1/extensions/search/disable", json!({})).await;
+    for path in ["/start", "/nothing-here"] {
+        let html = visit(&t, A, path).await.text();
+        assert!(!html.contains("search"), "{path}: {html}");
+    }
+    ok(&t, "POST", "/api/v1/extensions/search/enable", json!({})).await;
+    let html = visit(&t, A, "/start").await.text();
+    assert_eq!(html.matches("class=\"search-box\"").count(), 2);
+}
+
+/// The example under a search box is not what its page is about.
+#[tokio::test]
+async fn an_example_search_does_not_find_the_page_it_is_on() {
+    let t = two().await;
+    page(
+        &t,
+        "/start",
+        json!([{"type": "text", "values": {"body": "<p>Welcome aboard.</p>"}},
+               {"type": "search_box", "values": {"hint": "For example: mooring permit"}}]),
+    )
+    .await;
+    crate::sites::scope(t.a, crate::search::sync(&t.db))
+        .await
+        .unwrap();
+    assert!(
+        visit(&t, A, "/search?q=aboard")
+            .await
+            .text()
+            .contains("1 page found")
+    );
+    let none = visit(&t, A, "/search?q=mooring").await.text();
+    assert!(none.contains("Nothing found"), "{none}");
+}

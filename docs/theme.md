@@ -167,6 +167,7 @@ the page's title is the only `<h1>`.
 | `a.site-name` | The site's name, linking home |
 | `nav.head-nav` | A menu in the header: `ul` › `li` › `a` |
 | `div.head-block`, `p.block-title` | A text block in the header, and its heading |
+| `div.head-search` › `form.search-box` | A search box in the header. See [Search](#search) |
 | `nav.lang-switch` | The languages this page is in |
 | `nav.section-nav` › `div.wrap` | The links under the current top-level link |
 | `div.wrap.page`, `.has-side` | Holds `main` and, when the frame has side blocks, `aside.side` |
@@ -193,6 +194,7 @@ above it has `aria-current="true"`. Style those, there is no class.
 | `section.contact` | A person or office: name in `<strong>`, then a `ul` of email, phone and hours |
 | `nav.related-links` | A short list of links |
 | `section.table-section` | A table: an optional `<h2>` and `p.table-intro`, then `div.table-wrap` › `<table>`, then an optional `div.table-note`. See [Tables](#tables) |
+| `section.search-section` › `form.search-box` | A search box, with an optional `<h2>`. See [Search](#search) |
 | `section.details` | The item's other fields, as a `<dl>` |
 | `section.section-<type>` › `div.field-<name>` | A section type made on the site: each field's value. In the type's name `_` is `-`; a field's name is as it is |
 | `a.file` | A file that is not a picture (a PDF, a spreadsheet, a recording) in an "Image or file" field: a link to the file. See [Files](#files) |
@@ -234,8 +236,9 @@ its first cell:
 - A column or row left without a name has an empty `<td>` where its heading would be.
 - A cell that is a phone number and nothing else is a `tel:` link. Everything else in a cell is
   text.
-- `div.table-wrap` is there to scroll a wide table sideways. If yours does, that is the box to
-  give `overflow-x: auto`.
+- `div.table-wrap` is the table's box: for a border with round corners, or to let a wide table
+  scroll sideways. Stack the rows rather than scroll where you can: not every browser lets a
+  keyboard into a box that scrolls.
 
 ### Files
 
@@ -307,9 +310,25 @@ Several files in one field are a list. One file is the link alone, with no list 
 
 ### Search
 
+The search box, wherever it is: a section of a page, in the header, on the not-found page.
+
+```html
+<form class="search-box" role="search" action="/search" method="get">
+<label for="q-0193a…">Search services and information</label>
+<p class="hint" id="q-0193a…-hint">For example: mooring permit</p>
+<div class="search-row"><input id="q-0193a…" name="q" type="search" aria-describedby="q-0193a…-hint" maxlength="200"><button type="submit">Search</button></div>
+</form>
+```
+
+A section wraps it in `section.search-section`, the header in `div.head-search`. The hint is left
+out when there is none. Each input has an id of its own, so style the classes. While Search is
+turned off (Extend › Extensions) none is drawn.
+
+The search page:
+
 | Selector | What |
 |---|---|
-| `form.site-search` | The search form: a `<label>`, `input#site-search-q`, a `<button>` |
+| `form.site-search` | The search page's own form: a `<label>`, `input#site-search-q`, a `<button>` |
 | `p.site-search-count` | "3 pages found for …" |
 | `ol.site-search-results` › `li` | A result: a link, then a `<p>` of summary |
 | `nav.pager` | The pages of results, drawn as a listing's: "Page 2 of 5" in a `<p>`, then `ul` › `li` › `a[rel="prev"]`, `a[rel="next"]` |

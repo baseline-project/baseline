@@ -1,5 +1,5 @@
-//! The theme's own words (skip link, breadcrumbs, contact labels, pager, the not-found
-//! page…), in the languages Baseline ships them in. A page in another language gets English,
+//! The theme's own words (skip link, breadcrumbs, contact labels, pager, the search box, the
+//! not-found page…), in the languages Baseline ships them in. A page in another language gets English,
 //! marked `lang="en"` where markup allows (WCAG 3.1.2).
 
 /// One language's set.
@@ -34,6 +34,9 @@ pub struct Words {
     pub not_found: &'static str,
     pub not_found_text: &'static str,
     pub go_home: &'static str,
+    /// The search box: its label when the site gave it none, and its button.
+    pub search_this_site: &'static str,
+    pub search: &'static str,
 }
 
 pub const EN: Words = Words {
@@ -62,6 +65,8 @@ pub const EN: Words = Words {
     not_found: "Page not found",
     not_found_text: "There is no page at this address.",
     go_home: "Go to the home page",
+    search_this_site: "Search this site",
+    search: "Search",
 };
 
 pub const ES: Words = Words {
@@ -90,6 +95,8 @@ pub const ES: Words = Words {
     not_found: "Página no encontrada",
     not_found_text: "No hay ninguna página en esta dirección.",
     go_home: "Ir a la página de inicio",
+    search_this_site: "Buscar en este sitio",
+    search: "Buscar",
 };
 
 pub const PT: Words = Words {
@@ -118,6 +125,8 @@ pub const PT: Words = Words {
     not_found: "Página não encontrada",
     not_found_text: "Não há nenhuma página neste endereço.",
     go_home: "Ir para a página inicial",
+    search_this_site: "Pesquisar neste site",
+    search: "Pesquisar",
 };
 
 pub const FR: Words = Words {
@@ -146,6 +155,8 @@ pub const FR: Words = Words {
     not_found: "Page introuvable",
     not_found_text: "Il n’y a pas de page à cette adresse.",
     go_home: "Aller à la page d’accueil",
+    search_this_site: "Rechercher sur ce site",
+    search: "Rechercher",
 };
 
 pub const DE: Words = Words {
@@ -174,6 +185,8 @@ pub const DE: Words = Words {
     not_found: "Seite nicht gefunden",
     not_found_text: "Unter dieser Adresse gibt es keine Seite.",
     go_home: "Zur Startseite",
+    search_this_site: "Diese Website durchsuchen",
+    search: "Suchen",
 };
 
 /// The words for a page in `lang` (by its primary subtag), English when Baseline has none.

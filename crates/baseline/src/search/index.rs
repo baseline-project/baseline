@@ -68,6 +68,9 @@ pub fn words(v: &Value, out: &mut String) {
             strip_tags(s, out);
         }
         Value::Array(a) => a.iter().for_each(|x| words(x, out)),
+        // A search box's label and example searches are not what its page is about.
+        Value::Object(o)
+            if o.get("type").and_then(Value::as_str) == Some(crate::theme::search_box::TYPE) => {}
         Value::Object(o) => {
             for (k, x) in o {
                 if k == "id" || k == "type" {

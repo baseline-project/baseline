@@ -25,6 +25,7 @@ use super::table;
 use super::types;
 use super::validate::Section;
 use crate::AppState;
+use crate::theme::search_box;
 use crate::timing;
 use axum::{
     body::Body,
@@ -830,6 +831,14 @@ pub async fn render_section(
             format!(
                 "<section class=\"table-section\"{labelled}>\n{h2}{intro}{table}{note}</section>\n"
             )
+        }
+        t if search_box::is_search_box(t, fields) => {
+            let id = format!("q-{}", &s.id.simple().to_string()[20..]);
+            let form = search_box::html(&id, str_of(v, "label"), str_of(v, "hint"), "", deps);
+            if form.is_empty() {
+                return Ok(String::new());
+            }
+            format!("<section class=\"search-section\"{labelled}>\n{h2}{form}</section>\n")
         }
         "contact" => {
             let (labelled, h2) = heading_lang(s.id, w.contact, &w.attr(&page_lang));

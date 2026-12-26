@@ -16,7 +16,7 @@ pub const OPS: &[Op] = &[
     Op {
         name: "page_frames.get",
         title: "Get a page frame",
-        description: "What sits in a frame's header, side and footer: blocks showing a menu, some text or a listing.",
+        description: "What sits in a frame's header, side and footer: blocks showing a menu, some text, a listing or, in the header, a search box.",
         path: "/api/v1/page-frames/{name}",
         permission: Some(STRUCTURE),
         input: || {
@@ -41,7 +41,9 @@ pub const OPS: &[Op] = &[
                     "regions": object(
                         "{\"header\" | \"side\" | \"footer\": [{\"kind\": \"menu\", \"menu\": \"main\"}, \
                          {\"kind\": \"text\", \"heading\": \"Contact\", \"body\": \"<p>…</p>\"}, \
-                         {\"kind\": \"listing\", \"listing\": \"latest_news\", \"heading\": \"News\"}]}. \
+                         {\"kind\": \"listing\", \"listing\": \"latest_news\", \"heading\": \"News\"}, \
+                         {\"kind\": \"search\", \"heading\": \"Search services\", \"body\": \"For example: mooring permit\"}]}. \
+                         A search block goes in the header only: heading is the box's label and body a hint in plain text, both optional. \
                          Regions left out stay as they are."
                     ),
                 }),

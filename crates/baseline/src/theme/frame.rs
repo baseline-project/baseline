@@ -1,6 +1,6 @@
 //! The page frame (S13): what sits around every page of a template. A frame has three regions
 //! (header, side, footer); each holds an ordered list of blocks, and a block is a menu, some
-//! text or a listing. The default frame is used by every content type that no other frame
+//! text, a listing or, in the header, a search box. The default frame is used by every content type that no other frame
 //! claims.
 //!
 //! Every page depends on `frame:<machine name>`; changing a frame's blocks invalidates exactly
@@ -73,6 +73,7 @@ impl Block {
             }
             "listing" if !self.heading.is_empty() => self.heading.clone(),
             "listing" => self.listing_label.clone().unwrap_or_default(),
+            "search" => "Search box".into(),
             _ if !self.heading.is_empty() => self.heading.clone(),
             _ => "Text".into(),
         }
@@ -89,6 +90,18 @@ impl Block {
                 "Shows the {} listing",
                 self.listing_label.clone().unwrap_or_default()
             ),
+            "search" => {
+                let label = if self.heading.is_empty() {
+                    "Search this site"
+                } else {
+                    &self.heading
+                };
+                if self.body.is_empty() {
+                    label.to_owned()
+                } else {
+                    format!("{label} · {}", self.body)
+                }
+            }
             _ => {
                 // One block per line, joined with a dot so lines don't run together.
                 let text = crate::content::html::check(&self.body)
@@ -117,9 +130,10 @@ impl Block {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct BlockInput {
     pub kind: String,
+    /// Shown above the block; for a `search` block, the search box's label.
     #[serde(default)]
     pub heading: String,
-    /// Formatted text, for `text` blocks.
+    /// Formatted text, for `text` blocks; plain text, the hint, for a `search` block.
     #[serde(default)]
     pub body: String,
     /// A menu's machine name, for `menu` blocks.
@@ -128,6 +142,16 @@ pub struct BlockInput {
     /// A listing's machine name, for `listing` blocks.
     #[serde(default)]
     pub listing: Option<String>,
+}
+
+impl BlockInput {
+    /// The words to keep in `body`: only a text or a search block has any.
+    fn stored_body(&self) -> &str {
+        match self.kind.as_str() {
+            "text" | "search" => self.body.trim(),
+            _ => "",
+        }
+    }
 }
 
 const FRAME_COLUMNS: &str = "id, machine_name, label, content_types, is_default";
@@ -314,7 +338,25 @@ async fn resolve(
             crate::content::html::check(&b.body).map_err(|m| bad("body", &m))?;
             Ok((None, None))
         }
-        _ => Err(bad("kind", "A block is a menu, text or a listing.")),
+        "search" => {
+            if region != "header" {
+                return Err(bad("region", "A search box goes in the header."));
+            }
+            // Plain text on one line, unlike a text block's.
+            let hint = b.body.trim();
+            if hint.chars().count() > super::search_box::HINT_MAX || hint.contains(char::is_control)
+            {
+                return Err(bad(
+                    "body",
+                    "Keep the hint to one line of 200 characters or fewer.",
+                ));
+            }
+            Ok((None, None))
+        }
+        _ => Err(bad(
+            "kind",
+            "A block is a menu, text, a listing or, in the header, a search box.",
+        )),
     }
 }
 
@@ -368,7 +410,7 @@ pub async fn add_block(
         .bind(region)
         .bind(&b.kind)
         .bind(b.heading.trim())
-        .bind(if b.kind == "text" { b.body.trim() } else { "" })
+        .bind(b.stored_body())
         .bind(menu)
         .bind(listing)
         .execute(&mut *conn),
@@ -413,7 +455,7 @@ pub async fn update_block(
         .bind(id)
         .bind(&b.kind)
         .bind(b.heading.trim())
-        .bind(if b.kind == "text" { b.body.trim() } else { "" })
+        .bind(b.stored_body())
         .bind(menu)
         .bind(listing)
         .execute(&mut *conn),
@@ -529,7 +571,7 @@ pub async fn replace(
             .bind(weight)
             .bind(&b.kind)
             .bind(b.heading.trim())
-            .bind(if b.kind == "text" { b.body.trim() } else { "" })
+            .bind(b.stored_body())
             .bind(menu)
             .bind(listing)
             .execute(&mut *conn),
@@ -549,7 +591,7 @@ pub struct BlockView {
     pub heading: String,
     /// The heading's id (for `aria-labelledby`).
     pub heading_id: String,
-    /// Text and listings: safe HTML.
+    /// Text, listings and search boxes: safe HTML.
     pub html: String,
     pub nav: Option<Nav>,
     /// The navigation's accessible name, unique on the page.
@@ -655,6 +697,24 @@ pub async fn view(
                     crate::listings::public_html(conn, site, &name, &heading, &hid, None, deps)
                         .await?;
                 v.heading = String::new(); // drawn inside the listing's own markup
+            }
+            "search" => {
+                // The site wrote the label and hint in its default language.
+                let lang = super::page_lang()
+                    .filter(|p| p.lang != p.default)
+                    .map_or(String::new(), |p| p.default.clone());
+                v.kind = "search";
+                v.html = super::search_box::html(
+                    &format!("q-{}", &id.simple().to_string()[20..]),
+                    &heading,
+                    &body,
+                    &lang,
+                    deps,
+                );
+                if v.html.is_empty() {
+                    continue; // Search is off
+                }
+                v.heading = String::new(); // the box's label
             }
             _ => {
                 v.html = body;

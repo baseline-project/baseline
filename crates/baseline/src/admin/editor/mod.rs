@@ -1124,6 +1124,12 @@ fn section_note(s: &Section, st: Option<&SectionType>) -> String {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
+        t if st.is_some_and(|st| crate::theme::search_box::is_search_box(t, &st.fields)) => {
+            match v.get("label").and_then(Value::as_str).map(str::trim) {
+                Some(l) if !l.is_empty() => l.to_owned(),
+                _ => "Search this site".into(),
+            }
+        }
         t if st.is_some_and(|st| table::is_table(t, &st.fields)) => table::note(v),
         _ => st.map_or(String::new(), |t| t.description.clone()),
     }

@@ -39,3 +39,17 @@ An agent sends the rows as a list of lines (or one text), with a tab or `|` betw
 ```json
 {"type": "table", "values": {"heading": "Fees", "rows": ["Item | Amount", "Annual permit | $75"]}}
 ```
+
+## Search boxes
+
+A search box sends visitors to the site search. It can sit in two places, and in both:
+
+- **On a page**: add a **Search box** section. Its heading, label and hint are all optional.
+- **In the header of every page**: Structure › Page frame, choose the Header, **Add section**,
+  **Search box**. You need the permission to change structure.
+
+The **label** is the words above the box. Without one it says "Search this site", in the page's
+language. The **hint** is an example under it, like "For example: mooring permit": it stays in
+view while someone types, which words inside the box would not.
+
+If Search is turned off in Extend › Extensions, search boxes are not shown.

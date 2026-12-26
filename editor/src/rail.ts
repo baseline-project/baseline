@@ -63,6 +63,8 @@ function rowNote(id: string): [string, boolean] {
       return [tableNote(v.rows), false];
     case "disclosure":
       return [String(v.heading ?? ""), false];
+    case "search_box":
+      return [String(v.label || "Search this site"), false];
     default:
       return [data.types[typeOf(id)]?.description ?? "", false];
   }
