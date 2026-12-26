@@ -14,7 +14,10 @@
 //! A token is `{{how:name}}`, with `#n` after the name of a board (its nth meeting) and then
 //! `+n` or `-n` (days after or before). [`Dates::named`] is the list of names, and the one place
 //! to change a rule. [`FORMATS`] is the list of ways to write one. `{{closures}}` alone is the
-//! transfer station's holiday closings, a table row for each.
+//! transfer station's holiday closings, a table row for each, and `{{closures_tuesdays}}` the
+//! sentence that goes with them in a year when none is a Tuesday.
+//!
+//! [`keep_times`] keeps "8 a.m.–3 p.m." on one line, so the data can be typed plainly.
 //!
 //! - **Boards meet by rule** ([`BOARDS`]): the Select Board on the second and fourth Monday, the
 //!   Planning Board on the second Thursday, and so on. Meetings are counted from the next one.
@@ -44,6 +47,7 @@ pub(super) const FORMATS: &[(&str, &str)] = &[
     ("weekday", "%A, %B %-d"),
     ("full", "%B %-d, %Y"),
     ("long", "%A, %B %-d, %Y"),
+    ("short", "%a, %b %-d, %Y"),
     ("year", "%Y"),
 ];
 
@@ -141,19 +145,33 @@ impl Dates {
                     due
                 }
             }
+            // When crews would start on Harbor Street, if the Select Board says yes: the first
+            // May 1 that leaves two months after the hearing.
+            "works" => {
+                let ready = self.meeting("select_board", 0)? + days(60);
+                let may = NaiveDate::from_ymd_opt(ready.year(), 5, 1)?;
+                if may < ready {
+                    NaiveDate::from_ymd_opt(ready.year() + 1, 5, 1)?
+                } else {
+                    may
+                }
+            }
             // The year of the transfer station's table of closings.
             "closures" => self.closures()?.first()?.0,
             _ => return None,
         })
     }
 
-    /// The holidays that fall on a day the transfer station is open (Tuesday and Saturday), and
-    /// the open day after each: this year's, or next year's once they are all past.
+    /// The holidays of a year that fall on a day the transfer station is open (Tuesday and
+    /// Saturday), New Year's Day after it included, and the open day after each: this year's,
+    /// or next year's once they are all past.
     pub fn closures(&self) -> Option<Vec<(NaiveDate, NaiveDate)>> {
         let year = |y: i32| -> Vec<(NaiveDate, NaiveDate)> {
             HOLIDAYS
                 .iter()
-                .filter_map(|(m, d)| NaiveDate::from_ymd_opt(y, *m, *d))
+                .map(|(m, d)| (y, *m, *d))
+                .chain([(y + 1, 1, 1)])
+                .filter_map(|(y, m, d)| NaiveDate::from_ymd_opt(y, m, d))
                 .filter_map(|d| match d.weekday() {
                     Weekday::Tue => Some((d, d + Duration::days(4))),
                     Weekday::Sat => Some((d, d + Duration::days(3))),
@@ -166,17 +184,40 @@ impl Dates {
             .find(|days| days.last().is_some_and(|(d, _)| *d >= self.today))
     }
 
+    /// The table of [`Dates::closures`], a row for each, and what it says about Tuesdays.
+    fn closures_words(&self, tuesdays: bool) -> Option<String> {
+        let days = self.closures()?;
+        let year = days.first()?.0.year();
+        if tuesdays {
+            let closed = days.iter().any(|(d, _)| d.weekday() == Weekday::Tue);
+            return Some(if closed {
+                String::new()
+            } else {
+                format!(" All Tuesdays in {year} follow the regular schedule.")
+            });
+        }
+        let day = |d: NaiveDate| {
+            let format = if d.year() == year {
+                "%a %b %-d"
+            } else {
+                "%a %b %-d, %Y"
+            };
+            d.format(format).to_string()
+        };
+        Some(
+            days.iter()
+                .map(|(closed, open)| format!("{} | {}", day(*closed), day(*open)))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+
     /// One token, without its braces, as the words it stands for.
     fn token(&self, token: &str) -> anyhow::Result<String> {
-        if token == "closures" {
-            let row = |d: NaiveDate| d.format("%A, %B %-d").to_string();
-            return Ok(self
-                .closures()
-                .context("no holiday closes the transfer station")?
-                .iter()
-                .map(|(closed, open)| format!("{} | {}", row(*closed), row(*open)))
-                .collect::<Vec<_>>()
-                .join("\n"));
+        if token == "closures" || token == "closures_tuesdays" {
+            return self
+                .closures_words(token == "closures_tuesdays")
+                .context("no holiday closes the transfer station");
         }
         let unknown = || anyhow!("{{{{{token}}}}} is not a date the demo knows");
         let (how, rest) = token.split_once(':').ok_or_else(unknown)?;
@@ -230,6 +271,39 @@ impl Dates {
     }
 }
 
+/// `s` with its times kept on one line: a no-break space before "a.m." and "p.m.", and a word
+/// joiner after the dash of a range, which browsers otherwise take as a place to break
+/// ("7 a.m.–" at the end of one line, "3 p.m." on the next). Neither is a character anyone sees,
+/// and search and the calendar read the time the same (`keep_times_...` in the tests).
+pub(super) fn keep_times(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    // At each space or dash: what is before it is written already, what is after it is ahead.
+    while let Some(at) = rest.find([' ', '–']) {
+        let (before, after) = rest.split_at(at);
+        out.push_str(before);
+        let mark = if after.starts_with(' ') { ' ' } else { '–' };
+        rest = &after[mark.len_utf8()..];
+        let time = |s: &str| s.starts_with("a.m.") || s.starts_with("p.m.");
+        let ends_a_time = out.ends_with(|c: char| c.is_ascii_digit())
+            || out.ends_with("a.m.")
+            || out.ends_with("p.m.");
+        match mark {
+            ' ' if out.ends_with(|c: char| c.is_ascii_digit()) && time(rest) => {
+                out.push('\u{a0}');
+            }
+            '–' if ends_a_time
+                && (rest.starts_with(|c: char| c.is_ascii_digit()) || rest.starts_with("noon")) =>
+            {
+                out.push_str("–\u{2060}");
+            }
+            mark => out.push(mark),
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,7 +344,13 @@ mod tests {
             ("year:june#0", "2027"),
             ("year:june#2", "2029"),
             ("year:closures", "2027"),
-            ("day:select_board#0-4", "January 7"),
+            ("weekday:select_board#0-4", "Thursday, January 7"),
+            ("short:select_board#0", "Mon, Jan 11, 2027"),
+            ("day:planning_board#1", "February 11"),
+            ("weekday:planning_board#1-14", "Thursday, January 28"),
+            ("full:ferry-14", "December 21, 2026"),
+            ("full:ferry-24", "December 11, 2026"),
+            ("year:works", "2027"),
         ] {
             assert_eq!(
                 d.fill(&format!("{{{{{token}}}}}")).unwrap(),
@@ -280,7 +360,11 @@ mod tests {
         }
         assert_eq!(
             d.fill("{{closures}}").unwrap(),
-            "Saturday, June 19 | Tuesday, June 22\nSaturday, December 25 | Tuesday, December 28"
+            "Sat Jun 19 | Tue Jun 22\nSat Dec 25 | Tue Dec 28\nSat Jan 1, 2028 | Tue Jan 4, 2028"
+        );
+        assert_eq!(
+            d.fill("Open.{{closures_tuesdays}}").unwrap(),
+            "Open. All Tuesdays in 2027 follow the regular schedule."
         );
         // Every meeting in the design's month, and no other.
         let mut january: Vec<NaiveDate> = BOARDS
@@ -368,29 +452,23 @@ mod tests {
                 "{today}"
             );
 
-            // Nothing is posted in the future, or by Town Hall on a day it is closed.
-            for posted in [
-                "hearing_notice",
-                "warrant_notice",
-                "lane-8",
-                "ferry-13",
-                "ferry-14",
-                "ferry-18",
-                "ferry-19",
-                "ferry-25",
-                "ferry-28",
-                "ferry",
-                "ferry-3",
-                "ferry-6",
-            ] {
-                assert!(is(posted) <= today, "{today}: {posted}");
-                if !["ferry-3", "ferry-6"].contains(&posted) {
-                    assert!(
-                        is(posted).weekday().num_days_from_monday() < 4,
-                        "{today}: {posted}"
-                    );
-                }
+            // Nothing is posted in the future, and what the Select Board posts is posted on a day
+            // Town Hall is open.
+            for back in [0, 3, 6, 13, 14, 17, 18, 19, 21, 24, 28, 35] {
+                assert!(is(&format!("ferry-{back}")) <= today, "{today}: {back}");
             }
+            for posted in ["hearing_notice", "warrant_notice", "lane-8"] {
+                assert!(is(posted) <= today, "{today}: {posted}");
+                assert!(
+                    is(posted).weekday().num_days_from_monday() < 4,
+                    "{today}: {posted}"
+                );
+            }
+            // Crews start in May, with time to plan after the hearing; a plan for the Planning
+            // Board's meeting after next is not yet due.
+            assert_eq!((is("works").month(), is("works").day()), (5, 1));
+            assert!(days(is("works"), hearing) >= 60, "{today}");
+            assert!(is("planning_board#1-14") >= today, "{today}");
             // The road work and the events are still to come, on their weekdays.
             assert!((1..=7).contains(&days(is("lane"), today)), "{today}");
             assert_eq!(is("lane").weekday(), Weekday::Tue);
@@ -407,12 +485,39 @@ mod tests {
             // closed station.
             let closed = d.closures().unwrap();
             assert!(closed.iter().any(|(c, _)| *c >= today), "{today}");
+            let tuesdays = d.fill("{{closures_tuesdays}}").unwrap();
+            assert_eq!(
+                tuesdays.is_empty(),
+                closed.iter().any(|(c, _)| c.weekday() == Weekday::Tue),
+                "{today}"
+            );
             for (c, open) in &closed {
                 assert!(matches!(c.weekday(), Weekday::Tue | Weekday::Sat));
                 assert!(matches!(open.weekday(), Weekday::Tue | Weekday::Sat));
                 assert!(open > c && !HOLIDAYS.contains(&(open.month(), open.day())));
             }
             today = today.succ_opt().unwrap();
+        }
+    }
+
+    #[test]
+    fn keep_times_marks_times_and_nothing_else() {
+        for (plain, kept) in [
+            (
+                "Mon–Fri, 7 a.m.–3 p.m.",
+                "Mon–Fri, 7\u{a0}a.m.–\u{2060}3\u{a0}p.m.",
+            ),
+            ("6 p.m.–7:30 p.m.", "6\u{a0}p.m.–\u{2060}7:30\u{a0}p.m."),
+            ("10 a.m.–noon", "10\u{a0}a.m.–\u{2060}noon"),
+            ("<p>at 5:50 p.m. on</p>", "<p>at 5:50\u{a0}p.m. on</p>"),
+            ("20–30 ft", "20–\u{2060}30 ft"),
+            ("Monday–Thursday", "Monday–Thursday"),
+            ("January 4–March 28", "January 4–March 28"),
+            ("ask a.m. staff – or not", "ask a.m. staff – or not"),
+        ] {
+            assert_eq!(keep_times(plain), kept);
+            // Twice is once.
+            assert_eq!(keep_times(kept), kept);
         }
     }
 

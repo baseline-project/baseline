@@ -517,6 +517,11 @@ impl Refs {
             .ok_or_else(|| anyhow!("the demo data points at {s}, which is not there"))
     }
 
+    /// Words of the data as they are stored: their dates written out, their times kept on a line.
+    fn words(&self, s: &str) -> anyhow::Result<String> {
+        Ok(dates::keep_times(&self.dates.fill(s)?))
+    }
+
     /// Whether the meeting a page is about, by its `meeting_date`, has been held.
     fn held_or_to_come(&self, values: &Map<String, Value>) -> anyhow::Result<When> {
         let day = values
@@ -542,8 +547,8 @@ impl Refs {
                     *v = Value::Null;
                 } else if let Some(id) = self.one(s)? {
                     *s = id.to_string();
-                } else if s.contains("{{") {
-                    *s = self.dates.fill(s)?;
+                } else {
+                    *s = self.words(s)?;
                 }
             }
             Value::Array(a) => {
@@ -1415,6 +1420,7 @@ async fn review_samples(
         let (mut values, mut sections) =
             (item.latest_revision.values, item.latest_revision.sections);
         for (from, to) in &change.replace {
+            let (from, to) = (&refs.words(from)?, &refs.words(to)?);
             if swap(&mut values, from, to) + swap(&mut sections, from, to) == 0 {
                 bail!(
                     "the demo's change for review to {} names words the page does not have: {from}",
