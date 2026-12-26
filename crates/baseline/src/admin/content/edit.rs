@@ -17,7 +17,7 @@ use crate::content::items::{self, ItemView, SaveInput, TransitionInput};
 use crate::content::schema::{ContentType, FieldDef, FieldKind, RefTarget, SectionType};
 use crate::content::validate::{Section, SectionInput};
 use crate::content::workflow::{Action, Status};
-use crate::content::{table, types};
+use crate::content::{steps, table, types};
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
@@ -461,7 +461,7 @@ pub fn field_view(
 }
 
 /// A section's fields. The rows of a table get room to paste into, and a line that says what
-/// they come to.
+/// they come to; steps are shown a line each, with the lines under a title indented.
 fn section_fields(
     section_type: &str,
     defs: &[FieldDef],
@@ -480,6 +480,15 @@ fn section_fields(
             if !v.value.trim().is_empty() {
                 v.help.push_str(&format!("\nNow: {}.", table::note(values)));
             }
+        }
+    }
+    if steps::is_steps(section_type, defs) {
+        let name = format!("{prefix}{}", steps::FIELD);
+        if let Some(v) = out.iter_mut().find(|v| v.name == name) {
+            v.value = steps::to_box(values.get(steps::FIELD));
+            v.help = "One step per line, in order. For a step with a title, put the title on its \
+                      line and the text under it, starting with a space."
+                .into();
         }
     }
     out

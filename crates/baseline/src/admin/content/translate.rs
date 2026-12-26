@@ -31,6 +31,8 @@ use uuid::Uuid;
 pub struct Line {
     pub id: String,
     pub n: usize,
+    /// The original has a line break in it (a step with a title): a box, not a one-line field.
+    pub tall: bool,
     pub value: String,
     pub placeholder: String,
 }
@@ -478,7 +480,8 @@ fn part_view(
                 original_lines
                     .iter()
                     .enumerate()
-                    .map(|(n, _)| Line {
+                    .map(|(n, original)| Line {
+                        tall: original.contains('\n'),
                         id: format!("{id}-{n}"),
                         n: n + 1,
                         value: typed.and_then(|t| t.get(n).cloned()).unwrap_or_else(|| {

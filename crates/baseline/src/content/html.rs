@@ -192,6 +192,47 @@ pub fn trusted(input: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Formatted text as visitors get it ([`trusted`]), with a class on each paragraph that is one
+/// link and nothing else: `<p class="link-alone">`, for a stylesheet to draw as a call to
+/// action. What is stored has no classes and stays as it is.
+pub fn drawn(input: &str) -> std::borrow::Cow<'_, str> {
+    let html = trusted(input);
+    // Text without a link is passed on untouched.
+    if !html.contains("<a ") {
+        return html;
+    }
+    let mut out = String::with_capacity(html.len() + 32);
+    let mut rest = html.as_ref();
+    while let Some(i) = rest.find("<p>") {
+        let (before, p) = rest.split_at(i);
+        out.push_str(before);
+        let Some(end) = p.find("</p>") else {
+            rest = p;
+            break;
+        };
+        out.push_str(if one_link(&p[3..end]) {
+            "<p class=\"link-alone\">"
+        } else {
+            "<p>"
+        });
+        out.push_str(&p[3..end]);
+        rest = &p[end..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
+/// Whether a paragraph's content is one link, plain, bold or italic.
+fn one_link(inner: &str) -> bool {
+    let mut s = inner.trim();
+    for (open, close) in [("<strong>", "</strong>"), ("<em>", "</em>")].repeat(2) {
+        if let Some(x) = s.strip_prefix(open).and_then(|x| x.strip_suffix(close)) {
+            s = x.trim();
+        }
+    }
+    s.starts_with("<a ") && s.strip_suffix("</a>").is_some_and(|x| !x.contains("</a>"))
+}
+
 pub fn safe_href(href: &str) -> bool {
     // Browsers drop tabs and newlines from an address and read `\` as `/`, so `/\evil.example`
     // and `/<tab>/evil.example` would leave the site: neither belongs in an address.
@@ -267,6 +308,43 @@ pub fn escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_on_its_own_line_is_marked_when_drawn() {
+        let alone = "<p class=\"link-alone\">";
+        for link in [
+            "<a href=\"/a\">Apply</a>",
+            "<strong><a href=\"/a\">Apply</a></strong>",
+            "<a href=\"/a\"><strong>Apply</strong></a>",
+            "<em><strong><a href=\"/a\">Apply</a></strong></em>",
+            " <a href=\"/a\">Apply <em>now</em></a> ",
+        ] {
+            assert_eq!(
+                drawn(&format!("<p>First.</p><p>{link}</p><h2>Then</h2>")),
+                format!("<p>First.</p>{alone}{link}</p><h2>Then</h2>")
+            );
+        }
+        for not in [
+            "<p>See <a href=\"/a\">Apply</a></p>",
+            "<p><a href=\"/a\">Apply</a>.</p>",
+            "<p><a href=\"/a\">One</a> <a href=\"/b\">Two</a></p>",
+            "<p><strong><a href=\"/a\">One</a></strong> or <strong><a href=\"/b\">Two</a></strong></p>",
+            "<p><strong>Bold</strong></p>",
+            "<ul><li><a href=\"/a\">Apply</a></li></ul>",
+            "<p></p>",
+        ] {
+            assert_eq!(drawn(not), not);
+        }
+        assert_eq!(
+            drawn(&format!(
+                "<ul><li><p>{}</p></li></ul>",
+                "<a href=\"/a\">Apply</a>"
+            )),
+            format!("<ul><li>{alone}<a href=\"/a\">Apply</a></p></li></ul>")
+        );
+        // Anything that would not pass the check is text, as before.
+        assert_eq!(drawn("<p><b>x"), escape("<p><b>x"));
+    }
 
     /// What was not checked on the way in is text on the way out.
     #[test]

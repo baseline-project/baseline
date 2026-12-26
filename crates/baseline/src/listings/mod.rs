@@ -1277,7 +1277,7 @@ fn formatted(v: Option<&Value>) -> Cell {
         .unwrap_or_default();
     Cell {
         text,
-        html: crate::content::html::trusted(html).into_owned(),
+        html: crate::content::html::drawn(html).into_owned(),
     }
 }
 
@@ -1334,9 +1334,15 @@ fn field_cell(f: &FieldDef, v: Option<&Value>, terms: &HashMap<Uuid, String>) ->
             .join(", "),
         x => one(x),
     };
+    // A number to call is a link, as in the item's own details.
+    let phone = matches!(f.kind, FieldKind::Text { .. }) && crate::content::table::is_phone(&text);
     Cell {
+        html: if phone {
+            crate::content::table::text_or_phone(&text)
+        } else {
+            String::new()
+        },
         text,
-        html: String::new(),
     }
 }
 

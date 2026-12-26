@@ -21,6 +21,7 @@ use super::error::{Problem, Result};
 use super::html::escape;
 use super::path;
 use super::schema::{FieldDef, FieldKind, RefTarget};
+use super::steps;
 use super::table;
 use super::types;
 use super::validate::Section;
@@ -455,7 +456,7 @@ async fn render_item_body(
                 };
                 h.push_str(&format!(
                     "<div class=\"summary\"{lang}>{}</div>\n",
-                    super::html::trusted(summary)
+                    super::html::drawn(summary)
                 ));
             }
             h.push_str("</header>\n");
@@ -769,7 +770,7 @@ pub async fn render_section(
     Ok(match s.section_type.as_str() {
         "text" => format!(
             "<div class=\"text\">{}</div>\n",
-            super::html::trusted(str_of(v, "body"))
+            super::html::drawn(str_of(v, "body"))
         ),
         "steps" => {
             let items: String = v
@@ -778,7 +779,7 @@ pub async fn render_section(
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
-                .map(|t| format!("<li>{}</li>\n", escape(t)))
+                .map(|t| format!("<li>{}</li>\n", steps::html(t)))
                 .collect();
             format!("<section class=\"steps\"{labelled}>\n{h2}<ol>\n{items}</ol>\n</section>\n")
         }
@@ -806,7 +807,7 @@ pub async fn render_section(
             format!(
                 "<aside class=\"callout callout-{}\"{labelled}>\n{tone_words}{h2}{}\n{link}</aside>\n",
                 escape(tone),
-                super::html::trusted(str_of(v, "message"))
+                super::html::drawn(str_of(v, "message"))
             )
         }
         t if table::is_table(t, fields) => {
@@ -822,7 +823,7 @@ pub async fn render_section(
             } else {
                 format!(
                     "<div class=\"table-note\">{}</div>\n",
-                    super::html::trusted(note)
+                    super::html::drawn(note)
                 )
             };
             // On unless it was turned off.
@@ -843,7 +844,7 @@ pub async fn render_section(
             format!(
                 "<details class=\"disclosure\"{open}><summary>{}</summary><div class=\"text\">{}</div></details>\n",
                 escape(head),
-                super::html::trusted(str_of(v, "body"))
+                super::html::drawn(str_of(v, "body"))
             )
         }
         t if search_box::is_search_box(t, fields) => {
@@ -855,11 +856,28 @@ pub async fn render_section(
             format!("<section class=\"search-section\"{labelled}>\n{h2}{form}</section>\n")
         }
         "contact" => {
-            let (labelled, h2) = heading_lang(s.id, w.contact, &w.attr(&page_lang));
+            let (labelled, h2) = if head.trim().is_empty() {
+                heading_lang(s.id, w.contact, &w.attr(&page_lang))
+            } else {
+                heading(s.id, head)
+            };
             let mut lines = format!(
                 "<p><strong>{}</strong></p>\n<ul>\n",
                 escape(str_of(v, "name"))
             );
+            let address: Vec<String> = str_of(v, "address")
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(escape)
+                .collect();
+            if !address.is_empty() {
+                lines.push_str(&format!(
+                    "<li class=\"contact-address\">{}: {}</li>\n",
+                    w.html(w.address, &page_lang),
+                    address.join("<br>")
+                ));
+            }
             let email = str_of(v, "email");
             if !email.is_empty() {
                 lines.push_str(&format!(
@@ -1127,10 +1145,10 @@ async fn render_one(
     deps: &mut BTreeSet<String>,
 ) -> Result<String> {
     Ok(match &f.kind {
-        FieldKind::Text { .. } => escape(v.as_str().unwrap_or("")),
+        FieldKind::Text { .. } => table::text_or_phone(v.as_str().unwrap_or("")),
         FieldKind::Date { with_time } => date_html(v.as_str().unwrap_or(""), *with_time),
         FieldKind::FormattedText { .. } => {
-            super::html::trusted(v.as_str().unwrap_or("")).into_owned()
+            super::html::drawn(v.as_str().unwrap_or("")).into_owned()
         }
         FieldKind::Number { decimals, show, .. } => v
             .as_f64()

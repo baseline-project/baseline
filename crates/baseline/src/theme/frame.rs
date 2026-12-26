@@ -751,7 +751,7 @@ pub async fn view(
                 v.heading = String::new(); // the box's label
             }
             _ => {
-                v.html = body;
+                v.html = crate::content::html::drawn(&body).into_owned();
             }
         }
         match region.as_str() {

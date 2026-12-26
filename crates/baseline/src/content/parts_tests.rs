@@ -101,7 +101,7 @@ async fn a_table_pasted_from_a_spreadsheet() {
          <tr role=\"row\"><th scope=\"row\" role=\"rowheader\" data-label=\"Item\">Harbor Office</th>\
          <td role=\"cell\" data-label=\"Amount\"><a href=\"tel:2075550146\">207-555-0146</a></td></tr></tbody>\n\
          </table></div>\n\
-         <div class=\"table-note\"><p><a href=\"/fees\">Every fee</a></p></div>\n\
+         <div class=\"table-note\"><p class=\"link-alone\"><a href=\"/fees\">Every fee</a></p></div>\n\
          </section>\n"
     );
     assert!(html.contains(&want), "{html}");
@@ -499,7 +499,7 @@ async fn an_example_search_does_not_find_the_page_it_is_on() {
     assert!(none.contains("Nothing found"), "{none}");
 }
 
-// ---- The fold-out ----------------------------------------------------------------------------
+// ---- The fold-out, steps with titles, contact, links on a line of their own -------------------
 
 #[tokio::test]
 async fn a_fold_out() {
@@ -529,6 +529,188 @@ async fn a_fold_out() {
         .map(|e| e["message"].as_str().unwrap())
         .collect();
     assert_eq!(said, ["Heading is required.", "Text is required."]);
+}
+
+#[tokio::test]
+async fn a_step_with_a_line_break_has_a_title() {
+    let t = two().await;
+    let (id, v) = draft(
+        &t,
+        "/permit",
+        json!([{"type": "steps", "values": {"heading": "How to apply", "steps": [
+            "Find the form & print it.",
+            "Prepare your application\nUse the checklist to gather your details.",
+            "Pay"]}}]),
+    )
+    .await;
+    assert_eq!(publish(&t, &id).await.0, StatusCode::OK);
+    let html = visit(&t, A, "/permit").await.text();
+    assert!(
+        html.contains(
+            "<ol>\n<li>Find the form &amp; print it.</li>\n\
+             <li><strong class=\"step-title\">Prepare your application</strong> Use the checklist to gather your details.</li>\n\
+             <li>Pay</li>\n</ol>"
+        ),
+        "{html}"
+    );
+    // The admin form shows it in one box and takes it back whole.
+    let (_, form) = t.get(A, &format!("/admin/content/{id}")).await;
+    assert!(
+        form.contains(
+            ">Find the form &#38; print it.\nPrepare your application\n  Use the checklist to gather your details.\nPay</textarea>"
+        ),
+        "{form}"
+    );
+    let sid = v["latest_revision"]["sections"][0]["id"].as_str().unwrap();
+    let base = v["latest_revision"]["id"].as_str().unwrap();
+    let (s, b) = t
+        .send_form(
+            A,
+            &format!("/admin/content/{id}/sections/{sid}"),
+            &format!("base={base}&op=save&f.steps=One%0D%0ATwo%0D%0A++its+text%0D%0AThree"),
+        )
+        .await;
+    assert_eq!(s, StatusCode::SEE_OTHER, "{b}");
+    let now = ok(&t, "GET", &format!("/api/v1/content/{id}"), json!({})).await;
+    assert_eq!(
+        now["latest_revision"]["sections"][0]["values"]["steps"],
+        json!(["One", "Two\nits text", "Three"])
+    );
+    // A translator gets a box for a step with a title, and its line break is kept.
+    ok(
+        &t,
+        "POST",
+        "/api/v1/languages",
+        json!({"code": "es", "live": true}),
+    )
+    .await;
+    let (_, tr) = t.get(A, &format!("/admin/content/{id}/translate/es")).await;
+    assert_eq!(tr.matches("<textarea class=\"tr-line\"").count(), 1, "{tr}");
+    let saved = ok(
+        &t,
+        "PUT",
+        &format!("/api/v1/content/{id}/translations/es"),
+        json!({"sections": {sid: {"steps": ["Uno", "Dos\nsu texto", "Tres"]}}}),
+    )
+    .await;
+    assert!(saved.to_string().contains("Dos\\nsu texto"), "{saved:#}");
+}
+
+#[tokio::test]
+async fn a_contact_with_a_heading_and_an_address() {
+    let t = two().await;
+    let html = page(
+        &t,
+        "/harbor",
+        json!([
+            {"type": "contact", "values": {"name": "Harbormaster", "heading": "Harbor Office",
+                "address": "2 Wharf Lane\nCabot Cove, Maine", "phone": "207-555-0146"}},
+            {"type": "contact", "values": {"name": "Town Clerk", "phone": "207-555-0120"}}]),
+    )
+    .await;
+    assert!(
+        html.contains(
+            ">Harbor Office</h2>\n<p><strong>Harbormaster</strong></p>\n<ul>\n\
+        <li class=\"contact-address\">Address: 2 Wharf Lane<br>Cabot Cove, Maine</li>\n\
+        <li>Phone: <a href=\"tel:2075550146\">207-555-0146</a></li>\n</ul>\n"
+        ),
+        "{html}"
+    );
+    // Without them, as it was.
+    assert!(
+        html.contains(
+            ">Contact</h2>\n<p><strong>Town Clerk</strong></p>\n<ul>\n\
+        <li>Phone: <a href=\"tel:2075550120\">207-555-0120</a></li>\n</ul>\n"
+        ),
+        "{html}"
+    );
+    // The fields sit where an editor looks for them.
+    let st = ok(&t, "GET", "/api/v1/section-types/contact", json!({})).await;
+    let names: Vec<&str> = st["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["heading", "name", "address", "email", "phone", "hours"]
+    );
+}
+
+#[tokio::test]
+async fn a_link_on_a_line_of_its_own_and_a_phone_field() {
+    let t = two().await;
+    ok(
+        &t,
+        "POST",
+        "/api/v1/content-types",
+        json!({"machine_name": "office", "label": "Office", "url_pattern": "/offices/{title}",
+               "default_sections": [{"type": "page_head"}],
+               "fields": [{"name": "title", "label": "Title", "kind": "text", "required": true},
+                          {"name": "phone", "label": "Phone", "kind": "text"},
+                          {"name": "parcel", "label": "Parcel", "kind": "text"}]}),
+    )
+    .await;
+    let v = ok(
+        &t,
+        "POST",
+        "/api/v1/content",
+        json!({"type": "office", "values": {"title": "Harbor", "phone": "207-555-0146", "parcel": "012-055-0146"},
+               "sections": [{"type": "page_head"},
+                            {"type": "text", "values": {"body": "<p>Read this.</p><p><strong><a href=\"/apply\">Apply</a></strong></p>"}}]}),
+    )
+    .await;
+    let id = v["id"].as_str().unwrap();
+    assert_eq!(publish(&t, id).await.0, StatusCode::OK);
+    let html = visit(&t, A, "/offices/harbor").await.text();
+    assert!(
+        html.contains("<p class=\"link-alone\"><strong><a href=\"/apply\">Apply</a></strong></p>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<dt>Phone</dt><dd><a href=\"tel:2075550146\">207-555-0146</a></dd>"),
+        "{html}"
+    );
+    assert!(html.contains("<dt>Parcel</dt><dd>012-055-0146</dd>"));
+    // What is stored has no class, and the number is the number.
+    let now = ok(&t, "GET", &format!("/api/v1/content/{id}"), json!({})).await;
+    assert!(!now.to_string().contains("link-alone") && !now.to_string().contains("tel:"));
+    // In a listing's fields too.
+    ok(
+        &t,
+        "POST",
+        "/api/v1/listings",
+        json!({"machine_name": "offices", "label": "Offices", "content_type": "office",
+               "fields": ["title", "f:phone", "f:parcel"]}),
+    )
+    .await;
+    let html = page(
+        &t,
+        "/all",
+        json!([{"type": "listing", "values": {"listing": "offices"}}]),
+    )
+    .await;
+    assert!(
+        html.contains("<dl class=\"listing-fields\"><dt>Phone</dt><dd><a href=\"tel:2075550146\">207-555-0146</a></dd>\
+                       <dt>Parcel</dt><dd>012-055-0146</dd></dl>"),
+        "{html}"
+    );
+    // A text block of the page frame draws its links the same way.
+    ok(
+        &t,
+        "PUT",
+        "/api/v1/page-frames/default",
+        json!({"regions": {"footer": [
+        {"kind": "text", "body": "<p><a href=\"/jobs\">Jobs</a></p>"}]}}),
+    )
+    .await;
+    assert!(
+        visit(&t, A, "/all")
+            .await
+            .text()
+            .contains("<p class=\"link-alone\"><a href=\"/jobs\">Jobs</a></p>")
+    );
 }
 
 // ---- Breadcrumbs of a page that is not in the menu --------------------------------------------

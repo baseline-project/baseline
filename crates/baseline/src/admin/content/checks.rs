@@ -48,7 +48,7 @@ fn head_html(title: &str, values: &Map<String, Value>) -> String {
     if !summary.is_empty() {
         h.push_str(&format!(
             "<div class=\"summary\">{}</div>\n",
-            crate::content::html::trusted(summary)
+            crate::content::html::drawn(summary)
         ));
     }
     h.push_str("</header>\n");
