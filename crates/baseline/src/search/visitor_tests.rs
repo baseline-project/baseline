@@ -672,3 +672,43 @@ async fn a_page_indexed_without_its_type_gets_it() {
     assert_eq!(results(&a.finds("q=ferry&type=page").await).len(), 1);
     assert_eq!(a.index().await, 0, "and then there is nothing to do");
 }
+
+/// A NUL character, which no text in the database can hold, is left out of what is asked.
+#[tokio::test]
+async fn a_nul_in_a_search_is_left_out() {
+    let a = town().await;
+    a.publish("page", "/ferry", json!({"title": "Ferry times"}), json!([]))
+        .await;
+    a.index().await;
+    for q in [
+        "q=%00",
+        "q=x&type=%00",
+        "q=fer%00ry",
+        "q=ferry&type=pa%00ge",
+        "q=ferry&sort=%00",
+        "q=ferry&type=page&sort=newest%00",
+    ] {
+        let html = a.finds(q).await;
+        assert_eq!(
+            results(&html).len(),
+            usize::from(q.contains("fer")),
+            "{q}: {html}"
+        );
+    }
+    // The other addresses that are read for something to draw.
+    a.calendar("/calendar", "meetings").await;
+    for (path, status) in [
+        ("/calendar?month=%00", 200),
+        ("/calendar?month=2027-01%00", 200),
+        ("/calendar?type=%00", 200),
+        ("/calendar?type=a%00", 200),
+        ("/calendar?page=%00", 200),
+        ("/calendar/calendar.ics%00", 404),
+        ("/calendar/%00.ics", 404),
+        ("/%00.ics", 404),
+        ("/calendar/calendar-%00.ics", 404),
+        ("/%00", 404),
+    ] {
+        assert_eq!(a.page(path).await.status, status, "{path}");
+    }
+}

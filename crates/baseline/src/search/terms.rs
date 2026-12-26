@@ -380,7 +380,7 @@ pub async fn page(State(s): State<AppState>, Query(f): Query<PageQ>) -> Response
 async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
     let q = super::clean(&f.q);
     let page = f.page.unwrap_or(1).clamp(1, 50);
-    let asked = f.type_name.as_deref().map(str::trim).unwrap_or("");
+    let asked = super::clean_type(f.type_name.as_deref());
     let newest = f.sort.as_deref() == Some(NEWEST);
     let lang = crate::content::languages::default_cached();
     let w = words::for_lang(&lang);
@@ -398,9 +398,9 @@ async fn render(s: &AppState, f: &PageQ) -> anyhow::Result<String> {
         Err(_) => None,
     };
     // A type the site does not have narrows nothing.
-    let only = match (&site, asked) {
-        (_, "") | (None, _) => None,
-        (Some(site), t) => type_label(&mut c, site.0, t).await?,
+    let only = match (&site, &asked) {
+        (_, None) | (None, _) => None,
+        (Some(site), Some(t)) => type_label(&mut c, site.0, t).await?,
     };
     let found = visitors::search(
         &mut c,

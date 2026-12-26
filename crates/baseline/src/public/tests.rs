@@ -2430,3 +2430,44 @@ async fn a_bar_with_a_start_time_does_not_end_a_page_at_midnight() {
     }
     assert_eq!(got, [false, false, true]);
 }
+
+/// A NUL character in what is asked is left out, and an address with one is not there.
+#[tokio::test]
+async fn a_nul_in_an_address_is_not_an_error() {
+    let (admin, url) = seeded().await;
+    put_live(
+        &admin,
+        "page",
+        "/about",
+        serde_json::json!({"title": "About"}),
+        serde_json::json!([]),
+    )
+    .await;
+    let app = public_app(&url, limits::Limits::default()).await;
+    let api = api::PREFIX;
+    for (uri, status) in [
+        ("/search?q=%00".to_owned(), 200),
+        ("/search?q=x&type=%00".into(), 200),
+        ("/search?q=x&type=pa%00ge&sort=newest".into(), 200),
+        (format!("{api}/search?q=%00"), 200),
+        (format!("{api}/search?q=x&type=%00"), 200),
+        (format!("{api}/page?path=/%00"), 404),
+        (format!("{api}/sections?path=/%00"), 404),
+        (format!("{api}/pages?cursor=/%00"), 200),
+        ("/about?month=%00".into(), 200),
+        ("/about?type=%00".into(), 200),
+        ("/%00.ics".into(), 404),
+        ("/about/calendar-%00.ics".into(), 404),
+    ] {
+        assert_eq!(send(&app, get(&uri)).await.status(), status, "{uri}");
+    }
+    for args in [
+        serde_json::json!({"name": "search", "arguments": {"query": "x\u{0}", "type": "\u{0}"}}),
+        serde_json::json!({"name": "get_page", "arguments": {"path": "/\u{0}"}}),
+    ] {
+        let call =
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": args});
+        let res = send(&app, mcp_post(&call.to_string())).await;
+        assert_eq!(res.status(), 200, "{call}");
+    }
+}

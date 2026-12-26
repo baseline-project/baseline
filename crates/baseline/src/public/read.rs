@@ -134,6 +134,7 @@ pub async fn pages(
     cursor: Option<&str>,
     limit: Option<i64>,
 ) -> Result<List<PageSummary>> {
+    let cursor = cursor.filter(|c| !c.contains('\0'));
     let limit = clamp_limit(limit);
     let rows: Vec<SummaryRow> = timing::db(
         sqlx::query_as(&format!(
@@ -182,6 +183,10 @@ struct Live {
 }
 
 async fn live(conn: &mut PgConnection, path: &str) -> Result<Option<Live>> {
+    // No address holds a NUL, and the database takes none.
+    if path.contains('\0') {
+        return Ok(None);
+    }
     Ok(timing::db(
         sqlx::query_as(&format!(
             "SELECT i.id, i.site_id, i.path, r.title, i.type AS type_name,
@@ -388,7 +393,8 @@ pub async fn search(
 ) -> anyhow::Result<(Vec<Hit>, i64)> {
     use crate::search::visitors::{self, DOCUMENT, VisitorQuery};
     let page = page.clamp(1, 50);
-    let type_name = type_name.map(str::trim).filter(|t| !t.is_empty());
+    let type_name = crate::search::clean_type(type_name);
+    let type_name = type_name.as_deref();
     let mut conn = db.acquire().await?;
     let found = visitors::search(
         &mut conn,
